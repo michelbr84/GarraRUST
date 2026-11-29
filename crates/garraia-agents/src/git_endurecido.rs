@@ -210,6 +210,26 @@ pub(crate) fn invisivel_ou_bidi(c: char) -> bool {
         || ('\u{2066}'..='\u{2069}').contains(&c)
 }
 
+/// Texto ecoado de uma linha so com controle e [`invisivel_ou_bidi`] trocados
+/// por `?`, e nada mais: sem teto e sem mexer em parenteses. E a linha
+/// `Branch:` do `git_status`, que vem do cabecalho `## ` do `status
+/// --porcelain -b` — o git NAO cita esse cabecalho (so os caminhos, via
+/// `core.quotePath`), entao um `U+202E` no nome do ramo inverteria na tela a
+/// linha de identidade do checkout (#1909). `## main...origin/main [ahead 1]`
+/// e legitimo e sai igual.
+pub(crate) fn sem_controle_nem_bidi(texto: &str) -> String {
+    texto
+        .chars()
+        .map(|c| {
+            if c.is_control() || invisivel_ou_bidi(c) {
+                '?'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 /// O stderr do git pronto para entrar no corpo de uma resposta, abaixo das
 /// linhas que a propria tool escreve (`Repositório:`, `Intervalo:`,
 /// `Revisão:` — #1909). O git ecoa o pathspec que recusou — quebra de linha

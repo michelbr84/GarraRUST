@@ -94,8 +94,6 @@ fn git_diff_args(
     if let (Some(from), Some(to)) = (from_commit, to_commit) {
         for revisao in [from, to] {
             if revisao.starts_with('-') {
-                // O valor e do modelo e volta para o turno: em uma linha so,
-                // sem bidi (#1909) — como o `nome_da_revisao` da `Intervalo:`.
                 return Err(format!(
                     "revisão '{}' recusada: revisões de diff não podem começar com '-'",
                     nome_da_revisao(revisao)
@@ -459,12 +457,10 @@ pub(super) fn nome_da_revisao(revisao: &str) -> String {
 /// de linha/paragrafo Unicode (abririam uma "linha" nova para quem le), e os
 /// parenteses, que na linha do intervalo delimitam o SHA — com eles o nome
 /// `x) y (0000…` desenharia um par `nome (sha)` que a tool nao resolveu.
-/// Tambem bidi e zero-width ([`crate::git_endurecido::invisivel_ou_bidi`]):
-/// um `U+202E` no nome reordena na tela o resto da linha, SHA inclusive.
+/// E bidi/invisiveis ([`crate::git_endurecido::invisivel_ou_bidi`], #1909).
 fn caractere_que_forja_linha(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '(' | ')' | '\u{2028}' | '\u{2029}')
-        || crate::git_endurecido::invisivel_ou_bidi(c)
+    let fora_de_cc = matches!(c, '(' | ')' | '\u{2028}' | '\u{2029}');
+    c.is_control() || fora_de_cc || crate::git_endurecido::invisivel_ou_bidi(c)
 }
 
 /// A linha do intervalo de um diff entre commits: cada ponta com o nome que
@@ -551,21 +547,8 @@ fn format_status(output: &str) -> String {
             continue;
         }
         if let Some(stripped) = line.strip_prefix("## ") {
-            // O git NAO cita o nome do ramo neste cabecalho (so os caminhos,
-            // via `core.quotePath`): um `U+202E` nele inverteria na tela a
-            // linha de identidade do checkout (#1909). Parenteses e
-            // comprimento ficam — `## main...origin/main [ahead 1]` e legitimo.
-            let limpo: String = stripped
-                .chars()
-                .map(|c| {
-                    if c.is_control() || crate::git_endurecido::invisivel_ou_bidi(c) {
-                        '?'
-                    } else {
-                        c
-                    }
-                })
-                .collect();
-            result.push_str(&format!("Branch: {limpo}\n"));
+            let ramo = crate::git_endurecido::sem_controle_nem_bidi(stripped); // #1909
+            result.push_str(&format!("Branch: {ramo}\n"));
             continue;
         }
 
