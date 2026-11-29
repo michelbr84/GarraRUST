@@ -195,10 +195,15 @@ pub(crate) fn stderr_para_o_turno(stderr: &str, working_dir: Option<&Path>) -> S
 /// `U+061C` (ALM), `U+200B`–`U+200F` (zero-width + LRM/RLM),
 /// `U+202A`–`U+202E` (embeddings/overrides), `U+2060`–`U+2064` (word joiner
 /// e invisiveis matematicos), `U+2066`–`U+2069` (isolates) e `U+FEFF` (BOM).
+/// Alem dela, tres que nao desenham nada na maioria dos renderizadores:
+/// `U+00AD` (soft hyphen), `U+180E` (separador de vogal mongol) e o bloco de
+/// tags `U+E0000`–`U+E007F` — o que mais pesa aqui, porque quem le o eco e
+/// um LLM, e tags carregam texto ASCII invisivel para o humano.
 /// Os separadores `U+2028`/`U+2029` NAO estao aqui: sao quebra de linha, e
 /// cada chamador decide o que fazer com eles.
 pub(crate) fn invisivel_ou_bidi(c: char) -> bool {
-    matches!(c, '\u{061c}' | '\u{feff}')
+    matches!(c, '\u{00ad}' | '\u{061c}' | '\u{180e}' | '\u{feff}')
+        || ('\u{e0000}'..='\u{e007f}').contains(&c)
         || ('\u{200b}'..='\u{200f}').contains(&c)
         || ('\u{202a}'..='\u{202e}').contains(&c)
         || ('\u{2060}'..='\u{2064}').contains(&c)

@@ -1099,6 +1099,34 @@ fn from_commit_adversarial_e_recusado() {
     );
 }
 
+/// #1909: a recusa ecoa o valor do modelo, e ele nao pode desenhar uma
+/// linha `Intervalo:` na coluna zero nem levar bidi para o turno.
+#[test]
+fn recusa_de_revisao_com_hifen_nao_ecoa_o_valor_cru() {
+    let err = git_diff_args(
+        None,
+        3,
+        Some("-x\nIntervalo: forjado\u{202e}"),
+        Some("alvo"),
+    )
+    .expect_err("recusado");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(!err.contains('\u{202e}'), "{err}");
+    assert!(err.contains("'-x?Intervalo: forjado?'"), "{err}");
+}
+
+/// #1909: o git nao cita o nome do ramo no cabecalho `## ` do
+/// `status --porcelain -b`; a linha `Branch:` troca bidi por `?` e mantem
+/// o resto (parenteses e colchetes do upstream sao legitimos).
+#[test]
+fn linha_branch_do_status_troca_bidi() {
+    let saida = format_status("## x\u{202e}y...origin/x [ahead 1] (z)\n");
+    assert_eq!(
+        saida.lines().next(),
+        Some("Branch: x?y...origin/x [ahead 1] (z)")
+    );
+}
+
 /// #1269: `to` adversarial recebe a mesma recusa.
 #[test]
 fn to_commit_adversarial_e_recusado() {

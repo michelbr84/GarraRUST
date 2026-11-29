@@ -252,6 +252,11 @@ fn stderr_recuado_troca_bidi_e_invisivel() {
         stderr_recuado("fatal: x\u{202e}y\u{200b}z\u{2066}w\u{feff}"),
         "    fatal: x?y?z?w?"
     );
+    // Soft hyphen, separador mongol e tags (texto ASCII invisivel).
+    assert_eq!(
+        stderr_recuado("a\u{00ad}b\u{180e}c\u{e0041}\u{e007f}d"),
+        "    a?b?c??d"
+    );
     assert_eq!(stderr_recuado("hint:\tação"), "    hint:\tação");
 }
 
@@ -260,9 +265,7 @@ fn stderr_recuado_troca_bidi_e_invisivel() {
 /// a linha neles, o `nome_da_revisao` troca por `?`).
 #[test]
 fn invisivel_ou_bidi_nao_inclui_separador_nem_texto_comum() {
-    for c in [
-        '\u{2028}', '\u{2029}', 'a', 'é', ' ', '\t', '\u{2065}', '\u{2010}',
-    ] {
+    for c in ['\u{2028}', '\u{2029}', 'a', 'é', ' ', '\t', '\u{2010}'] {
         assert!(!invisivel_ou_bidi(c), "U+{:04X}", c as u32);
     }
 }

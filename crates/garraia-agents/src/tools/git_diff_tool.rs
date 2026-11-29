@@ -94,8 +94,11 @@ fn git_diff_args(
     if let (Some(from), Some(to)) = (from_commit, to_commit) {
         for revisao in [from, to] {
             if revisao.starts_with('-') {
+                // O valor e do modelo e volta para o turno: em uma linha so,
+                // sem bidi (#1909) — como o `nome_da_revisao` da `Intervalo:`.
                 return Err(format!(
-                    "revisão '{revisao}' recusada: revisões de diff não podem começar com '-'"
+                    "revisão '{}' recusada: revisões de diff não podem começar com '-'",
+                    nome_da_revisao(revisao)
                 ));
             }
         }
@@ -548,7 +551,21 @@ fn format_status(output: &str) -> String {
             continue;
         }
         if let Some(stripped) = line.strip_prefix("## ") {
-            result.push_str(&format!("Branch: {}\n", stripped));
+            // O git NAO cita o nome do ramo neste cabecalho (so os caminhos,
+            // via `core.quotePath`): um `U+202E` nele inverteria na tela a
+            // linha de identidade do checkout (#1909). Parenteses e
+            // comprimento ficam — `## main...origin/main [ahead 1]` e legitimo.
+            let limpo: String = stripped
+                .chars()
+                .map(|c| {
+                    if c.is_control() || crate::git_endurecido::invisivel_ou_bidi(c) {
+                        '?'
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            result.push_str(&format!("Branch: {limpo}\n"));
             continue;
         }
 
