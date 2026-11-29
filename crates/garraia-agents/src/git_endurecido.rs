@@ -182,13 +182,62 @@ pub(crate) fn stderr_para_o_turno(stderr: &str, working_dir: Option<&Path>) -> S
     }
 }
 
+/// Caractere de formatacao (`Cf`) que nao desenha nada mas muda o que um
+/// humano le: a superficie do Trojan Source (CVE-2021-42574). Num nome de
+/// revisao ecoado na linha `Intervalo:` (ou no stderr que o git ecoa logo
+/// abaixo), um `U+202E` reordena na tela o par `nome (sha)` e faz o SHA
+/// parecer outro; um zero-width faz `main` parecer o ramo `main` sem ser
+/// (#1909). Nomes de ref aceitam esses caracteres, e `HEAD^{/texto}` resolve
+/// com qualquer texto — entao o modelo os alcanca.
+///
+/// Mesma lista explicita de faixas do `sanear_texto_da_placa` do
+/// `garraia-hardware` (o workspace nao tem tabela de categoria Unicode):
+/// `U+061C` (ALM), `U+200B`–`U+200F` (zero-width + LRM/RLM),
+/// `U+202A`–`U+202E` (embeddings/overrides), `U+2060`–`U+2064` (word joiner
+/// e invisiveis matematicos), `U+2066`–`U+2069` (isolates) e `U+FEFF` (BOM).
+/// Alem dela, tres que nao desenham nada na maioria dos renderizadores:
+/// `U+00AD` (soft hyphen), `U+180E` (separador de vogal mongol) e o bloco de
+/// tags `U+E0000`–`U+E007F` — o que mais pesa aqui, porque quem le o eco e
+/// um LLM, e tags carregam texto ASCII invisivel para o humano.
+/// Os separadores `U+2028`/`U+2029` NAO estao aqui: sao quebra de linha, e
+/// cada chamador decide o que fazer com eles.
+pub(crate) fn invisivel_ou_bidi(c: char) -> bool {
+    matches!(c, '\u{00ad}' | '\u{061c}' | '\u{180e}' | '\u{feff}')
+        || ('\u{e0000}'..='\u{e007f}').contains(&c)
+        || ('\u{200b}'..='\u{200f}').contains(&c)
+        || ('\u{202a}'..='\u{202e}').contains(&c)
+        || ('\u{2060}'..='\u{2064}').contains(&c)
+        || ('\u{2066}'..='\u{2069}').contains(&c)
+}
+
+/// Texto ecoado de uma linha so com controle e [`invisivel_ou_bidi`] trocados
+/// por `?`, e nada mais: sem teto e sem mexer em parenteses. E a linha
+/// `Branch:` do `git_status`, que vem do cabecalho `## ` do `status
+/// --porcelain -b` — o git NAO cita esse cabecalho (so os caminhos, via
+/// `core.quotePath`), entao um `U+202E` no nome do ramo inverteria na tela a
+/// linha de identidade do checkout (#1909). `## main...origin/main [ahead 1]`
+/// e legitimo e sai igual.
+pub(crate) fn sem_controle_nem_bidi(texto: &str) -> String {
+    texto
+        .chars()
+        .map(|c| {
+            if c.is_control() || invisivel_ou_bidi(c) {
+                '?'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 /// O stderr do git pronto para entrar no corpo de uma resposta, abaixo das
 /// linhas que a propria tool escreve (`Repositório:`, `Intervalo:`,
 /// `Revisão:` — #1909). O git ecoa o pathspec que recusou — quebra de linha
 /// inclusive —, e o `file_path` e texto do modelo: cru, um
 /// `:(bogus)x\nIntervalo: ...` escrevia uma linha `Intervalo:` forjada na
 /// coluna zero. Cada linha sai recuada e sem caractere de controle, entao
-/// nenhuma comeca onde as linhas da tool comecam.
+/// nenhuma comeca onde as linhas da tool comecam; bidi e zero-width
+/// ([`invisivel_ou_bidi`]) tambem viram `?`.
 pub(crate) fn stderr_recuado(stderr: &str) -> String {
     // `\r\n` e UMA quebra (stderr do git no Windows), nao duas.
     stderr
@@ -198,7 +247,13 @@ pub(crate) fn stderr_recuado(stderr: &str) -> String {
         .map(|l| {
             let limpa: String = l
                 .chars()
-                .map(|c| if c.is_control() && c != '\t' { '?' } else { c })
+                .map(|c| {
+                    if (c.is_control() && c != '\t') || invisivel_ou_bidi(c) {
+                        '?'
+                    } else {
+                        c
+                    }
+                })
                 .collect();
             format!("    {limpa}")
         })
