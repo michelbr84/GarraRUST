@@ -354,8 +354,11 @@ impl CodeReviewTool {
         if let Some(range) = commit_range
             && range.starts_with('-')
         {
+            // Texto do modelo de volta ao turno: mesmo saneamento da ponta
+            // logo abaixo (#1909).
             return Err(format!(
-                "commit_range '{range}' recusado: revisão não pode começar com '-'"
+                "commit_range '{}' recusado: revisão não pode começar com '-'",
+                nome_da_revisao(range)
             ));
         }
         let pedido = interpretar_commit_range(commit_range);

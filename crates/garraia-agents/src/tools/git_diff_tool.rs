@@ -95,7 +95,8 @@ fn git_diff_args(
         for revisao in [from, to] {
             if revisao.starts_with('-') {
                 return Err(format!(
-                    "revisão '{revisao}' recusada: revisões de diff não podem começar com '-'"
+                    "revisão '{}' recusada: revisões de diff não podem começar com '-'",
+                    nome_da_revisao(revisao)
                 ));
             }
         }
@@ -456,8 +457,10 @@ pub(super) fn nome_da_revisao(revisao: &str) -> String {
 /// de linha/paragrafo Unicode (abririam uma "linha" nova para quem le), e os
 /// parenteses, que na linha do intervalo delimitam o SHA — com eles o nome
 /// `x) y (0000…` desenharia um par `nome (sha)` que a tool nao resolveu.
+/// E bidi/invisiveis ([`crate::git_endurecido::invisivel_ou_bidi`], #1909).
 fn caractere_que_forja_linha(c: char) -> bool {
-    c.is_control() || matches!(c, '(' | ')' | '\u{2028}' | '\u{2029}')
+    let fora_de_cc = matches!(c, '(' | ')' | '\u{2028}' | '\u{2029}');
+    c.is_control() || fora_de_cc || crate::git_endurecido::invisivel_ou_bidi(c)
 }
 
 /// A linha do intervalo de um diff entre commits: cada ponta com o nome que
@@ -544,7 +547,8 @@ fn format_status(output: &str) -> String {
             continue;
         }
         if let Some(stripped) = line.strip_prefix("## ") {
-            result.push_str(&format!("Branch: {}\n", stripped));
+            let ramo = crate::git_endurecido::sem_controle_nem_bidi(stripped); // #1909
+            result.push_str(&format!("Branch: {ramo}\n"));
             continue;
         }
 
