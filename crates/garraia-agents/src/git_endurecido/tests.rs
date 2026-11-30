@@ -257,6 +257,13 @@ fn stderr_recuado_troca_bidi_e_invisivel() {
         stderr_recuado("a\u{00ad}b\u{180e}c\u{e0041}\u{e007f}d"),
         "    a?b?c??d"
     );
+    // O resto de `Cf`: anotacao interlinear (o trecho entre o separador e o
+    // terminador pode nao ser desenhado), controle obsoleto e marca arabe
+    // que se prende aos digitos seguintes.
+    assert_eq!(
+        stderr_recuado("a\u{fff9}b\u{fffa}c\u{fffb}d\u{206a}e\u{0600}12"),
+        "    a?b?c?d?e?12"
+    );
     assert_eq!(stderr_recuado("hint:\tação"), "    hint:\tação");
 }
 
