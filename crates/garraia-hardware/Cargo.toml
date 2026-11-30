@@ -36,6 +36,10 @@ automations = ["dep:croner", "dep:jiff", "dep:toml"]
 # quebra de contrato para quem já as declara no `Cargo.toml`.
 # `garraia-common` entra sem o `ssrf`: o adapter so usa a lista de
 # invisiveis/bidi (`garraia_common::invisivel`), a mesma do eco do git.
+# Custo para quem usa SO esta feature fora do workspace: as deps nao
+# opcionais do `garraia-common` (chrono, url/idna, toml, uuid, metrics)
+# entram junto, de ~61 para ~116 crates. Nos binarios do workspace e zero,
+# porque agents/gateway/cli ja linkam o `garraia-common`.
 hardware-serial = ["dep:tokio-serial", "dep:serialport", "dep:garraia-common"]
 # Adapter GPIO/Raspberry Pi (#1130, rppal): OFF por default. `rppal` compila
 # em qualquer Linux (inclusive x86_64 — é Rust puro sobre libc) e só falha

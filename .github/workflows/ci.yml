@@ -723,6 +723,16 @@ jobs:
           cargo test -p garraia-hardware --features skills
           echo "::endgroup::"
 
+          # Mesmo buraco para a feature `hardware-serial` (#1130), que
+          # nenhum step cobria: o adapter e o tests/adapter_serial.rs ficam
+          # atras de `cfg(feature)`, entao o saneamento do texto que a placa
+          # devolve (controle, bidi e invisiveis, #1909) nao rodava em
+          # lugar nenhum. SEM `--lib`, pelo teste de integracao em tests/.
+          echo "::group::garraia-hardware --features hardware-serial"
+          cargo clippy -p garraia-hardware --features hardware-serial --all-targets -- -D warnings
+          cargo test -p garraia-hardware --features hardware-serial
+          echo "::endgroup::"
+
       # `storage-s3` estava fora da matriz de features (#1214): o modulo
       # s3_compat.rs INTEIRO e `#[cfg(feature = "storage-s3")]`, entao
       # nenhum job compilava o backend S3 de producao — clippy com a
