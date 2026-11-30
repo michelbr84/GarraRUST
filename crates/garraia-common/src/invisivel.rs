@@ -1,9 +1,11 @@
 //! Caracteres que nao desenham nada mas mudam o que um humano le.
 //!
-//! Uma lista so para todo texto nao confiavel que o workspace ecoa: o nome
-//! de revisao e o stderr do git no `garraia-agents` (#1909) e o texto que
-//! uma placa serial devolve no `garraia-hardware` (#1130). Antes cada crate
-//! tinha a sua, e as duas ja tinham divergido.
+//! Uma lista so para todo texto nao confiavel que o workspace ecoa ou
+//! entrega ao modelo: o nome de revisao e o stderr do git no
+//! `garraia-agents` (#1909), o texto que uma placa serial devolve no
+//! `garraia-hardware` (#1130) e a deteccao de injecao indireta do
+//! `garraia-security` (`injection.rs`, #2048). Antes cada crate tinha a sua,
+//! e as tres ja tinham divergido.
 
 /// Caractere de formatacao (`Cf`) que nao desenha nada mas muda o que um
 /// humano le: a superficie do Trojan Source (CVE-2021-42574). Um `U+202E`
