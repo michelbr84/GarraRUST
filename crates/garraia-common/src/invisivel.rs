@@ -10,8 +10,8 @@
 /// reordena na tela o texto em volta; um zero-width faz `main` parecer o
 /// ramo `main` sem ser.
 ///
-/// O workspace nao tem tabela de categoria Unicode em producao (nao ha
-/// `unicode-general-category` no `Cargo.lock`), entao `Cf` entra como lista
+/// O `garraia-common` nao depende de `regex` (nem de outra tabela de
+/// categoria Unicode) fora de teste, entao `Cf` entra como lista
 /// explicita de faixas — e a lista e a categoria **inteira**, nao so a parte
 /// mais conhecida dela. O teste `cobre_toda_a_categoria_cf` compara com a
 /// tabela do `regex` (dev-dependency), de modo que um `Cf` esquecido, ou um
@@ -165,7 +165,9 @@ mod tests {
     /// tambem fica fixado: so os pontos nao atribuidos do bloco de tags.
     ///
     /// Se este teste reprovar depois de um bump do `regex`, o Unicode ganhou
-    /// um `Cf`: acrescente a faixa em `invisivel_ou_bidi`.
+    /// um `Cf`: acrescente a faixa em `invisivel_ou_bidi`. Se o que reprovar
+    /// for a comparacao do fim, o Unicode atribuiu um ponto do bloco de tags:
+    /// encurte `tags_nao_atribuidas`.
     #[test]
     fn cobre_toda_a_categoria_cf() {
         let cf = regex::Regex::new(r"^\p{Cf}$").unwrap();
