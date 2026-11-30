@@ -9,4 +9,8 @@
   placa serial. Mudanca de comportamento: `sanitize_indirect` (conteudo de
   `file_read`, `web_fetch`, resultado de MCP, leitura de dispositivo,
   historico de tools e WhatsApp vinculado) passa a remover tambem esses
-  caracteres antes de entregar o texto ao modelo.
+  caracteres antes de entregar o texto ao modelo. Some inclusive o que desenha
+  mas e `Cf`: marcas arabes como `U+06DD` e as tags das bandeiras de
+  subdivisao. Os seletores de variacao (`U+FE00`-`U+FE0F`,
+  `U+E0100`-`U+E01EF`) ficam no texto, por causa de emoji, mas saem da copia
+  usada para casar os padroes.
