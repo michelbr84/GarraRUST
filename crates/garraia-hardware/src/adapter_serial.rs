@@ -192,7 +192,7 @@ pub const VALOR_DA_PLACA_MAX: usize = 4 * 1024;
 ///   caracteres que não desenham nada mas mudam o que um humano lê na tela
 ///   de aprovação. A lista é a de [`garraia_common::invisivel`], a mesma do
 ///   eco do git no `garraia-agents` (#1909): bidi, isolates, zero-width,
-///   BOM, soft hyphen e o bloco de tags. Fora dela, os separadores
+///   BOM, soft hyphen, o bloco de tags e o resto de `Cf`. Fora dela, os separadores
 ///   `U+2028`/`U+2029`: quebra de linha para quase todo parser de JS/log
 ///   sem serem `Cc`;
 /// - o comprimento é cortado em [`ERRO_DA_PLACA_MAX`], para uma placa
@@ -1343,6 +1343,11 @@ mod tests {
         assert_eq!(
             sanear_texto_da_placa("a\u{00ad}b\u{180e}c\u{e0041}\u{e007f}d"),
             "a b c  d"
+        );
+        // O resto de `Cf`: anotação interlinear e marca árabe.
+        assert_eq!(
+            sanear_texto_da_placa("a\u{fff9}b\u{fffb}c\u{0600}12"),
+            "a b c 12"
         );
     }
 

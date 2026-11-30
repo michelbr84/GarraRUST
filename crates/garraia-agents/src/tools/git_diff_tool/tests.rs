@@ -298,9 +298,36 @@ fn nome_da_revisao_fica_em_uma_linha_e_tem_teto() {
 #[test]
 fn nome_da_revisao_nao_deixa_passar_bidi_nem_invisivel() {
     let invisiveis = [
-        '\u{061c}', '\u{200b}', '\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{202a}',
-        '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}', '\u{2060}', '\u{2061}', '\u{2062}',
-        '\u{2063}', '\u{2064}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{feff}',
+        '\u{061c}',
+        '\u{200b}',
+        '\u{200c}',
+        '\u{200d}',
+        '\u{200e}',
+        '\u{200f}',
+        '\u{202a}',
+        '\u{202b}',
+        '\u{202c}',
+        '\u{202d}',
+        '\u{202e}',
+        '\u{2060}',
+        '\u{2061}',
+        '\u{2062}',
+        '\u{2063}',
+        '\u{2064}',
+        '\u{2066}',
+        '\u{2067}',
+        '\u{2068}',
+        '\u{2069}',
+        '\u{feff}',
+        // O resto de `Cf`: obsoletos, anotacao interlinear, marca arabe,
+        // controle de notacao musical.
+        '\u{206a}',
+        '\u{206f}',
+        '\u{fff9}',
+        '\u{fffa}',
+        '\u{fffb}',
+        '\u{0600}',
+        '\u{1d173}',
     ];
     for c in invisiveis {
         assert_eq!(
