@@ -4,6 +4,7 @@ pub mod error;
 pub mod executavel;
 pub mod fs_perms;
 pub mod handoff;
+pub mod invisivel;
 pub mod message;
 pub mod metrics;
 pub mod parent_watch;
