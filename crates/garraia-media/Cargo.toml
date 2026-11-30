@@ -30,8 +30,8 @@ reqwest = { workspace = true }
 # as raw bytes in src/pdf.rs — so turning `time` off is behaviour-preserving.
 # `jiff` and `rayon` are kept from the 0.42 defaults; `rayon` is lopdf's
 # parallel object-stream parse path. `chrono` went out in #1938 (ADR 0028
-# item 3) for the same reason `time` did: it only gates date conversions we
-# never call, and the crate is unmaintained (RUSTSEC-2026-0543).
+# item 3): like `time`, it only gates date conversions we never call, and
+# the crate is unmaintained (RUSTSEC-2026-0543).
 #
 # 0.44 also moved `ttf-parser` behind the new non-default `font_embedding`
 # feature. We use neither `FontData` nor `add_font`, so ttf-parser 0.25.1
