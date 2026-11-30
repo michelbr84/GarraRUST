@@ -56,3 +56,6 @@ ssrf = ["dep:reqwest", "dep:futures"]
 # instead of silently compiling it away.
 garraia-common = { path = ".", features = ["ssrf"] }
 tempfile = "3"
+# Tabela Unicode para `invisivel::tests::cobre_toda_a_categoria_cf`: a lista
+# de `Cf` em producao e escrita a mao, e este e o gabarito dela. So em teste.
+regex = { workspace = true }
