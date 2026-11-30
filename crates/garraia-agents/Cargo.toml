@@ -49,7 +49,7 @@ rmcp = { workspace = true, features = ["client", "transport-child-process", "tra
 # `transport-child-process` — dependencia direta so para nomear os traits
 # (`CommandWrapper`/`ChildWrapper`) do embrulho de grupo de processos em
 # `mcp/arvore.rs`. Sem features proprias: as que valem sao as do rmcp.
-process-wrap = { version = "10.0", default-features = false, features = ["tokio1"], optional = true }
+process-wrap = { version = "11.0", default-features = false, features = ["tokio1"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
