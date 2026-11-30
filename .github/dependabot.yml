@@ -13,6 +13,19 @@ updates:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 10
+    # O `process-wrap` do garraia-agents existe so para NOMEAR os traits
+    # (`CommandWrap`/`CommandWrapper`/`ChildWrapper`) do mesmo `process-wrap`
+    # que o rmcp usa no `transport-child-process` (#1913). O major tem de
+    # ser o que o rmcp pede: com dois no grafo, o `CommandWrap` nosso e o
+    # do rmcp sao tipos diferentes e o build cai com E0277 em
+    # `mcp/manager.rs` (PR #2044, process-wrap 11 contra o `^10.0` do rmcp
+    # 3.9 — e do 3.12, o mais novo em 2026-11-30). Agrupar com o rmcp nao
+    # resolve: o grupo so sobe junto quando o rmcp ja aceita o major novo.
+    # O major sobe a mao, na PR que subir o rmcp para uma versao que o
+    # peca; patch e minor seguem pelo grupo patch-and-minor.
+    ignore:
+      - dependency-name: "process-wrap"
+        update-types: ["version-update:semver-major"]
     groups:
       # wasmtime e wasmtime-wasi precisam da MESMA versão major para
       # compilar (o par bumpado separado quebrou os PRs #833/#838 em
