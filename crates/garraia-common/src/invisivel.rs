@@ -10,26 +10,62 @@
 /// reordena na tela o texto em volta; um zero-width faz `main` parecer o
 /// ramo `main` sem ser.
 ///
-/// O workspace nao tem tabela de categoria Unicode (nao ha
+/// O workspace nao tem tabela de categoria Unicode em producao (nao ha
 /// `unicode-general-category` no `Cargo.lock`), entao `Cf` entra como lista
-/// explicita de faixas: `U+061C` (ALM), `U+200B`–`U+200F` (zero-width +
-/// LRM/RLM), `U+202A`–`U+202E` (embeddings/overrides), `U+2060`–`U+2064`
-/// (word joiner e invisiveis matematicos), `U+2066`–`U+2069` (isolates) e
-/// `U+FEFF` (BOM). Alem delas, tres que nao desenham nada na maioria dos
-/// renderizadores: `U+00AD` (soft hyphen), `U+180E` (separador de vogal
-/// mongol) e o bloco de tags `U+E0000`–`U+E007F`, que carrega texto ASCII
-/// invisivel para o humano e legivel para um LLM.
+/// explicita de faixas — e a lista e a categoria **inteira**, nao so a parte
+/// mais conhecida dela. O teste `cobre_toda_a_categoria_cf` compara com a
+/// tabela do `regex` (dev-dependency), de modo que um `Cf` esquecido, ou um
+/// que o Unicode ganhe numa versao nova, reprova em vez de passar calado.
+///
+/// - Bidi e largura zero: `U+061C` (ALM), `U+200B`–`U+200F` (zero-width +
+///   LRM/RLM), `U+202A`–`U+202E` (embeddings/overrides), `U+2060`–`U+2064`
+///   (word joiner e invisiveis matematicos), `U+2066`–`U+206F` (isolates e
+///   os seis controles obsoletos de troca simetrica/forma de digito) e
+///   `U+FEFF` (BOM).
+/// - Anotacao interlinear `U+FFF9`–`U+FFFB`: o que fica entre o separador e
+///   o terminador e texto que um renderizador pode nao desenhar.
+/// - Controles de formato de escrita: taquigrafia `U+1BCA0`–`U+1BCA3`,
+///   notacao musical `U+1D173`–`U+1D17A` e hieroglifos `U+13430`–`U+1343F`.
+/// - Marcas que se prendem ao texto seguinte, arabes (`U+0600`–`U+0605`,
+///   `U+06DD`, `U+0890`–`U+0891`, `U+08E2`), siriaca (`U+070F`) e kaithi
+///   (`U+110BD`, `U+110CD`). Estas desenham, mas sobre os caracteres que vem
+///   depois: mudam a leitura de um texto que nao e delas.
+///
+/// Entram tambem `U+00AD` (soft hyphen) e `U+180E` (separador de vogal
+/// mongol), que sao `Cf` e nao desenham nada na maioria dos renderizadores.
+///
+/// Fora de `Cf` so ha uma coisa: o bloco de tags `U+E0000`–`U+E007F` entra
+/// **inteiro**, com os pontos que o Unicode ainda nao atribuiu. Ele carrega
+/// texto ASCII invisivel para o humano e legivel para um LLM.
 ///
 /// Os separadores `U+2028`/`U+2029` NAO estao aqui: sao quebra de linha, e
 /// cada chamador decide o que fazer com eles. Controle (`Cc`) tambem nao:
-/// e `char::is_control`.
+/// e `char::is_control`. E os seletores de variacao (`U+FE00`–`U+FE0F`,
+/// `U+E0100`–`U+E01EF`) ficam de fora por serem `Mn`, nao `Cf`: o `U+FE0F`
+/// faz parte de emoji comum.
 pub fn invisivel_ou_bidi(c: char) -> bool {
-    matches!(c, '\u{00ad}' | '\u{061c}' | '\u{180e}' | '\u{feff}')
-        || ('\u{e0000}'..='\u{e007f}').contains(&c)
+    matches!(
+        c,
+        '\u{00ad}'
+            | '\u{061c}'
+            | '\u{06dd}'
+            | '\u{070f}'
+            | '\u{08e2}'
+            | '\u{180e}'
+            | '\u{feff}'
+            | '\u{110bd}'
+            | '\u{110cd}'
+    ) || ('\u{0600}'..='\u{0605}').contains(&c)
+        || ('\u{0890}'..='\u{0891}').contains(&c)
         || ('\u{200b}'..='\u{200f}').contains(&c)
         || ('\u{202a}'..='\u{202e}').contains(&c)
         || ('\u{2060}'..='\u{2064}').contains(&c)
-        || ('\u{2066}'..='\u{2069}').contains(&c)
+        || ('\u{2066}'..='\u{206f}').contains(&c)
+        || ('\u{fff9}'..='\u{fffb}').contains(&c)
+        || ('\u{13430}'..='\u{1343f}').contains(&c)
+        || ('\u{1bca0}'..='\u{1bca3}').contains(&c)
+        || ('\u{1d173}'..='\u{1d17a}').contains(&c)
+        || ('\u{e0000}'..='\u{e007f}').contains(&c)
 }
 
 #[cfg(test)]
@@ -53,6 +89,25 @@ mod tests {
             '\u{2064}',
             '\u{2066}',
             '\u{2069}',
+            '\u{206a}',
+            '\u{206f}',
+            '\u{0600}',
+            '\u{0605}',
+            '\u{06dd}',
+            '\u{070f}',
+            '\u{0890}',
+            '\u{0891}',
+            '\u{08e2}',
+            '\u{fff9}',
+            '\u{fffb}',
+            '\u{110bd}',
+            '\u{110cd}',
+            '\u{13430}',
+            '\u{1343f}',
+            '\u{1bca0}',
+            '\u{1bca3}',
+            '\u{1d173}',
+            '\u{1d17a}',
             '\u{e0000}',
             '\u{e0041}',
             '\u{e007f}',
@@ -69,8 +124,32 @@ mod tests {
             '\u{200a}',
             '\u{2010}',
             '\u{2065}',
-            '\u{206a}',
+            '\u{2070}',
+            '\u{05ff}',
+            '\u{0606}',
+            '\u{06dc}',
+            '\u{06de}',
+            '\u{070e}',
+            '\u{0710}',
+            '\u{088f}',
+            '\u{0892}',
+            '\u{08e1}',
+            '\u{08e3}',
+            '\u{fff8}',
+            '\u{fffc}',
+            '\u{fffd}',
+            '\u{110bc}',
+            '\u{110be}',
+            '\u{1342f}',
+            '\u{13440}',
+            '\u{1bc9f}',
+            '\u{1bca4}',
+            '\u{1d172}',
+            '\u{1d17b}',
+            '\u{fe0f}',
             '\u{e0080}',
+            'ع',
+            '٣',
             'a',
             'é',
             ' ',
@@ -79,5 +158,33 @@ mod tests {
         ] {
             assert!(!invisivel_ou_bidi(c), "U+{:04X}", c as u32);
         }
+    }
+
+    /// A lista e a categoria `Cf` inteira, conferida contra a tabela Unicode
+    /// do `regex` em todos os escalares. O que a funcao aceita ALEM de `Cf`
+    /// tambem fica fixado: so os pontos nao atribuidos do bloco de tags.
+    ///
+    /// Se este teste reprovar depois de um bump do `regex`, o Unicode ganhou
+    /// um `Cf`: acrescente a faixa em `invisivel_ou_bidi`.
+    #[test]
+    fn cobre_toda_a_categoria_cf() {
+        let cf = regex::Regex::new(r"^\p{Cf}$").unwrap();
+        let mut buf = [0u8; 4];
+        let mut faltando = Vec::new();
+        let mut sobrando = Vec::new();
+        for c in (0..=char::MAX as u32).filter_map(char::from_u32) {
+            let e_cf = cf.is_match(c.encode_utf8(&mut buf));
+            match (e_cf, invisivel_ou_bidi(c)) {
+                (true, false) => faltando.push(format!("U+{:04X}", c as u32)),
+                (false, true) => sobrando.push(c),
+                _ => {}
+            }
+        }
+        assert!(faltando.is_empty(), "Cf fora da lista: {faltando:?}");
+        // Fora de `Cf`, so o que o bloco de tags ainda nao atribuiu.
+        let tags_nao_atribuidas: Vec<char> = std::iter::once('\u{e0000}')
+            .chain('\u{e0002}'..='\u{e001f}')
+            .collect();
+        assert_eq!(sobrando, tags_nao_atribuidas);
     }
 }
