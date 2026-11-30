@@ -24,7 +24,7 @@ mqtt = ["dep:rumqttc"]
 # Adapter Home Assistant (#1127, REST + WebSocket): OFF por default, mesmo
 # padrão. `garraia-common/ssrf` traz o guard de URL (a chamada REST vai por
 # cliente pinado — o token do HA é credencial de admin do hub).
-home-assistant = ["dep:reqwest", "dep:tokio-tungstenite", "dep:futures", "dep:url", "dep:garraia-common"]
+home-assistant = ["dep:reqwest", "dep:tokio-tungstenite", "dep:futures", "dep:url", "dep:garraia-common", "garraia-common/ssrf"]
 # Motor de automações (#1128): specs TOML/JSON + avaliador de expressões +
 # engine sobre o barramento de eventos. OFF por default — quem não usa
 # automação não paga croner/jiff/toml.
@@ -34,7 +34,13 @@ automations = ["dep:croner", "dep:jiff", "dep:toml"]
 # porque é assim que a issue #1130 o batizou — as features anteriores
 # (`mqtt`, `home-assistant`) nasceram sem prefixo, e renomeá-las agora seria
 # quebra de contrato para quem já as declara no `Cargo.toml`.
-hardware-serial = ["dep:tokio-serial", "dep:serialport"]
+# `garraia-common` entra sem o `ssrf`: o adapter so usa a lista de
+# invisiveis/bidi (`garraia_common::invisivel`), a mesma do eco do git.
+# Custo para quem usa SO esta feature fora do workspace: as deps nao
+# opcionais do `garraia-common` (chrono, url/idna, toml, uuid, metrics)
+# entram junto, de ~61 para ~116 crates. Nos binarios do workspace e zero,
+# porque agents/gateway/cli ja linkam o `garraia-common`.
+hardware-serial = ["dep:tokio-serial", "dep:serialport", "dep:garraia-common"]
 # Adapter GPIO/Raspberry Pi (#1130, rppal): OFF por default. `rppal` compila
 # em qualquer Linux (inclusive x86_64 — é Rust puro sobre libc) e só falha
 # em *runtime*, com erro limpo, quando o host não é um Raspberry Pi; é o que
@@ -73,8 +79,9 @@ rumqttc = { version = "0.25", optional = true, default-features = false }
 # Feature `home-assistant` (#1127): REST (reqwest, por `pinned_client` do
 # ssrf) + WebSocket (tokio-tungstenite, para eventos `state_changed` —
 # presença hoje, motor de automações da #1128 depois). `garraia-common`
-# entra só pelo `ssrf` (vet_url + pinned_client).
-garraia-common = { workspace = true, features = ["ssrf"], optional = true }
+# entra aqui pelo `ssrf` (vet_url + pinned_client), que a propria feature
+# liga; a `hardware-serial` o traz sem `ssrf`, so pela lista de invisiveis.
+garraia-common = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
 futures = { workspace = true, optional = true }
