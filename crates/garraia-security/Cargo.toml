@@ -17,6 +17,10 @@ ring = { workspace = true }
 base64 = { workspace = true }
 rand = { workspace = true }
 regex = { workspace = true }
+# #2052: decomposicao NFKD da copia de casamento do guard de injecao indireta.
+# Ja estava no Cargo.lock (0.1.25, via stringprep <- sqlx-postgres/lopdf);
+# aqui vira aresta direta, sem pacote novo no grafo.
+unicode-normalization = "0.1"
 # #1191: comparacao constant-time do codigo de pareamento (mesma versao que
 # garraia-auth e garraia-gateway).
 subtle = "2.6"
