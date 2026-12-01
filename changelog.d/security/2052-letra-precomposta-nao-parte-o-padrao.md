@@ -7,6 +7,7 @@
   compatibilidade das letras latinas: largura cheia (`U+FF49`), alfanumericos
   matematicos (`U+1D422`), letras circuladas e ligaduras (`U+FB01`). O texto
   entregue ao modelo nao muda. Letra sem decomposicao (`ø`, `ł`, `ı` sem pingo)
-  continua fora do alcance. `unicode-normalization` vira dependencia direta do
+  continua fora do alcance, e decomposicao com mais de 4 caracteres (`U+FDFA`,
+  18) nao e aplicada, para a copia nao crescer com a pagina. `unicode-normalization` vira dependencia direta do
   `garraia-security`; ja estava no `Cargo.lock`, entao nenhum pacote novo entra
   no grafo.
