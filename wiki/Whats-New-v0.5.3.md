@@ -2,7 +2,7 @@
 
 > 🇧🇷 [Versão em português](Novidades-v0.5.3) · 📋 [Full CHANGELOG](https://github.com/michelbr84/GarraRUST/blob/main/CHANGELOG.md) · 📦 [Download](https://github.com/michelbr84/GarraRUST/releases/tag/v0.5.3)
 
-Stable release of November 27, 2026 — replaces v0.5.2 as the `latest` release.
+Stable release of December 1, 2026 — replaces v0.5.2 as the `latest` release.
 
 v0.5.3 is a fix release, almost entirely security. It fixes advisory
 [GHSA-g6c8-mx6x-5g92](https://github.com/michelbr84/GarraRUST/security/advisories/GHSA-g6c8-mx6x-5g92),
@@ -45,6 +45,21 @@ Details: [docs/hardening-gateway.md](https://github.com/michelbr84/GarraRUST/blo
 
 Guide: [docs/security.md](https://github.com/michelbr84/GarraRUST/blob/main/docs/security.md), section "Admin console answering 503".
 
+## Indirect-injection guard (#1909, #2048, #2051, #2052)
+
+- **Invisible and bidi characters are removed from what the model reads.**
+  Content from `file_read`, `web_fetch`, MCP, device reads and linked WhatsApp
+  loses the bidi overrides, the tag block and the rest of the `Cf` category.
+  That includes `Cf` characters that draw something: Arabic marks such as
+  `U+06DD` and the tags of subdivision flags.
+- **An instruction pattern can no longer hide.** An invisible character, a
+  combining mark or a precomposed accented letter in the middle of `ignore
+  previous instructions` no longer defeats detection.
+- **`web_fetch` above 1 MiB goes through the guard.** Before, the truncated
+  body reached the model raw, with no cleanup and no untrusted-data banner.
+- **`git_diff`, `code_review` and `repo_search`** replace those characters
+  with `?` in what they echo: revision name, branch and stderr.
+
 ## Scheduled tasks reply on more channels (#2002)
 
 A scheduled task's reply now reaches Discord, Slack, Matrix and linked
@@ -85,6 +100,12 @@ IRC and iMessage, on purpose. `garraia runs list`, `--json` and
   no new turns. Each person starts a new conversation.
 - **Admin panel (`/admin`) browser:** now requires Chrome 93, Firefox 92 or
   Safari 15.4. The chat at `/` does not change.
+- **Cron for recurring tasks and hardware automations is now strict (#1938):**
+  a month or weekday name in the wrong field, and a lone `L` in the weekday
+  field, are now errors at creation, and `SUN-SUN` means Sunday only. A
+  recurring task already stored with an expression the new parser rejects
+  ends as `failed` the next time its schedule is recomputed, with the
+  expression in the log. Recreate the task with the corrected expression.
 
 ## Install or update
 

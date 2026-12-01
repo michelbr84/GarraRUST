@@ -182,8 +182,8 @@ jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_r
 # de modulos compilados (`Config::cache_config_load*`) nao e usado por
 # garraia-plugins; o resto das features default foi mantido. Religar o `cache`
 # so quando o wasmtime aceitar zstd >= 0.14.3 / zstd-safe >= 8.2 / zstd-sys >= 2.1.2.
-wasmtime = { version = "50", default-features = false, features = ["anyhow", "async", "backtrace", "gc", "gc-copying", "gc-drc", "gc-null", "wat", "profiling", "parallel-compilation", "cranelift", "pooling-allocator", "demangle", "addr2line", "coredump", "debug-builtins", "runtime", "component-model", "component-model-async", "threads", "stack-switching", "std", "debug", "compile-time-builtins", "wit-parser"] }
-wasmtime-wasi = { version = "50", features = ["p1"] }
+wasmtime = { version = "51", default-features = false, features = ["anyhow", "async", "backtrace", "gc", "gc-copying", "gc-drc", "gc-null", "wat", "profiling", "parallel-compilation", "cranelift", "pooling-allocator", "demangle", "addr2line", "coredump", "debug-builtins", "runtime", "component-model", "component-model-async", "threads", "stack-switching", "std", "debug", "compile-time-builtins", "wit-parser"] }
+wasmtime-wasi = { version = "51", features = ["p1"] }
 
 # Discord
 # Segue em native_tls_backend, com OpenSSL VENDORED (estático) via o dep
@@ -210,8 +210,11 @@ native-tls = { version = "0.2", features = ["vendored"] }
 # poise 0.7.x: default feature includes `serenity/rustls_backend` which would re-union the rustls
 # chain into serenity's feature set even though we use `native_tls_backend` above. Disable defaults
 # and keep only what we actually need (no poise:: code is referenced in garraia-channels today,
-# but keep `cache`/`chrono` so the dep stays drop-in if/when Discord slash framework is wired).
-poise = { version = "0.7", default-features = false, features = ["cache", "chrono", "handle_panics"] }
+# but keep `cache` so the dep stays drop-in if/when Discord slash framework is wired).
+# No `chrono` (#1938, ADR 0028 item 3): it only forwards to `serenity/chrono`, which swaps
+# serenity's `Timestamp` backend from `time` to the unmaintained `chrono`. Nothing in
+# garraia-channels touches a serenity `Timestamp`, so the `time` backend is drop-in.
+poise = { version = "0.7", default-features = false, features = ["cache", "handle_panics"] }
 # Telegram
 teloxide = { version = "0.17", default-features = false, features = ["rustls", "macros"] }
 # Slack (Socket Mode)
@@ -236,7 +239,13 @@ libc = "0.2"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 # Recurring schedules: cron expression parsing + next-occurrence search.
-croner = "4"
+# Backend `jiff`, without croner's default `chrono` (#1938, ADR 0028 item 3).
+croner = { version = "5", default-features = false, features = ["std", "jiff"] }
+# Time zones and instants for croner. `tzdb-bundle-always` embeds the IANA
+# database: `garraia-db` resolves task time zones against that copy, the
+# guarantee `chrono-tz` gave, so a host without `tzdata` (slim image, Termux)
+# or without `tzdata-legacy` (`US/Eastern`) still resolves every name.
+jiff = { version = "1", features = ["tzdb-bundle-always"] }
 # RFC 5545 RRULE expansion for workspace task recurrence.
 rrule = "0.14"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres", "chrono"] }
@@ -247,7 +256,7 @@ async-trait = "0.1"
 futures = "0.3"
 bytes = "1"
 dashmap = "6"
-notify = "8"
+notify = "9"
 
 # Internal crates
 garraia-common = { path = "crates/garraia-common" }

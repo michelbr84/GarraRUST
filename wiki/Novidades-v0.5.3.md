@@ -2,7 +2,7 @@
 
 > 🇬🇧 [English version](Whats-New-v0.5.3) · 📋 [CHANGELOG completo](https://github.com/michelbr84/GarraRUST/blob/main/CHANGELOG.md) · 📦 [Baixar](https://github.com/michelbr84/GarraRUST/releases/tag/v0.5.3)
 
-Release estável de 27 de novembro de 2026 — substitui a v0.5.2 como release `latest`.
+Release estável de 1 de dezembro de 2026 — substitui a v0.5.2 como release `latest`.
 
 A v0.5.3 é uma versão de correções, quase todas de segurança. Ela corrige o
 aviso [GHSA-g6c8-mx6x-5g92](https://github.com/michelbr84/GarraRUST/security/advisories/GHSA-g6c8-mx6x-5g92),
@@ -43,6 +43,21 @@ Detalhes: [docs/hardening-gateway.md](https://github.com/michelbr84/GarraRUST/bl
 
 Guia: [docs/security.md](https://github.com/michelbr84/GarraRUST/blob/main/docs/security.md), seção "Admin console answering 503".
 
+## Guard de injeção indireta (#1909, #2048, #2051, #2052)
+
+- **Invisíveis e bidi saem do que o modelo lê.** O conteúdo de `file_read`,
+  `web_fetch`, MCP, leitura de dispositivo e WhatsApp vinculado perde os
+  overrides bidi, o bloco de tags e os demais invisíveis da categoria `Cf`.
+  Some inclusive o que desenha mas é `Cf`: marcas árabes como `U+06DD` e as
+  tags das bandeiras de subdivisão.
+- **O padrão de instrução não se esconde mais.** Um invisível, uma marca
+  combinante ou uma letra acentuada precomposta no meio de `ignore previous
+  instructions` não impede mais a detecção.
+- **`web_fetch` acima de 1 MiB passa pelo guard.** Antes, o corpo truncado
+  chegava cru ao modelo, sem limpeza e sem o aviso de dado não confiável.
+- **`git_diff`, `code_review` e `repo_search`** trocam esses caracteres por
+  `?` no que ecoam: nome de revisão, ramo e stderr.
+
 ## Tarefas agendadas respondem em mais canais (#2002)
 
 A resposta de uma tarefa agendada chega ao Discord, ao Slack, ao Matrix e ao
@@ -82,6 +97,12 @@ IRC e no iMessage, de propósito. O `garraia runs list`, o `--json` e o
   recebe turno novo. Cada pessoa começa uma conversa nova.
 - **Navegador do painel do admin (`/admin`):** passa a exigir Chrome 93,
   Firefox 92 ou Safari 15.4. O chat em `/` não muda.
+- **Cron de tarefa recorrente e de automação de hardware ficou estrito
+  (#1938):** nome de mês ou de dia da semana no campo errado e `L` sozinho no
+  dia da semana passam a ser erro na criação, e `SUN-SUN` vale só domingo.
+  Uma recorrente já gravada com expressão que o parser novo recusa termina
+  `failed` no próximo recálculo, com a expressão no log. Recrie a tarefa com
+  a expressão corrigida.
 
 ## Instalar ou atualizar
 

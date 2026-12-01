@@ -28,8 +28,10 @@ reqwest = { workspace = true }
 # The module is entirely `#[cfg(feature = "time")]`-gated and garraia-media
 # does zero date/time interop with lopdf — `CreationDate`/`ModDate` are read
 # as raw bytes in src/pdf.rs — so turning `time` off is behaviour-preserving.
-# `chrono`, `jiff` and `rayon` are kept: same set as the 0.42 defaults minus
-# the broken one, and `rayon` is lopdf's parallel object-stream parse path.
+# `jiff` and `rayon` are kept from the 0.42 defaults; `rayon` is lopdf's
+# parallel object-stream parse path. `chrono` went out in #1938 (ADR 0028
+# item 3): like `time`, it only gates date conversions we never call, and
+# the crate is unmaintained (RUSTSEC-2026-0543).
 #
 # 0.44 also moved `ttf-parser` behind the new non-default `font_embedding`
 # feature. We use neither `FontData` nor `add_font`, so ttf-parser 0.25.1
@@ -37,7 +39,7 @@ reqwest = { workspace = true }
 # deny.toml ignore was removed with this change).
 #
 # Drop `default-features = false` once a lopdf release > 0.44.0 ships the fix.
-lopdf = { version = "0.47", default-features = false, features = ["chrono", "jiff", "rayon"] }
+lopdf = { version = "0.47", default-features = false, features = ["jiff", "rayon"] }
 
 # Image processing — AVIF feature-gated OFF intentionally (plan 0053 PR-5,
 # GAR-451) to drop the rav1e → ravif → bitstream-io → core2 (yanked)

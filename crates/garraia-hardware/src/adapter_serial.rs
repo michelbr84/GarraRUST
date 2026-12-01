@@ -190,27 +190,18 @@ pub const VALOR_DA_PLACA_MAX: usize = 4 * 1024;
 ///   terminal de quem lê o log; o que falta é o complemento `Cf` ("Format"),
 ///   que é exatamente a superfície do Trojan Source (CVE-2021-42574) —
 ///   caracteres que não desenham nada mas mudam o que um humano lê na tela
-///   de aprovação. Sem uma tabela de categoria Unicode no workspace (não há
-///   `unicode-general-category` no `Cargo.lock`, e o achado não justifica
-///   dependência nova), `Cf` entra como lista explícita de faixas:
-///   `U+061C` (ALM), `U+200B`–`U+200F` (zero-width + LRM/RLM),
-///   `U+202A`–`U+202E` (embeddings/overrides bidi depreciados),
-///   `U+2060`–`U+2064` (word joiner e invisíveis matemáticos),
-///   `U+2066`–`U+2069` (**isolates** LRI/RLI/FSI/PDI — os que substituíram
-///   os overrides na prática, e que a versão anterior deste filtro deixava
-///   passar) e `U+FEFF` (BOM/zero-width no-break space). Fora de `Cf`, os
-///   separadores `U+2028`/`U+2029`: quebra de linha para quase todo parser
-///   de JS/log sem serem `Cc`;
+///   de aprovação. A lista é a de [`garraia_common::invisivel`], a mesma do
+///   eco do git no `garraia-agents` (#1909): bidi, isolates, zero-width,
+///   BOM, soft hyphen, o bloco de tags e o resto de `Cf`. Fora dela, os separadores
+///   `U+2028`/`U+2029`: quebra de linha para quase todo parser de JS/log
+///   sem serem `Cc`;
 /// - o comprimento é cortado em [`ERRO_DA_PLACA_MAX`], para uma placa
 ///   verborrágica não gastar o contexto do turno.
 fn sanear_texto_da_placa(bruto: &str) -> String {
     let perigoso = |c: char| {
         c.is_control()
-            || matches!(c, '\u{2028}' | '\u{2029}' | '\u{061c}' | '\u{feff}')
-            || ('\u{200b}'..='\u{200f}').contains(&c)
-            || ('\u{202a}'..='\u{202e}').contains(&c)
-            || ('\u{2060}'..='\u{2064}').contains(&c)
-            || ('\u{2066}'..='\u{2069}').contains(&c)
+            || matches!(c, '\u{2028}' | '\u{2029}')
+            || garraia_common::invisivel::invisivel_ou_bidi(c)
     };
     let mut saneado: String = bruto
         .chars()
@@ -1341,6 +1332,22 @@ mod tests {
         assert_eq!(
             sanear_texto_da_placa("válvula não abriu"),
             "válvula não abriu"
+        );
+    }
+
+    /// A lista é a mesma do eco do git no `garraia-agents` (#1909): soft
+    /// hyphen, separador de vogal mongol e o bloco de tags, que carrega texto
+    /// ASCII invisível para o humano e legível para o modelo.
+    #[test]
+    fn soft_hyphen_mongol_e_tags_tambem_sao_filtrados() {
+        assert_eq!(
+            sanear_texto_da_placa("a\u{00ad}b\u{180e}c\u{e0041}\u{e007f}d"),
+            "a b c  d"
+        );
+        // O resto de `Cf`: anotação interlinear e marca árabe.
+        assert_eq!(
+            sanear_texto_da_placa("a\u{fff9}b\u{fffb}c\u{0600}12"),
+            "a b c 12"
         );
     }
 

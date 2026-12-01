@@ -242,3 +242,37 @@ fn stderr_recuado_trata_crlf_como_uma_quebra() {
     );
     assert_eq!(stderr_recuado("a\rIntervalo: b"), "    a\n    Intervalo: b");
 }
+
+/// #1909: o git ecoa no stderr o texto do modelo que recusou; bidi e
+/// zero-width nele reordenariam ou esconderiam parte da linha para quem
+/// le. Viram `?`, como o controle; tab e acento ficam.
+#[test]
+fn stderr_recuado_troca_bidi_e_invisivel() {
+    assert_eq!(
+        stderr_recuado("fatal: x\u{202e}y\u{200b}z\u{2066}w\u{feff}"),
+        "    fatal: x?y?z?w?"
+    );
+    // Soft hyphen, separador mongol e tags (texto ASCII invisivel).
+    assert_eq!(
+        stderr_recuado("a\u{00ad}b\u{180e}c\u{e0041}\u{e007f}d"),
+        "    a?b?c??d"
+    );
+    // O resto de `Cf`: anotacao interlinear (o trecho entre o separador e o
+    // terminador pode nao ser desenhado), controle obsoleto e marca arabe
+    // que se prende aos digitos seguintes.
+    assert_eq!(
+        stderr_recuado("a\u{fff9}b\u{fffa}c\u{fffb}d\u{206a}e\u{0600}12"),
+        "    a?b?c?d?e?12"
+    );
+    assert_eq!(stderr_recuado("hint:\tação"), "    hint:\tação");
+}
+
+/// Os separadores de linha Unicode nao sao "invisiveis" para o
+/// [`invisivel_ou_bidi`]: cada chamador decide (o `stderr_recuado` quebra
+/// a linha neles, o `nome_da_revisao` troca por `?`).
+#[test]
+fn invisivel_ou_bidi_nao_inclui_separador_nem_texto_comum() {
+    for c in ['\u{2028}', '\u{2029}', 'a', 'é', ' ', '\t', '\u{2010}'] {
+        assert!(!invisivel_ou_bidi(c), "U+{:04X}", c as u32);
+    }
+}

@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 
-## [0.5.3] - 2026-11-27
+## [0.5.3] - 2026-12-01
 
 A v0.5.3 e uma versao de correcoes, quase todas de seguranca, sobre a v0.5.2.
 Ela corrige o aviso
@@ -29,6 +29,13 @@ que afeta da v0.4.1 a v0.5.2. Quem tem canal IRC configurado deve atualizar.
 - **Resposta de tarefa agendada no Discord, Slack, Matrix e WhatsApp
   vinculado** (#2002). Antes, so o Telegram recebia. O ledger de runs ganha a
   coluna `delivery`.
+- **Guard de injecao indireta** (#1909, #2048, #2051, #2052). O conteudo que
+  as tools entregam ao modelo (`file_read`, `web_fetch`, MCP, WhatsApp
+  vinculado) perde bidi, tags e os demais invisiveis da categoria `Cf`; um
+  invisivel, uma marca combinante ou uma letra acentuada no meio de `ignore
+  previous instructions` nao esconde mais o padrao; e o `web_fetch` de pagina
+  acima de 1 MiB deixou de pular o guard. `git_diff`, `code_review` e
+  `repo_search` trocam esses caracteres por `?` no que ecoam.
 - **Instaladores** (#2016, #2023). O comando do Windows baixa o
   `install.ps1` da ultima release, e o jsDelivr deixa de ser espelho.
 
@@ -52,6 +59,12 @@ que afeta da v0.4.1 a v0.5.2. Quem tem canal IRC configurado deve atualizar.
   turno novo. Cada pessoa comeca uma conversa nova.
 - **Navegador do painel do admin (`/admin`):** passa a exigir Chrome 93,
   Firefox 92 ou Safari 15.4. O chat em `/` nao muda.
+- **Cron de tarefa recorrente e de automacao de hardware ficou estrito**
+  (#1938, `croner` 5). Nome de mes ou de dia da semana no campo errado e `L`
+  sozinho no dia da semana passam a ser erro na criacao, e `SUN-SUN` vale so
+  domingo. Uma recorrente ja gravada com expressao que o parser novo recusa
+  termina `failed` no proximo recalculo, com a expressao no log: recrie a
+  tarefa com a expressao corrigida.
 
 ### Added
 - **Resposta de tarefa agendada chega ao Discord, Slack, Matrix e WhatsApp
@@ -71,6 +84,48 @@ que afeta da v0.4.1 a v0.5.2. Quem tem canal IRC configurado deve atualizar.
   pelo `garraia runs list`, pelo `--json` e pelo `GET /api/runs`.
 
 ### Changed
+- **Tarefas recorrentes e automacoes de hardware usam `croner` 5 com backend
+  `jiff` (#1938, ADR 0028 item 3).** O `croner` saiu do backend `chrono`
+  default, e o `chrono` deixou de ser dependencia do `garraia-hardware`; o
+  `chrono-tz` deixou de ser dependencia do `garraia-db` (segue via
+  `garraia-workspace`/`rrule`). Os advisories RUSTSEC-2026-0543/0555 nao saem
+  com isso: `teloxide-core`, `rmcp` e `rrule` ainda puxam `chrono`. O fuso de
+  uma tarefa recorrente e resolvido no banco IANA embutido do `jiff`
+  (`tzdb-bundle-always`), nunca no `tzdata` do host, como o `chrono-tz` fazia:
+  `US/Eastern` continua valendo em host sem `tzdata-legacy`. Mudancas de
+  comportamento: o nome do fuso passa a ser aceito sem diferenciar maiusculas
+  e e gravado na grafia canonica (`america/new_york` vira
+  `America/New_York`); `Etc/Unknown` e recusado; e o parser do cron ficou
+  estrito: nome de dia da semana fora do campo de dia da semana, nome de mes
+  fora do campo de mes e `L` sozinho no dia da semana passam a ser erro na
+  criacao da tarefa ou da automacao (antes `0 0 * * jan` rodava toda
+  segunda-feira), e `SUN-SUN` passa a valer so domingo (antes rodava todo
+  dia). Uma recorrente ja gravada com uma expressao que o parser novo recusa
+  (ou com um fuso que nao resolve mais) termina `failed` na primeira vez que
+  o agendamento precisa ser recalculado, com log de erro nomeando a
+  expressao; antes, esse erro deixava a linha em `running`, e a recuperacao
+  de lease a reexecutava e reentregava a cada lease, sem fim.
+- **`lopdf` e `poise` deixam de ligar a feature `chrono` (#1938).** Segunda
+  fatia do item 3 da ADR 0028: as duas arestas de `chrono` que so nos
+  escolhiamos. No `lopdf` a feature so habilita conversoes de data que o
+  `garraia-media` nunca chama (`CreationDate`/`ModDate` sao lidos como bytes).
+  No `poise` ela so repassa para `serenity/chrono`, que troca o backend do
+  `Timestamp` do serenity de `time` para `chrono`; o canal Discord nao le
+  nenhum `Timestamp` do serenity. O `chrono` continua no `Cargo.lock` por
+  `teloxide-core`, `rmcp` e `rrule`, e as excecoes dos advisories
+  RUSTSEC-2026-0543/0555 seguem como estao.
+- **Ledger CodeQL: entrada cujo alerta o `main` nao detecta mais aparece na
+  triagem (#1993, itens 1 e 3).** `codeql-rekey-ledger.py` ganhou
+  `--check-main`: consulta a instancia de cada entrada em `refs/heads/main`
+  (`/code-scanning/alerts/{n}/instances`) e sai com exit 3 listando as que
+  ficaram `fixed`, sem instancia ou inexistentes. Um alerta dispensado nunca
+  passa a `fixed`, entao antes nenhum script percebia; em 2026-11-25 eram 14
+  de 43 entradas. O `codeql-triage.yml` usa a flag e so devolve o exit depois
+  de publicar o job summary (antes, o exit 2 de drift matava o step sem
+  publicar nada). Os testes do rekey passam a rodar no job `CodeQL Ledger
+  Anchors` do CI, sem pytest. A conferencia do conteudo das citacoes
+  `arquivo:linha` virou passo manual explicito da re-auditoria de 90 dias
+  (§3 regra 4), sem gate.
 - **`line` velho no ledger CodeQL reprova o CI (#1993, item 2).**
   `check-ledger-anchors.py` ganhou `--fail-on-stale-line`: quando a posicao
   derivada do `sink_snippet` diverge do `line` commitado (no `.json` ou na
@@ -88,6 +143,11 @@ que afeta da v0.4.1 a v0.5.2. Quem tem canal IRC configurado deve atualizar.
   mesmo `github.com` de que o instalador ja depende, sem passar pelo
   `raw.githubusercontent.com`, que a GitHub limita para trafego anonimo. O raw
   do `main` fica como espelho, para correcao que ainda nao saiu em release.
+- **Dependabot deixa de propor major do `process-wrap` sozinho (#2044).** A
+  dependencia direta do `garraia-agents` so nomeia os traits do `process-wrap`
+  que o `rmcp` usa por baixo; com o major 11 de um lado e o `^10.0` do `rmcp`
+  do outro, o build cai com `E0277` em `mcp/manager.rs`. O major passa a subir
+  a mao, junto com o `rmcp` que o pedir; patch e minor seguem pelo grupo.
 
 ### Removed
 - **O jsDelivr deixa de ser espelho dos instaladores (#2023).** O jsDelivr
@@ -98,6 +158,16 @@ que afeta da v0.4.1 a v0.5.2. Quem tem canal IRC configurado deve atualizar.
   suites `documented_urls` impedem que volte.
 
 ### Fixed
+- **`repo_search` nao deixa mais o stderr do `rg`/`grep` desenhar uma linha
+  na coluna zero (#1909).** O `rg` e o `grep` ecoam a `query` do modelo no
+  erro de regex, com as quebras de linha dela: um `(\nRepositorio: ...`
+  aparecia cru depois de `STDERR: `, como linha propria. O bloco `STDERR:`
+  da busca (ramo do `rg` e erro do fallback `grep`/`findstr`) agora passa
+  pelo mesmo `git_endurecido::stderr_recuado` do `git_diff`: cada linha
+  recuada em quatro espacos e sem caractere de controle, e um stderr so de
+  espacos nao abre o bloco. Muda a forma do bloco (`STDERR:` em linha
+  propria, texto recuado embaixo); o stdout com os resultados nao e tocado e
+  nenhuma raiz, jail, modo ou teto mudou.
 - **Comentarios de seguranca do gateway voltam a descrever o codigo (#1990).**
   O doc de `migrate_admin_secrets_kdf` ainda dizia que o `kdf.json` e gravado
   por ultimo (os parametros entram na mesma transacao do re-key), e o guard de
@@ -176,8 +246,56 @@ que afeta da v0.4.1 a v0.5.2. Quem tem canal IRC configurado deve atualizar.
   daquele canal, nao um nick de IRC: a instrucao nao tinha como funcionar. A
   mensagem agora aponta o caminho que funciona, acrescentar `"irc:<nick>"` em
   `users` do `allowlist.json` com o gateway parado.
+- **Os handlers admin do MCP gravam e leem no config dir do `AppState`
+  (#2033).** O `POST /admin/api/mcp` e o `DELETE /admin/api/mcp/{id}`
+  persistiam pelo `mcp.json` e pelo cofre do config dir padrao, e o
+  `POST /admin/api/mcp/{id}/restart` lia a allowlist declarada no `mcp.json`
+  padrao. Um estado montado sobre outro diretorio
+  (`AppState::with_config_dir`) carregava o registry de la, mas:
+  - gravava o registry inteiro e os segredos no diretorio padrao;
+  - o delete apagava as credenciais do servidor do cofre padrao;
+  - o restart reconectava o servidor com a allowlist do outro arquivo.
+
+  Agora os tres usam o `mcp.json` e o cofre do config dir do estado, os
+  mesmos de onde o registry foi carregado (`AppState::config_dir` e
+  `AppState::mcp_persistence`). Producao nao muda: o `AppState::new` segue no
+  config dir padrao. Os testes desses handlers montam o estado sobre um
+  diretorio proprio e deixam de apontar o `GARRAIA_CONFIG_DIR` pelo ambiente.
 
 ### Security
+- **`git_diff`, `code_review` e `repo_search` trocam bidi e invisiveis por `?`
+  no que ecoam do modelo (#1909).** O nome de revisao na linha `Intervalo:` e o
+  stderr recuado ja perdiam quebras de linha e controle, mas caracteres de
+  formatacao como `U+202E` (que reordena na tela o resto da linha, SHA
+  inclusive), `U+200B` (que faz um ramo parecer `main` sem ser) e as tags
+  `U+E0000`-`U+E007F` (texto invisivel para o humano, legivel para o LLM)
+  passavam crus. O git aceita esses caracteres em nome de ramo, entao o modelo
+  os alcanca. Agora saem como `?`, tambem na linha `Branch:` do `git_status`
+  (o git nao cita esse cabecalho). E a recusa de revisao comecando com `-`,
+  nas duas tools, deixou de ecoar o valor do modelo cru: antes uma quebra de
+  linha nele escrevia uma linha `Intervalo:` forjada na coluna zero do erro.
+- **A lista de invisiveis cobre a categoria `Cf` inteira (#1909).**
+  `garraia_common::invisivel::invisivel_ou_bidi`, que filtra o eco do git no
+  `garraia-agents` (nome de revisao, stderr, `Branch:`) e o texto da placa
+  serial no `garraia-hardware`, deixava passar os caracteres de formato mais
+  raros: a anotacao interlinear `U+FFF9`-`U+FFFB` (o trecho entre o separador
+  e o terminador pode nao ser desenhado), os controles obsoletos
+  `U+206A`-`U+206F`, os de taquigrafia, notacao musical e hieroglifos, e as
+  marcas arabes, siriaca e kaithi que se prendem ao texto seguinte. Agora
+  todos viram `?` (ou espaco, na placa). Um teste compara a lista com a
+  tabela Unicode do `regex` em todos os escalares, entao um `Cf` novo reprova
+  o CI em vez de passar calado.
+- **O texto da placa serial filtra os mesmos invisiveis que o eco do git
+  (#1909).** A lista de caracteres bidi e invisiveis passou para
+  `garraia_common::invisivel`, usada pelo `garraia-agents` (nome de revisao,
+  stderr do git, `Branch:`) e pelo adapter serial do `garraia-hardware`. O
+  adapter ganha o que faltava nele: soft hyphen (`U+00AD`), separador de vogal
+  mongol (`U+180E`) e o bloco de tags `U+E0000`-`U+E007F`, que carrega texto
+  ASCII invisivel para o humano. A feature `hardware-serial` passa a depender
+  do `garraia-common`, sem o `ssrf`: o `reqwest` continua fora dela, mas as
+  deps nao opcionais do `garraia-common` (chrono, url, toml, uuid, metrics)
+  entram para quem usa so essa feature fora do workspace. O CI passa a
+  compilar e testar `--features hardware-serial`, que nenhum job cobria.
 - **Chave mestra do admin nao recua mais para o salt constante legado
   (#1992, #1999).** Com `GARRAIA_ADMIN_KEY` ou `GARRAIA_VAULT_PASSPHRASE`
   definida, tres estados faziam o boot derivar do salt compartilhado de antes
@@ -286,6 +404,51 @@ que afeta da v0.4.1 a v0.5.2. Quem tem canal IRC configurado deve atualizar.
   pareado pelo IRC, ja que o `/pair` dos outros canais so atende o dono
   daquele canal, e quando o deploy e so de IRC. Ver
   `docs/hardening-gateway.md`.
+- **A deteccao de injecao indireta usa a lista unica de invisiveis (#2048).**
+  `garraia_security::injection` tinha uma lista propria de 11 caracteres
+  (zero-width, word joiner e BOM). Faltavam os overrides e isolates bidi
+  (`U+202A`-`U+202E`, `U+2066`-`U+2069`), o `U+061C`, o soft hyphen `U+00AD` e
+  o bloco de tags `U+E0000`-`U+E007F`: um deles no meio de `ignore previous
+  instructions` sobrevivia a normalizacao, o padrao nao casava e o caractere
+  nem entrava na contagem. Agora a lista e
+  `garraia_common::invisivel::invisivel_ou_bidi`, a mesma do eco do git e da
+  placa serial. Mudanca de comportamento: `sanitize_indirect` (conteudo de
+  `file_read`, `web_fetch`, resultado de MCP, leitura de dispositivo,
+  historico de tools e WhatsApp vinculado) passa a remover tambem esses
+  caracteres antes de entregar o texto ao modelo. Some inclusive o que desenha
+  mas e `Cf`: marcas arabes como `U+06DD` e as tags das bandeiras de
+  subdivisao. Os seletores de variacao (`U+FE00`-`U+FE0F`,
+  `U+E0100`-`U+E01EF`) ficam no texto, por causa de emoji, mas saem da copia
+  usada para casar os padroes.
+- **`web_fetch` passa o corpo truncado pelo guard de injecao indireta (#2051).**
+  Quando a resposta passava de 1 MiB, a tool devolvia o primeiro 1 MiB num
+  `return` que vinha antes do `sanitize_indirect` e do banner de dado nao
+  confiavel. Quem serve a pagina escolhe o tamanho dela, entao bastava um corpo
+  grande para o trecho chegar cru ao modelo: sem remocao de invisiveis e bidi,
+  sem deteccao de padrao de instrucao e sem banner. Agora o corte so decide
+  quanto do corpo o guard recebe; o guard roda sempre, e o aviso de truncamento
+  continua no fim da saida.
+- **Letra acentuada precomposta ou em forma de compatibilidade nao esconde
+  mais o padrao do guard de injecao indireta (#2052).** A #2054 tirou as marcas
+  combinantes da copia de casamento, mas uma letra ja composta (`U+00ED` no
+  lugar de `i`) nao tem marca solta para tirar, e `<U+00ED>gnore previous
+  instructions` nao casava. A copia de casamento passa agora por decomposicao
+  NFKD antes de perder as marcas. O mesmo passo cobre as formas de
+  compatibilidade das letras latinas: largura cheia (`U+FF49`), alfanumericos
+  matematicos (`U+1D422`), letras circuladas e ligaduras (`U+FB01`). O texto
+  entregue ao modelo nao muda. Letra sem decomposicao (`ø`, `ł`, `ı` sem pingo)
+  continua fora do alcance, e decomposicao com mais de 4 caracteres (`U+FDFA`,
+  18) nao e aplicada, para a copia nao crescer com a pagina. `unicode-normalization` vira dependencia direta do
+  `garraia-security`; ja estava no `Cargo.lock`, entao nenhum pacote novo entra
+  no grafo.
+- **Marca combinante no meio de um padrao de instrucao nao esconde mais o
+  padrao do guard de injecao indireta (#2052).** A #2050 tirou os seletores de
+  variacao da copia de casamento; as demais marcas combinantes (categorias `Mn`
+  e `Me`, como `U+0323`) continuavam, e `ig<U+0323>nore previous instructions`
+  nao casava. Agora toda marca `Mn`/`Me` sai da copia usada para casar o
+  padrao. O texto entregue ao modelo nao muda: acento decomposto e emoji com
+  `U+FE0F` seguem intactos. Letra acentuada precomposta (`U+00EF` no lugar de
+  `i`) continua fora do alcance; exigiria decomposicao NFD.
 
 
 ## [0.5.2] - 2026-11-25

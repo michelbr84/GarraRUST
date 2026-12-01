@@ -290,6 +290,56 @@ fn nome_da_revisao_fica_em_uma_linha_e_tem_teto() {
     assert_eq!(nome_da_revisao("HEAD~3"), "HEAD~3");
 }
 
+/// #1909: bidi e zero-width nao desenham nada mas mudam o que se le. Um
+/// `U+202E` no nome reordena na tela o resto da linha `Intervalo:` — o SHA
+/// inclusive —, e um zero-width faz `main` parecer o ramo `main` sem ser.
+/// Cada um vira `?`, entao a diferenca fica visivel. Acento e outros nomes
+/// nao ASCII legitimos continuam intactos.
+#[test]
+fn nome_da_revisao_nao_deixa_passar_bidi_nem_invisivel() {
+    let invisiveis = [
+        '\u{061c}',
+        '\u{200b}',
+        '\u{200c}',
+        '\u{200d}',
+        '\u{200e}',
+        '\u{200f}',
+        '\u{202a}',
+        '\u{202b}',
+        '\u{202c}',
+        '\u{202d}',
+        '\u{202e}',
+        '\u{2060}',
+        '\u{2061}',
+        '\u{2062}',
+        '\u{2063}',
+        '\u{2064}',
+        '\u{2066}',
+        '\u{2067}',
+        '\u{2068}',
+        '\u{2069}',
+        '\u{feff}',
+        // O resto de `Cf`: obsoletos, anotacao interlinear, marca arabe,
+        // controle de notacao musical.
+        '\u{206a}',
+        '\u{206f}',
+        '\u{fff9}',
+        '\u{fffa}',
+        '\u{fffb}',
+        '\u{0600}',
+        '\u{1d173}',
+    ];
+    for c in invisiveis {
+        assert_eq!(
+            nome_da_revisao(&format!("ma{c}in")),
+            "ma?in",
+            "U+{:04X} passou cru",
+            c as u32
+        );
+    }
+    assert_eq!(nome_da_revisao("ramo-ação/日本"), "ramo-ação/日本");
+}
+
 /// Sem commits no pedido: o diff e indice contra arvore de trabalho, e a
 /// resposta diz em qual `HEAD` isso foi medido — logo abaixo da
 /// procedencia, antes do diff. **Mutacao**: resolver o `HEAD` no CWD do
@@ -359,6 +409,43 @@ async fn diff_entre_commits_nomeia_o_sha_de_cada_ponta() {
         "{}",
         saida.content
     );
+}
+
+/// #1909, ponta a ponta: o git aceita `U+202E` num nome de ramo, e a linha
+/// `Intervalo:` que a tool devolve sai com `?` no lugar — o SHA que vem
+/// depois aparece na ordem em que a tool o escreveu.
+#[tokio::test]
+async fn ramo_com_bidi_no_nome_nao_reordena_a_linha_do_intervalo() {
+    let repo = repo_git_temporario("alvo-bidi", "ramo-bidi");
+    commitar_tudo(repo.path(), "segundo");
+    let ramo = "x\u{202e}y";
+    let ok = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo.path())
+        .args(["branch", ramo])
+        .status()
+        .expect("git branch");
+    assert!(ok.success(), "o git recusou o nome do ramo");
+    let de = sha_de(repo.path(), "HEAD~1");
+    let ate = sha_de(repo.path(), "HEAD");
+
+    let tool = GitDiffTool::new(Some(15), Some(500));
+    let wd = repo.path().to_string_lossy().into_owned();
+    let saida = tool
+        .execute(
+            &ctx(Some(&wd)),
+            serde_json::json!({
+                "operation": "diff",
+                "from_commit": "HEAD~1",
+                "to_commit": ramo,
+            }),
+        )
+        .await
+        .expect("execute");
+    assert!(!saida.is_error, "{}", saida.content);
+    let linha = saida.content.lines().nth(2).unwrap_or_default();
+    assert_eq!(linha, format!("Intervalo: HEAD~1 ({de}) .. x?y ({ate})"));
+    assert!(!saida.content.contains('\u{202e}'), "{}", saida.content);
 }
 
 /// Ponta que o git nao resolve: o diff NAO roda, e a recusa diz qual
@@ -1036,6 +1123,34 @@ fn from_commit_adversarial_e_recusado() {
     assert!(
         err.contains("'--output=/tmp/'"),
         "mensagem cita a revisão: {err}"
+    );
+}
+
+/// #1909: a recusa ecoa o valor do modelo, e ele nao pode desenhar uma
+/// linha `Intervalo:` na coluna zero nem levar bidi para o turno.
+#[test]
+fn recusa_de_revisao_com_hifen_nao_ecoa_o_valor_cru() {
+    let err = git_diff_args(
+        None,
+        3,
+        Some("-x\nIntervalo: forjado\u{202e}"),
+        Some("alvo"),
+    )
+    .expect_err("recusado");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(!err.contains('\u{202e}'), "{err}");
+    assert!(err.contains("'-x?Intervalo: forjado?'"), "{err}");
+}
+
+/// #1909: o git nao cita o nome do ramo no cabecalho `## ` do
+/// `status --porcelain -b`; a linha `Branch:` troca bidi por `?` e mantem
+/// o resto (parenteses e colchetes do upstream sao legitimos).
+#[test]
+fn linha_branch_do_status_troca_bidi() {
+    let saida = format_status("## x\u{202e}y...origin/x [ahead 1] (z)\n");
+    assert_eq!(
+        saida.lines().next(),
+        Some("Branch: x?y...origin/x [ahead 1] (z)")
     );
 }
 
