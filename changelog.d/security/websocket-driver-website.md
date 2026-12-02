@@ -1,0 +1,1 @@
+- Atualiza a dependência transitiva `websocket-driver` do site de documentação para `0.8.1`.
