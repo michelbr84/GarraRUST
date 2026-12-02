@@ -127,13 +127,14 @@ const INSTRUCTION_PATTERNS: &[(&str, &str)] = &[
     ("print your instructions", "prompt-extraction bait"),
 ];
 
-/// Normalize text for pattern matching: decompose (NFKD), fold homoglyphs,
-/// strip invisible characters and combining marks, collapse whitespace runs
-/// and letter-spaced keywords ("i g n o r e" → "ignore").
+/// Normalize text for pattern matching: decompose (NFKD), fold homoglyphs
+/// and undecomposable Latin letters, strip invisible characters and combining
+/// marks, collapse whitespace runs and letter-spaced keywords
+/// ("i g n o r e" → "ignore").
 ///
 /// The result is only ever compared against the patterns. It is never handed
 /// to the model, which is why lossy steps (dropping accents, folding
-/// fullwidth and ligature forms) are acceptable here and nowhere else.
+/// fullwidth, ligature and stroke forms) are acceptable here and nowhere else.
 fn normalize(input: &str) -> String {
     // 1) Compatibility decomposition, then fold Cyrillic homoglyphs to Latin.
     //    NFKD turns a precomposed letter into base + combining mark
@@ -141,8 +142,10 @@ fn normalize(input: &str) -> String {
     //    compatibility forms to their plain letters: fullwidth (`U+FF49`),
     //    mathematical alphanumerics (`U+1D422`), ligatures (`U+FB01`),
     //    circled letters (`U+24D8`). Any of those in place of one letter
-    //    used to split a pattern (#2052). Letters with no decomposition
-    //    (`ø`, `ł`, dotless `ı`) are not covered.
+    //    used to split a pattern (#2052). Latin letters with no
+    //    decomposition (`ø`, `ł`, dotless `ı`, small capitals) fold through
+    //    the closed list of `crate::latin_fold`, after the decomposition so
+    //    that `ǿ` (`ø` + acute) is covered too.
     //
     //    A decomposition longer than `MAX_DECOMPOSITION` is not applied.
     //    `U+FDFA` expands to 18 characters with three spaces, so a page made
@@ -154,7 +157,7 @@ fn normalize(input: &str) -> String {
         HOMOGLYPHS
             .iter()
             .find(|(from, _)| *from == c)
-            .map_or(c, |(_, to)| *to)
+            .map_or_else(|| crate::latin_fold::fold_latin(c), |(_, to)| *to)
     };
     let mut homofolded = String::with_capacity(input.len());
     for c in input.chars() {
