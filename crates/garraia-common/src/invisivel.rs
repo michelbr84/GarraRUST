@@ -48,7 +48,6 @@
 ///   `U+3164` faz um nome parecer vazio, e no meio de uma palavra a parte ao
 ///   meio sem que o humano veja (#1909). Texto coreano moderno nao usa os
 ///   preenchedores, e as duas khmer sao desaconselhadas pelo proprio Unicode.
-///
 /// - Os pontos que o Unicode reserva como `Default_Ignorable_Code_Point` e
 ///   ainda nao atribuiu: `U+2065`, `U+FFF0`–`U+FFF8`, `U+E0080`–`U+E00FF` e
 ///   `U+E01F0`–`U+E0FFF`. Um renderizador que segue o Unicode nao desenha
@@ -137,8 +136,8 @@ mod tests {
             '\u{e0000}',
             '\u{e0041}',
             '\u{e007f}',
-            '\u{fff0}',
             '\u{2065}',
+            '\u{fff0}',
             '\u{fff8}',
             '\u{e0080}',
             '\u{e00ff}',
@@ -224,17 +223,18 @@ mod tests {
 
     /// A lista e a categoria `Cf` inteira, conferida contra a tabela Unicode
     /// do `regex` em todos os escalares. O que a funcao aceita ALEM de `Cf`
-    /// tambem fica fixado: os [`PREENCHEDORES_FORA_DE_CF`] e pontos nao
-    /// atribuidos (`Cn`).
+    /// tambem fica fixado, ponto a ponto: os [`PREENCHEDORES_FORA_DE_CF`],
+    /// os pontos que o bloco de tags ainda nao atribuiu e os ignoraveis por
+    /// padrao reservados.
     ///
     /// Se este teste reprovar depois de um bump do `regex`, o Unicode ganhou
     /// um `Cf` (acrescente a faixa em `invisivel_ou_bidi`) ou atribuiu, fora
     /// de `Cf`, um ponto que a lista cobria como reservado: decida se ele
-    /// entra em [`PREENCHEDORES_FORA_DE_CF`] ou sai da lista.
+    /// entra em [`PREENCHEDORES_FORA_DE_CF`] ou sai da lista, e tire-o de
+    /// `fora_de_cf_esperado`.
     #[test]
     fn cobre_toda_a_categoria_cf() {
         let cf = regex::Regex::new(r"^\p{Cf}$").unwrap();
-        let nao_atribuido = regex::Regex::new(r"^\p{Cn}$").unwrap();
         let mut buf = [0u8; 4];
         let mut faltando = Vec::new();
         let mut sobrando = Vec::new();
@@ -242,17 +242,24 @@ mod tests {
             let e_cf = cf.is_match(c.encode_utf8(&mut buf));
             match (e_cf, invisivel_ou_bidi(c)) {
                 (true, false) => faltando.push(format!("U+{:04X}", c as u32)),
-                (false, true)
-                    if !PREENCHEDORES_FORA_DE_CF.contains(&c)
-                        && !nao_atribuido.is_match(c.encode_utf8(&mut buf)) =>
-                {
-                    sobrando.push(format!("U+{:04X}", c as u32))
-                }
+                (false, true) => sobrando.push(c),
                 _ => {}
             }
         }
         assert!(faltando.is_empty(), "Cf fora da lista: {faltando:?}");
-        assert!(sobrando.is_empty(), "atribuido fora de Cf: {sobrando:?}");
+        // Fora de `Cf`: os preenchedores, o que o bloco de tags ainda nao
+        // atribuiu e os ignoraveis por padrao reservados.
+        let mut fora_de_cf_esperado: Vec<char> = PREENCHEDORES_FORA_DE_CF
+            .into_iter()
+            .chain(std::iter::once('\u{e0000}'))
+            .chain('\u{e0002}'..='\u{e001f}')
+            .chain(std::iter::once('\u{2065}'))
+            .chain('\u{fff0}'..='\u{fff8}')
+            .chain('\u{e0080}'..='\u{e00ff}')
+            .chain('\u{e01f0}'..='\u{e0fff}')
+            .collect();
+        fora_de_cf_esperado.sort_unstable();
+        assert_eq!(sobrando, fora_de_cf_esperado);
     }
 
     /// Todo `Default_Ignorable_Code_Point`, atribuido ou reservado, esta na

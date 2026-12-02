@@ -193,7 +193,7 @@ pub const VALOR_DA_PLACA_MAX: usize = 4 * 1024;
 ///   de aprovação. A lista é a de [`garraia_common::invisivel`], a mesma do
 ///   eco do git no `garraia-agents` (#1909): bidi, isolates, zero-width,
 ///   BOM, soft hyphen, o bloco de tags, o resto de `Cf` e os outros
-///   ignoraveis por padrao (preenchedores hangul). Fora dela, os separadores
+///   ignoráveis por padrão (preenchedores hangul). Fora dela, os separadores
 ///   `U+2028`/`U+2029`: quebra de linha para quase todo parser de JS/log
 ///   sem serem `Cc`;
 /// - o comprimento é cortado em [`ERRO_DA_PLACA_MAX`], para uma placa
