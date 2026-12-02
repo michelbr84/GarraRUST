@@ -193,9 +193,10 @@ ignore = [
     # Cargo.lock so com trabalho neste repositorio. teloxide-core 0.13.0 e rrule
     # 0.14.0 (as mais novas no crates.io em 2026-12-02) exigem chrono sem feature
     # que o desligue, e o rrule exige tambem o chrono-tz. O rmcp tornou o chrono
-    # opcional na 3.12.0 (2026-11-26); o lock esta em 3.9.0. Ja feito do nosso
-    # lado: croner 5 com jiff, lopdf e poise sem a feature chrono. Migrar o nosso
-    # codigo para jiff so passa a valer quando teloxide-core e rrule tiverem saida.
+    # opcional na 3.12.0 (2026-11-26); o bump com a feature desligada e o #2060.
+    # Ja feito do nosso lado: croner 5 com jiff, lopdf e poise sem a feature
+    # chrono. Migrar o nosso codigo para jiff so passa a valer quando
+    # teloxide-core e rrule tiverem saida.
     { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained (all versions, no safe upgrade); no vulnerability, not unsound. Direct dep of 9 workspace crates plus chrono-tz/croner/rrule/sqlx; leaving it is a migration, not a bump. EXPIRA 2027-06-30 (renovado 2026-12-02, ADR 0028: teloxide-core 0.13.0 and rrule 0.14.0 still require chrono with no feature to turn it off). Acompanhamento: #1938." },
     { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained (all versions, no safe upgrade); no vulnerability, not unsound. Used by garraia-db, garraia-workspace and rrule; leaves the graph together with chrono. EXPIRA 2027-06-30 (renovado 2026-12-02, ADR 0028: rrule 0.14.0 still requires chrono-tz). Acompanhamento: #1938." },
 ]
