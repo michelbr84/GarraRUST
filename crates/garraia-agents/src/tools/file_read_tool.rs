@@ -151,8 +151,8 @@ impl Tool for FileReadTool {
         // contexto do modelo cru. Mesmo tratamento do web_fetch (#1213) e do
         // resultado de tool MCP (fatia 1). A moldura marca a origem mas NAO
         // mutila o conteudo: sanitize_indirect so remove a lista de
-        // `garraia_common::invisivel` (invisiveis, bidi e o resto de `Cf`,
-        // #2048), e codigo-fonte sem esses caracteres segue byte a byte.
+        // `garraia_common::invisivel` (invisiveis, bidi, o resto de `Cf` e os
+        // outros ignoraveis por padrao, #2048/#1909), e codigo-fonte sem esses caracteres segue byte a byte.
         let (limpo, report) = garraia_security::sanitize_indirect(&content);
         if report.is_suspicious() {
             Ok(ToolOutput::success(format!(

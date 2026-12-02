@@ -173,7 +173,8 @@ Componente: `crates/garraia-agents/src/providers/*.rs` (OpenAI, OpenRouter, Anth
 **Guard de injeção indireta — mapa de cobertura (#1213, #1243)**: o conteúdo
 de terceiro que entra no contexto do modelo passa por
 `garraia_security::sanitize_indirect` (remove os caracteres de
-`garraia_common::invisivel`: invisíveis, bidi e o resto de `Cf`; devolve
+`garraia_common::invisivel`: invisíveis, bidi, o resto de `Cf` e os outros
+`Default_Ignorable_Code_Point`, como os preenchedores hangul; devolve
 o relatório; suspeito chega precedido do `warning_banner` de dado
 não-confiável) nestas superfícies:
 

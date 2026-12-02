@@ -18,6 +18,7 @@ pub use redaction::{
 pub use validation::InputValidator;
 
 pub mod injection;
+mod latin_fold;
 pub use injection::{
     IndirectReport, InjectionLevel, assess_indirect, sanitize_indirect, warning_banner,
 };
