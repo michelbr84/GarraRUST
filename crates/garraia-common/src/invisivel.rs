@@ -36,7 +36,7 @@
 /// Entram tambem `U+00AD` (soft hyphen) e `U+180E` (separador de vogal
 /// mongol), que sao `Cf` e nao desenham nada na maioria dos renderizadores.
 ///
-/// Fora de `Cf` entram duas coisas:
+/// Fora de `Cf` entram tres coisas:
 ///
 /// - O bloco de tags `U+E0000`–`U+E007F`, **inteiro**, com os pontos que o
 ///   Unicode ainda nao atribuiu. Ele carrega texto ASCII invisivel para o
@@ -48,6 +48,13 @@
 ///   `U+3164` faz um nome parecer vazio, e no meio de uma palavra a parte ao
 ///   meio sem que o humano veja (#1909). Texto coreano moderno nao usa os
 ///   preenchedores, e as duas khmer sao desaconselhadas pelo proprio Unicode.
+///
+/// - Os pontos que o Unicode reserva como `Default_Ignorable_Code_Point` e
+///   ainda nao atribuiu: `U+2065`, `U+FFF0`–`U+FFF8`, `U+E0080`–`U+E00FF` e
+///   `U+E01F0`–`U+E0FFF`. Um renderizador que segue o Unicode nao desenha
+///   nada neles, e nao ha texto legitimo que os use. Quando o Unicode
+///   atribui um, ele nao vira necessariamente `Cf` (o `U+FFA0` virou `Lo`),
+///   entao a lista os cobre desde ja.
 ///
 /// Os separadores `U+2028`/`U+2029` NAO estao aqui: sao quebra de linha, e
 /// cada chamador decide o que fazer com eles. Controle (`Cc`) tambem nao:
@@ -78,13 +85,13 @@ pub fn invisivel_ou_bidi(c: char) -> bool {
         || ('\u{17b4}'..='\u{17b5}').contains(&c)
         || ('\u{200b}'..='\u{200f}').contains(&c)
         || ('\u{202a}'..='\u{202e}').contains(&c)
-        || ('\u{2060}'..='\u{2064}').contains(&c)
-        || ('\u{2066}'..='\u{206f}').contains(&c)
-        || ('\u{fff9}'..='\u{fffb}').contains(&c)
+        || ('\u{2060}'..='\u{206f}').contains(&c)
+        || ('\u{fff0}'..='\u{fffb}').contains(&c)
         || ('\u{13430}'..='\u{1343f}').contains(&c)
         || ('\u{1bca0}'..='\u{1bca3}').contains(&c)
         || ('\u{1d173}'..='\u{1d17a}').contains(&c)
-        || ('\u{e0000}'..='\u{e007f}').contains(&c)
+        || ('\u{e0000}'..='\u{e00ff}').contains(&c)
+        || ('\u{e01f0}'..='\u{e0fff}').contains(&c)
 }
 
 #[cfg(test)]
@@ -130,6 +137,13 @@ mod tests {
             '\u{e0000}',
             '\u{e0041}',
             '\u{e007f}',
+            '\u{fff0}',
+            '\u{2065}',
+            '\u{fff8}',
+            '\u{e0080}',
+            '\u{e00ff}',
+            '\u{e01f0}',
+            '\u{e0fff}',
             '\u{034f}',
             '\u{115f}',
             '\u{1160}',
@@ -149,7 +163,7 @@ mod tests {
             '\u{2029}',
             '\u{200a}',
             '\u{2010}',
-            '\u{2065}',
+            '\u{ffef}',
             '\u{2070}',
             '\u{05ff}',
             '\u{0606}',
@@ -161,7 +175,6 @@ mod tests {
             '\u{0892}',
             '\u{08e1}',
             '\u{08e3}',
-            '\u{fff8}',
             '\u{fffc}',
             '\u{fffd}',
             '\u{110bc}',
@@ -173,7 +186,9 @@ mod tests {
             '\u{1d172}',
             '\u{1d17b}',
             '\u{fe0f}',
-            '\u{e0080}',
+            '\u{e0100}',
+            '\u{e01ef}',
+            '\u{e1000}',
             '\u{034e}',
             '\u{0350}',
             '\u{115e}',
@@ -209,16 +224,17 @@ mod tests {
 
     /// A lista e a categoria `Cf` inteira, conferida contra a tabela Unicode
     /// do `regex` em todos os escalares. O que a funcao aceita ALEM de `Cf`
-    /// tambem fica fixado: os pontos nao atribuidos do bloco de tags e os
-    /// [`PREENCHEDORES_FORA_DE_CF`].
+    /// tambem fica fixado: os [`PREENCHEDORES_FORA_DE_CF`] e pontos nao
+    /// atribuidos (`Cn`).
     ///
     /// Se este teste reprovar depois de um bump do `regex`, o Unicode ganhou
-    /// um `Cf`: acrescente a faixa em `invisivel_ou_bidi`. Se o que reprovar
-    /// for a comparacao do fim, o Unicode atribuiu um ponto do bloco de tags:
-    /// encurte `tags_nao_atribuidas`.
+    /// um `Cf` (acrescente a faixa em `invisivel_ou_bidi`) ou atribuiu, fora
+    /// de `Cf`, um ponto que a lista cobria como reservado: decida se ele
+    /// entra em [`PREENCHEDORES_FORA_DE_CF`] ou sai da lista.
     #[test]
     fn cobre_toda_a_categoria_cf() {
         let cf = regex::Regex::new(r"^\p{Cf}$").unwrap();
+        let nao_atribuido = regex::Regex::new(r"^\p{Cn}$").unwrap();
         let mut buf = [0u8; 4];
         let mut faltando = Vec::new();
         let mut sobrando = Vec::new();
@@ -226,27 +242,22 @@ mod tests {
             let e_cf = cf.is_match(c.encode_utf8(&mut buf));
             match (e_cf, invisivel_ou_bidi(c)) {
                 (true, false) => faltando.push(format!("U+{:04X}", c as u32)),
-                (false, true) => sobrando.push(c),
+                (false, true)
+                    if !PREENCHEDORES_FORA_DE_CF.contains(&c)
+                        && !nao_atribuido.is_match(c.encode_utf8(&mut buf)) =>
+                {
+                    sobrando.push(format!("U+{:04X}", c as u32))
+                }
                 _ => {}
             }
         }
         assert!(faltando.is_empty(), "Cf fora da lista: {faltando:?}");
-        // Fora de `Cf`, os preenchedores e o que o bloco de tags ainda nao
-        // atribuiu.
-        let mut esperado: Vec<char> = PREENCHEDORES_FORA_DE_CF
-            .into_iter()
-            .chain(std::iter::once('\u{e0000}'))
-            .chain('\u{e0002}'..='\u{e001f}')
-            .collect();
-        esperado.sort_unstable();
-        assert_eq!(sobrando, esperado);
+        assert!(sobrando.is_empty(), "atribuido fora de Cf: {sobrando:?}");
     }
 
-    /// Todo `Default_Ignorable_Code_Point` atribuido esta na lista, menos os
-    /// seletores que fazem parte de texto comum: os de variacao (emoji) e os
-    /// de forma livre mongol. Os pontos nao atribuidos da propriedade fora do
-    /// bloco de tags tambem ficam de fora: nao ha o que desenhar neles, e o
-    /// `Cf` conferido acima e que pega quando o Unicode os atribuir.
+    /// Todo `Default_Ignorable_Code_Point`, atribuido ou reservado, esta na
+    /// lista, menos os seletores que fazem parte de texto comum: os de
+    /// variacao (emoji) e os de forma livre mongol.
     ///
     /// Se este teste reprovar depois de um bump do `regex`, o Unicode ganhou
     /// um ignoravel por padrao: decida se ele entra em `invisivel_ou_bidi` ou
@@ -254,7 +265,6 @@ mod tests {
     #[test]
     fn cobre_os_ignoraveis_por_padrao() {
         let di = regex::Regex::new(r"^\p{Default_Ignorable_Code_Point}$").unwrap();
-        let atribuido = regex::Regex::new(r"^\P{Cn}$").unwrap();
         let excecao = |c: char| {
             ('\u{fe00}'..='\u{fe0f}').contains(&c)
                 || ('\u{e0100}'..='\u{e01ef}').contains(&c)
@@ -265,7 +275,7 @@ mod tests {
         let mut faltando = Vec::new();
         for c in (0..=char::MAX as u32).filter_map(char::from_u32) {
             let s = c.encode_utf8(&mut buf);
-            if di.is_match(s) && atribuido.is_match(s) && !excecao(c) && !invisivel_ou_bidi(c) {
+            if di.is_match(s) && !excecao(c) && !invisivel_ou_bidi(c) {
                 faltando.push(format!("U+{:04X}", c as u32));
             }
         }
