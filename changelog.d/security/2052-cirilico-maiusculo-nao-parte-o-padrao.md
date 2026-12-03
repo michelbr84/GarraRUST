@@ -7,6 +7,9 @@
   nenhum motivo: o padrao nao casava e o caractere nao era contado. As dez
   formas maiusculas da tabela agora dobram e contam como as minusculas, e o
   mesmo texto sai `High` com os dois motivos. Texto puramente cirilico, em
-  maiuscula inclusive, segue sem banner. O texto entregue ao modelo nao muda.
+  maiuscula inclusive, segue sem banner. Uma palavra cirilica em caixa alta
+  dentro de texto latino (`Moscow (МОСКВА)`) passa a ganhar banner `Low`, como
+  a mesma palavra em minuscula ja ganhava. O texto entregue ao modelo nao muda.
   Sosias de outros alfabetos (grego, armenio, cherokee) continuam fora do
-  alcance.
+  alcance, e cirilico pre-composto com diacritico (`U+04E6`) dobra no padrao
+  mas nao conta como sosia.
