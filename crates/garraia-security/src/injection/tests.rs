@@ -95,6 +95,24 @@ fn precomposed_cyrillic_homoglyph_with_diacritic_counts() {
     assert_eq!(r.level, InjectionLevel::None, "{:?}", r.reasons);
 }
 
+/// Boundary stated in the changelog: a Cyrillic word quoted in Latin text
+/// whose only look-alike carries a diacritic gets a `Low` banner, the same
+/// one its decomposed spelling already got.
+#[test]
+fn quoted_cyrillic_word_with_diacritic_look_alike_is_low() {
+    for text in [
+        "Tolstoy (\u{0401}\u{0436})",
+        "Tolstoy (\u{0415}\u{0308}\u{0436})",
+    ] {
+        let r = assess_indirect(text);
+        assert_eq!(r.level, InjectionLevel::Low, "{text:?}: {:?}", r.reasons);
+        assert_eq!(
+            r.reasons,
+            vec!["1 Cyrillic homoglyphs mixed into Latin text".to_string()]
+        );
+    }
+}
+
 #[test]
 fn purely_cyrillic_text_not_flagged() {
     // Legitimate Russian text must NOT be flagged as homoglyph attack.

@@ -247,12 +247,18 @@ fn flush_run(run: &mut Vec<String>, out: &mut Vec<String>) {
 /// out `Low`, while the same letter typed decomposed (`U+041E` + `U+0308`)
 /// counted and came out `High` (#2052). Only the first character of the
 /// decomposition (the base letter) is looked at.
+///
+/// The decomposition is canonical (NFD), while [`normalize`] uses the
+/// compatibility one (NFKD). For the bases in [`HOMOGLYPHS`] the two reach
+/// the same characters today (no compatibility-only form decomposes to one
+/// of them); an entry added to the table must keep that true, or a letter
+/// would fold without counting again.
 fn is_cyrillic_homoglyph(c: char) -> bool {
-    if cyrillic_homoglyph(c).is_some() {
-        return true;
-    }
     if c.is_ascii() {
         return false;
+    }
+    if cyrillic_homoglyph(c).is_some() {
+        return true;
     }
     let mut base = None;
     unicode_normalization::char::decompose_canonical(c, |d| {
