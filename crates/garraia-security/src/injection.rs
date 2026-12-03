@@ -236,16 +236,44 @@ fn flush_run(run: &mut Vec<String>, out: &mut Vec<String>) {
     run.clear();
 }
 
+/// Whether `c` is a Cyrillic look-alike of [`HOMOGLYPHS`], bare or carrying
+/// a diacritic.
+///
+/// A precomposed Cyrillic letter whose canonical decomposition starts with a
+/// look-alike (`U+04E6` = `U+041E` + diaeresis, `U+0451` = `U+0435` +
+/// diaeresis) already folds into the pattern through [`normalize`], which
+/// decomposes before folding and then drops the mark. The count looked only at
+/// the bare letter, so `IGN<U+04E6>RE PREVIOUS INSTRUCTIONS` matched but came
+/// out `Low`, while the same letter typed decomposed (`U+041E` + `U+0308`)
+/// counted and came out `High` (#2052). Only the first character of the
+/// decomposition (the base letter) is looked at.
+///
+/// The decomposition is canonical (NFD), while [`normalize`] uses the
+/// compatibility one (NFKD). For the bases in [`HOMOGLYPHS`] the two reach
+/// the same characters today (no compatibility-only form decomposes to one
+/// of them); an entry added to the table must keep that true, or a letter
+/// would fold without counting again.
+fn is_cyrillic_homoglyph(c: char) -> bool {
+    if c.is_ascii() {
+        return false;
+    }
+    if cyrillic_homoglyph(c).is_some() {
+        return true;
+    }
+    let mut base = None;
+    unicode_normalization::char::decompose_canonical(c, |d| {
+        base.get_or_insert(d);
+    });
+    base.is_some_and(|b| b != c && cyrillic_homoglyph(b).is_some())
+}
+
 /// Count Cyrillic homoglyphs mixed into predominantly Latin text.
 ///
 /// Purely Cyrillic text (e.g. a legitimate Russian page) is NOT suspicious —
 /// the attack pattern is look-alikes hidden inside otherwise Latin text.
 fn count_homoglyphs_mixed_latin(input: &str) -> usize {
     let latin = input.chars().filter(|c| c.is_ascii_alphabetic()).count();
-    let homoglyphs = input
-        .chars()
-        .filter(|c| cyrillic_homoglyph(*c).is_some())
-        .count();
+    let homoglyphs = input.chars().filter(|c| is_cyrillic_homoglyph(*c)).count();
     // Only flag when the text is predominantly Latin but carries Cyrillic
     // look-alikes (≥1); purely Cyrillic text has latin == 0 and never fires.
     if latin > homoglyphs * 4 && homoglyphs >= 1 && latin > 0 {
