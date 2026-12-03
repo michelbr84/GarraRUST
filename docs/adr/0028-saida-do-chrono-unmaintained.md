@@ -35,6 +35,8 @@ A pergunta deste ADR é se esse critério é alcançável antes do prazo, e por 
 | `serenity 0.12.5` via `poise` | feature `chrono` ligada explicitamente por nós em `poise` | Provavelmente sim; o `serenity` expõe `chrono` em tipos de modelo, precisa medir |
 | `utoipa 6` | feature `chrono` ligada por nós | Sim, se os tipos mudarem |
 
+> **Atualização de 2026-12-02 (#1938).** A linha do `rmcp` acima descreve a 3.9.0 e a 3.11.0. A **3.12.0** (2026-11-26) tornou o `chrono` opcional, atrás de uma feature default. O workspace passou a declarar `rmcp = { version = "3.12", default-features = false, features = ["base64", "macros", "server"] }`, e com isso `rmcp` e `schemars` saem de `cargo tree -i chrono`. O `chrono` segue no `Cargo.lock` por `teloxide-core`, `rrule`, `sqlx` e pelo nosso código.
+
 O `chrono-tz` só chega por nós (`db`, `workspace`) e pelo `rrule`.
 
 ## Consequência direta
