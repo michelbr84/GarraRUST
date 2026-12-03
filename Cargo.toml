@@ -230,7 +230,11 @@ tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 # rodadas de input) e o trait `ServerHandler` passou a devolver o enum
 # `CallToolResponse`; `ListToolsResult`/irmãos paginados ganham
 # `result_type`/`ttl_ms`/`cache_scope` (SEP-2322/2549).
-rmcp = { version = "3.9" }
+# #1938 (ADR 0028): `default-features = false` porque o default do rmcp liga
+# `chrono`, que so virou opcional na 3.12.0. As tres features abaixo sao o
+# resto do default (`base64`, `macros`, `server`): o conjunto ligado e o mesmo
+# de antes, menos o `chrono`. Nao voltar para o default sem reler isto.
+rmcp = { version = "3.12", default-features = false, features = ["base64", "macros", "server"] }
 
 # System / OS interop
 libc = "0.2"
