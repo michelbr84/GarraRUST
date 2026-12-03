@@ -7,4 +7,6 @@
   (`U+041E` + `U+0308`) saia `High`. A contagem agora olha a letra base da
   decomposicao canonica, e as duas grafias saem `High`. Texto puramente
   cirilico (`всё`, `її`) segue sem banner, e letra latina acentuada nao conta.
-  O texto entregue ao modelo nao muda.
+  Uma palavra cirilica cujo unico sosia tem diacritico, citada em texto latino
+  (`Tolstoy (Ёж)`), passa a ganhar banner `Low`, como a mesma palavra escrita
+  decomposta ja ganhava. O texto entregue ao modelo nao muda.
