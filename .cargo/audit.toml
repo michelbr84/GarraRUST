@@ -30,7 +30,7 @@
 #   * **Mandatory sync (remaining mirrored IDs): os 3 unmaintained do
 #     #1667 (zbus x3) sao espelhados, assim como
 #     RUSTSEC-2026-0543/-0555 (#1938, chrono e chrono-tz unmaintained,
-#     EXPIRA 2026-12-31). libsqlite3-sys RUSTSEC-2026-0459 (#1850) REMOVIDO
+#     EXPIRA 2027-06-30). libsqlite3-sys RUSTSEC-2026-0459 (#1850) REMOVIDO
 #     2026-11-18 (sqlx 0.9.1 subiu o teto; lock em libsqlite3-sys 0.40.0). rsa
 #     RUSTSEC-2023-0071 (GAR-456) REMOVIDO 2026-10-30 (fora do Cargo.lock desde #1703).
 #     webpki-roots RUSTSEC-2026-0381 (#1961) REMOVIDO 2026-11-21: o advisory
@@ -183,22 +183,23 @@ ignore = [
     # zvariant / zbus_names / zvariant_derive: SOMENTE `unmaintained` (incorporadas
     # ao zbus 6.0.0). zbus 5 no grafo por dois caminhos, ambos do desktop:
     # tauri-plugin-notification declara `zbus ^5` direto e, via notify-rust 4.18.2,
-    # tambem. EXPIRA 2026-12-31 (reavaliado 2026-11-15: notify-rust 4.19.0 ja usa
+    # tambem. EXPIRA 2027-03-31 (reavaliado 2026-12-02: notify-rust 4.19.0 ja usa
     # zbus ^6 — quem prende o zbus 5 e o tauri-plugin-notification, em 2.8.0, 2.8.1
-    # e 3.0.0-alpha.3). Acompanhamento: #1667.
+    # e 3.0.0-alpha.3; a 2.8.1 segue a mais nova). Acompanhamento: #1667.
     "RUSTSEC-2026-0370",
     "RUSTSEC-2026-0371",
     "RUSTSEC-2026-0372",
 
     # --- astral-tokio-tar 0.6.2 (RUSTSEC-2026-0440) — unmaintained, dev-only ---
     # Espelho do deny.toml: via testcontainers (apenas testes de integracao).
-    # EXPIRA 2026-12-31. Acompanhamento: #1667.
+    # EXPIRA 2027-03-31 (renovado 2026-12-02). Acompanhamento: #1667.
     "RUSTSEC-2026-0440",
 
     # --- chrono / chrono-tz (RUSTSEC-2026-0543 / -0555) — unmaintained ---
     # Espelho do deny.toml: no CI desde 2026-11-17, todas as versoes, sem
     # upgrade seguro; nao e vulnerabilidade nem unsound. O gate do prazo vive no
-    # deny.toml. EXPIRA 2026-12-31. Acompanhamento: #1938.
+    # deny.toml. EXPIRA 2027-06-30 (renovado 2026-12-02, ADR 0028).
+    # Acompanhamento: #1938.
     "RUSTSEC-2026-0543",
     "RUSTSEC-2026-0555",
 

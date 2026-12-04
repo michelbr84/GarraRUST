@@ -11,7 +11,7 @@
 #   * **Mandatory sync (remaining mirrored IDs): os 4 unmaintained do
 #     #1667 (zbus x3, webpki-roots) sao espelhados, assim como
 #     RUSTSEC-2026-0543/-0555 (#1938, chrono e chrono-tz unmaintained,
-#     EXPIRA 2026-12-31). libsqlite3-sys RUSTSEC-2026-0459 (#1850) REMOVIDO
+#     EXPIRA 2027-06-30). libsqlite3-sys RUSTSEC-2026-0459 (#1850) REMOVIDO
 #     2026-11-18 (sqlx 0.9.1 subiu o teto; lock em libsqlite3-sys 0.40.0). rsa
 #     RUSTSEC-2023-0071 (GAR-456) REMOVIDO 2026-10-30 (fora do Cargo.lock). Closed history: wasmtime-wasi ×1 (GAR-685 / PR #472),
 #     wasmtime ×15 (GAR-454), webpki ×4
@@ -137,7 +137,7 @@ ignore = [
     # as cinco crates unic-* sairam do Cargo.lock e os ignores viravam
     # advisory-not-detected. Removido de AMBOS os arquivos no mesmo commit (SYNC NOTE).
 
-    # --- Excecao TEMPORARIA — #1667 (zbus 5 no desktop), REAVALIADA 2026-11-15 ---
+    # --- Excecao TEMPORARIA — #1667 (zbus 5 no desktop), REAVALIADA 2026-12-02 ---
     # Os tres abaixo sao SOMENTE `unmaintained`: as crates `zbus_names`,
     # `zvariant` e `zvariant_derive` foram incorporadas ao `zbus` 6.0.0 (fonte:
     # RUSTSEC-2026-0370/0371/0372, announcement z-galaxy/zbus#2043). Nao ha
@@ -153,14 +153,20 @@ ignore = [
     # sozinho adiciona um segundo zbus ao grafo e NAO remove as crates
     # unmaintained. Caminho definitivo: tauri-plugin-notification migrar para
     # zbus 6 (ou trocar o backend de notificacao do desktop).
-    # PRAZO: RENOVADO em 2026-10-30 ate 2026-12-31 (#1667). O cargo-deny 0.20.2
+    # REAVALIACAO 2026-12-02 (crates.io): nada mudou. tauri-plugin-notification
+    # 2.8.1 (2026-11-10) segue a mais nova e declara `zbus ^5` direto. A correcao
+    # upstream esta proposta em tauri-apps/plugins-workspace#3792 ("update zbus
+    # to v6"), que estava aberta e sem merge na ultima conferencia (2026-11-22).
+    # PRAZO: RENOVADO em 2026-12-02 ate 2027-03-31 (#1667; renovacao anterior:
+    # 2026-10-30 ate 2026-12-31). Prazo curto de proposito: a saida depende de um
+    # release do plugin, e nao de trabalho neste repositorio. O cargo-deny 0.20.2
     # NAO suporta chave de expiracao por entrada (erro `unexpected-keys`), entao o
     # prazo fica no `reason` e e verificado por
     # scripts/security/check_deny_exceptions_expiry.py. Ao vencer, renovar com
     # nova justificativa ou remover a entrada (avaliacao do upstream antes).
-    { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained (merged into zbus 6.0.0); no vulnerability. Chain: tauri-plugin-notification (declares zbus ^5 in 2.8.0, 2.8.1 and 3.0.0-alpha.3) and notify-rust 4.18.2 -> zbus 5. EXPIRA 2026-12-31 (reavaliado 2026-11-15: notify-rust 4.19.0 already uses zbus ^6, so the remaining blocker is tauri-plugin-notification pinning zbus ^5; bumping notify-rust alone would not drop these crates). Acompanhamento: #1667." },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained (merged into zbus 6.0.0); no vulnerability. Chain: tauri-plugin-notification (declares zbus ^5 in 2.8.0, 2.8.1 and 3.0.0-alpha.3) and notify-rust 4.18.2 -> zbus 5. EXPIRA 2026-12-31 (reavaliado 2026-11-15: notify-rust 4.19.0 already uses zbus ^6, so the remaining blocker is tauri-plugin-notification pinning zbus ^5; bumping notify-rust alone would not drop these crates). Acompanhamento: #1667." },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained (merged into zbus 6.0.0); no vulnerability. Chain: tauri-plugin-notification (declares zbus ^5 in 2.8.0, 2.8.1 and 3.0.0-alpha.3) and notify-rust 4.18.2 -> zbus 5. EXPIRA 2026-12-31 (reavaliado 2026-11-15: notify-rust 4.19.0 already uses zbus ^6, so the remaining blocker is tauri-plugin-notification pinning zbus ^5; bumping notify-rust alone would not drop these crates). Acompanhamento: #1667." },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained (merged into zbus 6.0.0); no vulnerability. Chain: tauri-plugin-notification (declares zbus ^5 in 2.8.0, 2.8.1 and 3.0.0-alpha.3) and notify-rust 4.18.2 -> zbus 5. EXPIRA 2027-03-31 (reavaliado 2026-12-02: tauri-plugin-notification 2.8.1 is still the newest release and still pins zbus ^5; notify-rust 4.19.0 already uses zbus ^6, so bumping notify-rust alone would not drop these crates). Acompanhamento: #1667." },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained (merged into zbus 6.0.0); no vulnerability. Chain: tauri-plugin-notification (declares zbus ^5 in 2.8.0, 2.8.1 and 3.0.0-alpha.3) and notify-rust 4.18.2 -> zbus 5. EXPIRA 2027-03-31 (reavaliado 2026-12-02: tauri-plugin-notification 2.8.1 is still the newest release and still pins zbus ^5; notify-rust 4.19.0 already uses zbus ^6, so bumping notify-rust alone would not drop these crates). Acompanhamento: #1667." },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained (merged into zbus 6.0.0); no vulnerability. Chain: tauri-plugin-notification (declares zbus ^5 in 2.8.0, 2.8.1 and 3.0.0-alpha.3) and notify-rust 4.18.2 -> zbus 5. EXPIRA 2027-03-31 (reavaliado 2026-12-02: tauri-plugin-notification 2.8.1 is still the newest release and still pins zbus ^5; notify-rust 4.19.0 already uses zbus ^6, so bumping notify-rust alone would not drop these crates). Acompanhamento: #1667." },
 
     # --- astral-tokio-tar 0.6.2 (RUSTSEC-2026-0440): unmaintained, SO dev-dependency ---
     # Astral encerrou a manutencao em 2026-11-03; nao e vulnerabilidade nem unsound.
@@ -169,7 +175,9 @@ ignore = [
     # nunca entra no binario de release. testcontainers-modules 0.15.0 (a mais nova)
     # exige testcontainers ^0.27, entao nao ha upgrade que resolva. Remover quando o
     # testcontainers trocar de crate de tar. Acompanhamento: #1667.
-    { id = "RUSTSEC-2026-0440", reason = "astral-tokio-tar unmaintained (Astral ended maintenance 2026-11-03); no vulnerability. Dev-only chain: testcontainers -> astral-tokio-tar (tests only, not in release binary). EXPIRA 2026-12-31 (sem upstream: testcontainers 0.28.0 ainda depende de ^0.6.1). Acompanhamento: #1667." },
+    # REAVALIACAO 2026-12-02 (crates.io): testcontainers 0.28.0 (2026-08-06) segue
+    # a mais nova e ainda pede astral-tokio-tar ^0.6.1. Renovado ate 2027-03-31.
+    { id = "RUSTSEC-2026-0440", reason = "astral-tokio-tar unmaintained (Astral ended maintenance 2026-11-03); no vulnerability. Dev-only chain: testcontainers -> astral-tokio-tar (tests only, not in release binary). EXPIRA 2027-03-31 (reavaliado 2026-12-02, sem upstream: testcontainers 0.28.0 ainda e a mais nova e depende de ^0.6.1). Acompanhamento: #1667." },
 
     # --- chrono 0.4.45 / chrono-tz 0.10.4 (RUSTSEC-2026-0543 / -0555): unmaintained ---
     # Apareceram no cargo-deny do CI em 2026-11-17: as duas crates declaradas sem mantenedor
@@ -180,8 +188,17 @@ ignore = [
     # cargo-deny nao reprovar toda PR enquanto a decisao e tomada. Ao vencer:
     # renovar com justificativa nova (plano de migracao ou mantenedor novo
     # upstream) ou remover. Acompanhamento: #1938.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained (all versions, no safe upgrade); no vulnerability, not unsound. Direct dep of 9 workspace crates plus chrono-tz/croner/rrule/sqlx; leaving it is a migration, not a bump. EXPIRA 2026-12-31. Acompanhamento: #1938." },
-    { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained (all versions, no safe upgrade); no vulnerability, not unsound. Used by garraia-db, garraia-workspace and rrule; leaves the graph together with chrono. EXPIRA 2026-12-31. Acompanhamento: #1938." },
+    # RENOVADO em 2026-12-02 ate 2027-06-30, com a evidencia do ADR 0028
+    # (docs/adr/0028-saida-do-chrono-unmaintained.md): o chrono nao sai do
+    # Cargo.lock so com trabalho neste repositorio. teloxide-core 0.13.0 e rrule
+    # 0.14.0 (as mais novas no crates.io em 2026-12-02) exigem chrono sem feature
+    # que o desligue, e o rrule exige tambem o chrono-tz. O rmcp tornou o chrono
+    # opcional na 3.12.0 (2026-11-26); o bump com a feature desligada e o #2060.
+    # Ja feito do nosso lado: croner 5 com jiff, lopdf e poise sem a feature
+    # chrono. Migrar o nosso codigo para jiff so passa a valer quando
+    # teloxide-core e rrule tiverem saida.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained (all versions, no safe upgrade); no vulnerability, not unsound. Direct dep of 9 workspace crates plus chrono-tz/croner/rrule/sqlx; leaving it is a migration, not a bump. EXPIRA 2027-06-30 (renovado 2026-12-02, ADR 0028: teloxide-core 0.13.0 and rrule 0.14.0 still require chrono with no feature to turn it off). Acompanhamento: #1938." },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained (all versions, no safe upgrade); no vulnerability, not unsound. Used by garraia-db, garraia-workspace and rrule; leaves the graph together with chrono. EXPIRA 2027-06-30 (renovado 2026-12-02, ADR 0028: rrule 0.14.0 still requires chrono-tz). Acompanhamento: #1938." },
 ]
 
 [licenses]
