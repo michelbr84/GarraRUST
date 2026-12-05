@@ -13,7 +13,8 @@
  * com PCM simulado; a chamada fala → STT → deltas → TTS por frase; barge-in
  * que para o áudio, cancela o turno com `turn_id`/`heard_chars` e descarta
  * frames atrasados; troca de modelo sem trocar de sessão; silenciar/encerrar
- * com limpeza; erro de STT sem provedor alternativo.
+ * com limpeza; erro de STT sem provedor alternativo; eco/ruído curto durante a
+ * fala sem cortar a resposta (#2065).
  *
  * A validação física (microfone, eco, alto-falante, provedores reais) NÃO é
  * coberta aqui e fica no checklist manual do PR.
@@ -366,7 +367,10 @@ test.describe('#1754 — chamada simulada', () => {
     await expect(page.locator('#voice-stage')).toHaveAttribute('data-state', 'speaking', { timeout: 10_000 });
 
     // O usuário fala por cima: só o início da fala (o enunciado ainda não fechou).
-    await falar(page, 200, 0);
+    // 400 ms de silêncio fecham a janela em que o VAD mede o eco da própria
+    // resposta (#2065); depois, fala sustentada interrompe como sempre.
+    await falar(page, 0, 400);
+    await falar(page, 500, 0);
     await expect.poll(() => stops(g).length, { timeout: 5_000 }).toBe(1);
     const stop = stops(g)[0] as { turn_id: string; heard_chars: number };
     expect(stop.turn_id).toBe(primeiro.turn_id);
@@ -392,6 +396,45 @@ test.describe('#1754 — chamada simulada', () => {
     expect(segundo.content).toBe('mais curto');
     expect(segundo.turn_id).not.toBe(primeiro.turn_id);
     expect(aberturas(g)).toHaveLength(1);
+  });
+
+  test('#2065: eco do alto-falante e ruído curto não cortam a resposta', async ({ page }) => {
+    const g = await abrirVoz(page, { ttsSeconds: 1 });
+    await iniciar(page, g);
+    await falar(page, 400, 1000);
+    const turno = await esperarTurno(g, 1);
+    responder(g, { type: 'delta', turn_id: turno.turn_id, content: 'Primeira frase. ' });
+    responder(g, { type: 'delta', turn_id: turno.turn_id, content: 'Segunda frase.' });
+    responder(g, {
+      type: 'message', turn_id: turno.turn_id, content: 'Primeira frase. Segunda frase.',
+      provider: 'primeiro', model: 'modelo-a', fallback: false,
+    });
+    await expect(page.locator('#voice-stage')).toHaveAttribute('data-state', 'speaking', { timeout: 10_000 });
+
+    // O microfone ouve a própria resposta (eco) e um ruído curto de fundo.
+    // Nenhum dos dois é interrupção deliberada: a fala tem de chegar ao fim.
+    await page.evaluate(() => {
+      const chat = (window as unknown as { __garraVoice: { chat: any } }).__garraVoice.chat;
+      const frame = (amp: number) => {
+        const samples = new Float32Array(320);
+        for (let i = 0; i < 320; i++) samples[i] = amp * Math.sin(i * 0.3);
+        return { samples, rms: amp / Math.SQRT2 };
+      };
+      for (let t = 0; t < 1200; t += 20) chat.onPcm(frame(0.04)); // eco: rms 0,028
+      for (let t = 0; t < 240; t += 20) chat.onPcm(frame(0.08)); // ruído curto: rms 0,057
+      for (let t = 0; t < 400; t += 20) chat.onPcm(frame(0)); // silêncio
+    });
+
+    await expect(page.locator('#voice-stage')).toHaveAttribute('data-state', 'listening', { timeout: 15_000 });
+    expect(stops(g)).toHaveLength(0);
+    const estado = await page.evaluate(() => {
+      const c = (window as unknown as { __garraVoice: { chat: any } }).__garraVoice.chat;
+      return { tocado: c.playedUnits, texto: c.assistantText as string };
+    });
+    // Fim da reprodução, não apenas o início: todas as frases foram tocadas.
+    expect(estado.tocado).toBe([...estado.texto].length);
+    expect(g.synth.map((s) => s.text)).toEqual(['Primeira frase.', 'Segunda frase.']);
+    await expect(page.locator('#voice-transcript .voice-turn[data-interrupted="true"]')).toHaveCount(0);
   });
 
   test('trocar LLM, TTS e voz no meio da chamada mantém a sessão', async ({ page }) => {
