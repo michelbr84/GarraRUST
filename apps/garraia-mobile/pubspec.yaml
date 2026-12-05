@@ -45,6 +45,11 @@ dependencies:
   # whose `hasPermission` signatures disagree and break `flutter build web`.
   record: ^6.2.1
 
+  # Spoken replies in voice conversation mode (#2066): plays the WAV the
+  # gateway returns from `POST /api/tts` and reports when it has finished,
+  # which is what lets the app wait for the end instead of the start.
+  audioplayers: ^6.8.1
+
   # QR code generation & scanning
   qr_flutter: ^4.1.0
   mobile_scanner: ^6.0.2

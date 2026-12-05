@@ -368,6 +368,48 @@ abstract class AppLocalizations {
   /// **'Who are you, Garra?'**
   String get chatSuggestionWhoAreYou;
 
+  /// tooltip: of the AppBar button that turns voice conversation mode off (#2066)
+  ///
+  /// In en, this message translates to:
+  /// **'End voice conversation'**
+  String get chatVoiceModeDisable;
+
+  /// tooltip: of the AppBar button that turns voice conversation mode on (#2066)
+  ///
+  /// In en, this message translates to:
+  /// **'Start voice conversation'**
+  String get chatVoiceModeEnable;
+
+  /// Banner above the input bar while voice conversation mode is on and nothing is playing (#2066)
+  ///
+  /// In en, this message translates to:
+  /// **'Voice conversation on. Hold the mic to talk; the reply is shown and spoken.'**
+  String get chatVoiceModeListening;
+
+  /// Banner above the input bar while the reply is being played aloud (#2066)
+  ///
+  /// In en, this message translates to:
+  /// **'Speaking the reply…'**
+  String get chatVoiceModeSpeaking;
+
+  /// SnackBar when synthesis or playback of the reply failed; the text reply stays on screen (#2066)
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t play the reply aloud. The text is still in the chat.'**
+  String get chatVoiceModeSpeechFailed;
+
+  /// SnackBar when the runtime has no TTS (POST /api/tts answered 503); the text reply stays on screen (#2066)
+  ///
+  /// In en, this message translates to:
+  /// **'Spoken replies are off on this Garra (voice mode is not enabled on the runtime). The text is still in the chat.'**
+  String get chatVoiceModeSpeechUnavailable;
+
+  /// Button in the voice banner that stops the reply being played aloud (#2066)
+  ///
+  /// In en, this message translates to:
+  /// **'Stop'**
+  String get chatVoiceModeStopSpeaking;
+
   /// Return value of _handleAudioRecorded; VoiceInputWidget forwards it to onTranscription, which writes it into the chat Tex
   ///
   /// In en, this message translates to:

@@ -36,7 +36,11 @@ class ChatMessages extends _$ChatMessages {
   /// The reply is streamed into [StreamingReplyState] rather than into this
   /// list: appending here per token would rebuild every bubble on screen. Only
   /// when the turn ends does the finished text become a real message.
-  Future<void> send(String text) async {
+  ///
+  /// [onReply] receives the reply of a turn that completed, right after it
+  /// is in the list and before the mascot's pause — voice mode speaks it
+  /// from there (#2066). A stopped or failed turn never reaches it.
+  Future<void> send(String text, {void Function(String reply)? onReply}) async {
     final conn = requireConnection(ref);
     final streaming = ref.read(streamingReplyStateProvider.notifier);
 
@@ -60,6 +64,7 @@ class ChatMessages extends _$ChatMessages {
           : await ref.read(currentSessionProvider.notifier).ensure();
 
       var reply = '';
+      var completed = false;
       String? failure;
 
       await for (final event in conn.sendMessageStreaming(
@@ -75,6 +80,7 @@ class ChatMessages extends _$ChatMessages {
             streaming.toolFinished();
           case ChatCompleted(:final content):
             reply = content;
+            completed = true;
           case ChatStopped():
             // A cancelled turn is never persisted by the gateway, so the text
             // the user already read exists only here. Keeping it is the whole
@@ -103,6 +109,7 @@ class ChatMessages extends _$ChatMessages {
         ]);
       }
       streaming.finish();
+      if (completed && reply.isNotEmpty) onReply?.call(reply);
 
       ref.read(mascotStateProvider.notifier).set(MascotState.talking);
       await Future<void>.delayed(const Duration(seconds: 2));
