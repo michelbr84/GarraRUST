@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
@@ -415,6 +416,34 @@ class GatewayConnection implements GarraConnection {
       options: Options(contentType: 'multipart/form-data'),
     );
     return r.data?['text'] as String? ?? '';
+  }
+
+  /// `POST /api/tts?fallback=false` (`voice_handler.rs`). With the fallback
+  /// off the gateway answers audio or an error status, never a 200 carrying
+  /// the text back — so a body that is not audio is a failure, not speech.
+  @override
+  Future<Uint8List> synthesize(String text) async {
+    final Response<List<int>> r;
+    try {
+      r = await _dio.post<List<int>>(
+        '/api/tts',
+        queryParameters: const {'fallback': 'false'},
+        data: {'text': text},
+        options: Options(responseType: ResponseType.bytes),
+      );
+    } on DioException catch (e) {
+      // 503 is the gateway saying "voice mode is not enabled" — every
+      // sentence would get the same answer.
+      if (e.response?.statusCode == 503) throw const SpeechUnavailable();
+      rethrow;
+    }
+    final contentType = r.headers.value(Headers.contentTypeHeader) ?? '';
+    final bytes = r.data;
+    if (!contentType.startsWith('audio/') || bytes == null || bytes.isEmpty) {
+      // Internal: the UI shows chatVoiceModeSpeechFailed, never this text.
+      throw const FormatException('TTS body is not audio'); // l10n-ignore
+    }
+    return Uint8List.fromList(bytes);
   }
 }
 

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'chat_event.dart';
 import 'models.dart';
 import 'runtime_config.dart';
@@ -63,6 +65,21 @@ abstract interface class GarraConnection {
 
   // Voice
   Future<String> transcribe(String audioPath);
+
+  /// Speech for [text], as the audio bytes the runtime produced (WAV from
+  /// the gateway). Throws [SpeechUnavailable] when the runtime has no TTS,
+  /// and the transport's own error for anything else — never returns text
+  /// pretending to be audio.
+  Future<Uint8List> synthesize(String text);
+}
+
+/// The runtime answered that it cannot speak at all (voice mode off, no
+/// TTS server): retrying the next sentence would fail the same way.
+class SpeechUnavailable implements Exception {
+  const SpeechUnavailable();
+
+  @override
+  String toString() => 'Speech synthesis unavailable on this runtime'; // l10n-ignore: texto de excecao; a UI mostra chatVoiceModeSpeechUnavailable
 }
 
 /// Thrown when a call needs a runtime and none is configured yet.

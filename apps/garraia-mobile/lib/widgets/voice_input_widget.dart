@@ -19,10 +19,16 @@ class VoiceInputWidget extends StatefulWidget {
   /// Called with the transcription result.
   final void Function(String transcription) onTranscription;
 
+  /// Called once the microphone is actually recording. Voice conversation
+  /// mode uses it to silence a reply still being spoken: pressing the mic
+  /// is a deliberate interruption (#2066).
+  final VoidCallback? onRecordingStarted;
+
   const VoiceInputWidget({
     super.key,
     required this.onAudioRecorded,
     required this.onTranscription,
+    this.onRecordingStarted,
   });
 
   @override
@@ -90,6 +96,7 @@ class _VoiceInputWidgetState extends State<VoiceInputWidget>
       });
 
       _pulseController.repeat(reverse: true);
+      widget.onRecordingStarted?.call();
 
       // Track duration
       _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {

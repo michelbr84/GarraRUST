@@ -171,6 +171,30 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatSuggestionWhoAreYou => 'Who are you, Garra?';
 
   @override
+  String get chatVoiceModeDisable => 'End voice conversation';
+
+  @override
+  String get chatVoiceModeEnable => 'Start voice conversation';
+
+  @override
+  String get chatVoiceModeListening =>
+      'Voice conversation on. Hold the mic to talk; the reply is shown and spoken.';
+
+  @override
+  String get chatVoiceModeSpeaking => 'Speaking the reply…';
+
+  @override
+  String get chatVoiceModeSpeechFailed =>
+      'Couldn\'t play the reply aloud. The text is still in the chat.';
+
+  @override
+  String get chatVoiceModeSpeechUnavailable =>
+      'Spoken replies are off on this Garra (voice mode is not enabled on the runtime). The text is still in the chat.';
+
+  @override
+  String get chatVoiceModeStopSpeaking => 'Stop';
+
+  @override
   String get chatVoiceNoRuntimeConfigured => 'No runtime configured';
 
   @override
