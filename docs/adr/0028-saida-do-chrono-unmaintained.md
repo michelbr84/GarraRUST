@@ -1,6 +1,7 @@
 # ADR 0028 — Saída do `chrono`/`chrono-tz` unmaintained (RUSTSEC-2026-0543/0555)
 
 - **Estado:** proposto — a escolha de alvo (seção [Decisão proposta](#decisão-proposta)) é do dono.
+  O item 1 da decisão proposta (renovar a exceção com prazo) foi decidido em 2026-12-02: `EXPIRA 2027-06-30`, com esta evidência no `reason`. O dono delegou a decisão à rodada de manutenção desse dia. Os itens 2 a 5 seguem propostos.
 - **Data:** 2026-11-20, America/New_York.
 - **Base auditada:** `4bb7693` (`main`).
 - **Issue:** [#1938](https://github.com/michelbr84/GarraRUST/issues/1938). Exceção atual: PR #1939, `deny.toml` e `.cargo/audit.toml`, `EXPIRA 2026-12-31` (decisão D27 do dono).
