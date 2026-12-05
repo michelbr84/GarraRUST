@@ -1,1 +1,1 @@
-- Atualiza a dependência transitiva `websocket-driver` do site de documentação para `0.8.1`.
+- Atualiza a dependência transitiva `websocket-driver` do site de documentação para `0.8.3`, encerrando os advisories de memory exhaustion GHSA-mxfr-rg9v-vp3c, GHSA-pgmr-8h6h-x8vv e GHSA-j7r2-xppq-m353 (alertas Dependabot #82/#83/#84).
