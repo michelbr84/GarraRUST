@@ -44,6 +44,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   bool _showScrollToBottom = false;
   bool _showVoiceInput = false;
 
+  /// What the user said in voice mode while the previous turn was still
+  /// closing; sent as soon as it closes (#2066).
+  String? _queuedSpoken;
+
   @override
   void initState() {
     super.initState();
@@ -120,13 +124,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   Future<void> _submit(String text) async {
     if (_sending) return;
     setState(() => _sending = true);
-    final voice = ref.read(voiceConversationProvider.notifier);
     try {
       await ref
           .read(chatMessagesProvider.notifier)
           .send(
             text,
-            onReply: voice.enabled ? (reply) => unawaited(_speak(reply)) : null,
+            // Always handed over: `speak` itself ignores it when the mode is
+            // off, so turning voice on mid-turn still speaks that reply.
+            onReply: (reply) => unawaited(_speak(reply)),
           );
       _scrollToBottom();
     } catch (e) {
@@ -156,6 +161,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       }
     } finally {
       if (mounted) setState(() => _sending = false);
+      final queued = _queuedSpoken;
+      _queuedSpoken = null;
+      if (queued != null && mounted) unawaited(_submit(queued));
     }
   }
 
@@ -410,9 +418,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 final spoken = text.trim();
                 if (spoken.isEmpty) return;
                 if (_sending) {
-                  // The previous turn is still closing: park what was said
-                  // in the field instead of dropping it.
-                  _inputCtrl.text = spoken;
+                  // The previous turn is still closing (the mascot's pause
+                  // after the reply): send this right after, never drop it.
+                  _queuedSpoken = spoken;
                   return;
                 }
                 _submit(spoken);

@@ -65,6 +65,10 @@ class _FakePlayer implements SpeechPlayer {
   final _pending = <Completer<void>>[];
   int stops = 0;
 
+  /// When set, [stop] waits on it — the platform-channel round trip of the
+  /// real player, during which anything else may run.
+  Completer<void>? stopGate;
+
   bool get playing => _pending.isNotEmpty;
 
   @override
@@ -88,6 +92,8 @@ class _FakePlayer implements SpeechPlayer {
   @override
   Future<void> stop() async {
     stops++;
+    final gate = stopGate;
+    if (gate != null) await gate.future;
     while (_pending.isNotEmpty) {
       _pending.removeAt(0).complete();
     }
@@ -241,6 +247,25 @@ void main() {
       player.finish();
       expect(await second, SpeakOutcome.completed);
     });
+
+    test(
+      'turning the mode off while a new reply waits on stop keeps it off',
+      () async {
+        voice().enable();
+        unawaited(voice().speak(_longReply));
+        await settle();
+        player.stopGate = Completer<void>();
+        final second = voice().speak('Outra resposta.');
+        await settle();
+        // The user turns the mode off while `stop` is still on its way.
+        final off = voice().disable();
+        player.stopGate!.complete();
+        await off;
+        expect(await second, SpeakOutcome.interrupted);
+        expect(status(), VoiceModeStatus.off);
+        expect(player.played, isNot(contains('Outra resposta.')));
+      },
+    );
 
     test('nothing is spoken while the mode is off', () async {
       expect(await voice().speak('Oi.'), SpeakOutcome.interrupted);

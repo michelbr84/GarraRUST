@@ -109,7 +109,13 @@ class ChatMessages extends _$ChatMessages {
         ]);
       }
       streaming.finish();
-      if (completed && reply.isNotEmpty) onReply?.call(reply);
+      if (completed && reply.isNotEmpty && onReply != null) {
+        // The text is already committed; nothing on the voice side may turn
+        // this turn into a failure that rolls it back.
+        try {
+          onReply(reply);
+        } catch (_) {}
+      }
 
       ref.read(mascotStateProvider.notifier).set(MascotState.talking);
       await Future<void>.delayed(const Duration(seconds: 2));

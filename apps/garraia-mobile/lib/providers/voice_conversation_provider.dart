@@ -106,6 +106,10 @@ class VoiceConversation extends _$VoiceConversation {
     if (conn == null) return SpeakOutcome.failed;
     final player = ref.read(speechPlayerProvider);
     await player.stop();
+    // `stop` crosses the platform channel: the user may have stopped, turned
+    // the mode off or left the chat meanwhile. Writing `speaking` then would
+    // switch a disabled mode back on (or throw on a disposed provider).
+    if (!current()) return SpeakOutcome.interrupted;
     state = VoiceModeStatus.speaking;
 
     Future<Uint8List>? next = conn.synthesize(chunks.first);
