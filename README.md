@@ -780,6 +780,20 @@ anyone paired over IRC up to v0.5.2 needs a new `/pair` code, and an owner
 paired over IRC edits `allowlist.json` once.
 See [What's New in v0.5.3](https://github.com/michelbr84/GarraRUST/wiki/Whats-New-v0.5.3).
 
+**v0.5.4** (Dec 2026) is a maintenance release. It closes the two advisory
+batches published in early December — thirteen for `wasmtime` 51.0.0,
+including two 9.8 in Cranelift, and three memory-exhaustion entries in the
+documentation site's `websocket-driver` — renews the temporary
+`unmaintained` exceptions with new deadlines, and hardens the indirect
+injection guard once more: precomposed and uppercase Cyrillic lookalikes and
+77 hand-picked non-decomposing Latin letters no longer break the pattern, and
+default-ignorable fillers join the invisible list. `rmcp` moves to 3.12.0,
+the first line where `chrono` is optional. The web Voice Chat now requires
+350 ms of sustained speech above the measured speaker echo before barging in,
+so echo and short noise no longer cut a spoken answer, and the Android app
+gains a voice conversation mode. No configuration migration is needed.
+See [What's New in v0.5.4](https://github.com/michelbr84/GarraRUST/wiki/Whats-New-v0.5.4).
+
 ## Contributing
 
 GarraIA is MIT-licensed open source. Join the

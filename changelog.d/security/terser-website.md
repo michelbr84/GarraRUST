@@ -1,1 +1,0 @@
-- Atualiza a dependência transitiva `terser` do site de documentação para `5.51.4`.
