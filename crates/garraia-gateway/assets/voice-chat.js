@@ -9,6 +9,15 @@ const MAX_IDLE_MS = 5 * 60 * 1000;
 const MAX_CALL_MS = 60 * 60 * 1000;
 const MAX_AUDIO_QUEUE = 8;
 const STOP_ACK_MS = 5000;
+// Barge-in enquanto o assistente fala (#2065): o microfone ouve a própria
+// resposta (eco residual do alto-falante). Medido sem prova da causa raiz, o
+// guarda é defensivo: exige um onset mais longo e um nível claramente acima do
+// eco observado nos primeiros 400 ms de cada reprodução, para que ruído
+// ambiente ou o próprio eco não cortem a resposta. Interromper de propósito
+// continua valendo: fala sustentada acima do eco inicia o turno como antes.
+const BARGE_IN_ONSET_MS = 350;
+const ECHO_SETTLE_FRAMES = 20;
+const ECHO_MARGIN = 1.6;
 const STATES = {
   idle: 'Pronto para conversar', connecting: 'Conectando…', listening: 'Estou escutando',
   'user-speaking': 'Pode falar…', processing: 'Pensando…', speaking: 'GarraIA está falando',
@@ -45,15 +54,20 @@ export class VoiceActivityDetector {
     this.candidateMs = this.quietMs = this.durationMs = 0;
   }
   threshold() { return Math.max(.012, this.noise * 3.5); }
-  push(samples, rms) {
+  /**
+   * `bargeIn` (#2065) narrows only the START of an utterance: the release
+   * hysteresis below keeps the documented threshold. Without it the caller gets
+   * the historical 120 ms onset on the absolute floor.
+   */
+  push(samples, rms, { minRms = this.threshold(), onsetMs = this.minSpeechMs } = {}) {
     const ms = samples.length / SAMPLE_RATE * 1000;
     const threshold = this.threshold();
     if (!this.active) {
       this.preRoll.push(samples);
       while (this.preRoll.length > this.preRollFrames) this.preRoll.shift();
       if (rms < threshold) this.noise = this.noise * .98 + rms * .02;
-      this.candidateMs = rms >= threshold ? this.candidateMs + ms : 0;
-      if (this.candidateMs < this.minSpeechMs) return {};
+      this.candidateMs = rms >= minRms ? this.candidateMs + ms : 0;
+      if (this.candidateMs < onsetMs) return {};
       this.active = true;
       this.frames = this.preRoll.slice();
       this.preRoll = [];
@@ -149,7 +163,7 @@ export class VoiceChat {
     this.catalog = { stt: [], tts: [] };
     this.active = this.ready = this.muted = this.turnActive = false;
     this.generation = this.lifecycle = this.retries = this.turnSeq = this.pendingUtterances = 0;
-    this.textQueue = []; this.audioQueue = [];
+    this.textQueue = []; this.audioQueue = []; this.echoGuard = null;
     this.ttsControllers = new Set(); this.sttControllers = new Set();
     this.sttChain = Promise.resolve(); this.carryText = '';
     this.turnId = ''; this.stopTurnId = '';
@@ -446,7 +460,26 @@ export class VoiceChat {
     if (!this.active || !this.ready || this.muted || !(samples instanceof Float32Array)) return;
     this.micLevel = Math.min(1, rms * 8);
     if (!this.vad.active) this.vad.silenceMs = Number(this.el('silence').value) || 800;
-    const event = this.vad.push(samples, rms);
+    // #2065: while the assistant speaks, the microphone also hears the answer.
+    // The first 400 ms of a playback measure that echo floor; from there a
+    // barge-in must be clearly louder and sustained, so noise or the echo
+    // itself cannot cut the sentence. Frame-counted, like the rest of the VAD,
+    // so a background tab or a test burst cannot skew it by wall clock.
+    const playing = this.isPlayingAudio();
+    if (!playing) {
+      this.echoGuard = null;
+    } else if (!this.echoGuard) {
+      this.echoGuard = { frames: 0, peak: 0 };
+    }
+    if (this.echoGuard && this.echoGuard.frames < ECHO_SETTLE_FRAMES) {
+      this.echoGuard.frames++;
+      this.echoGuard.peak = Math.max(this.echoGuard.peak, rms);
+      return;
+    }
+    const options = this.echoGuard
+      ? { minRms: Math.max(this.vad.threshold(), this.echoGuard.peak * ECHO_MARGIN), onsetMs: BARGE_IN_ONSET_MS }
+      : {};
+    const event = this.vad.push(samples, rms, options);
     if (event.started) {
       this.lastActivity = performance.now();
       this.utteranceSettings = this.settings();
@@ -711,7 +744,7 @@ export class VoiceChat {
   }
   abortAudio() {
     for (const controller of this.ttsControllers) controller.abort(); this.ttsControllers.clear();
-    this.textQueue = []; this.audioQueue = []; this.phraseBuffer = ''; this.synthesizing = null; this.playing = null;
+    this.textQueue = []; this.audioQueue = []; this.phraseBuffer = ''; this.synthesizing = null; this.playing = null; this.echoGuard = null;
     if (this.source) { this.source.onended = null; try { this.source.stop(); this.source.disconnect(); } catch { /* already stopped */ } this.source = null; }
   }
   toggleMute() {
