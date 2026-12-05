@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +8,7 @@ import '../l10n/l10n.dart';
 import '../providers/auth_provider.dart';
 import '../providers/chat_provider.dart';
 import '../providers/streaming_reply_provider.dart';
+import '../providers/voice_conversation_provider.dart';
 import '../runtime/runtime_config.dart';
 import '../runtime/runtime_providers.dart';
 import '../services/offline_queue.dart';
@@ -17,6 +20,7 @@ import '../widgets/slash_suggestions.dart';
 import '../widgets/streaming_bubble.dart';
 import '../widgets/typing_indicator.dart';
 import '../widgets/voice_input_widget.dart';
+import '../widgets/voice_mode_banner.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   /// Gateway session to open (deep link `garraia://chat/<id>`); null keeps
@@ -39,6 +43,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   bool _sending = false;
   bool _showScrollToBottom = false;
   bool _showVoiceInput = false;
+
+  /// What the user said in voice mode while the previous turn was still
+  /// closing; sent as soon as it closes (#2066).
+  String? _queuedSpoken;
 
   @override
   void initState() {
@@ -108,9 +116,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final text = _inputCtrl.text.trim();
     if (text.isEmpty || _sending) return;
     _inputCtrl.clear();
+    await _submit(text);
+  }
+
+  /// Sends [text] as one turn. In voice conversation mode the reply, once
+  /// committed to the chat as text, is also spoken (#2066).
+  Future<void> _submit(String text) async {
+    if (_sending) return;
     setState(() => _sending = true);
     try {
-      await ref.read(chatMessagesProvider.notifier).send(text);
+      await ref
+          .read(chatMessagesProvider.notifier)
+          .send(
+            text,
+            // Always handed over: `speak` itself ignores it when the mode is
+            // off, so turning voice on mid-turn still speaks that reply.
+            onReply: (reply) => unawaited(_speak(reply)),
+          );
       _scrollToBottom();
     } catch (e) {
       if (mounted) {
@@ -139,6 +161,59 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       }
     } finally {
       if (mounted) setState(() => _sending = false);
+      final queued = _queuedSpoken;
+      _queuedSpoken = null;
+      if (queued != null && mounted) unawaited(_submit(queued));
+    }
+  }
+
+  Future<void> _speak(String reply) async {
+    final outcome = await ref
+        .read(voiceConversationProvider.notifier)
+        .speak(reply);
+    if (!mounted) return;
+    final l10n = context.l10n;
+    final message = switch (outcome) {
+      SpeakOutcome.unavailable => l10n.chatVoiceModeSpeechUnavailable,
+      SpeakOutcome.failed => l10n.chatVoiceModeSpeechFailed,
+      SpeakOutcome.completed || SpeakOutcome.interrupted => null,
+    };
+    if (message != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> _toggleVoiceMode() async {
+    final voice = ref.read(voiceConversationProvider.notifier);
+    if (voice.enabled) {
+      await voice.disable();
+    } else {
+      voice.enable();
+    }
+  }
+
+  /// Voice mode's transcription: unlike the dictation path below, a failure
+  /// is reported on its own and yields nothing, so an error message is never
+  /// sent to the agent as if the user had said it.
+  Future<String> _transcribeForVoiceMode(String audioPath) async {
+    final l10n = context.l10n;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final conn = ref.read(garraConnectionProvider);
+      if (conn == null) {
+        messenger.showSnackBar(
+          SnackBar(content: Text(l10n.chatVoiceNoRuntimeConfigured)),
+        );
+        return '';
+      }
+      return await conn.transcribe(audioPath);
+    } catch (_) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(l10n.chatVoiceTranscribeError)),
+      );
+      return '';
     }
   }
 
@@ -180,6 +255,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
     final isCloud =
         ref.watch(runtimeConfigStateProvider).value?.mode == RuntimeMode.cloud;
+    final voiceStatus = ref.watch(voiceConversationProvider);
+    final voiceMode = voiceStatus != VoiceModeStatus.off;
     final l10n = context.l10n;
 
     return Scaffold(
@@ -194,6 +271,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         ),
         centerTitle: true,
         actions: [
+          IconButton(
+            key: const ValueKey('voice-mode-toggle'),
+            icon: Icon(
+              voiceMode ? Icons.voice_over_off : Icons.record_voice_over,
+            ),
+            tooltip: voiceMode
+                ? l10n.chatVoiceModeDisable
+                : l10n.chatVoiceModeEnable,
+            onPressed: _toggleVoiceMode,
+          ),
           IconButton(
             icon: const Icon(Icons.devices_rounded),
             tooltip: l10n.chatPairDevicesTooltip,
@@ -297,6 +384,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             ),
           ),
 
+          VoiceModeBanner(
+            status: voiceStatus,
+            onStopSpeaking: () =>
+                ref.read(voiceConversationProvider.notifier).stopSpeaking(),
+          ),
+
           // Input bar
           _InputBar(
             controller: _inputCtrl,
@@ -304,12 +397,35 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             streaming: streaming,
             onSend: _send,
             onStop: _stop,
-            showVoiceInput: _showVoiceInput,
-            onToggleVoice: () {
-              setState(() => _showVoiceInput = !_showVoiceInput);
-            },
-            onAudioRecorded: _handleAudioRecorded,
+            // In voice mode the mic is always out: talking is the input.
+            showVoiceInput: _showVoiceInput || voiceMode,
+            // Nothing to toggle while voice mode holds the mic open.
+            onToggleVoice: voiceMode
+                ? null
+                : () => setState(() => _showVoiceInput = !_showVoiceInput),
+            onAudioRecorded: voiceMode
+                ? _transcribeForVoiceMode
+                : _handleAudioRecorded,
+            onRecordingStarted: voiceMode
+                ? () => ref
+                      .read(voiceConversationProvider.notifier)
+                      .stopSpeaking()
+                : null,
             onTranscription: (text) {
+              if (voiceMode) {
+                // Spoken turns go straight out; the text field stays free
+                // for typing.
+                final spoken = text.trim();
+                if (spoken.isEmpty) return;
+                if (_sending) {
+                  // The previous turn is still closing (the mascot's pause
+                  // after the reply): send this right after, never drop it.
+                  _queuedSpoken = spoken;
+                  return;
+                }
+                _submit(spoken);
+                return;
+              }
               _inputCtrl.text = text;
               setState(() => _showVoiceInput = false);
             },
@@ -329,8 +445,9 @@ class _InputBar extends StatelessWidget {
   final VoidCallback onSend;
   final VoidCallback onStop;
   final bool showVoiceInput;
-  final VoidCallback onToggleVoice;
+  final VoidCallback? onToggleVoice;
   final Future<String> Function(String) onAudioRecorded;
+  final VoidCallback? onRecordingStarted;
   final void Function(String) onTranscription;
 
   const _InputBar({
@@ -343,6 +460,7 @@ class _InputBar extends StatelessWidget {
     required this.onToggleVoice,
     required this.onAudioRecorded,
     required this.onTranscription,
+    this.onRecordingStarted,
   });
 
   @override
@@ -360,6 +478,7 @@ class _InputBar extends StatelessWidget {
               child: VoiceInputWidget(
                 onAudioRecorded: onAudioRecorded,
                 onTranscription: onTranscription,
+                onRecordingStarted: onRecordingStarted,
               ),
             ),
           Padding(

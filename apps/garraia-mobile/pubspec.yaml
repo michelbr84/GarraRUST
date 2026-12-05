@@ -6,7 +6,7 @@ publish_to: none
 
 environment:
   sdk: ">=3.10.0 <4.0.0"
-  flutter: ">=3.38.0"
+  flutter: ">=3.44.0"
 
 dependencies:
   flutter:
@@ -44,6 +44,11 @@ dependencies:
   # 5.1.2 resolved record_platform_interface 1.5.0 next to record_web 1.1.9,
   # whose `hasPermission` signatures disagree and break `flutter build web`.
   record: ^6.2.1
+
+  # Spoken replies in voice conversation mode (#2066): plays the WAV the
+  # gateway returns from `POST /api/tts` and reports when it has finished,
+  # which is what lets the app wait for the end instead of the start.
+  audioplayers: ^6.8.1
 
   # QR code generation & scanning
   qr_flutter: ^4.1.0

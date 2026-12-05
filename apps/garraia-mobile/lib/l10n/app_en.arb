@@ -200,6 +200,34 @@
   "@chatSuggestionWhoAreYou": {
     "description": "ActionChip label in _EmptyChat._suggestions (also sent as the prompt when tapped)"
   },
+  "chatVoiceModeDisable": "End voice conversation",
+  "@chatVoiceModeDisable": {
+    "description": "tooltip: of the AppBar button that turns voice conversation mode off (#2066)"
+  },
+  "chatVoiceModeEnable": "Start voice conversation",
+  "@chatVoiceModeEnable": {
+    "description": "tooltip: of the AppBar button that turns voice conversation mode on (#2066)"
+  },
+  "chatVoiceModeListening": "Voice conversation on. Hold the mic to talk; the reply is shown and spoken.",
+  "@chatVoiceModeListening": {
+    "description": "Banner above the input bar while voice conversation mode is on and nothing is playing (#2066)"
+  },
+  "chatVoiceModeSpeaking": "Speaking the reply…",
+  "@chatVoiceModeSpeaking": {
+    "description": "Banner above the input bar while the reply is being played aloud (#2066)"
+  },
+  "chatVoiceModeSpeechFailed": "Couldn't play the reply aloud. The text is still in the chat.",
+  "@chatVoiceModeSpeechFailed": {
+    "description": "SnackBar when synthesis or playback of the reply failed; the text reply stays on screen (#2066)"
+  },
+  "chatVoiceModeSpeechUnavailable": "Spoken replies are off on this Garra (voice mode is not enabled on the runtime). The text is still in the chat.",
+  "@chatVoiceModeSpeechUnavailable": {
+    "description": "SnackBar when the runtime has no TTS (POST /api/tts answered 503); the text reply stays on screen (#2066)"
+  },
+  "chatVoiceModeStopSpeaking": "Stop",
+  "@chatVoiceModeStopSpeaking": {
+    "description": "Button in the voice banner that stops the reply being played aloud (#2066)"
+  },
   "chatVoiceNoRuntimeConfigured": "No runtime configured",
   "@chatVoiceNoRuntimeConfigured": {
     "description": "Return value of _handleAudioRecorded; VoiceInputWidget forwards it to onTranscription, which writes it into the chat Tex"
