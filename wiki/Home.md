@@ -23,6 +23,14 @@ Bem-vindo à wiki pública do **GarraIA** — framework de agentes de IA em Rust
 
 ## Novidades
 
+- **[v0.5.4 — Novidades](Novidades-v0.5.4)** · **[What's New in v0.5.4 (English)](Whats-New-v0.5.4)**
+  — manutenção sobre a v0.5.3: **wasmtime 51.0.1** encerra 13 advisories
+  (#2068) e o site sai do `websocket-driver` 0.8.1 para 0.8.3 (#82/#83/#84);
+  as exceções de `unmaintained` ganham prazo novo (#1938, #1667); o guard de
+  injeção indireta vê sósia cirílico maiúsculo e precomposto e 77 letras
+  latinas sem decomposição (#2052, #1909); o Voice Chat web deixa de cortar a
+  resposta falada por eco do alto-falante (#2065) e o app Android ganha o
+  modo de conversa por voz (#2066); `rmcp` 3.12.0 (#1938).
 - **[v0.5.3 — Novidades](Novidades-v0.5.3)** · **[What's New in v0.5.3 (English)](Whats-New-v0.5.3)**
   — corrige o aviso **GHSA-g6c8-mx6x-5g92**: no IRC, um nick igual ao id de
   alguém de outro canal não passa mais pela allowlist, que agora só aceita

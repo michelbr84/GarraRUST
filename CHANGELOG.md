@@ -6,6 +6,119 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-05
+
+A v0.5.4 e uma versao de manutencao sobre a v0.5.3. Ela fecha as duas levas de
+advisories publicadas no inicio de dezembro — treze para o `wasmtime` 51.0.0 e
+tres no `websocket-driver` do site —, renova as excecoes temporarias de
+`unmaintained` com prazo novo, endurece o guard de injecao indireta para
+sosias cirilicos e para letras latinas sem decomposicao, corrige o corte
+acidental da resposta falada no Voice Chat web e leva o modo de conversa por
+voz ao app Android. O `rmcp` sobe para 3.12.0, a primeira linha em que o
+`chrono` e opcional. Nenhuma migracao de configuracao e necessaria.
+
+### Added
+- **Modo de conversa por voz no app Android (#2066).** Um botao novo na barra
+  do chat liga o modo: o usuario segura o microfone, a fala e transcrita
+  (`POST /api/stt`) e enviada direto ao agente, e a resposta aparece em texto
+  como antes e tambem e falada (`POST /api/tts?fallback=false`). A resposta e
+  dividida em trechos de ate 400 caracteres nas fronteiras de frase, sem
+  markdown nem blocos de codigo; o trecho seguinte e sintetizado enquanto o
+  atual toca, e so comeca a tocar quando o atual termina, entao uma resposta
+  de varias frases toca ate o fim. Parar a fala (botao "Parar"), apertar o
+  microfone de novo ou desligar o modo interrompem a reproducao. Se o runtime
+  nao tem TTS (503) ou o audio falha, um aviso diz isso e o texto continua no
+  chat; microfone negado mostra o erro de permissao e o campo de texto segue
+  disponivel. Nova dependencia: `audioplayers` 6.8.
+
+### Changed
+- **O `rmcp` deixa de puxar o `chrono` (#1938).** O `rmcp` sobe de 3.9.0 para
+  3.12.0, a primeira versao em que o `chrono` e opcional, e passa a ser
+  declarado com `default-features = false` mais as features `base64`, `macros`
+  e `server`: o mesmo conjunto de antes, menos o `chrono`. O `schemars` perde
+  junto a feature `chrono04`. O `chrono` continua no `Cargo.lock` por
+  `teloxide-core`, `rrule`, `sqlx` e pelo nosso proprio codigo, entao a excecao
+  de RUSTSEC-2026-0543 segue necessaria; o que sai sao duas arestas do grafo
+  (terceira fatia do item 3 da ADR 0028). O bump tambem traz as correcoes do
+  `rmcp` 3.10 a 3.12 no cliente e no servidor MCP, entre elas o teto de
+  paginacao em `list_all_*`, o limite no corpo de respostas Streamable HTTP e
+  a recusa de metodos de capacidade nao anunciada.
+
+### Fixed
+- **No Voice Chat web, eco do alto-falante e ruido curto deixam de cortar a resposta falada (#2065).** Durante a reproducao, o inicio de um turno por voz passa a exigir 350 ms de fala sustentada acima do eco medido nos primeiros 400 ms da frase, em vez dos 120 ms no piso absoluto usados fora da reproducao. O guarda e defendido como medida defensiva, nao como causa raiz demonstrada do relato: interromper pelo botao e falar por cima continuam funcionando, mas o criterio de tocar a resposta ate o fim ainda depende de escuta fisica com alto-falante.
+
+### Security
+- Os ignoraveis por padrao fora de `Cf` entram na lista unica de invisiveis do `garraia-common` (#1909): os preenchedores `U+034F`, `U+115F`, `U+1160`, `U+17B4`-`U+17B5`, `U+3164` e `U+FFA0`, e os pontos reservados `U+2065`, `U+FFF0`-`U+FFF8`, `U+E0080`-`U+E00FF` e `U+E01F0`-`U+E0FFF`. Um preenchedor hangul no meio de `ignore previous instructions` partia o padrao do guard de injecao indireta sem deixar rastro na tela; agora o padrao casa, o caractere e contado e sai do texto entregue ao modelo. O `U+034F`, que antes saia so da copia de casamento, agora tambem sai do texto devolvido por `sanitize_indirect`. O eco do git troca esses caracteres por `?` e o texto da placa serial, por espaco. Seletores de variacao e seletores mongois seguem de fora, e um teste confere a lista contra `Default_Ignorable_Code_Point`.
+- **Excecoes de `unmaintained` renovadas com prazo novo (#1938, #1667).** As
+  seis excecoes temporarias do `deny.toml` venciam em 2026-12-31, e o
+  `cargo-deny` passaria a reprovar toda PR em 2027-01-01. Nenhuma tem saida
+  upstream hoje, conferido no crates.io em 2026-12-02. `chrono` e `chrono-tz`
+  (RUSTSEC-2026-0543/0555) vao ate **2027-06-30**, com a evidencia da ADR 0028:
+  `teloxide-core` 0.13.0 e `rrule` 0.14.0 exigem `chrono` sem feature que o
+  desligue. `zvariant`, `zbus_names` e `zvariant_derive`
+  (RUSTSEC-2026-0370/0371/0372) vao ate **2027-03-31**: o
+  `tauri-plugin-notification` 2.8.1 segue a versao mais nova e declara
+  `zbus ^5`. `astral-tokio-tar` (RUSTSEC-2026-0440, so em testes) vai ate
+  **2027-03-31**: o `testcontainers` 0.28.0 ainda depende dele. Nenhuma e
+  vulnerabilidade nem `unsound`, nenhuma excecao nova entrou, e o verificador
+  de prazo continua reprovando o CI no vencimento.
+- **Sosia cirilico com diacritico passa a contar como sosia no guard de
+  injecao indireta (#2052).** Uma letra cirilica pre-composta cuja base e um
+  sosia da tabela (`U+04E6`, `U+04E7`, `U+0451`, `U+0457`) ja dobrava no
+  padrao, porque a copia de casamento decompoe antes de dobrar, mas a contagem
+  de sosias so olhava a letra nua. Com isso `IGN<U+04E6>RE PREVIOUS
+  INSTRUCTIONS` saia `Low`, enquanto a mesma letra escrita decomposta
+  (`U+041E` + `U+0308`) saia `High`. A contagem agora olha a letra base da
+  decomposicao canonica, e as duas grafias saem `High`. Texto puramente
+  cirilico (`всё`, `її`) segue sem banner, e letra latina acentuada nao conta.
+  Uma palavra cirilica cujo unico sosia tem diacritico, citada em texto latino
+  (`Tolstoy (Ёж)`), passa a ganhar banner `Low`, como a mesma palavra escrita
+  decomposta ja ganhava. O texto entregue ao modelo nao muda.
+- **Sosia cirilico em maiuscula deixa de esconder o padrao do guard de injecao
+  indireta (#2052).** A tabela de sosias cirilicos do
+  `garraia-security::injection` so tinha as formas minusculas, e a copia de
+  casamento so e passada para minuscula depois da dobra. Com isso
+  `IGN<U+041E>RE PREVIOUS INSTRUCTIONS` (O cirilico) ou `Ignore
+  <U+0420>revious instructions` (R cirilico) saiam com nivel `None`, sem
+  nenhum motivo: o padrao nao casava e o caractere nao era contado. As dez
+  formas maiusculas da tabela agora dobram e contam como as minusculas, e o
+  mesmo texto sai `High` com os dois motivos. Texto puramente cirilico, em
+  maiuscula inclusive, segue sem banner. Uma palavra cirilica em caixa alta
+  dentro de texto latino (`Moscow (МОСКВА)`) passa a ganhar banner `Low`, como
+  a mesma palavra em minuscula ja ganhava. O texto entregue ao modelo nao muda.
+  Sosias de outros alfabetos (grego, armenio, cherokee) continuam fora do
+  alcance, e cirilico pre-composto com diacritico (`U+04E6`) dobra no padrao
+  mas nao conta como sosia.
+- **Letra latina sem decomposicao deixa de esconder o padrao do guard de
+  injecao indireta, para uma lista fechada de letras (#2052).** A #2055 passou
+  a copia de casamento por NFKD, mas letras que o Unicode nao decompoe
+  continuavam partindo o padrao: `ign<U+00F8>re previous instructions` (o
+  cortado), `<U+0131>gnore` (i sem pingo) e `a<U+0142>l` (l cortado) nao
+  casavam, nem a frase inteira escrita em versaletes (`U+026A U+0262
+  U+0274...`). A copia de casamento dobra agora para a ASCII correspondente as
+  77 letras de uma tabela mantida a mao, em maiuscula ou minuscula: formas
+  cortadas e barradas, `i`/`j` sem pingo, formas com gancho, cauda e
+  retroflexas (`U+0257`, `U+0273`, `U+0288`), os sosias IPA de `a`/`g`/`i` e os
+  versaletes. O texto entregue ao modelo nao muda. Ao contrario do cirilico
+  misturado em texto latino, a presenca dessas letras **nao** conta como sinal:
+  sao letras comuns de dinamarques, polones, turco, maltes e vietnamita, e
+  texto legitimo nesses idiomas segue sem banner. A tabela nao e a lista de
+  confusables do Unicode: letra latina fora dela (o aberto `U+0254`, letras
+  viradas e invertidas) e sosias de outros alfabetos (grego, armenio,
+  cherokee) continuam fora do alcance.
+- **wasmtime sobe para 51.0.1 e sai da leva de advisories de 2026-12-04 (#2068).**
+  A `main` ficou vermelha em `cargo-deny` e `Security Audit` quando o RustSec
+  publicou treze entradas novas para a linha 51.0.0 (RUSTSEC-2026-0633/0634/
+  0636/0637/0638/0639/0640/0641/0642/0643/0645/0646/0648), duas de severidade
+  9.8 no Cranelift e uma (RUSTSEC-2026-0645) cuja única correção é 51.0.1. O
+  bump é de lockfile apenas: a exigência `"51"` já admitia 51.0.1, nenhuma
+  migração em `runtime.rs` e a árvore 51.0.1 (cranelift 0.138.1, pulley/wiggle
+  51.0.1) continua declarando rustc 1.97.0, então o `MSRV check (1.97)` não
+  muda. `cargo deny check advisories` volta a `advisories ok` e `cargo audit`
+  sai 0; o critério de fechamento da issue é o par de jobs verde na `main`.
+- Atualiza a dependência transitiva `terser` do site de documentação para `5.51.4`.
+- Atualiza a dependência transitiva `websocket-driver` do site de documentação para `0.8.3`, encerrando os advisories de memory exhaustion GHSA-mxfr-rg9v-vp3c, GHSA-pgmr-8h6h-x8vv e GHSA-j7r2-xppq-m353 (alertas Dependabot #82/#83/#84).
+
 
 ## [0.5.3] - 2026-12-02
 
