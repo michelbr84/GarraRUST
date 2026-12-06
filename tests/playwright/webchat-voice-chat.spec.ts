@@ -437,6 +437,69 @@ test.describe('#1754 — chamada simulada', () => {
     await expect(page.locator('#voice-transcript .voice-turn[data-interrupted="true"]')).toHaveCount(0);
   });
 
+  test('#2065: eco residual entre frases de um turno ainda em curso não interrompe', async ({ page }) => {
+    const g = await abrirVoz(page, { ttsSeconds: 1 });
+    await iniciar(page, g);
+    await falar(page, 400, 1000);
+    const turno = await esperarTurno(g, 1);
+    // Só a primeira frase chega: o resto do texto ainda está sendo gerado, então
+    // entre o fim do áudio e a próxima síntese existe uma janela sem reprodução.
+    responder(g, { type: 'delta', turn_id: turno.turn_id, content: 'Primeira frase. ' });
+    await expect(page.locator('#voice-stage')).toHaveAttribute('data-state', 'speaking', { timeout: 10_000 });
+    await page.waitForFunction(() => Boolean((window as unknown as { __garraVoice: { chat: any } }).__garraVoice.chat.source), null, {
+      polling: 20, timeout: 10_000,
+    });
+
+    // Frames do microfone durante a primeira frase medem o piso do eco, como no
+    // caminho real (o worklet entrega ~50 frames por segundo o tempo todo).
+    await page.evaluate(() => {
+      const chat = (window as unknown as { __garraVoice: { chat: any } }).__garraVoice.chat;
+      const frame = (amp: number) => {
+        const samples = new Float32Array(320);
+        for (let i = 0; i < 320; i++) samples[i] = amp * Math.sin(i * 0.3);
+        return { samples, rms: amp / Math.SQRT2 };
+      };
+      for (let t = 0; t < 500; t += 20) chat.onPcm(frame(0.04)); // eco: rms 0,028
+    });
+
+    // A reprodução termina antes de o resto do texto chegar; a cauda do
+    // alto-falante continua sendo ouvida com o turno aberto.
+    await page.waitForFunction(() => !(window as unknown as { __garraVoice: { chat: any } }).__garraVoice.chat.source, null, {
+      polling: 20, timeout: 10_000,
+    });
+    await page.evaluate(() => {
+      const chat = (window as unknown as { __garraVoice: { chat: any } }).__garraVoice.chat;
+      const frame = (amp: number) => {
+        const samples = new Float32Array(320);
+        for (let i = 0; i < 320; i++) samples[i] = amp * Math.sin(i * 0.3);
+        return { samples, rms: amp / Math.SQRT2 };
+      };
+      for (let t = 0; t < 300; t += 20) chat.onPcm(frame(0.04)); // cauda do eco
+      for (let t = 0; t < 100; t += 20) chat.onPcm(frame(0)); // silêncio
+    });
+
+    await page.waitForTimeout(300);
+    expect(stops(g)).toHaveLength(0);
+    await expect(page.locator('#voice-transcript .voice-turn[data-interrupted="true"]')).toHaveCount(0);
+
+    // O turno sobreviveu: o resto do texto é sintetizado e a resposta chega ao fim.
+    responder(g, { type: 'delta', turn_id: turno.turn_id, content: 'Segunda frase.' });
+    responder(g, {
+      type: 'message', turn_id: turno.turn_id, content: 'Primeira frase. Segunda frase.',
+      provider: 'primeiro', model: 'modelo-a', fallback: false,
+    });
+    await expect.poll(() => g.synth.map((s) => s.text), { timeout: 10_000 }).toEqual([
+      'Primeira frase.', 'Segunda frase.',
+    ]);
+    await expect(page.locator('#voice-stage')).toHaveAttribute('data-state', 'listening', { timeout: 15_000 });
+    const estado = await page.evaluate(() => {
+      const c = (window as unknown as { __garraVoice: { chat: any } }).__garraVoice.chat;
+      return { tocado: c.playedUnits, texto: c.assistantText as string };
+    });
+    expect(estado.tocado).toBe([...estado.texto].length);
+    await expect(page.locator('#voice-transcript .voice-turn[data-interrupted="true"]')).toHaveCount(0);
+  });
+
   test('trocar LLM, TTS e voz no meio da chamada mantém a sessão', async ({ page }) => {
     const g = await abrirVoz(page, { transcripts: ['primeira', 'segunda'] });
     await iniciar(page, g);

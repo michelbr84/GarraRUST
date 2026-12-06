@@ -18,6 +18,11 @@ const STOP_ACK_MS = 5000;
 const BARGE_IN_ONSET_MS = 350;
 const ECHO_SETTLE_FRAMES = 20;
 const ECHO_MARGIN = 1.6;
+// O eco não termina no último sample: o alto-falante e a sala continuam
+// soando por algumas centenas de milissegundos. O guarda é mantido por 25
+// frames (500 ms) depois que a reprodução para, senão a cauda sozinha rearmava
+// o onset de 120 ms enquanto o turno ainda transmitia a próxima frase.
+const ECHO_TAIL_FRAMES = 25;
 const STATES = {
   idle: 'Pronto para conversar', connecting: 'Conectando…', listening: 'Estou escutando',
   'user-speaking': 'Pode falar…', processing: 'Pensando…', speaking: 'GarraIA está falando',
@@ -464,12 +469,18 @@ export class VoiceChat {
     // The first 400 ms of a playback measure that echo floor; from there a
     // barge-in must be clearly louder and sustained, so noise or the echo
     // itself cannot cut the sentence. Frame-counted, like the rest of the VAD,
-    // so a background tab or a test burst cannot skew it by wall clock.
+    // so a background tab or a test burst cannot skew it by wall clock. The
+    // guard is held for a short tail after the last sample: during a streaming
+    // turn the next phrase may still be synthesizing, and the speaker tail
+    // alone must not re-arm the historical 120 ms onset.
     const playing = this.isPlayingAudio();
-    if (!playing) {
-      this.echoGuard = null;
-    } else if (!this.echoGuard) {
-      this.echoGuard = { frames: 0, peak: 0 };
+    if (playing) {
+      if (!this.echoGuard) this.echoGuard = { frames: 0, peak: 0, idle: 0 };
+      else if (this.echoGuard.idle) { this.echoGuard.frames = 0; this.echoGuard.peak = 0; }
+      this.echoGuard.idle = 0;
+    } else if (this.echoGuard) {
+      this.echoGuard.idle++;
+      if (this.echoGuard.idle > ECHO_TAIL_FRAMES) this.echoGuard = null;
     }
     if (this.echoGuard && this.echoGuard.frames < ECHO_SETTLE_FRAMES) {
       this.echoGuard.frames++;
