@@ -417,9 +417,11 @@ impl Setup {
         if estado.em_curso() {
             return Err(ErroTransicao::EstadoInvalido { etapa, estado });
         }
-        if estado != EstadoEtapa::NaoSelecionado {
-            self.reabrir_dependentes(etapa);
+        if estado == EstadoEtapa::NaoSelecionado {
+            // Reaplicar a mesma escolha nao e mudanca: o aceite continua.
+            return Ok(());
         }
+        self.reabrir_dependentes(etapa);
         self.definir(etapa, EstadoEtapa::NaoSelecionado);
         Ok(())
     }
@@ -531,13 +533,16 @@ impl Setup {
                 e => e,
             };
             // TODAS e topologica: as dependencias ja foram normalizadas.
-            if estado.satisfaz() && !setup.dependencias_pendentes(etapa).is_empty() {
-                estado = if estado == EstadoEtapa::NaoSelecionado {
-                    // Pular continua sendo a escolha; nao e evidencia.
-                    EstadoEtapa::NaoSelecionado
-                } else {
-                    EstadoEtapa::NaoIniciado
-                };
+            // Pular continua sendo a escolha (nao e evidencia), e nao
+            // iniciada nao tem o que perder. Validada, falha ou cancelada
+            // pendurada numa dependencia nao satisfeita so chega aqui por
+            // checkpoint editado ou corrompido: reabre.
+            if !matches!(
+                estado,
+                EstadoEtapa::NaoSelecionado | EstadoEtapa::NaoIniciado
+            ) && !setup.dependencias_pendentes(etapa).is_empty()
+            {
+                estado = EstadoEtapa::NaoIniciado;
             }
             setup.etapas.insert(etapa, estado);
         }
@@ -586,35 +591,73 @@ pub fn arquivo_checkpoint(config_dir: &Path) -> PathBuf {
 /// processo nunca disputam o mesmo arquivo.
 static SEQUENCIA_TMP: AtomicU64 = AtomicU64::new(0);
 
+/// Quantos nomes de temporario ocupados [`gravar_checkpoint`] pula antes de
+/// desistir.
+const TENTATIVAS_TMP: u32 = 16;
+
 /// Grava o checkpoint em `config_dir` com troca atomica: escreve um temporario
 /// no mesmo diretorio (criado com `create_new`, para nunca reaproveitar o
 /// arquivo de outro escritor), forca para o disco e so entao o renomeia por
 /// cima do checkpoint. Uma queda no meio deixa o checkpoint anterior intacto.
 pub fn gravar_checkpoint(config_dir: &Path, cp: &CheckpointSetup) -> Result<(), ErroCheckpoint> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    gravar_checkpoint_com(config_dir, cp, nanos)
+}
+
+/// O nome do temporario de uma tentativa de gravacao.
+fn nome_tmp(config_dir: &Path, nanos: u128, sequencia: u64) -> PathBuf {
+    config_dir.join(format!(
+        ".{ARQUIVO_CHECKPOINT}.{}.{nanos}.{sequencia}.tmp",
+        std::process::id()
+    ))
+}
+
+/// [`gravar_checkpoint`] com o relogio injetado (teste).
+fn gravar_checkpoint_com(
+    config_dir: &Path,
+    cp: &CheckpointSetup,
+    nanos: u128,
+) -> Result<(), ErroCheckpoint> {
     let bytes = serde_json::to_vec_pretty(cp)?;
     let destino = arquivo_checkpoint(config_dir);
-    let tmp = config_dir.join(format!(
-        ".{ARQUIVO_CHECKPOINT}.{}.{}.tmp",
-        std::process::id(),
-        SEQUENCIA_TMP.fetch_add(1, Ordering::Relaxed)
-    ));
-
-    let escrito = (|| -> std::io::Result<()> {
-        let mut f = std::fs::OpenOptions::new()
+    // O nome leva pid, sequencia e relogio; mesmo assim um temporario orfao
+    // de um processo morto (crash entre o `create_new` e o `rename`) pode
+    // ocupar o nome se o pid for reciclado. `create_new` recusado so prova que
+    // o caminho existe — tenta o proximo nome em vez de desistir, e nunca
+    // apaga o que nao criou.
+    let mut tentativa = 0;
+    let tmp = loop {
+        let tmp = nome_tmp(
+            config_dir,
+            nanos,
+            SEQUENCIA_TMP.fetch_add(1, Ordering::Relaxed),
+        );
+        let aberto = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&tmp)?;
-        f.write_all(&bytes)?;
-        f.sync_all()
-    })();
-    // So apagamos o temporario se fomos nos que o criamos: com `create_new`
-    // recusado, o caminho e de outro escritor.
-    if let Err(e) = escrito {
-        if e.kind() != std::io::ErrorKind::AlreadyExists {
-            let _ = std::fs::remove_file(&tmp);
+            .open(&tmp);
+        match aberto {
+            Ok(mut f) => {
+                // Daqui em diante o temporario e nosso: erro o apaga.
+                let escrito = f.write_all(&bytes).and_then(|()| f.sync_all());
+                drop(f);
+                if let Err(e) = escrito {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(e.into());
+                }
+                break tmp;
+            }
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AlreadyExists && tentativa < TENTATIVAS_TMP =>
+            {
+                tentativa += 1;
+            }
+            Err(e) => return Err(e.into()),
         }
-        return Err(e.into());
-    }
+    };
     if let Err(e) = std::fs::rename(&tmp, &destino) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e.into());
@@ -1095,6 +1138,56 @@ mod tests {
             Err(ErroCheckpoint::Io(_))
         ));
         assert!(ler_checkpoint(dir.path()).unwrap().is_some());
+    }
+
+    #[test]
+    fn pular_de_novo_nao_derruba_o_concluido() {
+        let mut s = Setup::novo(Intencao::Instalar);
+        s.pular(Etapa::Canal).unwrap();
+        for e in Etapa::TODAS {
+            if e != Etapa::Canal {
+                validar(&mut s, e);
+            }
+        }
+        s.concluir().unwrap();
+        s.pular(Etapa::Canal).unwrap();
+        assert!(s.concluido());
+        assert_eq!(s.estado(Etapa::TesteConversa), EstadoEtapa::Validado);
+    }
+
+    #[test]
+    fn retomar_reabre_falha_ou_cancelamento_sem_dependencia() {
+        for lido in [EstadoEtapa::Falhou, EstadoEtapa::Cancelado] {
+            let mut cp = Setup::novo(Intencao::Instalar).checkpoint();
+            cp.etapas.insert(Etapa::Preparacao, lido);
+            let mut r = Setup::retomar(cp).unwrap();
+            assert_eq!(r.estado(Etapa::Preparacao), EstadoEtapa::NaoIniciado);
+            assert_eq!(r.estado_global(), EstadoGlobal::Incompleto);
+            validar(&mut r, Etapa::Destino);
+            r.iniciar(Etapa::Preparacao).unwrap();
+        }
+    }
+
+    #[test]
+    fn temporario_orfao_nao_trava_a_gravacao() {
+        let dir = tempfile::tempdir().unwrap();
+        // Orfaos de um processo morto com o mesmo pid ocupam os proximos
+        // nomes que esta gravacao tentaria; ela tem de pular para o seguinte.
+        let nanos = 42;
+        let base = SEQUENCIA_TMP.load(Ordering::Relaxed);
+        let orfaos: Vec<_> = (base..base + 4)
+            .map(|seq| nome_tmp(dir.path(), nanos, seq))
+            .collect();
+        for o in &orfaos {
+            std::fs::write(o, b"lixo").unwrap();
+        }
+        let s = Setup::novo(Intencao::Instalar);
+        gravar_checkpoint_com(dir.path(), &s.checkpoint(), nanos).unwrap();
+        assert!(ler_checkpoint(dir.path()).unwrap().is_some());
+        // Os orfaos alheios nao sao apagados: nao fomos nos que os criamos.
+        for o in &orfaos {
+            assert!(o.exists());
+        }
     }
 
     #[test]
