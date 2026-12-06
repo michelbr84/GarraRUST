@@ -83,3 +83,56 @@ def test_sem_passo_de_upload_e_erro(tmp_path):
     arq = tmp_path / "release.yml"
     arq.write_text("jobs: {}\n", encoding="utf-8")
     assert check_files.main(["x", str(arq)]) == 1
+
+
+# --- #2078: copia com aspas, com flags e com renomeio -----------------------
+#
+# O caso da v0.4.4 nao depende de a linha `cp` ter a forma canonica. Um
+# `cp "…/bin" release/nome-novo` (aspas e destino renomeado) publicava o asset
+# sem que o gate visse nome nenhum — verde falso no mesmo defeito que ele
+# existe para pegar. Estes testes fixam as formas reais do `release.yml`.
+
+UPLOAD = """
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            release/garraia-linux-x86_64
+            release/*.deb
+            %s
+"""
+
+
+def _workflow(*linhas: str, upload: str = "") -> str:
+    corpo = "\n".join(f"          {l}" for l in linhas)
+    return f"jobs:\n  release:\n    steps:\n      - run: |\n{corpo}\n{UPLOAD % upload}"
+
+
+def test_cp_com_aspas_e_destino_renomeado_e_pego():
+    texto = _workflow('cp "target/release/garra" release/garraia-novo-x86_64')
+    assert check_files.fora_do_upload(texto) == ["garraia-novo-x86_64"]
+
+
+def test_cp_com_aspas_em_diretorio_listado_passa():
+    texto = _workflow(
+        'cp "artifacts/x/garraia-linux-x86_64" release/',
+        upload="release/garraia-linux-x86_64",
+    )
+    assert check_files.fora_do_upload(texto) == []
+
+
+def test_cp_com_flags_le_o_mesmo_nome():
+    texto = _workflow("cp -f target/release/garra release/garraia-novo-x86_64")
+    assert check_files.fora_do_upload(texto) == ["garraia-novo-x86_64"]
+
+
+def test_destino_renomeado_entra_com_o_nome_do_destino():
+    texto = _workflow("cp target/release/garraia release/garraia-cli-linux")
+    assert check_files.nomes_copiados(texto) == {"garraia-cli-linux"}
+
+
+def test_expansao_de_array_continua_opaca():
+    """`cp "${bundles[@]}" release/` nao tem nome estatico: nao vira verde falso
+    nem entra como nome inventado; o gate avisa que o passo e opaco."""
+    texto = _workflow('cp "${bundles[@]}" release/')
+    assert check_files.nomes_copiados(texto) == set()
+    assert check_files.passos_opacos(texto) == 1
