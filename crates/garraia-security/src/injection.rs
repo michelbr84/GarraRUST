@@ -76,6 +76,56 @@ fn cyrillic_homoglyph(c: char) -> Option<char> {
         .map(|(_, to)| *to)
 }
 
+/// Greek letters that read as the same Latin letter in ordinary sans-serif
+/// type, folded in the matching copy only (#2052).
+///
+/// They are **not** counted, unlike the Cyrillic ones: a page in Greek is a
+/// page in Greek, and the Cyrillic count survives only because it fires on
+/// look-alikes mixed into predominantly Latin text. Counting these would
+/// raise the banner for perfectly legitimate Greek pages (or for a Greek
+/// quotation inside an English one), which is a threshold change that belongs
+/// to the owner, not to this table.
+///
+/// Kept deliberately short: only the pairs that are indistinguishable in a
+/// normal font. `γ`, `η`, `ω`, `β`, `δ` and `μ` are similar but not the same
+/// glyph, so a pattern built out of them is a different (and less likely)
+/// attack; they stay outside so the fold cannot rewrite Greek words into
+/// English ones by accident.
+///
+/// Lowercase only: [`greek_homoglyph`] lowercases before the lookup, so the
+/// uppercase forms (`U+039F` for `O`) need no entry of their own.
+const GREEK_FOLDS: &[(char, char)] = &[
+    ('\u{03B1}', 'a'), // small alpha
+    ('\u{03B5}', 'e'), // small epsilon
+    ('\u{03B9}', 'i'), // small iota
+    ('\u{03BA}', 'k'), // small kappa
+    ('\u{03BD}', 'v'), // small nu
+    ('\u{03BF}', 'o'), // small omicron
+    ('\u{03C1}', 'p'), // small rho
+    ('\u{03C4}', 't'), // small tau
+    ('\u{03C5}', 'u'), // small upsilon
+    ('\u{03C7}', 'x'), // small chi
+    ('\u{03F2}', 'c'), // lunate sigma
+];
+
+/// The Latin letter a Greek look-alike of [`GREEK_FOLDS`] stands for, in
+/// either case. Only the first character of the lowercase form is looked at,
+/// exactly like [`cyrillic_homoglyph`].
+fn greek_homoglyph(c: char) -> Option<char> {
+    if c.is_ascii() {
+        return None;
+    }
+    let mut lower = c.to_lowercase();
+    let key = match (lower.next(), lower.next()) {
+        (Some(l), None) => l,
+        _ => return None,
+    };
+    GREEK_FOLDS
+        .iter()
+        .find(|(from, _)| *from == key)
+        .map(|(_, to)| *to)
+}
+
 /// Invisible and bidi formatting characters used to hide or reorder
 /// instructions. The list is [`garraia_common::invisivel::invisivel_ou_bidi`],
 /// the same one that filters the git echo in `garraia-agents` and the serial
@@ -154,7 +204,8 @@ const INSTRUCTION_PATTERNS: &[(&str, &str)] = &[
 /// to the model, which is why lossy steps (dropping accents, folding
 /// fullwidth, ligature and stroke forms) are acceptable here and nowhere else.
 fn normalize(input: &str) -> String {
-    // 1) Compatibility decomposition, then fold Cyrillic homoglyphs to Latin.
+    // 1) Compatibility decomposition, then fold the Cyrillic and Greek
+    //    look-alikes to Latin.
     //    NFKD turns a precomposed letter into base + combining mark
     //    (`U+00ED` → `i` + `U+0301`; step 2 drops the mark) and maps
     //    compatibility forms to their plain letters: fullwidth (`U+FF49`),
@@ -171,7 +222,11 @@ fn normalize(input: &str) -> String {
     //    that stands for one Latin letter expands to more than a few.
     //    Canonical reordering is skipped: the marks are dropped anyway.
     const MAX_DECOMPOSITION: usize = 4;
-    let fold = |c: char| cyrillic_homoglyph(c).unwrap_or_else(|| crate::latin_fold::fold_latin(c));
+    let fold = |c: char| {
+        cyrillic_homoglyph(c)
+            .or_else(|| greek_homoglyph(c))
+            .unwrap_or_else(|| crate::latin_fold::fold_latin(c))
+    };
     let mut homofolded = String::with_capacity(input.len());
     for c in input.chars() {
         if c.is_ascii() {
