@@ -15,6 +15,7 @@ use base64::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     time::{Duration, Instant, SystemTime},
 };
@@ -571,6 +572,72 @@ fn pcm_to_wav(
     Ok(wav)
 }
 
+/// Chunk ids inside a RIFF file are four bytes of printable ASCII (`fmt `,
+/// `LIST`, `data`, …). Used only to recognise "the declared size is real and a
+/// real chunk follows", never to interpret the chunk.
+fn is_riff_chunk_id(bytes: &[u8]) -> bool {
+    bytes.len() == 4
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b' ')
+}
+
+/// Rewrites the `RIFF` size and the `data` chunk size of a RIFF/WAVE buffer to
+/// the bytes it actually contains.
+///
+/// A local synthesizer that streams WAV often writes a placeholder length into
+/// the header (the size of the first flush, or `0xFFFFFFFF`). Chromium's
+/// `decodeAudioData` honours the declared `data` size and decodes only that
+/// prefix: with a header that says 0.5 s for two seconds of PCM the reply stops
+/// mid-sentence while the text keeps arriving (#2065). The gateway
+/// forwards local TTS bytes verbatim, so the wrong length reaches the browser.
+///
+/// The repair is conservative and byte-for-byte identical when nothing is
+/// wrong: only a buffer that starts with `RIFF`/`WAVE`, whose chunk walk reaches
+/// `data`, is touched. A declared size that is followed by a real chunk id is
+/// left alone — that is a valid file with chunks after `data`, not a
+/// placeholder. Anything unparsable is returned unchanged, so no new failure
+/// mode is introduced for formats the gateway already served.
+fn normalize_wav_sizes(audio: &[u8]) -> Cow<'_, [u8]> {
+    let u32_at = |p: usize| {
+        u32::from_le_bytes([audio[p], audio[p + 1], audio[p + 2], audio[p + 3]]) as usize
+    };
+    if audio.len() < 44 || &audio[0..4] != b"RIFF" || &audio[8..12] != b"WAVE" {
+        return Cow::Borrowed(audio);
+    }
+    let mut pos = 12usize;
+    let mut data = None;
+    while pos + 8 <= audio.len() {
+        let id = &audio[pos..pos + 4];
+        let declared = u32_at(pos + 4);
+        let payload = pos + 8;
+        if id == b"data" {
+            data = Some((payload, declared));
+            break;
+        }
+        if declared > audio.len() - payload {
+            return Cow::Borrowed(audio);
+        }
+        pos = payload + declared + (declared & 1);
+    }
+    let Some((payload, declared)) = data else {
+        return Cow::Borrowed(audio);
+    };
+    let actual = audio.len() - payload;
+    // A valid size may be followed by further chunks; then the header is real.
+    let next = payload + declared;
+    if declared <= actual && next + 8 <= audio.len() && is_riff_chunk_id(&audio[next..next + 4]) {
+        return Cow::Borrowed(audio);
+    }
+    if declared == actual && u32_at(4) == audio.len() - 8 {
+        return Cow::Borrowed(audio);
+    }
+    let mut out = audio.to_vec();
+    out[4..8].copy_from_slice(&((audio.len() - 8) as u32).to_le_bytes());
+    out[payload - 4..payload].copy_from_slice(&(actual as u32).to_le_bytes());
+    Cow::Owned(out)
+}
+
 async fn selected_model(
     state: &SharedState,
     provider: &str,
@@ -648,6 +715,13 @@ pub async fn synthesize(
             if audio.is_empty() || audio.len() > garraia_voice::http::MAX_AUDIO_BYTES {
                 return Err(failure(StatusCode::BAD_GATEWAY, "Invalid local audio size"));
             }
+            // A placeholder `data` size from a streaming synthesizer makes the
+            // browser decode only a prefix; the sizes are corrected to the bytes
+            // actually present (#2065).
+            let audio = match normalize_wav_sizes(&audio) {
+                Cow::Borrowed(_) => audio,
+                Cow::Owned(fixed) => fixed,
+            };
             return Ok((
                 [("content-type", "audio/wav"), ("cache-control", "no-store")],
                 audio,
@@ -999,6 +1073,110 @@ mod tests {
         assert!(pcm_to_wav("audio/pcm;rate=24000", &pcm, Some((24_000, 1))).is_err());
         assert!(pcm_to_wav("audio/mpeg", &pcm, Some((24_000, 1))).is_err());
         assert!(pcm_to_wav("audio/pcm;rate=24000;channels=2", &[0; 6], None).is_err());
+    }
+
+    fn u32_at(buf: &[u8], p: usize) -> u32 {
+        u32::from_le_bytes([buf[p], buf[p + 1], buf[p + 2], buf[p + 3]])
+    }
+
+    /// Header sizes of a WAV as `(riff, data)`.
+    fn sizes(buf: &[u8]) -> (u32, u32) {
+        (u32_at(buf, 4), u32_at(buf, 40))
+    }
+
+    /// #2065: a streaming synthesizer can declare a `data` size shorter than
+    /// the PCM it delivers. Chromium decodes only the declared prefix, so the
+    /// reply stops mid-sentence; the gateway must publish the real length.
+    #[test]
+    fn local_wav_with_placeholder_sizes_is_corrected() {
+        let mut short = wav(&tone(ms(2_000), 0.2));
+        // Declares 0.5 s of the 2 s it carries.
+        let declared = (ms(500) * 2) as u32;
+        short[40..44].copy_from_slice(&declared.to_le_bytes());
+        let fixed = normalize_wav_sizes(&short);
+        let (riff, data) = sizes(&fixed);
+        assert_eq!(
+            data as usize,
+            short.len() - 44,
+            "data size == bytes present"
+        );
+        assert_eq!(riff as usize, short.len() - 8, "riff size == file - 8");
+        assert_eq!(&fixed[44..], &short[44..], "PCM untouched");
+
+        // Streaming placeholder: both sizes unknown.
+        let mut streaming = wav(&tone(ms(2_000), 0.2));
+        streaming[4..8].copy_from_slice(&0xFFFF_FFFF_u32.to_le_bytes());
+        streaming[40..44].copy_from_slice(&0xFFFF_FFFF_u32.to_le_bytes());
+        let (riff, data) = sizes(&normalize_wav_sizes(&streaming));
+        assert_eq!(data as usize, streaming.len() - 44);
+        assert_eq!(riff as usize, streaming.len() - 8);
+
+        // Declared larger than the bytes that arrived (truncated download).
+        let mut truncated = wav(&tone(ms(1_000), 0.2));
+        truncated.truncate(44 + ms(500) * 2);
+        let (riff, data) = sizes(&normalize_wav_sizes(&truncated));
+        assert_eq!(data as usize, truncated.len() - 44);
+        assert_eq!(riff as usize, truncated.len() - 8);
+    }
+
+    #[test]
+    fn a_correct_wav_is_returned_byte_for_byte() {
+        let audio = wav(&tone(ms(700), 0.2));
+        assert!(matches!(normalize_wav_sizes(&audio), Cow::Borrowed(_)));
+        assert_eq!(normalize_wav_sizes(&audio).as_ref(), &audio[..]);
+    }
+
+    #[test]
+    fn chunks_after_data_are_not_swallowed_into_the_audio() {
+        // A valid file whose `data` is followed by a LIST chunk: the declared
+        // size is real, so it must not be "corrected" to include the metadata.
+        let mut audio = wav(&tone(ms(400), 0.2));
+        let data_len = ms(400) * 2;
+        audio.extend_from_slice(b"LIST");
+        audio.extend_from_slice(&8_u32.to_le_bytes());
+        audio.extend_from_slice(b"INFOisom");
+        let riff = (audio.len() - 8) as u32;
+        audio[4..8].copy_from_slice(&riff.to_le_bytes());
+        let out = normalize_wav_sizes(&audio);
+        assert!(matches!(out, Cow::Borrowed(_)), "left alone: {out:?}");
+        assert_eq!(sizes(&out).1 as usize, data_len);
+    }
+
+    #[test]
+    fn extra_chunks_before_data_still_get_the_real_size() {
+        // `fmt ` then `fact` then a placeholder `data`: the walk must skip the
+        // chunks it does not understand and still fix the size.
+        let mut audio = wav(&tone(ms(600), 0.2));
+        let mut prefixed = Vec::new();
+        prefixed.extend_from_slice(&audio[..36]);
+        prefixed.extend_from_slice(b"fact");
+        prefixed.extend_from_slice(&4_u32.to_le_bytes());
+        prefixed.extend_from_slice(&0_u32.to_le_bytes());
+        prefixed.extend_from_slice(&audio[36..]);
+        audio = prefixed;
+        let data_offset = 12 + 24 + 12; // fmt(8+16) + fact(8+4)
+        assert_eq!(&audio[data_offset..data_offset + 4], b"data");
+        audio[data_offset + 4..data_offset + 8]
+            .copy_from_slice(&((ms(100) * 2) as u32).to_le_bytes());
+        let out = normalize_wav_sizes(&audio);
+        assert_eq!(
+            u32_at(&out, data_offset + 4) as usize,
+            audio.len() - data_offset - 8
+        );
+    }
+
+    #[test]
+    fn non_wav_local_audio_is_passed_through_unchanged() {
+        // MP3 (or anything else a mislabelled local server returns) keeps the
+        // behaviour it already had: bytes are served as they are.
+        let mp3 = b"ID3\x04\x00\x00\x00\x00\x00\x00".to_vec();
+        assert!(matches!(normalize_wav_sizes(&mp3), Cow::Borrowed(_)));
+        assert_eq!(normalize_wav_sizes(&mp3).as_ref(), &mp3[..]);
+        // RIFF but not WAVE (an AVI, say): untouched.
+        let mut avi = wav(&tone(ms(100), 0.2));
+        avi[8..12].copy_from_slice(b"AVI ");
+        avi[40..44].copy_from_slice(&4_u32.to_le_bytes());
+        assert_eq!(sizes(&normalize_wav_sizes(&avi)).1, 4);
     }
 
     #[test]

@@ -17,7 +17,18 @@ const STOP_ACK_MS = 5000;
 // continua valendo: fala sustentada acima do eco inicia o turno como antes.
 const BARGE_IN_ONSET_MS = 350;
 const ECHO_SETTLE_FRAMES = 20;
+// Quando o audio sintetizado comeca numa pausa, os primeiros 400 ms medem so o
+// ruido da sala: o piso de eco ficaria baixo demais e o eco do alto-falante, que
+// chega quando a fala comeca, seria contado como fala do usuario. Nesse caso a
+// calibracao acompanha a pausa inicial do proprio buffer (medida no audio
+// tocado, nao no microfone), com teto de 1,2 s.
+const ECHO_LEAD_MAX_FRAMES = 60;
 const ECHO_MARGIN = 1.6;
+// O eco não termina no último sample: o alto-falante e a sala continuam
+// soando por algumas centenas de milissegundos. O guarda é mantido por 25
+// frames (500 ms) depois que a reprodução para, senão a cauda sozinha rearmava
+// o onset de 120 ms enquanto o turno ainda transmitia a próxima frase.
+const ECHO_TAIL_FRAMES = 25;
 const STATES = {
   idle: 'Pronto para conversar', connecting: 'Conectando…', listening: 'Estou escutando',
   'user-speaking': 'Pode falar…', processing: 'Pensando…', speaking: 'GarraIA está falando',
@@ -83,6 +94,23 @@ export class VoiceActivityDetector {
     this.reset();
     return { utterance, limited };
   }
+}
+
+/**
+ * Quadros de 20 ms que o buffer comeca em silencio (o guarda de eco #2065 so
+ * mede o piso do alto-falante onde ele realmente toca som). Limitado para que
+ * uma frase inteiramente silenciosa nao adie a calibracao para sempre.
+ */
+export function leadingSilenceFrames(buffer) {
+  const data = buffer.getChannelData(0);
+  const per = Math.max(1, Math.round(buffer.sampleRate * 0.02));
+  let frames = 0;
+  for (let start = 0; start + per <= data.length && frames < ECHO_LEAD_MAX_FRAMES; start += per, frames++) {
+    let peak = 0;
+    for (let i = start; i < start + per; i++) peak = Math.max(peak, Math.abs(data[i]));
+    if (peak > 0.02) return frames;
+  }
+  return frames;
 }
 
 /** PCM16 mono 16 kHz WAV, the only upload format the gateway accepts. */
@@ -464,14 +492,22 @@ export class VoiceChat {
     // The first 400 ms of a playback measure that echo floor; from there a
     // barge-in must be clearly louder and sustained, so noise or the echo
     // itself cannot cut the sentence. Frame-counted, like the rest of the VAD,
-    // so a background tab or a test burst cannot skew it by wall clock.
+    // so a background tab or a test burst cannot skew it by wall clock. The
+    // guard is held for a short tail after the last sample: during a streaming
+    // turn the next phrase may still be synthesizing, and the speaker tail
+    // alone must not re-arm the historical 120 ms onset.
     const playing = this.isPlayingAudio();
-    if (!playing) {
-      this.echoGuard = null;
-    } else if (!this.echoGuard) {
-      this.echoGuard = { frames: 0, peak: 0 };
+    if (playing) {
+      if (!this.echoGuard) this.echoGuard = { frames: 0, peak: 0, idle: 0 };
+      else if (this.echoGuard.idle) { this.echoGuard.frames = 0; this.echoGuard.peak = 0; }
+      this.echoGuard.idle = 0;
+    } else if (this.echoGuard) {
+      this.echoGuard.idle++;
+      if (this.echoGuard.idle > ECHO_TAIL_FRAMES) this.echoGuard = null;
     }
-    if (this.echoGuard && this.echoGuard.frames < ECHO_SETTLE_FRAMES) {
+    const echoing = playing && this.echoGuard && this.echoGuard.peak < this.vad.threshold()
+      && this.echoGuard.frames < ECHO_SETTLE_FRAMES + (this.echoLeadFrames || 0);
+    if (this.echoGuard && (this.echoGuard.frames < ECHO_SETTLE_FRAMES || echoing)) {
       this.echoGuard.frames++;
       this.echoGuard.peak = Math.max(this.echoGuard.peak, rms);
       return;
@@ -723,6 +759,8 @@ export class VoiceChat {
     const item = this.audioQueue.shift();
     const source = this.source = this.context.createBufferSource(); source.buffer = item.buffer;
     source.connect(this.analyser);
+    // A pausa inicial deste buffer desloca a janela de calibracao do eco.
+    this.echoLeadFrames = leadingSilenceFrames(item.buffer);
     this.playing = { start: item.start, end: item.end, startedAt: this.context.currentTime, duration: item.buffer.duration };
     source.onended = () => {
       source.disconnect();
@@ -744,7 +782,7 @@ export class VoiceChat {
   }
   abortAudio() {
     for (const controller of this.ttsControllers) controller.abort(); this.ttsControllers.clear();
-    this.textQueue = []; this.audioQueue = []; this.phraseBuffer = ''; this.synthesizing = null; this.playing = null; this.echoGuard = null;
+    this.textQueue = []; this.audioQueue = []; this.phraseBuffer = ''; this.synthesizing = null; this.playing = null; this.echoGuard = null; this.echoLeadFrames = 0;
     if (this.source) { this.source.onended = null; try { this.source.stop(); this.source.disconnect(); } catch { /* already stopped */ } this.source = null; }
   }
   toggleMute() {

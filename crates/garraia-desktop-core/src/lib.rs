@@ -30,6 +30,10 @@
 //! - [`onboarding`] — maquina de estados do Assistente de Primeiro Uso (#1636):
 //!   as telas do wizard de WhatsApp + persona, puras, mapeando os eventos
 //!   NDJSON do `garra whatsapp link --machine`. Mesmo padrao do [`state`].
+//! - [`setup`] — contrato de estados do Garra Setup (#2084): etapas com
+//!   dependencias explicitas, invalidacao seletiva por mudanca de
+//!   configuracao, conclusao so depois do teste de conversa e checkpoint
+//!   sem segredos gravado com troca atomica.
 //! - [`supervise`] — primitivos de supervisão de processo (launch / restart /
 //!   kill / morte do filho junto com o pai), extraídos do `gateway.rs` da casca
 //!   Tauri sem a dependência do Tauri.
@@ -55,6 +59,9 @@ pub mod jobobject;
 pub mod locate;
 pub mod onboarding;
 pub mod provedor;
+// #2084 (S01 do Garra Setup): estados, dependencias, invalidacao e
+// checkpoint atomico da jornada de instalacao/configuracao.
+pub mod setup;
 pub mod state;
 pub mod supervise;
 
