@@ -136,3 +136,108 @@ def test_expansao_de_array_continua_opaca():
     texto = _workflow('cp "${bundles[@]}" release/')
     assert check_files.nomes_copiados(texto) == set()
     assert check_files.passos_opacos(texto) == 1
+
+
+# --- #2078, sentido inverso: nome na lista que nenhum passo produz ----------
+#
+# `fail_on_unmatched_files` e `false`: uma entrada literal da lista `files:`
+# que nao casa com arquivo nenhum e pulada em silencio, e a release sai sem
+# aquele asset. Um nome errado na lista (um digito trocado) e indistinguivel
+# disso em log nenhum — mesma classe da v0.4.4, agora no outro sentido.
+
+REALISTA = """
+jobs:
+  release:
+    steps:
+      - name: Prepare binaries
+        run: |
+          cp artifacts/garraia-linux-x86_64/garraia-linux-x86_64 release/
+          cp install.sh release/
+      - name: Package archives
+        run: |
+          pack garraia-linux-x86_64 garraia-linux-x86_64 garraia tar
+          pack garraia-windows-x86_64.exe garraia-windows-x86_64 garraia.exe zip
+      - name: Generate checksums
+        run: |
+          cd release
+          : > SHA256SUMS
+      - name: Generate latest.json
+        run: python3 scripts/release/latest-json.py --out release/latest.json
+      - name: Create Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            release/garraia-linux-x86_64
+            release/garraia-linux-x86_64.tar.gz
+            release/garraia-windows-x86_64.zip
+            release/latest.json
+            release/SHA256SUMS
+            release/install.sh
+            %s
+            # comentario do bloco, nao e padrao de upload
+            release/*.dmg
+        env:
+          GITHUB_TOKEN: x
+"""
+
+
+def test_nome_na_lista_que_ninguem_produz_e_pego():
+    texto = REALISTA % "release/garraia-linux-x86_64.AppImage2"
+    assert check_files.literais_sem_produtor(texto) == ["garraia-linux-x86_64.AppImage2"]
+
+
+def test_workflow_realista_passa_nos_dois_sentidos():
+    texto = REALISTA % ""
+    assert check_files.fora_do_upload(texto) == []
+    assert check_files.literais_sem_produtor(texto) == []
+
+
+def test_pack_latest_json_e_sha256sums_contam_como_produzidos():
+    produzidos = check_files.nomes_produzidos(REALISTA % "")
+    assert {
+        "garraia-linux-x86_64.tar.gz",
+        "garraia-windows-x86_64.zip",
+        "latest.json",
+        "SHA256SUMS",
+    } <= produzidos
+
+
+def test_glob_e_comentario_da_lista_nao_entram_no_sentido_inverso():
+    texto = REALISTA % ""
+    assert "# comentario do bloco, nao e padrao de upload" not in check_files.padroes_do_upload(texto)
+    assert all("*" not in nome for nome in check_files.literais_sem_produtor(texto))
+
+
+def test_main_falha_com_nome_sem_produtor(tmp_path):
+    arq = tmp_path / "release.yml"
+    arq.write_text(REALISTA % "release/garraia-linux-x86_64.AppImage2", encoding="utf-8")
+    assert check_files.main(["x", str(arq)]) == 1
+
+
+def test_o_release_yml_do_repo_nao_tem_nome_sem_produtor():
+    texto = (REPO / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert check_files.literais_sem_produtor(texto) == []
+
+
+def test_nome_encenado_em_outro_job_nao_conta():
+    """Cada job tem o seu `release/`: o do build sobe artefato, nao vira asset.
+
+    O job `release` recopia de `artifacts/`. Um nome que existe apenas no
+    staging do job de build nao chega ao upload, entao o sentido inverso so
+    pode considerar as linhas do job do softprops.
+    """
+    texto = """jobs:
+  build-android-apk:
+    steps:
+      - run: cp build/app/outputs/flutter-apk/app-release.apk release/garraia-mobile-android.apk
+  release:
+    needs: build-android-apk
+    steps:
+      - run: cp artifacts/x/garraia-linux-x86_64 release/
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            release/garraia-linux-x86_64
+            release/garraia-mobile-android.apk
+"""
+    assert check_files.literais_sem_produtor(texto) == ["garraia-mobile-android.apk"]
