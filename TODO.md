@@ -5,12 +5,26 @@ Status operacional do backlog do GarraIA/GarraRUST. Este arquivo complementa
 foi concluído, o que ficou parcial ou adiado, decisões tomadas e próximos passos
 curtos para a próxima sessão autônoma.
 
-**Atualizado:** 2026-10-15 (America/New_York)
+**Atualizado:** 2026-12-06 (America/New_York) — inclusão do programa Garra Setup; histórico anterior preservado.
 
 > O Linear foi descontinuado em 2026-08-18; o planejamento vive no tracker
 > interno. Menções a "Done in Linear", "In Review" ou "issues Linear" nas seções
 > históricas abaixo são registro da época, não estado atual. IDs `GAR-xxx`
 > permanecem como identificadores históricos.
+
+## Próxima entrega de produto — Garra Setup v0.6.0
+
+Escopo do pedido de 2026-12-06: [épico #2083](https://github.com/michelbr84/GarraRUST/issues/2083) e [plan 0368](plans/0368-garra-setup-v0.6.0.md). **Estado: planejamento registrado; implementação pendente.**
+
+1. Começar por [#2084](https://github.com/michelbr84/GarraRUST/issues/2084) (contratos/estado/matriz) e [#2085](https://github.com/michelbr84/GarraRUST/issues/2085) (instalação e atualização).
+2. Integrar UI EN/PT-BR/ES/FR e credenciais protegidas ([#2086](https://github.com/michelbr84/GarraRUST/issues/2086)/[#2087](https://github.com/michelbr84/GarraRUST/issues/2087)).
+3. Local, Online e Cloud ([#2088](https://github.com/michelbr84/GarraRUST/issues/2088)/[#2089](https://github.com/michelbr84/GarraRUST/issues/2089)/[#2090](https://github.com/michelbr84/GarraRUST/issues/2090)), canais [#2091](https://github.com/michelbr84/GarraRUST/issues/2091) e validação ponta a ponta [#2092](https://github.com/michelbr84/GarraRUST/issues/2092).
+4. Validar pacotes Windows/Linux/macOS ([#2093](https://github.com/michelbr84/GarraRUST/issues/2093)/[#2094](https://github.com/michelbr84/GarraRUST/issues/2094)/[#2095](https://github.com/michelbr84/GarraRUST/issues/2095)).
+5. Implementar gate e conduzir release verificável em [#2096](https://github.com/michelbr84/GarraRUST/issues/2096); fechar o épico somente após publicação e verificação dos artefatos.
+
+Dependências externas: contrato de conexão Garra Cloud, assinatura Windows/Apple e publicação do site de download. Manter bloqueios explícitos; não concluir com mock/QR/health ou remover requisitos para produzir verde.
+
+A v0.5.4 segue rastreada em [#2074](https://github.com/michelbr84/GarraRUST/issues/2074). Atualizar a main/PRs antes de implementar para reaproveitar correções posteriores ao snapshot do plano.
 
 ## Release v0.4.9 — 2026-10-15
 
