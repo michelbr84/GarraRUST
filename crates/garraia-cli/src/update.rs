@@ -53,17 +53,13 @@ fn platform_asset_name() -> Result<&'static str> {
 /// this platform", which is accurate — those releases only served ARM64 via
 /// the x86_64 binary under emulation. `garraia-android-aarch64` (bionic,
 /// Termux) exists from v0.3.6 onward (ADR 0016).
+///
+/// A tabela mora no núcleo (`garraia-desktop-core::instalacao::artefato`)
+/// desde o Garra Setup (#2085): o assistente precisa do mesmo mapa, e duas
+/// cópias de uma superfície de compatibilidade divergem.
 fn asset_name_for(os: &str, arch: &str) -> Result<&'static str> {
-    match (os, arch) {
-        ("macos", "aarch64") => Ok("garraia-macos-aarch64"),
-        ("macos", "x86_64") => Ok("garraia-macos-x86_64"),
-        ("linux", "x86_64") => Ok("garraia-linux-x86_64"),
-        ("linux", "aarch64") => Ok("garraia-linux-aarch64"),
-        ("windows", "x86_64") => Ok("garraia-windows-x86_64.exe"),
-        ("windows", "aarch64") => Ok("garraia-windows-aarch64.exe"),
-        ("android", "aarch64") => Ok("garraia-android-aarch64"),
-        (os, arch) => bail!("unsupported platform: {os}/{arch}"),
-    }
+    garraia_desktop_core::instalacao::artefato::nome_asset(os, arch)
+        .map_err(|e| anyhow::anyhow!(e.to_string()))
 }
 
 /// Strip leading 'v' from a version tag.
@@ -179,30 +175,29 @@ pub async fn run_update(yes: bool) -> Result<bool> {
         }
     }
 
-    // Find the right asset
+    // Find the right asset. O manifesto é entrada não confiável: o núcleo
+    // (#2085) exige unicidade, URL canônica da release e o `.sha256` irmão
+    // com o nome exato — não basta o primeiro asset que casar o nome.
     let asset_name = platform_asset_name()?;
-    let checksum_name = format!("{asset_name}.sha256");
-
-    let asset = release
+    let candidatos: Vec<garraia_desktop_core::instalacao::artefato::Asset> = release
         .assets
         .iter()
-        .find(|a| a.name == asset_name)
-        .context(format!(
-            "release has no asset for this platform ({asset_name})"
-        ))?;
-
-    let checksum_asset = release
-        .assets
-        .iter()
-        .find(|a| a.name == checksum_name)
-        .context(format!(
-            "release is missing checksum file ({checksum_name}). Update aborted for safety."
-        ))?;
+        .map(|a| garraia_desktop_core::instalacao::artefato::Asset {
+            name: a.name.clone(),
+            url: a.browser_download_url.clone(),
+        })
+        .collect();
+    let escolha = garraia_desktop_core::instalacao::artefato::selecionar(
+        &candidatos,
+        &release.tag_name,
+        asset_name,
+    )
+    .context("release assets rejected by the official-artifact check")?;
 
     // Download binary
     println!("Downloading {asset_name}...");
     let binary_bytes = client
-        .get(&asset.browser_download_url)
+        .get(&escolha.url_asset)
         .header("user-agent", format!("garraia/{current}"))
         .send()
         .await
@@ -214,7 +209,7 @@ pub async fn run_update(yes: bool) -> Result<bool> {
     // Verify checksum
     print!("Verifying checksum...");
     let cs_text = client
-        .get(&checksum_asset.browser_download_url)
+        .get(&escolha.url_checksum)
         .header("user-agent", format!("garraia/{current}"))
         .send()
         .await
@@ -223,11 +218,9 @@ pub async fn run_update(yes: bool) -> Result<bool> {
         .await
         .context("failed to read checksum")?;
 
-    let expected_hash = cs_text
-        .split_whitespace()
-        .next()
-        .context("invalid checksum file format")?
-        .to_lowercase();
+    let expected_hash =
+        garraia_desktop_core::instalacao::artefato::le_checksum(&cs_text, asset_name)
+            .context("invalid checksum file")?;
 
     use std::fmt::Write;
     let digest = sha256_digest(&binary_bytes);
@@ -236,10 +229,11 @@ pub async fn run_update(yes: bool) -> Result<bool> {
         write!(&mut actual_hash, "{byte:02x}").unwrap();
     }
 
-    if actual_hash != expected_hash {
-        bail!(
-            "checksum mismatch!\n  expected: {expected_hash}\n  got:      {actual_hash}\n\nDownload may be corrupted. Update aborted."
-        );
+    if let Err(divergencia) = garraia_desktop_core::instalacao::artefato::conferir_integridade(
+        &expected_hash,
+        &actual_hash,
+    ) {
+        bail!("{divergencia}\n\nDownload may be corrupted. Update aborted.");
     }
     println!(" ok");
 

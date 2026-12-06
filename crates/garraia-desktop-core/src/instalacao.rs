@@ -395,11 +395,14 @@ impl PreVoo {
 }
 
 #[cfg(test)]
+mod artefato_tests;
+#[cfg(test)]
 mod sonda_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod trava_tests;
 
+pub mod artefato;
 pub mod sonda;
 pub mod trava;
