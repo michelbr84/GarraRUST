@@ -543,6 +543,46 @@ test.describe('#1754 — chamada simulada', () => {
     await expect(page.locator('#voice-transcript .voice-turn[data-interrupted="true"]')).toHaveCount(0);
   });
 
+  test('#2065: fala deliberada por cima do eco do alto-falante ainda interrompe', async ({ page }) => {
+    const g = await abrirVoz(page, { ttsSeconds: 3 });
+    await iniciar(page, g);
+    await falar(page, 400, 1000);
+    const turno = await esperarTurno(g, 1);
+    responder(g, { type: 'delta', turn_id: turno.turn_id, content: 'Uma resposta longa em andamento. ' });
+    await expect(page.locator('#voice-stage')).toHaveAttribute('data-state', 'speaking', { timeout: 10_000 });
+    await page.waitForFunction(() => Boolean((window as unknown as { __garraVoice: { chat: any } }).__garraVoice.chat.source), null, {
+      polling: 20, timeout: 10_000,
+    });
+
+    // A resposta tem de estar de fato tocando: o corte acontece no meio, com
+    // parte ouvida (>0), não antes de o áudio começar.
+    await page.waitForFunction(
+      () => (window as unknown as { __garraVoice: { chat: any } }).__garraVoice.chat.heardUnits() > 0,
+      null, { polling: 20, timeout: 10_000 },
+    );
+
+    // O guarda de eco eleva o limiar para `eco * 1,6` enquanto a resposta toca.
+    // A fala do usuário por cima do eco é mais forte que esse piso e sustentada:
+    // a interrupção deliberada tem de continuar funcionando (critério da #2065).
+    await page.evaluate(() => {
+      const chat = (window as unknown as { __garraVoice: { chat: any } }).__garraVoice.chat;
+      const frame = (amp: number) => {
+        const samples = new Float32Array(320);
+        for (let i = 0; i < 320; i++) samples[i] = amp * Math.sin(i * 0.3);
+        return { samples, rms: amp / Math.SQRT2 };
+      };
+      for (let t = 0; t < 500; t += 20) chat.onPcm(frame(0.04)); // calibração: eco rms 0,028
+      for (let t = 0; t < 420; t += 20) chat.onPcm(frame(0.2)); // fala: rms 0,141 > eco * 1,6
+    });
+
+    await expect.poll(() => stops(g).length, { timeout: 5_000 }).toBe(1);
+    const stop = stops(g)[0] as { turn_id: string; heard_chars: number };
+    expect(stop.turn_id).toBe(turno.turn_id);
+    expect(stop.heard_chars).toBeGreaterThan(0);
+    await expect(page.locator('#voice-stage')).toHaveAttribute('data-state', 'user-speaking', { timeout: 5_000 });
+    await expect(page.locator('#voice-transcript .voice-turn[data-interrupted="true"]')).toHaveCount(1);
+  });
+
   test('trocar LLM, TTS e voz no meio da chamada mantém a sessão', async ({ page }) => {
     const g = await abrirVoz(page, { transcripts: ['primeira', 'segunda'] });
     await iniciar(page, g);
