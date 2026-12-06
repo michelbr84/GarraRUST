@@ -24,10 +24,12 @@ import { test, expect, Page, WebSocketRoute } from '@playwright/test';
 
 test.use({ launchOptions: { args: ['--autoplay-policy=no-user-gesture-required'] } });
 
-/** WAV PCM16 mono 16 kHz com um tom: áudio que o `decodeAudioData` aceita. */
-function wavTone(seconds: number): Buffer {
+/** WAV PCM16 mono 16 kHz com um tom: áudio que o `decodeAudioData` aceita.
+ * `leadSeconds` põe silêncio no começo, como fazem muitas saídas de TTS. */
+function wavTone(seconds: number, leadSeconds = 0): Buffer {
   const rate = 16_000;
   const n = Math.round(seconds * rate);
+  const lead = Math.round(leadSeconds * rate);
   const buf = Buffer.alloc(44 + n * 2);
   buf.write('RIFF', 0);
   buf.writeUInt32LE(36 + n * 2, 4);
@@ -41,7 +43,7 @@ function wavTone(seconds: number): Buffer {
   buf.writeUInt16LE(16, 34);
   buf.write('data', 36);
   buf.writeUInt32LE(n * 2, 40);
-  for (let i = 0; i < n; i++) buf.writeInt16LE(Math.round(Math.sin(i * 0.1) * 6000), 44 + i * 2);
+  for (let i = lead; i < n; i++) buf.writeInt16LE(Math.round(Math.sin((i - lead) * 0.1) * 6000), 44 + i * 2);
   return buf;
 }
 
@@ -90,6 +92,7 @@ interface Opcoes {
   transcripts?: string[];
   transcribeStatus?: number;
   ttsSeconds?: number;
+  ttsLeadSeconds?: number;
 }
 
 /** Abre `#/voice` com microfone falso, rotas de voz e `/ws` simulados. */
@@ -138,7 +141,7 @@ async function abrirVoz(page: Page, opcoes: Opcoes = {}): Promise<Gravado> {
     await route.fulfill({
       status: 200,
       headers: { 'content-type': 'audio/wav', 'cache-control': 'no-store' },
-      body: wavTone(opcoes.ttsSeconds ?? 0.3),
+      body: wavTone(opcoes.ttsSeconds ?? 0.3, opcoes.ttsLeadSeconds ?? 0),
     });
   });
   // Todo `/ws` é simulado: nenhum turno chega a um LLM de verdade.
@@ -492,6 +495,46 @@ test.describe('#1754 — chamada simulada', () => {
       'Primeira frase.', 'Segunda frase.',
     ]);
     await expect(page.locator('#voice-stage')).toHaveAttribute('data-state', 'listening', { timeout: 15_000 });
+    const estado = await page.evaluate(() => {
+      const c = (window as unknown as { __garraVoice: { chat: any } }).__garraVoice.chat;
+      return { tocado: c.playedUnits, texto: c.assistantText as string };
+    });
+    expect(estado.tocado).toBe([...estado.texto].length);
+    await expect(page.locator('#voice-transcript .voice-turn[data-interrupted="true"]')).toHaveCount(0);
+  });
+
+  test('#2065: eco que só aparece depois da pausa inicial do TTS não interrompe', async ({ page }) => {
+    const g = await abrirVoz(page, { ttsSeconds: 2, ttsLeadSeconds: 0.6 });
+    await iniciar(page, g);
+    await falar(page, 400, 1000);
+    const turno = await esperarTurno(g, 1);
+    responder(g, { type: 'delta', turn_id: turno.turn_id, content: 'Resposta com pausa inicial.' });
+    responder(g, {
+      type: 'message', turn_id: turno.turn_id, content: 'Resposta com pausa inicial.',
+      provider: 'primeiro', model: 'modelo-a', fallback: false,
+    });
+    await expect(page.locator('#voice-stage')).toHaveAttribute('data-state', 'speaking', { timeout: 10_000 });
+    await page.waitForFunction(() => Boolean((window as unknown as { __garraVoice: { chat: any } }).__garraVoice.chat.source), null, {
+      polling: 20, timeout: 10_000,
+    });
+
+    // A frase sintetizada começa numa pausa: nos primeiros 400 ms o microfone
+    // ouve só o ruído da sala. O eco do alto-falante só aparece depois, no mesmo
+    // nível dos outros cenários — e não é fala do usuário.
+    await page.evaluate(() => {
+      const chat = (window as unknown as { __garraVoice: { chat: any } }).__garraVoice.chat;
+      const frame = (amp: number) => {
+        const samples = new Float32Array(320);
+        for (let i = 0; i < 320; i++) samples[i] = amp * Math.sin(i * 0.3);
+        return { samples, rms: amp / Math.SQRT2 };
+      };
+      for (let t = 0; t < 600; t += 20) chat.onPcm(frame(0.0085)); // pausa inicial do TTS: ruído de sala, rms 0,006
+      for (let t = 0; t < 1200; t += 20) chat.onPcm(frame(0.04)); // eco real: rms 0,028
+      for (let t = 0; t < 400; t += 20) chat.onPcm(frame(0));
+    });
+
+    await expect(page.locator('#voice-stage')).toHaveAttribute('data-state', 'listening', { timeout: 15_000 });
+    expect(stops(g)).toHaveLength(0);
     const estado = await page.evaluate(() => {
       const c = (window as unknown as { __garraVoice: { chat: any } }).__garraVoice.chat;
       return { tocado: c.playedUnits, texto: c.assistantText as string };
