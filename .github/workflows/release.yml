@@ -1204,48 +1204,6 @@ jobs:
           echo "--- per-asset .sha256 files ---"
           ls -1 *.sha256
 
-      - name: Generate latest.json for the Tauri updater
-        # #1568: o `tauri-plugin-updater` do app ja consultava
-        # `releases/latest/download/latest.json`, mas nenhum workflow publicava
-        # o arquivo — o botao de atualizar nunca funcionou. O gerador e
-        # fail-closed: sem nenhum artefacto de updater com `.sig` ele recusa
-        # (exit 1) em vez de publicar um latest.json vazio que quebraria o
-        # updater do usuario final.
-        #
-        # Roda DEPOIS dos checksums (o latest.json nao e asset verificado por
-        # SHA256SUMS: o updater o busca por URL fixa) e ANTES do passo de
-        # notas, para nao esconder a informacao de quem for consertar.
-        env:
-          VERSION: ${{ steps.version.outputs.VERSION }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          python3 scripts/release/latest-json.py \
-            --version "$VERSION" \
-            --repo "$REPO" \
-            --artifacts-dir artifacts \
-            --out release/latest.json
-          echo "--- latest.json ---"
-          cat release/latest.json
-
-      - name: Attest build provenance
-        # P1-5 (supply chain): cada asset da release ganha uma attestacao
-        # GitHub assinada pela identidade deste workflow — o `gh attestation
-        # verify <asset> -R michelbr84/GarraRUST` passa a provar que o arquivo
-        # veio daqui, do tag, sem passar pelo SHA256SUMS manual. Complementa,
-        # nao substitui: `garra update` continua no <asset>.sha256 (update.rs),
-        # e o install.sh continua no SHA256SUMS.
-        #
-        # Roda DEPOIS de latest.json e ANTES do Create Release: tudo que vai
-        # virar asset (incluindo SHA256SUMS, latest.json e os instaladores)
-        # esta em release/, e uma attestacao de arquivo que nao subiu seria
-        # papel molhado. Os `.sig` do updater sao material do sigstore proprio
-        # do Tauri (#1568) — attestation e o canal do GitHub para o resto.
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: |
-            release/*
-
       - name: Build release notes from CHANGELOG
         # `generate_release_notes: true` sozinho produz so a lista de PRs desde
         # o tag anterior. Util, mas nao e a nota de release: o resumo escrito
@@ -1266,6 +1224,52 @@ jobs:
           python3 scripts/release/notes.py "$VERSION" CHANGELOG.md > RELEASE_NOTES.md
           echo "--- corpo da release ($(wc -c < RELEASE_NOTES.md) caracteres) ---"
           cat RELEASE_NOTES.md
+
+      - name: Generate latest.json for the Tauri updater
+        # #1568: o `tauri-plugin-updater` do app ja consultava
+        # `releases/latest/download/latest.json`, mas nenhum workflow publicava
+        # o arquivo — o botao de atualizar nunca funcionou. O gerador e
+        # fail-closed: sem nenhum artefacto de updater com `.sig` ele recusa
+        # (exit 1) em vez de publicar um latest.json vazio que quebraria o
+        # updater do usuario final.
+        #
+        # Roda DEPOIS dos checksums (o latest.json nao e asset verificado por
+        # SHA256SUMS: o updater o busca por URL fixa) e DEPOIS do passo de
+        # notas: o campo `notes` e o corpo da release, e gerar o JSON antes
+        # das notas publicava `"notes": ""` em toda release (#2075).
+        # `--notes-file` e fail-closed: ausente/vazio derruba o job em vez de
+        # publicar um updater mudo.
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release/latest-json.py \
+            --version "$VERSION" \
+            --repo "$REPO" \
+            --artifacts-dir artifacts \
+            --out release/latest.json \
+            --notes-file RELEASE_NOTES.md
+          echo "--- latest.json ---"
+          cat release/latest.json
+
+      - name: Attest build provenance
+        # P1-5 (supply chain): cada asset da release ganha uma attestacao
+        # GitHub assinada pela identidade deste workflow — o `gh attestation
+        # verify <asset> -R michelbr84/GarraRUST` passa a provar que o arquivo
+        # veio daqui, do tag, sem passar pelo SHA256SUMS manual. Complementa,
+        # nao substitui: `garra update` continua no <asset>.sha256 (update.rs),
+        # e o install.sh continua no SHA256SUMS.
+        #
+        # Roda DEPOIS de latest.json e ANTES do Create Release: tudo que vai
+        # virar asset (incluindo SHA256SUMS, latest.json e os instaladores)
+        # esta em release/, e uma attestacao de arquivo que nao subiu seria
+        # papel molhado. Os `.sig` do updater sao material do sigstore proprio
+        # do Tauri (#1568) — attestation e o canal do GitHub para o resto.
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            release/*
 
       - name: Create Release
         uses: softprops/action-gh-release@v3
