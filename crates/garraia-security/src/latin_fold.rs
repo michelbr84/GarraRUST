@@ -11,7 +11,8 @@
 /// tail and retroflex forms (`ɗ`, `ɳ`, `ʈ`), the IPA look-alikes of
 /// `a`/`g`/`i` and the small capitals. A Latin letter outside it (open `ɔ`,
 /// turned and reversed letters) still splits a pattern, and so do look-alikes
-/// from other scripts beyond the Cyrillic and Greek lists of `injection`.
+/// from other scripts beyond the Cyrillic, Greek, Armenian and Cherokee lists
+/// of `injection`.
 ///
 /// Unlike those Cyrillic homoglyphs, these are **not** counted as a signal:
 /// they are ordinary letters of Danish, Polish, Turkish, Maltese, Vietnamese

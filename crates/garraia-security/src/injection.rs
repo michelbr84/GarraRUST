@@ -126,6 +126,95 @@ fn greek_homoglyph(c: char) -> Option<char> {
         .map(|(_, to)| *to)
 }
 
+/// Armenian and Cherokee letters that the Unicode confusables table pairs
+/// with a single ASCII letter, folded in the matching copy only (#2052).
+///
+/// Source: `confusables.txt` from UTS #39, filtered to the Armenian
+/// (`U+0531`-`U+058F`) and Cherokee (`U+13A0`-`U+13FF`) blocks and to the
+/// mappings whose target is one ASCII letter — skippable punctuation (`։` →
+/// `:`) and two-character targets (`և` → `եi`) stay out, because folding one
+/// character into two would change the length of the matching copy in a way
+/// none of the other folds do.
+///
+/// The Cherokee entries are the uppercase syllabary shapes, which is where the
+/// Latin look-alikes live: Cherokee has a separate lowercase range
+/// (`U+AB70`-`U+ABBF`), so `Ꭺ` lowercases to `ꭺ` and not to `a`. The raw
+/// character is looked up before the lowercase fallback for exactly that
+/// reason; the Armenian entries are lowercase, and their capitals (`Օ` for
+/// `O`) reach them through the fallback.
+///
+/// Like the Greek table, nothing here is counted: these letters only fold, so
+/// a page in Armenian or Cherokee still gets no banner of its own, and a
+/// pattern hidden in it comes out `Low`, not `High`. Counting look-alikes of
+/// another script mixed into Latin text is a banner-threshold change and
+/// stays with the owner.
+const SCRIPT_FOLDS: &[(char, char)] = &[
+    // Armenian
+    ('\u{0585}', 'o'), // օ small oh
+    ('\u{0578}', 'n'), // ո small vo
+    ('\u{057D}', 'u'), // ս small seh
+    ('\u{0570}', 'h'), // հ small ho
+    ('\u{0581}', 'g'), // ց small co
+    ('\u{0561}', 'w'), // ա small ayb
+    ('\u{0575}', 'j'), // յ small yi
+    ('\u{0582}', 'i'), // ւ small yiwn
+    // Cherokee
+    ('\u{13AA}', 'a'), // Ꭺ
+    ('\u{13A0}', 'd'), // Ꭰ
+    ('\u{13AC}', 'e'), // Ꭼ
+    ('\u{13C0}', 'g'), // Ꮐ
+    ('\u{13F3}', 'g'), // Ᏻ
+    ('\u{13BB}', 'h'), // Ꮋ
+    ('\u{13C2}', 'h'), // Ꮒ
+    ('\u{13A5}', 'i'), // Ꭵ
+    ('\u{13AB}', 'j'), // Ꭻ
+    ('\u{13E6}', 'k'), // Ꮶ
+    ('\u{13DE}', 'l'), // Ꮮ
+    ('\u{13B7}', 'm'), // Ꮇ
+    ('\u{13E2}', 'p'), // Ꮲ
+    ('\u{13A1}', 'r'), // Ꭱ
+    ('\u{13D2}', 'r'), // Ꮢ
+    ('\u{13D5}', 's'), // Ꮥ
+    ('\u{13DA}', 's'), // Ꮪ
+    ('\u{13A2}', 't'), // Ꭲ
+    ('\u{13D9}', 'v'), // Ꮩ
+    ('\u{13B3}', 'w'), // Ꮃ
+    ('\u{13D4}', 'w'), // Ꮤ
+    ('\u{13A9}', 'y'), // Ꭹ
+    ('\u{13BD}', 'y'), // Ꮍ
+    ('\u{13C3}', 'z'), // Ꮓ
+    ('\u{13CF}', 'b'), // Ꮟ
+    ('\u{13E7}', 'd'), // Ꮷ
+    ('\u{13DF}', 'c'), // Ꮯ
+    ('\u{13F4}', 'b'), // Ᏼ
+];
+
+/// The Latin letter an Armenian or Cherokee look-alike of [`SCRIPT_FOLDS`]
+/// stands for, in either case.
+///
+/// The raw character is tried first (Cherokee upper case has a lowercase
+/// mapping to another Cherokee letter, not to `a`), then the single lowercase
+/// form, exactly like [`greek_homoglyph`].
+fn other_script_homoglyph(c: char) -> Option<char> {
+    if c.is_ascii() {
+        return None;
+    }
+    let lookup = |key: char| {
+        SCRIPT_FOLDS
+            .iter()
+            .find(|(from, _)| *from == key)
+            .map(|(_, to)| *to)
+    };
+    if let Some(latin) = lookup(c) {
+        return Some(latin);
+    }
+    let mut lower = c.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some(l), None) if l != c => lookup(l),
+        _ => None,
+    }
+}
+
 /// Invisible and bidi formatting characters used to hide or reorder
 /// instructions. The list is [`garraia_common::invisivel::invisivel_ou_bidi`],
 /// the same one that filters the git echo in `garraia-agents` and the serial
@@ -225,6 +314,7 @@ fn normalize(input: &str) -> String {
     let fold = |c: char| {
         cyrillic_homoglyph(c)
             .or_else(|| greek_homoglyph(c))
+            .or_else(|| other_script_homoglyph(c))
             .unwrap_or_else(|| crate::latin_fold::fold_latin(c))
     };
     let mut homofolded = String::with_capacity(input.len());
