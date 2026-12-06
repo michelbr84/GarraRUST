@@ -61,6 +61,7 @@ pub mod onboarding;
 pub mod provedor;
 // #2084 (S01 do Garra Setup): estados, dependencias, invalidacao e
 // checkpoint atomico da jornada de instalacao/configuracao.
+pub mod instancia;
 pub mod setup;
 pub mod state;
 pub mod supervise;
