@@ -43,9 +43,10 @@
 //! checkpoint lido mas nao confia nele as cegas: etapa que estava em andamento
 //! ou esperando acao volta a nao iniciada (o desfecho e desconhecido), etapa
 //! validada cuja dependencia nao esta satisfeita e reaberta, e `concluido` so
-//! sobrevive se o estado reconstruido continuar pronto. Conferir o checkpoint
-//! contra a versao, o processo e os arquivos realmente encontrados no disco e
-//! papel da casca, que reabre ([`Setup::reabrir`]) o que nao bater.
+//! sobrevive se o estado reconstruido continuar pronto. Antes de retomar, a
+//! casca entrega o que realmente encontrou no disco e no processo
+//! ([`Observacao`]) a [`Setup::reconciliar`], que reabre so as etapas cuja
+//! evidencia nao descreve mais a realidade.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -56,7 +57,7 @@ use serde::{Deserialize, Serialize};
 
 /// Versao do formato persistido do checkpoint. Sobe quando o formato muda de
 /// forma incompativel; [`Setup::retomar`] recusa qualquer outra.
-pub const VERSAO_CHECKPOINT: u32 = 1;
+pub const VERSAO_CHECKPOINT: u32 = 2;
 
 /// Nome do arquivo de checkpoint do Setup, dentro do diretorio de
 /// configuracao do app (a casca passa o `app_config_dir()`).
@@ -272,7 +273,7 @@ pub enum ErroCheckpoint {
 }
 
 /// O que persiste entre execucoes. Sem segredo por construcao: so enums e um
-/// `bool`, e campo desconhecido e recusado na leitura.
+/// `bool`, uma versao opcional e campo desconhecido e recusado na leitura.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CheckpointSetup {
@@ -284,6 +285,47 @@ pub struct CheckpointSetup {
     pub etapas: BTreeMap<Etapa, EstadoEtapa>,
     /// O aceite final foi gravado?
     pub concluido: bool,
+    /// Versao do programa com que as evidencias de [`Etapa::Preparacao`] foram
+    /// coletadas. `None` enquanto nada foi registrado.
+    pub versao_programa: Option<String>,
+}
+
+/// O que a casca realmente encontrou no disco e no processo, para reconciliar
+/// com o checkpoint antes de retomar (#2084, item 3).
+///
+/// Sao fatos — nao caminhos nem segredos — para o core continuar puro e
+/// testavel sem Tauri.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Observacao {
+    /// Versao do programa encontrada no destino; `None` se o programa nao esta
+    /// la (removido, nunca instalado ou ilegivel).
+    pub versao_programa: Option<String>,
+    /// A raiz da instalacao existe no disco.
+    pub destino_presente: bool,
+    /// A configuracao efetiva ([`crate::config_alheia`]) existe no destino.
+    pub config_presente: bool,
+    /// Ha um gateway desta instalacao rodando.
+    pub gateway_rodando: bool,
+}
+
+/// Diferenca entre o que o checkpoint afirma e o que existe agora.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Divergencia {
+    /// As evidencias de preparacao foram coletadas com outra versao do
+    /// programa (ou o programa nao foi encontrado).
+    VersaoDiferente {
+        /// Versao gravada no checkpoint.
+        registrada: Option<String>,
+        /// Versao encontrada agora.
+        encontrada: Option<String>,
+    },
+    /// O checkpoint tem evidencia de instalacao, mas a raiz sumiu do disco.
+    DestinoAusente,
+    /// A raiz existe, mas a configuracao efetiva sumiu.
+    ConfigAusente,
+    /// Ja existe um gateway desta instalacao rodando: a casca nao pode subir
+    /// um segundo supervisor. Nao reabre etapa alguma.
+    ProcessoEmExecucao,
 }
 
 /// A maquina de estados do Setup.
@@ -292,6 +334,7 @@ pub struct Setup {
     intencao: Intencao,
     etapas: BTreeMap<Etapa, EstadoEtapa>,
     concluido: bool,
+    versao_programa: Option<String>,
 }
 
 impl Setup {
@@ -304,6 +347,7 @@ impl Setup {
                 .map(|e| (*e, EstadoEtapa::NaoIniciado))
                 .collect(),
             concluido: false,
+            versao_programa: None,
         }
     }
 
@@ -323,6 +367,61 @@ impl Setup {
     /// O aceite final ja foi gravado (e nada mudou depois)?
     pub fn concluido(&self) -> bool {
         self.concluido
+    }
+
+    /// Versao do programa com que as evidencias atuais foram coletadas.
+    pub fn versao_programa(&self) -> Option<&str> {
+        self.versao_programa.as_deref()
+    }
+
+    /// Registra a versao encontrada nesta execucao. Uma versao nova reabre a
+    /// preparacao (e o que depende dela): o que foi validado com a anterior
+    /// nao descreve esta. Repetir a mesma versao nao reabre nada. Devolve as
+    /// etapas que perderam estado.
+    pub fn registrar_versao(&mut self, versao: &str) -> Vec<Etapa> {
+        if self.versao_programa.as_deref() == Some(versao) {
+            return Vec::new();
+        }
+        let primeira = self.versao_programa.is_none();
+        self.versao_programa = Some(versao.to_string());
+        if primeira {
+            Vec::new()
+        } else {
+            self.reabrir(Etapa::Preparacao)
+        }
+    }
+
+    /// Confere o checkpoint contra o que existe agora e reabre so as etapas
+    /// cuja evidencia nao vale mais. Devolve as divergencias encontradas, em
+    /// ordem fixa (versao, destino, configuracao, processo).
+    ///
+    /// Divergencia so e relatada quando ha evidencia a perder: instalacao
+    /// nova (tudo nao iniciado) com destino ausente e o esperado.
+    pub fn reconciliar(&mut self, obs: &Observacao) -> Vec<Divergencia> {
+        let mut divergencias = Vec::new();
+        match &self.versao_programa {
+            Some(registrada) if obs.versao_programa.as_deref() != Some(registrada.as_str()) => {
+                divergencias.push(Divergencia::VersaoDiferente {
+                    registrada: Some(registrada.clone()),
+                    encontrada: obs.versao_programa.clone(),
+                });
+                self.reabrir(Etapa::Preparacao);
+            }
+            _ => {}
+        }
+        if self.estado(Etapa::Destino) != EstadoEtapa::NaoIniciado {
+            if !obs.destino_presente {
+                divergencias.push(Divergencia::DestinoAusente);
+                self.reabrir(Etapa::Destino);
+            } else if !obs.config_presente {
+                divergencias.push(Divergencia::ConfigAusente);
+                self.reabrir(Etapa::Destino);
+            }
+        }
+        if obs.gateway_rodando {
+            divergencias.push(Divergencia::ProcessoEmExecucao);
+        }
+        divergencias
     }
 
     /// Dependencias de `etapa` ainda nao satisfeitas.
@@ -503,6 +602,7 @@ impl Setup {
             intencao: self.intencao,
             etapas: self.etapas.clone(),
             concluido: self.concluido,
+            versao_programa: self.versao_programa.clone(),
         }
     }
 
@@ -547,6 +647,7 @@ impl Setup {
             setup.etapas.insert(etapa, estado);
         }
         setup.concluido = cp.concluido && setup.estado_global() == EstadoGlobal::Pronto;
+        setup.versao_programa = cp.versao_programa;
         Ok(setup)
     }
 

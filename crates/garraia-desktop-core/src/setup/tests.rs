@@ -317,7 +317,16 @@ fn checkpoint_so_tem_campos_conhecidos_e_recusa_extra() {
     let json = serde_json::to_value(pronto().checkpoint()).unwrap();
     let mut chaves: Vec<_> = json.as_object().unwrap().keys().cloned().collect();
     chaves.sort();
-    assert_eq!(chaves, ["concluido", "etapas", "intencao", "versao"]);
+    assert_eq!(
+        chaves,
+        [
+            "concluido",
+            "etapas",
+            "intencao",
+            "versao",
+            "versao_programa"
+        ]
+    );
 
     let mut com_segredo = json.clone();
     com_segredo["api_key"] = serde_json::json!("sk-nao-pode");
@@ -504,5 +513,212 @@ fn arquivo_checkpoint_junta_o_nome() {
     assert_eq!(
         arquivo_checkpoint(Path::new("cfg")),
         Path::new("cfg").join(ARQUIVO_CHECKPOINT)
+    );
+}
+
+// --- Reconciliacao com o que existe no disco e no processo (#2084 item 3) ---
+
+/// Jornada validada ate `ultima`, com a versao `0.6.0` registrada.
+fn ate(ultima: Etapa) -> Setup {
+    let mut s = Setup::novo(Intencao::Instalar);
+    s.registrar_versao("0.6.0");
+    for e in Etapa::TODAS {
+        validar(&mut s, e);
+        if e == ultima {
+            break;
+        }
+    }
+    s
+}
+
+/// Observacao que confirma tudo o que o checkpoint da instalacao registra.
+fn obs_igual() -> Observacao {
+    Observacao {
+        versao_programa: Some("0.6.0".to_string()),
+        destino_presente: true,
+        config_presente: true,
+        gateway_rodando: false,
+    }
+}
+
+#[test]
+fn reconciliar_sem_divergencia_nao_mexe_nem_derruba_o_aceite() {
+    let mut s = pronto();
+    s.registrar_versao("0.6.0");
+    s.concluir().unwrap();
+    let antes = s.clone();
+    assert!(s.reconciliar(&obs_igual()).is_empty());
+    assert_eq!(s, antes);
+    assert!(s.concluido());
+}
+
+#[test]
+fn reconciliar_versao_diferente_reabre_preparacao_e_dependentes() {
+    let mut s = ate(Etapa::Identidade);
+    let mut obs = obs_igual();
+    obs.versao_programa = Some("0.6.1".to_string());
+    let d = s.reconciliar(&obs);
+    assert_eq!(
+        d,
+        vec![Divergencia::VersaoDiferente {
+            registrada: Some("0.6.0".to_string()),
+            encontrada: Some("0.6.1".to_string()),
+        }]
+    );
+    // Destino e Idioma continuam validos; da Preparacao para baixo, nao.
+    assert_eq!(s.estado(Etapa::Idioma), EstadoEtapa::Validado);
+    assert_eq!(s.estado(Etapa::Destino), EstadoEtapa::Validado);
+    for e in [
+        Etapa::Preparacao,
+        Etapa::Inteligencia,
+        Etapa::Identidade,
+        Etapa::Canal,
+        Etapa::TesteConversa,
+    ] {
+        assert_eq!(s.estado(e), EstadoEtapa::NaoIniciado, "{e:?}");
+    }
+    assert!(!s.concluido());
+}
+
+#[test]
+fn reconciliar_programa_nao_encontrado_reabre_preparacao() {
+    let mut s = ate(Etapa::TesteConversa);
+    // Concluido antes; a versao sumiu do destino porque o programa foi
+    // removido por fora. O desfecho nao e "instalado".
+    s.concluir().unwrap();
+    let mut obs = obs_igual();
+    obs.versao_programa = None;
+    let d = s.reconciliar(&obs);
+    assert!(matches!(
+        d.as_slice(),
+        [Divergencia::VersaoDiferente {
+            registrada: Some(_),
+            encontrada: None
+        }]
+    ));
+    assert_eq!(s.estado(Etapa::Preparacao), EstadoEtapa::NaoIniciado);
+    assert!(!s.concluido());
+    assert_eq!(s.estado_global(), EstadoGlobal::Incompleto);
+}
+
+#[test]
+fn reconciliar_versao_nao_registrada_nao_inventa_divergencia() {
+    // Jornada que ainda nao registrou versao (nada de Preparacao validado):
+    // qualquer versao observada e aceita sem reabrir nada.
+    let mut s = Setup::novo(Intencao::Instalar);
+    let mut obs = obs_igual();
+    obs.versao_programa = Some("9.9.9".to_string());
+    assert!(s.reconciliar(&obs).is_empty());
+    assert_eq!(s.estado_global(), EstadoGlobal::Incompleto);
+}
+
+#[test]
+fn reconciliar_destino_ausente_reabre_a_jornada_inteira() {
+    let mut s = ate(Etapa::TesteConversa);
+    let mut obs = obs_igual();
+    obs.destino_presente = false;
+    let d = s.reconciliar(&obs);
+    assert_eq!(d, vec![Divergencia::DestinoAusente]);
+    // O idioma da interface nao depende do destino; o resto, sim.
+    assert_eq!(s.estado(Etapa::Idioma), EstadoEtapa::Validado);
+    for e in Etapa::TODAS.iter().filter(|e| **e != Etapa::Idioma) {
+        assert_eq!(s.estado(*e), EstadoEtapa::NaoIniciado, "{e:?}");
+    }
+}
+
+#[test]
+fn reconciliar_destino_ausente_em_instalacao_nova_nao_e_divergencia() {
+    let mut s = Setup::novo(Intencao::Instalar);
+    let mut obs = obs_igual();
+    obs.destino_presente = false;
+    obs.config_presente = false;
+    obs.versao_programa = None;
+    assert!(s.reconciliar(&obs).is_empty());
+    assert_eq!(s.estado_global(), EstadoGlobal::Incompleto);
+}
+
+#[test]
+fn reconciliar_config_ausente_so_reabre_com_evidencia_de_destino() {
+    let mut s = ate(Etapa::Preparacao);
+    let mut obs = obs_igual();
+    obs.config_presente = false;
+    let d = s.reconciliar(&obs);
+    assert_eq!(d, vec![Divergencia::ConfigAusente]);
+    assert_eq!(s.estado(Etapa::Destino), EstadoEtapa::NaoIniciado);
+    assert_eq!(s.estado(Etapa::Preparacao), EstadoEtapa::NaoIniciado);
+}
+
+#[test]
+fn reconciliar_processo_em_execucao_relata_sem_reabrir() {
+    let mut s = ate(Etapa::Inteligencia);
+    let antes = s.clone();
+    let mut obs = obs_igual();
+    obs.gateway_rodando = true;
+    assert_eq!(s.reconciliar(&obs), vec![Divergencia::ProcessoEmExecucao]);
+    // O processo vivo nao e evidencia falsa: e a casca que nao pode subir
+    // outro supervisor. Nenhuma etapa muda.
+    assert_eq!(s, antes);
+}
+
+#[test]
+fn reconciliar_relata_na_ordem_versao_destino_config_processo() {
+    let mut s = ate(Etapa::Inteligencia);
+    let obs = Observacao {
+        versao_programa: Some("9.0.0".to_string()),
+        destino_presente: false,
+        config_presente: false,
+        gateway_rodando: true,
+    };
+    let d = s.reconciliar(&obs);
+    // Destino ausente ja cobre config ausente: nao repetir a mesma causa.
+    assert_eq!(
+        d,
+        vec![
+            Divergencia::VersaoDiferente {
+                registrada: Some("0.6.0".to_string()),
+                encontrada: Some("9.0.0".to_string()),
+            },
+            Divergencia::DestinoAusente,
+            Divergencia::ProcessoEmExecucao,
+        ]
+    );
+}
+
+#[test]
+fn registrar_versao_nova_reabre_preparacao_uma_vez() {
+    let mut s = ate(Etapa::TesteConversa);
+    assert_eq!(
+        s.registrar_versao("0.6.1"),
+        vec![
+            Etapa::Preparacao,
+            Etapa::Inteligencia,
+            Etapa::Identidade,
+            Etapa::Canal,
+            Etapa::TesteConversa,
+        ]
+    );
+    assert_eq!(s.estado(Etapa::Destino), EstadoEtapa::Validado);
+    // Repetir a mesma versao nao reabre nada.
+    validar(&mut s, Etapa::Preparacao);
+    assert!(s.registrar_versao("0.6.1").is_empty());
+    assert_eq!(s.estado(Etapa::Preparacao), EstadoEtapa::Validado);
+}
+
+#[test]
+fn versao_registrada_sobrevive_ao_checkpoint() {
+    let s = ate(Etapa::Preparacao);
+    assert_eq!(s.checkpoint().versao_programa.as_deref(), Some("0.6.0"));
+    let volta = Setup::retomar(s.checkpoint()).unwrap();
+    assert_eq!(volta, s);
+    // E a reconciliacao depois da retomada ainda ve a versao registrada.
+    let mut volta = volta;
+    let mut obs = obs_igual();
+    obs.versao_programa = Some("0.6.2".to_string());
+    assert_eq!(
+        volta.reconciliar(&obs),
+        vec![Divergencia::VersaoDiferente {
+            registrada: Some("0.6.0".to_string()),
+            encontrada: Some("0.6.2".to_string()),
+        }]
     );
 }
