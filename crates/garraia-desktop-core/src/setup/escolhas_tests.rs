@@ -5,6 +5,7 @@
 //! invalidacao seletiva derivada de uma mudanca de escolha.
 
 use super::*;
+use crate::onboarding::{Modo, OnboardingPersistido, VERSAO_PERSISTIDA};
 use crate::provedor::Provedor;
 use crate::setup::{Etapa, Intencao, Setup};
 
@@ -315,4 +316,134 @@ fn escolhas_serializam_com_versao_e_recusam_campo_desconhecido() {
     valor["campo_que_nao_existe"] = serde_json::json!(true);
     let erro = serde_json::from_value::<Escolhas>(valor).unwrap_err();
     assert!(erro.to_string().contains("unknown field"), "{erro}");
+}
+
+// --- Persistencia e migracao do onboarding legado (#2084, S01) ---
+
+fn persistido(concluido: bool, modo: Option<Modo>) -> OnboardingPersistido {
+    OnboardingPersistido {
+        concluido,
+        modo,
+        versao: VERSAO_PERSISTIDA,
+    }
+}
+
+#[test]
+fn migracao_do_onboarding_preserva_so_o_que_o_arquivo_prova() {
+    let destino = destino("/opt/garra", "/home/u/.garra", "/home/u/.garra/modelos");
+    let e = Escolhas::do_onboarding(
+        &persistido(true, Some(Modo::Dedicado)),
+        Intencao::Atualizar,
+        destino.clone(),
+    );
+
+    // O que o onboarding concluido prova: o canal WhatsApp e a sessao salva.
+    assert_eq!(e.canal, Canal::Whatsapp);
+    assert!(e.credencial_canal, "o pareamento concluido deixou sessao");
+    assert!(
+        !e.credencial_provedor,
+        "onboarding nunca gravou chave de provedor"
+    );
+
+    // O que ele nao guarda continua no default, sem invencao.
+    assert_eq!(e.intencao, Intencao::Atualizar);
+    assert_eq!(e.destino, destino);
+    assert_eq!(e.idioma, Idioma::PtBr);
+    assert_eq!(e.backend, Backend::GarraCloud);
+    assert_eq!(e.identidade, Identidade::padrao());
+    assert_eq!(e.versao, VERSAO_ESCOLHAS);
+}
+
+#[test]
+fn migracao_sem_pareamento_concluido_nao_inventa_canal() {
+    let destino = destino("/opt/garra", "/home/u/.garra", "/home/u/.garra/modelos");
+    for p in [
+        // Escolheu modo, mas o QR nunca concluiu: nao ha sessao.
+        persistido(false, Some(Modo::Proprio)),
+        // Concluido sem modo registrado: nada a preservar.
+        persistido(true, None),
+    ] {
+        let e = Escolhas::do_onboarding(&p, Intencao::Instalar, destino.clone());
+        assert_eq!(e.canal, Canal::Nenhum, "{p:?}");
+        assert!(!e.credencial_canal, "{p:?}");
+    }
+}
+
+#[test]
+fn gravar_e_ler_escolhas_faz_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(ler_escolhas(dir.path()).unwrap(), None, "primeira execucao");
+
+    let e = base();
+    gravar_escolhas(dir.path(), &e).unwrap();
+    assert_eq!(ler_escolhas(dir.path()).unwrap(), Some(e));
+    assert!(arquivo_escolhas(dir.path()).ends_with(ARQUIVO_ESCOLHAS));
+}
+
+#[test]
+fn documento_invalido_nunca_chega_ao_disco_e_nao_apaga_o_anterior() {
+    let dir = tempfile::tempdir().unwrap();
+    let valido = base();
+    gravar_escolhas(dir.path(), &valido).unwrap();
+
+    // Destino com programa == dados: invalido por construcao (campos pub).
+    let mut invalido = valido.clone();
+    invalido.destino = Destino {
+        programa: valido.destino.programa.clone(),
+        dados: valido.destino.programa.clone(),
+        modelos: valido.destino.modelos.clone(),
+    };
+    let erro = gravar_escolhas(dir.path(), &invalido).unwrap_err();
+    assert!(
+        matches!(
+            erro,
+            ErroEscolhasDisco::Invalido(ErroEscolha::CaminhosIguais {
+                a: Campo::Programa,
+                b: Campo::Dados
+            })
+        ),
+        "{erro:?}"
+    );
+
+    // O documento anterior sobreviveu intacto.
+    assert_eq!(ler_escolhas(dir.path()).unwrap(), Some(valido));
+}
+
+#[test]
+fn leitura_recusa_versao_incompativel_campo_desconhecido_e_destino_invalido() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let mut valor = serde_json::to_value(base()).unwrap();
+    valor["versao"] = serde_json::json!(2);
+    std::fs::write(arquivo_escolhas(dir.path()), valor.to_string()).unwrap();
+    let erro = ler_escolhas(dir.path()).unwrap_err();
+    assert!(
+        matches!(
+            erro,
+            ErroEscolhasDisco::Invalido(ErroEscolha::VersaoIncompativel { encontrada: 2 })
+        ),
+        "{erro:?}"
+    );
+
+    let mut valor = serde_json::to_value(base()).unwrap();
+    valor["extra"] = serde_json::json!(1);
+    std::fs::write(arquivo_escolhas(dir.path()), valor.to_string()).unwrap();
+    let erro = ler_escolhas(dir.path()).unwrap_err();
+    assert!(matches!(erro, ErroEscolhasDisco::Formato(_)), "{erro:?}");
+
+    // Documento sintaticamente valido mas com destino relativo: validar() roda
+    // na leitura.
+    let mut valor = serde_json::to_value(base()).unwrap();
+    valor["destino"]["dados"] = serde_json::json!("dados/relativo");
+    std::fs::write(arquivo_escolhas(dir.path()), valor.to_string()).unwrap();
+    let erro = ler_escolhas(dir.path()).unwrap_err();
+    assert!(
+        matches!(
+            erro,
+            ErroEscolhasDisco::Invalido(ErroEscolha::CaminhoRelativo {
+                campo: Campo::Dados
+            })
+        ),
+        "{erro:?}"
+    );
 }

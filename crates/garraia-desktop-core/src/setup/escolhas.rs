@@ -25,7 +25,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::onboarding::NOME_MAX_CHARS;
+use crate::onboarding::{NOME_MAX_CHARS, OnboardingPersistido};
 use crate::provedor::Provedor;
 use crate::setup::{Etapa, Intencao, Mudanca, Setup};
 
@@ -34,6 +34,9 @@ pub use crate::onboarding::Idioma;
 /// Versao do formato persistido das escolhas. Sobe quando o formato muda de
 /// forma incompativel.
 pub const VERSAO_ESCOLHAS: u32 = 1;
+
+/// Nome do arquivo que guarda as escolhas do Setup, ao lado do checkpoint.
+pub const ARQUIVO_ESCOLHAS: &str = "setup-escolhas.json";
 
 /// Teto do nome do modelo, em caracteres. Mesmo teto do
 /// [`crate::provedor`] — o valor vai para o mesmo `set-routing`.
@@ -112,6 +115,24 @@ pub enum ErroEscolha {
         /// Versao lida.
         encontrada: u32,
     },
+}
+
+/// Falha ao gravar ou ler o documento de escolhas no disco.
+///
+/// Separado de [`ErroEscolha`] porque carrega erros de sistema (que nao sao
+/// comparaveis nem clonaveis como uma escolha recusada); a recusa de conteudo
+/// continua chegando embrulhada em [`ErroEscolhasDisco::Invalido`].
+#[derive(Debug, thiserror::Error)]
+pub enum ErroEscolhasDisco {
+    /// Falha de disco na gravacao ou leitura.
+    #[error("falha de E/S nas escolhas do setup: {0}")]
+    Io(#[from] std::io::Error),
+    /// O arquivo nao e JSON valido ou nao e um documento de escolhas.
+    #[error("escolhas do setup ilegiveis: {0}")]
+    Formato(#[from] serde_json::Error),
+    /// O documento existe mas viola o contrato (versao, destino, etc.).
+    #[error(transparent)]
+    Invalido(#[from] ErroEscolha),
 }
 
 /// Onde a instalacao vive: programa, dados/configuracao e modelos separados.
@@ -507,4 +528,75 @@ impl Escolhas {
         }
         reabertas
     }
+
+    /// Escolhas iniciais derivadas do `onboarding.json` legado.
+    ///
+    /// O onboarding antigo so guarda `concluido` e o `Modo` do WhatsApp: nao ha
+    /// idioma, destino, backend, nome nem prompt nele. A migracao preserva
+    /// exatamente o que o arquivo prova — o canal WhatsApp, quando o pareamento
+    /// concluiu, e a presenca da sessao que o proprio onboarding salvou — e
+    /// deixa o resto nos defaults de [`Escolhas::nova`]. Nada e apagado: o
+    /// chamador usa isto somente quando ainda nao existe `setup-escolhas.json`,
+    /// e o `onboarding.json` continua no disco.
+    ///
+    /// O sentido de leitura e de mao unica: `onboarding.json` nunca e
+    /// reescrito por esta funcao.
+    pub fn do_onboarding(
+        persistido: &OnboardingPersistido,
+        intencao: Intencao,
+        destino: Destino,
+    ) -> Self {
+        let mut escolhas = Self::nova(intencao, destino);
+        // Modo escolhido sem pareamento concluido nao autoriza dizer que o
+        // canal esta configurado: o QR nao foi lido, nao ha sessao.
+        if persistido.concluido && persistido.modo.is_some() {
+            escolhas.canal = Canal::Whatsapp;
+            escolhas.credencial_canal = true;
+        }
+        escolhas
+    }
+}
+
+/// O caminho do documento de escolhas dentro de `config_dir`.
+pub fn arquivo_escolhas(config_dir: &Path) -> PathBuf {
+    config_dir.join(ARQUIVO_ESCOLHAS)
+}
+
+/// Grava as escolhas em `config_dir` com a mesma troca atomica do checkpoint.
+///
+/// Valida antes de escrever: um documento invalido nunca chega ao disco, e o
+/// arquivo anterior fica intacto.
+pub fn gravar_escolhas(config_dir: &Path, escolhas: &Escolhas) -> Result<(), ErroEscolhasDisco> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    gravar_escolhas_com(config_dir, escolhas, nanos)
+}
+
+fn gravar_escolhas_com(
+    config_dir: &Path,
+    escolhas: &Escolhas,
+    nanos: u128,
+) -> Result<(), ErroEscolhasDisco> {
+    escolhas.validar()?;
+    let bytes = serde_json::to_vec_pretty(escolhas)?;
+    super::gravar_bytes_atomico(config_dir, ARQUIVO_ESCOLHAS, &bytes, nanos)?;
+    Ok(())
+}
+
+/// Le as escolhas de `config_dir`. `Ok(None)` quando ainda nao existem (a casca
+/// entao decide migrar do `onboarding.json` com [`Escolhas::do_onboarding`]).
+///
+/// Arquivo ilegivel, com campo desconhecido, de outra versao ou com destino
+/// invalido e erro: a casca pede correcao em vez de adivinhar.
+pub fn ler_escolhas(config_dir: &Path) -> Result<Option<Escolhas>, ErroEscolhasDisco> {
+    let bytes = match std::fs::read(arquivo_escolhas(config_dir)) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let escolhas: Escolhas = serde_json::from_slice(&bytes)?;
+    escolhas.validar()?;
+    Ok(Some(escolhas))
 }
