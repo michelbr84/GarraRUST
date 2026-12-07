@@ -1,0 +1,1 @@
+- **Cofre de credenciais do Setup com troca verificada**: o contrato de S04 (#2087) entrega `Alvo`/`Segredo`/`Cofre` e `substituir()`, que valida o valor em memória, grava, **relê** e reverte para a credencial anterior quando a releitura diverge — nada cai para texto aberto e nenhum diagnóstico carrega o segredo. Adaptadores de Windows/macOS/Linux entram em fatia própria.
