@@ -62,7 +62,7 @@ use chrono::Utc;
 use garraia_config::{
     AgentConfig, AppConfig, ChannelConfig, GatewayConfig, LlmProviderConfig, VoiceConfig,
 };
-use garraia_desktop_core::setup::{ConfigEfetiva, ler_escolhas};
+use garraia_desktop_core::setup::{ConfigEfetiva, PromptEfetivo, ler_escolhas};
 
 use crate::config_cmd::{RoutingSide, SetRoutingRequest, apply_set_routing};
 
@@ -471,9 +471,11 @@ pub fn merge_update(existing: &mut AppConfig, outcome: &WizardOutcome) -> bool {
 /// so, entao o que o Setup escolheu e o que o operador digitaria na CLI
 /// terminam no mesmo `llm.<provedor>` e no mesmo `agent.default_provider`.
 ///
-/// `prompt: None` **preserva** o `agent.system_prompt` existente — o prompt e
-/// opcional no Setup e apagar o do operador por ausencia de campo seria a
-/// escrita que ele nao pediu. `provedor: None` (Garra Cloud) nao toca em rota
+/// [`PromptEfetivo::Preservar`] **preserva** o `agent.system_prompt`
+/// existente — o prompt e opcional no Setup e apagar o do operador por
+/// ausencia de campo seria a escrita que ele nao pediu. Apagar so acontece com
+/// [`PromptEfetivo::RestaurarPadrao`], a acao separada de restaurar o padrao
+/// (#2086); sem prompt gravado o runtime usa o dele. `provedor: None` (Garra Cloud) nao toca em rota
 /// nenhuma: o login da nuvem e o dono dela.
 pub fn aplicar_config_efetiva(cfg: &mut AppConfig, efetiva: &ConfigEfetiva) {
     if let (Some(provedor), Some(modelo)) = (efetiva.provedor, efetiva.modelo.as_deref()) {
@@ -491,8 +493,10 @@ pub fn aplicar_config_efetiva(cfg: &mut AppConfig, efetiva: &ConfigEfetiva) {
         );
     }
     cfg.agent.persona_lang = Some(efetiva.idioma.to_string());
-    if let Some(prompt) = &efetiva.prompt {
-        cfg.agent.system_prompt = Some(prompt.clone());
+    match &efetiva.prompt {
+        PromptEfetivo::Preservar => {}
+        PromptEfetivo::Definir(prompt) => cfg.agent.system_prompt = Some(prompt.clone()),
+        PromptEfetivo::RestaurarPadrao => cfg.agent.system_prompt = None,
     }
 }
 
@@ -1333,5 +1337,70 @@ llm: {}
             std::fs::read_to_string(dir.path().join("config.yml")).unwrap(),
             "gateway: {}\n"
         );
+    }
+
+    /// Grava as escolhas com a identidade dada e roda um `MergeUpdate` sobre
+    /// um `config.yml` que ja tem prompt do operador.
+    fn merge_com_identidade(identidade: garraia_desktop_core::setup::Identidade) -> AppConfig {
+        let dir = tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.yml"),
+            "agent:\n  system_prompt: \"Prompt do operador.\"\n",
+        )
+        .unwrap();
+        let mut escolhas = escolhas_local_en();
+        escolhas.identidade = identidade;
+        garraia_desktop_core::setup::gravar_escolhas(dir.path(), &escolhas).unwrap();
+
+        let out = outcome_cloud_only();
+        let p = write_config(dir.path(), &out, ExistingConfigStrategy::MergeUpdate)
+            .unwrap()
+            .path;
+        serde_norway::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap()
+    }
+
+    /// #2086: no upgrade, o campo de prompt vazio preserva o prompt existente.
+    #[test]
+    fn upgrade_com_prompt_vazio_preserva_o_prompt_do_operador() {
+        use garraia_desktop_core::setup::Identidade;
+        let cfg = merge_com_identidade(Identidade::nova("Nina", None).unwrap());
+        assert_eq!(
+            cfg.agent.system_prompt.as_deref(),
+            Some("Prompt do operador.")
+        );
+    }
+
+    /// #2086: restaurar o padrao e acao separada — so ela apaga o prompt, e o
+    /// runtime volta ao texto dele.
+    #[test]
+    fn restaurar_prompt_padrao_apaga_o_prompt_gravado() {
+        use garraia_desktop_core::setup::Identidade;
+        let cfg = merge_com_identidade(
+            Identidade::nova("Nina", Some("seja breve"))
+                .unwrap()
+                .restaurar_prompt_padrao(),
+        );
+        assert_eq!(cfg.agent.system_prompt, None);
+        // O resto da config efetiva continua aplicado.
+        assert_eq!(cfg.agent.persona_lang.as_deref(), Some("en"));
+    }
+
+    /// Restaurar o padrao numa instalacao nova tambem descarta o prompt que o
+    /// wizard traria, em vez de grava-lo.
+    #[test]
+    fn restaurar_prompt_padrao_na_primeira_escrita_nao_grava_prompt() {
+        use garraia_desktop_core::setup::Identidade;
+        let dir = tempdir().unwrap();
+        let mut escolhas = escolhas_local_en();
+        escolhas.identidade = Identidade::padrao().restaurar_prompt_padrao();
+        garraia_desktop_core::setup::gravar_escolhas(dir.path(), &escolhas).unwrap();
+
+        let mut out = outcome_cloud_only();
+        out.system_prompt = Some("Prompt do wizard.".into());
+        let p = write_config(dir.path(), &out, ExistingConfigStrategy::FirstWrite)
+            .unwrap()
+            .path;
+        let cfg: AppConfig = serde_norway::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(cfg.agent.system_prompt, None);
     }
 }

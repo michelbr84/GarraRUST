@@ -103,6 +103,10 @@ pub enum ErroEscolha {
     /// Prompt acima de [`PROMPT_MAX_CHARS`].
     #[error("o prompt de sistema passa de {PROMPT_MAX_CHARS} caracteres")]
     PromptLongo,
+    /// Pedido de restaurar o prompt padrao junto com um prompt definido: as
+    /// duas acoes se excluem (#2086).
+    #[error("restaurar o prompt padrao e definir um prompt sao acoes exclusivas")]
+    PromptContraditorio,
     /// Backend local/online sem modelo.
     #[error("escolha um modelo para o backend selecionado")]
     ModeloVazio,
@@ -270,13 +274,29 @@ pub fn normalizar(p: &Path) -> PathBuf {
 ///
 /// O nome padrao do projeto e **Garra**; nome vazio e recusado na construcao,
 /// mas [`Identidade::padrao`] e o que a tela mostra antes da primeira edicao.
+///
+/// O prompt tem tres semanticas, e so uma delas apaga alguma coisa (#2086,
+/// mesma semantica da CLI):
+///
+/// - `prompt: None` (campo vazio) **preserva**: numa instalacao nova o runtime
+///   usa o padrao dele; num upgrade o `agent.system_prompt` existente fica.
+/// - `prompt: Some(..)` define o prompt.
+/// - `prompt_padrao: true` e a acao **separada** de restaurar o padrao: apaga
+///   o `agent.system_prompt` para o runtime voltar ao texto dele. Limpar o
+///   campo nunca tem esse efeito.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Identidade {
     /// Nome exibido e usado na persona.
     pub nome: String,
-    /// Prompt de sistema opcional; `None` usa o texto padrao do idioma.
+    /// Prompt de sistema opcional; `None` preserva o que ja existe (ou deixa
+    /// o padrao do runtime numa instalacao nova).
     pub prompt: Option<String>,
+    /// O usuario pediu explicitamente para restaurar o prompt padrao do
+    /// runtime. Exclusivo com `prompt`. Ausente no JSON = `false`, entao os
+    /// documentos gravados antes deste campo continuam validos.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prompt_padrao: bool,
 }
 
 impl Default for Identidade {
@@ -291,6 +311,7 @@ impl Identidade {
         Self {
             nome: "Garra".to_string(),
             prompt: None,
+            prompt_padrao: false,
         }
     }
 
@@ -316,13 +337,46 @@ impl Identidade {
         Ok(Self {
             nome: nome.to_string(),
             prompt,
+            prompt_padrao: false,
         })
+    }
+
+    /// A acao separada de restaurar o prompt padrao do runtime: descarta o
+    /// prompt definido e marca o pedido. Definir um prompt depois (com
+    /// [`Identidade::nova`]) desfaz o pedido.
+    pub fn restaurar_prompt_padrao(mut self) -> Self {
+        self.prompt = None;
+        self.prompt_padrao = true;
+        self
+    }
+
+    /// O que esta identidade faz com o `agent.system_prompt` efetivo.
+    pub fn prompt_efetivo(&self) -> PromptEfetivo {
+        match (&self.prompt, self.prompt_padrao) {
+            (_, true) => PromptEfetivo::RestaurarPadrao,
+            (Some(p), false) => PromptEfetivo::Definir(p.clone()),
+            (None, false) => PromptEfetivo::Preservar,
+        }
     }
 
     /// Confere de novo o que veio do disco.
     pub fn validar(&self) -> Result<(), ErroEscolha> {
+        if self.prompt_padrao && self.prompt.is_some() {
+            return Err(ErroEscolha::PromptContraditorio);
+        }
         Self::nova(&self.nome, self.prompt.as_deref()).map(|_| ())
     }
+}
+
+/// O que a escolha de prompt faz com o `agent.system_prompt` efetivo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromptEfetivo {
+    /// Nao toca no prompt existente (campo vazio no Setup).
+    Preservar,
+    /// Grava este prompt.
+    Definir(String),
+    /// Apaga o prompt gravado para o runtime voltar ao padrao dele.
+    RestaurarPadrao,
 }
 
 /// Qual inteligencia o Setup vai usar.
@@ -546,7 +600,7 @@ impl Escolhas {
             provedor: self.backend.provedor().map(Provedor::como_cli),
             modelo: self.backend.modelo().map(str::to_string),
             idioma: self.idioma.codigo(),
-            prompt: self.identidade.prompt.clone(),
+            prompt: self.identidade.prompt_efetivo(),
         }
     }
 
@@ -584,7 +638,8 @@ impl Escolhas {
 /// casca Tauri) traduz estes campos para `agent.default_provider`,
 /// `llm.<provedor>.model`, `agent.persona_lang` e `agent.system_prompt` sem
 /// redecidir nada. `provedor == None` significa "a rota e do login/do fluxo",
-/// nao "apague a rota".
+/// nao "apague a rota"; o prompt so e apagado com
+/// [`PromptEfetivo::RestaurarPadrao`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigEfetiva {
     /// Rotulo do provedor no `llm:` (`openrouter`/`ollama`), quando a escolha
@@ -594,8 +649,8 @@ pub struct ConfigEfetiva {
     pub modelo: Option<String>,
     /// Codigo BCP-47 da persona (`pt-BR`, `en`, `es`, `fr`).
     pub idioma: &'static str,
-    /// Prompt de sistema opcional; `None` preserva o que ja existe.
-    pub prompt: Option<String>,
+    /// O que fazer com o prompt de sistema.
+    pub prompt: PromptEfetivo,
 }
 
 /// O caminho do documento de escolhas dentro de `config_dir`.
