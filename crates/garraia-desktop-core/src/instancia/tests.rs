@@ -213,8 +213,12 @@ fn pasta_que_e_link_simbolico_nao_recebe_escrita() {
     let link = base.path().join("atalho");
     #[cfg(unix)]
     std::os::unix::fs::symlink(real.path(), &link).unwrap();
-    #[cfg(not(unix))]
-    return;
+    // No Windows o link equivalente é o symlink de diretório; runs privilegiados
+    // (como os hosted runners) criam sem Developer Mode. Se o ambiente recusar,
+    // o teste falha alto em vez de sair cedo e deixar o assert inalcançável.
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(real.path(), &link)
+        .expect("windows runner deve permitir symlink de diretório");
 
     assert!(matches!(
         identificar(&link).unwrap_err(),
