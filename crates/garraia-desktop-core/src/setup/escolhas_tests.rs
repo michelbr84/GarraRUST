@@ -1,0 +1,301 @@
+//! Testes do contrato de escolhas do Setup (#2084, item 1 do aceite).
+//!
+//! Cobrem validacao de destino (caminhos absolutos, distintos e sem
+//! aninhamento), idioma EN/PT/ES/FR, backend, identidade e canal, e a
+//! invalidacao seletiva derivada de uma mudanca de escolha.
+
+use super::*;
+use crate::provedor::Provedor;
+use crate::setup::{Etapa, Intencao, Setup};
+
+fn destino(programa: &str, dados: &str, modelos: &str) -> Destino {
+    Destino::novo(programa, dados, modelos).expect("destino de teste valido")
+}
+
+fn base() -> Escolhas {
+    Escolhas::nova(
+        Intencao::Instalar,
+        destino("/opt/garra", "/home/u/.garra", "/home/u/.garra/modelos"),
+    )
+}
+
+#[test]
+fn idioma_cobre_os_quatro_e_tem_codigo_bcp47() {
+    // O contrato do Setup promete EN/PT/ES/FR (#2086); o codigo e o que vai
+    // para `agent.system_prompt` e para a interface.
+    assert_eq!(Idioma::PtBr.codigo(), "pt-BR");
+    assert_eq!(Idioma::En.codigo(), "en");
+    assert_eq!(Idioma::Es.codigo(), "es");
+    assert_eq!(Idioma::Fr.codigo(), "fr");
+    assert_eq!(Idioma::default(), Idioma::PtBr);
+}
+
+#[test]
+fn destino_recusa_caminho_relativo() {
+    let e = Destino::novo("opt/garra", "/d", "/m").unwrap_err();
+    assert_eq!(
+        e,
+        ErroEscolha::CaminhoRelativo {
+            campo: Campo::Programa
+        }
+    );
+    let e = Destino::novo("/opt/garra", "dados", "/m").unwrap_err();
+    assert_eq!(
+        e,
+        ErroEscolha::CaminhoRelativo {
+            campo: Campo::Dados
+        }
+    );
+    let e = Destino::novo("/opt/garra", "/d", "modelos").unwrap_err();
+    assert_eq!(
+        e,
+        ErroEscolha::CaminhoRelativo {
+            campo: Campo::Modelos
+        }
+    );
+}
+
+#[test]
+fn destino_recusa_dois_campos_com_o_mesmo_caminho() {
+    let e = Destino::novo("/opt/garra", "/opt/garra", "/m").unwrap_err();
+    assert_eq!(
+        e,
+        ErroEscolha::CaminhosIguais {
+            a: Campo::Programa,
+            b: Campo::Dados
+        }
+    );
+    // Normalizacao: `..` e `.` nao podem esconder a igualdade.
+    let e = Destino::novo("/opt/garra", "/opt/x/../garra", "/m").unwrap_err();
+    assert_eq!(
+        e,
+        ErroEscolha::CaminhosIguais {
+            a: Campo::Programa,
+            b: Campo::Dados
+        }
+    );
+}
+
+#[test]
+fn destino_recusa_aninhamento_em_qualquer_direcao() {
+    // Um campo dentro do outro faz o fallback de diretorio atingir outra area
+    // (dados apagados junto com o programa, ou vice-versa). Recusa os dois
+    // sentidos.
+    let e = Destino::novo("/opt/garra", "/opt/garra/dados", "/m").unwrap_err();
+    assert_eq!(
+        e,
+        ErroEscolha::CaminhoContido {
+            interno: Campo::Dados,
+            externo: Campo::Programa
+        }
+    );
+    let e = Destino::novo("/opt/garra", "/opt", "/m").unwrap_err();
+    assert_eq!(
+        e,
+        ErroEscolha::CaminhoContido {
+            interno: Campo::Programa,
+            externo: Campo::Dados
+        }
+    );
+}
+
+#[test]
+fn destino_desserializado_com_ponto_duplo_ainda_e_pego_na_validacao() {
+    // `validar()` roda sobre o que veio do disco, sem passar por `novo`:
+    // a comparacao tem de normalizar para nao aceitar duas grafias do mesmo
+    // diretorio.
+    let cru: Destino = serde_json::from_str(
+        r#"{"programa":"/opt/garra","dados":"/opt/x/../garra","modelos":"/m"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        cru.validar().unwrap_err(),
+        ErroEscolha::CaminhosIguais {
+            a: Campo::Programa,
+            b: Campo::Dados
+        }
+    );
+}
+
+#[test]
+fn destino_aceita_espacos_unicode_e_caixa() {
+    let d = Destino::novo("/opt/Garrá IA", "/home/u/Dados Garra", "/home/u/模型os").unwrap();
+    assert_eq!(d.programa.to_str(), Some("/opt/Garrá IA"));
+    // Prefixo textual nao e aninhamento: `/opt/garra2` nao esta dentro de
+    // `/opt/garra`.
+    Destino::novo("/opt/garra", "/opt/garra2", "/m").unwrap();
+    // Modelos dentro de dados e o layout padrao, nao um conflito.
+    Destino::novo("/opt/garra", "/home/u/.garra", "/home/u/.garra/modelos").unwrap();
+}
+
+#[test]
+fn destino_aceita_raiz_normalizada_com_ponto() {
+    // `.` no meio normaliza para o mesmo caminho, nao para "outro".
+    let d = Destino::novo("/opt/./garra", "/d", "/m").unwrap();
+    assert_eq!(d.programa.to_str(), Some("/opt/garra"));
+}
+
+#[test]
+fn identidade_usa_nome_padrao_e_recusa_vazio_ou_longo() {
+    assert_eq!(Identidade::padrao().nome, "Garra");
+    assert_eq!(Identidade::padrao().prompt, None);
+    assert_eq!(
+        Identidade::nova("   ", None).unwrap_err(),
+        ErroEscolha::NomeVazio
+    );
+    let longo = "x".repeat(crate::onboarding::NOME_MAX_CHARS + 1);
+    assert_eq!(
+        Identidade::nova(&longo, None).unwrap_err(),
+        ErroEscolha::NomeLongo
+    );
+    // Prompt em branco e o mesmo que nenhum; espacos em volta somem.
+    let i = Identidade::nova("  Garra  ", Some("   ")).unwrap();
+    assert_eq!(i.nome, "Garra");
+    assert_eq!(i.prompt, None);
+    let i = Identidade::nova("Garra", Some("  seja breve ")).unwrap();
+    assert_eq!(i.prompt.as_deref(), Some("seja breve"));
+}
+
+#[test]
+fn identidade_recusa_prompt_acima_do_teto() {
+    let texto = "p".repeat(PROMPT_MAX_CHARS + 1);
+    assert_eq!(
+        Identidade::nova("Garra", Some(&texto)).unwrap_err(),
+        ErroEscolha::PromptLongo
+    );
+}
+
+#[test]
+fn backend_mapeia_para_os_provedores_da_cli() {
+    let online = Backend::online("anthropic/claude-sonnet-4").unwrap();
+    assert_eq!(online.provedor(), Some(Provedor::Openrouter));
+    let local = Backend::local("llama3.2").unwrap();
+    assert_eq!(local.provedor(), Some(Provedor::Ollama));
+    // Garra Cloud nao e um provedor local: nao ha chave a gravar pelo
+    // `set-routing`, e o login Cloud e o fluxo dele.
+    assert_eq!(Backend::GarraCloud.provedor(), None);
+    assert_eq!(Backend::online("  ").unwrap_err(), ErroEscolha::ModeloVazio);
+    assert_eq!(Backend::local("  ").unwrap_err(), ErroEscolha::ModeloVazio);
+    let longo = "m".repeat(MODELO_MAX_CHARS + 1);
+    assert_eq!(
+        Backend::local(&longo).unwrap_err(),
+        ErroEscolha::ModeloLongo
+    );
+}
+
+#[test]
+fn escolhas_novas_sao_validas_e_versionadas() {
+    let e = base();
+    assert_eq!(e.versao, VERSAO_ESCOLHAS);
+    assert_eq!(e.idioma, Idioma::PtBr);
+    assert_eq!(e.backend, Backend::GarraCloud);
+    assert_eq!(e.canal, Canal::Nenhum);
+    assert!(!e.credencial_provedor);
+    assert!(!e.credencial_canal);
+    e.validar().unwrap();
+}
+
+#[test]
+fn divergencias_sao_seletivas_e_em_ordem_fixa() {
+    let anterior = base();
+
+    let mut e = anterior.clone();
+    e.destino = destino(
+        "/opt/garra-novo",
+        "/home/u/.garra",
+        "/home/u/.garra/modelos",
+    );
+    assert_eq!(e.divergencias(&anterior), vec![Mudanca::Diretorio]);
+
+    // Idioma nao invalida evidencia nenhuma.
+    let mut e = anterior.clone();
+    e.idioma = Idioma::Fr;
+    assert!(e.divergencias(&anterior).is_empty());
+
+    // Trocar Cloud por Online muda provedor e modelo.
+    let mut e = anterior.clone();
+    e.backend = Backend::online("openai/gpt-4o").unwrap();
+    assert_eq!(
+        e.divergencias(&anterior),
+        vec![Mudanca::Provedor, Mudanca::Modelo]
+    );
+
+    // Mesmo provedor, modelo novo: so modelo.
+    let mut b = anterior.clone();
+    b.backend = Backend::online("openai/gpt-4o").unwrap();
+    let mut e = b.clone();
+    e.backend = Backend::online("openai/gpt-4o-mini").unwrap();
+    assert_eq!(e.divergencias(&b), vec![Mudanca::Modelo]);
+
+    // Identidade: nome ou prompt.
+    let mut e = anterior.clone();
+    e.identidade = Identidade::nova("Nina", None).unwrap();
+    assert_eq!(e.divergencias(&anterior), vec![Mudanca::Identidade]);
+    let mut e = anterior.clone();
+    e.identidade = Identidade::nova("Garra", Some("seja breve")).unwrap();
+    assert_eq!(e.divergencias(&anterior), vec![Mudanca::Identidade]);
+
+    // Canal e credencial do canal sao mudancas distintas.
+    let mut e = anterior.clone();
+    e.canal = Canal::Telegram;
+    assert_eq!(e.divergencias(&anterior), vec![Mudanca::Canal]);
+    let mut c = anterior.clone();
+    c.canal = Canal::Telegram;
+    let mut e = c.clone();
+    e.credencial_canal = true;
+    assert_eq!(e.divergencias(&c), vec![Mudanca::CredencialDoCanal]);
+
+    // Credencial do provedor: presenca, nunca o valor (nao ha campo para ele).
+    let mut e = anterior.clone();
+    e.credencial_provedor = true;
+    assert_eq!(
+        e.divergencias(&anterior),
+        vec![Mudanca::CredencialDoProvedor]
+    );
+}
+
+#[test]
+fn divergencias_de_mudanca_dupla_seguem_a_ordem_de_mudanca() {
+    let anterior = base();
+    let mut e = anterior.clone();
+    e.destino = destino("/opt/outro", "/d2", "/m2");
+    e.identidade = Identidade::nova("Nina", None).unwrap();
+    e.canal = Canal::Ambos;
+    assert_eq!(
+        e.divergencias(&anterior),
+        vec![Mudanca::Diretorio, Mudanca::Identidade, Mudanca::Canal]
+    );
+}
+
+#[test]
+fn aplicar_reabre_so_as_etapas_afetadas() {
+    let anterior = base();
+    let mut s = Setup::novo(Intencao::Instalar);
+    for etapa in Etapa::TODAS {
+        s.iniciar(etapa).unwrap();
+        s.validar(etapa).unwrap();
+    }
+    let mut e = anterior.clone();
+    e.identidade = Identidade::nova("Nina", None).unwrap();
+    let reabertas = e.aplicar(&anterior, &mut s);
+    assert_eq!(reabertas, vec![Etapa::Identidade, Etapa::TesteConversa]);
+    assert_eq!(s.estado(Etapa::Idioma), crate::setup::EstadoEtapa::Validado);
+    assert_eq!(
+        s.estado(Etapa::Destino),
+        crate::setup::EstadoEtapa::Validado
+    );
+}
+
+#[test]
+fn escolhas_serializam_com_versao_e_recusam_campo_desconhecido() {
+    let e = base();
+    let json = serde_json::to_string(&e).unwrap();
+    assert!(json.contains("\"versao\":1"), "{json}");
+    let volta: Escolhas = serde_json::from_str(&json).unwrap();
+    assert_eq!(volta, e);
+
+    let mut valor: serde_json::Value = serde_json::from_str(&json).unwrap();
+    valor["campo_que_nao_existe"] = serde_json::json!(true);
+    let erro = serde_json::from_value::<Escolhas>(valor).unwrap_err();
+    assert!(erro.to_string().contains("unknown field"), "{erro}");
+}

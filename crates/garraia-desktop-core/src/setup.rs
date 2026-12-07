@@ -55,6 +55,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+mod escolhas;
+pub use escolhas::{
+    Backend, Campo, Canal, Destino, ErroEscolha, Escolhas, Identidade, Idioma, MODELO_MAX_CHARS,
+    PROMPT_MAX_CHARS, VERSAO_ESCOLHAS,
+};
+
 /// Versao do formato persistido do checkpoint. Sobe quando o formato muda de
 /// forma incompativel; [`Setup::retomar`] recusa qualquer outra.
 pub const VERSAO_CHECKPOINT: u32 = 2;
@@ -793,3 +799,7 @@ pub fn ler_checkpoint(config_dir: &Path) -> Result<Option<CheckpointSetup>, Erro
 #[cfg(test)]
 #[path = "setup/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "setup/escolhas_tests.rs"]
+mod escolhas_tests;
