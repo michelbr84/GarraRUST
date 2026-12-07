@@ -3160,7 +3160,7 @@ dependencies = [
  "hmac 0.12.1",
  "jsonwebtoken",
  "libc",
- "metrics 0.24.6",
+ "metrics 0.25.1",
  "metrics-util 0.20.4",
  "process-wrap",
  "reqwest 0.12.28",
@@ -3275,7 +3275,7 @@ dependencies = [
  "futures",
  "garraia-common",
  "libc",
- "metrics 0.24.6",
+ "metrics 0.25.1",
  "regex",
  "reqwest 0.12.28",
  "serde",
@@ -3417,7 +3417,7 @@ dependencies = [
  "http-body-util",
  "ipnet",
  "jsonwebtoken",
- "metrics 0.24.6",
+ "metrics 0.25.1",
  "metrics-exporter-prometheus 0.18.3",
  "rand 0.9.4",
  "regex",
@@ -3612,7 +3612,7 @@ version = "0.5.4"
 dependencies = [
  "anyhow",
  "axum 0.8.9",
- "metrics 0.24.6",
+ "metrics 0.25.1",
  "metrics-exporter-prometheus 0.18.3",
  "opentelemetry",
  "opentelemetry-otlp",
@@ -5423,6 +5423,16 @@ name = "metrics"
 version = "0.24.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "89550ee9f79e88fef3119de263694973a8adb26c21d75322164fb8c493039fe2"
+dependencies = [
+ "portable-atomic",
+ "rapidhash",
+]
+
+[[package]]
+name = "metrics"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb1b882a87a42420c952fbb7173ff4fa5d380b51eb26c95bf77435811201db7a"
 dependencies = [
  "portable-atomic",
  "rapidhash",
