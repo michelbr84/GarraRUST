@@ -3,11 +3,25 @@
 
 use super::*;
 
+/// Caminho absoluto valido no SO do teste: as regras de caminho sao do SO e
+/// o CI roda tambem no Windows (`/opt/garra` nao e absoluto la).
+fn abs(caminho: &str) -> String {
+    if cfg!(windows) {
+        format!("C:\\{}", caminho.trim_start_matches('/').replace('/', "\\"))
+    } else {
+        caminho.to_string()
+    }
+}
+
 fn escolhas() -> Escolhas {
     Escolhas::nova(
         Intencao::Instalar,
-        Destino::novo("/opt/garra", "/home/u/.garra", "/home/u/.garra/modelos")
-            .expect("destino de teste valido"),
+        Destino::novo(
+            abs("/opt/garra"),
+            abs("/home/u/.garra"),
+            abs("/home/u/.garra/modelos"),
+        )
+        .expect("destino de teste valido"),
     )
 }
 
