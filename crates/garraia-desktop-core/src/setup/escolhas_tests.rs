@@ -447,3 +447,55 @@ fn leitura_recusa_versao_incompativel_campo_desconhecido_e_destino_invalido() {
         "{erro:?}"
     );
 }
+
+// ── Configuracao efetiva: a mesma decisao para CLI e Desktop (#2084) ────────
+
+#[test]
+fn config_efetiva_online_aponta_openrouter_com_modelo_idioma_e_prompt() {
+    let mut e = base();
+    e.backend = Backend::online("openai/gpt-4.1-mini").unwrap();
+    e.idioma = Idioma::En;
+    e.identidade = Identidade::nova("Nina", Some("seja breve")).unwrap();
+
+    let efetiva = e.config_efetiva();
+    assert_eq!(efetiva.provedor, Some("openrouter"));
+    assert_eq!(efetiva.modelo.as_deref(), Some("openai/gpt-4.1-mini"));
+    assert_eq!(efetiva.idioma, "en");
+    assert_eq!(efetiva.prompt.as_deref(), Some("seja breve"));
+}
+
+#[test]
+fn config_efetiva_local_aponta_ollama_e_garra_cloud_nao_escolhe_provedor() {
+    let mut local = base();
+    local.backend = Backend::local("qwen3:8b").unwrap();
+    let efetiva = local.config_efetiva();
+    assert_eq!(efetiva.provedor, Some("ollama"));
+    assert_eq!(efetiva.modelo.as_deref(), Some("qwen3:8b"));
+
+    // Garra Cloud: o login dele e o dono do roteamento; o Setup nao inventa
+    // provedor nem modelo que a escolha nao tem.
+    let cloud = base();
+    let efetiva = cloud.config_efetiva();
+    assert_eq!(efetiva.provedor, None);
+    assert_eq!(efetiva.modelo, None);
+    assert_eq!(efetiva.idioma, "pt-BR");
+    assert_eq!(efetiva.prompt, None);
+}
+
+#[test]
+fn config_efetiva_usa_os_mesmos_rotulos_do_set_routing_da_cli() {
+    // A CLI grava a chave `llm.<provider>` e `agent.default_provider` com o
+    // mesmo rotulo que `Provedor::como_cli`; um nome divergente aqui faria o
+    // Desktop gravar uma config que a CLI nao le.
+    let mut e = base();
+    e.backend = Backend::online("m").unwrap();
+    assert_eq!(
+        e.config_efetiva().provedor,
+        Some(Provedor::Openrouter.como_cli())
+    );
+    e.backend = Backend::local("m").unwrap();
+    assert_eq!(
+        e.config_efetiva().provedor,
+        Some(Provedor::Ollama.como_cli())
+    );
+}
