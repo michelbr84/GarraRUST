@@ -256,6 +256,23 @@ jobs:
       - name: Testes do check_files.py
         run: python3 -m pytest scripts/release/tests -q
 
+  # #2084 (S01): a matriz de plataformas do Garra Setup e publicada ANTES dos
+  # PRs de distribuicao, entao um job quebrado que ela cita nao pode passar
+  # despercebido. O script exige ancora real em desktop.yml/release.yml/
+  # install.sh/tauri.conf.json e falha com coleta vazia.
+  matriz-setup:
+    name: Matriz de plataformas do Setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Matriz bate com os workflows e o instalador
+        run: python3 scripts/setup/check_plataformas.py
+
   # #1830: o dogfood Linux e gate de release, e o script saia 0 com passo
   # FALHOU (o contador ficava num subshell do `tee`). Aqui o script REAL roda
   # num cenario que tem de falhar — Ollama numa porta fechada, entao o P0 cai e
