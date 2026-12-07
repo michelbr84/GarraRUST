@@ -1,0 +1,501 @@
+//! Testes do contrato de escolhas do Setup (#2084, item 1 do aceite).
+//!
+//! Cobrem validacao de destino (caminhos absolutos, distintos e sem
+//! aninhamento), idioma EN/PT/ES/FR, backend, identidade e canal, e a
+//! invalidacao seletiva derivada de uma mudanca de escolha.
+
+use super::*;
+use crate::onboarding::{Modo, OnboardingPersistido, VERSAO_PERSISTIDA};
+use crate::provedor::Provedor;
+use crate::setup::{Etapa, Intencao, Setup};
+
+/// Caminho absoluto valido no SO do teste: as regras de caminho sao do SO e
+/// o CI roda tambem no Windows.
+fn abs(caminho: &str) -> String {
+    if cfg!(windows) {
+        format!("C:\\{}", caminho.trim_start_matches('/').replace('/', "\\"))
+    } else {
+        caminho.to_string()
+    }
+}
+
+fn destino_de(programa: &str, dados: &str, modelos: &str) -> Result<Destino, ErroEscolha> {
+    Destino::novo(abs(programa), abs(dados), abs(modelos))
+}
+
+fn destino(programa: &str, dados: &str, modelos: &str) -> Destino {
+    destino_de(programa, dados, modelos).expect("destino de teste valido")
+}
+
+fn base() -> Escolhas {
+    Escolhas::nova(
+        Intencao::Instalar,
+        destino("/opt/garra", "/home/u/.garra", "/home/u/.garra/modelos"),
+    )
+}
+
+#[test]
+fn idioma_cobre_os_quatro_e_tem_codigo_bcp47() {
+    // O contrato do Setup promete EN/PT/ES/FR (#2086); o codigo e o que vai
+    // para `agent.system_prompt` e para a interface.
+    assert_eq!(Idioma::PtBr.codigo(), "pt-BR");
+    assert_eq!(Idioma::En.codigo(), "en");
+    assert_eq!(Idioma::Es.codigo(), "es");
+    assert_eq!(Idioma::Fr.codigo(), "fr");
+    assert_eq!(Idioma::default(), Idioma::PtBr);
+}
+
+#[test]
+fn destino_recusa_caminho_relativo() {
+    let e = Destino::novo("opt/garra", abs("/d"), abs("/m")).unwrap_err();
+    assert_eq!(
+        e,
+        ErroEscolha::CaminhoRelativo {
+            campo: Campo::Programa
+        }
+    );
+    let e = Destino::novo(abs("/opt/garra"), "dados", abs("/m")).unwrap_err();
+    assert_eq!(
+        e,
+        ErroEscolha::CaminhoRelativo {
+            campo: Campo::Dados
+        }
+    );
+    let e = Destino::novo(abs("/opt/garra"), abs("/d"), "modelos").unwrap_err();
+    assert_eq!(
+        e,
+        ErroEscolha::CaminhoRelativo {
+            campo: Campo::Modelos
+        }
+    );
+}
+
+#[test]
+fn destino_recusa_dois_campos_com_o_mesmo_caminho() {
+    let e = destino_de("/opt/garra", "/opt/garra", "/m").unwrap_err();
+    assert_eq!(
+        e,
+        ErroEscolha::CaminhosIguais {
+            a: Campo::Programa,
+            b: Campo::Dados
+        }
+    );
+    // Normalizacao: `..` e `.` nao podem esconder a igualdade.
+    let e = destino_de("/opt/garra", "/opt/x/../garra", "/m").unwrap_err();
+    assert_eq!(
+        e,
+        ErroEscolha::CaminhosIguais {
+            a: Campo::Programa,
+            b: Campo::Dados
+        }
+    );
+}
+
+#[test]
+fn destino_recusa_aninhamento_em_qualquer_direcao() {
+    // Um campo dentro do outro faz o fallback de diretorio atingir outra area
+    // (dados apagados junto com o programa, ou vice-versa). Recusa os dois
+    // sentidos.
+    let e = destino_de("/opt/garra", "/opt/garra/dados", "/m").unwrap_err();
+    assert_eq!(
+        e,
+        ErroEscolha::CaminhoContido {
+            interno: Campo::Dados,
+            externo: Campo::Programa
+        }
+    );
+    let e = destino_de("/opt/garra", "/opt", "/m").unwrap_err();
+    assert_eq!(
+        e,
+        ErroEscolha::CaminhoContido {
+            interno: Campo::Programa,
+            externo: Campo::Dados
+        }
+    );
+}
+
+#[test]
+fn destino_desserializado_com_ponto_duplo_ainda_e_pego_na_validacao() {
+    // `validar()` roda sobre o que veio do disco, sem passar por `novo`:
+    // a comparacao tem de normalizar para nao aceitar duas grafias do mesmo
+    // diretorio.
+    let documento = format!(
+        r#"{{"programa":{:?},"dados":{:?},"modelos":{:?}}}"#,
+        abs("/opt/garra"),
+        abs("/opt/x/../garra"),
+        abs("/m")
+    );
+    let cru: Destino = serde_json::from_str(&documento).unwrap();
+    assert_eq!(
+        cru.validar().unwrap_err(),
+        ErroEscolha::CaminhosIguais {
+            a: Campo::Programa,
+            b: Campo::Dados
+        }
+    );
+}
+
+#[test]
+fn destino_aceita_espacos_unicode_e_caixa() {
+    let d = destino_de("/opt/Garrá IA", "/home/u/Dados Garra", "/home/u/模型os").unwrap();
+    assert_eq!(d.programa.to_str(), Some(abs("/opt/Garrá IA").as_str()));
+    // Prefixo textual nao e aninhamento: `/opt/garra2` nao esta dentro de
+    // `/opt/garra`.
+    destino_de("/opt/garra", "/opt/garra2", "/m").unwrap();
+    // Modelos dentro de dados e o layout padrao, nao um conflito.
+    destino_de("/opt/garra", "/home/u/.garra", "/home/u/.garra/modelos").unwrap();
+}
+
+#[test]
+fn destino_aceita_raiz_normalizada_com_ponto() {
+    // `.` no meio normaliza para o mesmo caminho, nao para "outro".
+    let d = destino_de("/opt/./garra", "/d", "/m").unwrap();
+    assert_eq!(d.programa.to_str(), Some(abs("/opt/garra").as_str()));
+}
+
+#[test]
+fn identidade_usa_nome_padrao_e_recusa_vazio_ou_longo() {
+    assert_eq!(Identidade::padrao().nome, "Garra");
+    assert_eq!(Identidade::padrao().prompt, None);
+    assert_eq!(
+        Identidade::nova("   ", None).unwrap_err(),
+        ErroEscolha::NomeVazio
+    );
+    let longo = "x".repeat(crate::onboarding::NOME_MAX_CHARS + 1);
+    assert_eq!(
+        Identidade::nova(&longo, None).unwrap_err(),
+        ErroEscolha::NomeLongo
+    );
+    // Prompt em branco e o mesmo que nenhum; espacos em volta somem.
+    let i = Identidade::nova("  Garra  ", Some("   ")).unwrap();
+    assert_eq!(i.nome, "Garra");
+    assert_eq!(i.prompt, None);
+    let i = Identidade::nova("Garra", Some("  seja breve ")).unwrap();
+    assert_eq!(i.prompt.as_deref(), Some("seja breve"));
+}
+
+#[test]
+fn identidade_recusa_prompt_acima_do_teto() {
+    let texto = "p".repeat(PROMPT_MAX_CHARS + 1);
+    assert_eq!(
+        Identidade::nova("Garra", Some(&texto)).unwrap_err(),
+        ErroEscolha::PromptLongo
+    );
+}
+
+#[test]
+fn backend_mapeia_para_os_provedores_da_cli() {
+    let online = Backend::online("anthropic/claude-sonnet-4").unwrap();
+    assert_eq!(online.provedor(), Some(Provedor::Openrouter));
+    let local = Backend::local("llama3.2").unwrap();
+    assert_eq!(local.provedor(), Some(Provedor::Ollama));
+    // Garra Cloud nao e um provedor local: nao ha chave a gravar pelo
+    // `set-routing`, e o login Cloud e o fluxo dele.
+    assert_eq!(Backend::GarraCloud.provedor(), None);
+    assert_eq!(Backend::online("  ").unwrap_err(), ErroEscolha::ModeloVazio);
+    assert_eq!(Backend::local("  ").unwrap_err(), ErroEscolha::ModeloVazio);
+    let longo = "m".repeat(MODELO_MAX_CHARS + 1);
+    assert_eq!(
+        Backend::local(&longo).unwrap_err(),
+        ErroEscolha::ModeloLongo
+    );
+}
+
+#[test]
+fn escolhas_novas_sao_validas_e_versionadas() {
+    let e = base();
+    assert_eq!(e.versao, VERSAO_ESCOLHAS);
+    assert_eq!(e.idioma, Idioma::PtBr);
+    assert_eq!(e.backend, Backend::GarraCloud);
+    assert_eq!(e.canal, Canal::Nenhum);
+    assert!(!e.credencial_provedor);
+    assert!(!e.credencial_canal);
+    e.validar().unwrap();
+}
+
+#[test]
+fn divergencias_sao_seletivas_e_em_ordem_fixa() {
+    let anterior = base();
+
+    let mut e = anterior.clone();
+    e.destino = destino(
+        "/opt/garra-novo",
+        "/home/u/.garra",
+        "/home/u/.garra/modelos",
+    );
+    assert_eq!(e.divergencias(&anterior), vec![Mudanca::Diretorio]);
+
+    // Idioma nao invalida evidencia nenhuma.
+    let mut e = anterior.clone();
+    e.idioma = Idioma::Fr;
+    assert!(e.divergencias(&anterior).is_empty());
+
+    // Trocar Cloud por Online muda provedor e modelo.
+    let mut e = anterior.clone();
+    e.backend = Backend::online("openai/gpt-4o").unwrap();
+    assert_eq!(
+        e.divergencias(&anterior),
+        vec![Mudanca::Provedor, Mudanca::Modelo]
+    );
+
+    // Mesmo provedor, modelo novo: so modelo.
+    let mut b = anterior.clone();
+    b.backend = Backend::online("openai/gpt-4o").unwrap();
+    let mut e = b.clone();
+    e.backend = Backend::online("openai/gpt-4o-mini").unwrap();
+    assert_eq!(e.divergencias(&b), vec![Mudanca::Modelo]);
+
+    // Identidade: nome ou prompt.
+    let mut e = anterior.clone();
+    e.identidade = Identidade::nova("Nina", None).unwrap();
+    assert_eq!(e.divergencias(&anterior), vec![Mudanca::Identidade]);
+    let mut e = anterior.clone();
+    e.identidade = Identidade::nova("Garra", Some("seja breve")).unwrap();
+    assert_eq!(e.divergencias(&anterior), vec![Mudanca::Identidade]);
+
+    // Canal e credencial do canal sao mudancas distintas.
+    let mut e = anterior.clone();
+    e.canal = Canal::Telegram;
+    assert_eq!(e.divergencias(&anterior), vec![Mudanca::Canal]);
+    let mut c = anterior.clone();
+    c.canal = Canal::Telegram;
+    let mut e = c.clone();
+    e.credencial_canal = true;
+    assert_eq!(e.divergencias(&c), vec![Mudanca::CredencialDoCanal]);
+
+    // Credencial do provedor: presenca, nunca o valor (nao ha campo para ele).
+    let mut e = anterior.clone();
+    e.credencial_provedor = true;
+    assert_eq!(
+        e.divergencias(&anterior),
+        vec![Mudanca::CredencialDoProvedor]
+    );
+}
+
+#[test]
+fn divergencias_de_mudanca_dupla_seguem_a_ordem_de_mudanca() {
+    let anterior = base();
+    let mut e = anterior.clone();
+    e.destino = destino("/opt/outro", "/d2", "/m2");
+    e.identidade = Identidade::nova("Nina", None).unwrap();
+    e.canal = Canal::Ambos;
+    assert_eq!(
+        e.divergencias(&anterior),
+        vec![Mudanca::Diretorio, Mudanca::Identidade, Mudanca::Canal]
+    );
+}
+
+#[test]
+fn aplicar_reabre_so_as_etapas_afetadas() {
+    let anterior = base();
+    let mut s = Setup::novo(Intencao::Instalar);
+    for etapa in Etapa::TODAS {
+        s.iniciar(etapa).unwrap();
+        s.validar(etapa).unwrap();
+    }
+    let mut e = anterior.clone();
+    e.identidade = Identidade::nova("Nina", None).unwrap();
+    let reabertas = e.aplicar(&anterior, &mut s);
+    assert_eq!(reabertas, vec![Etapa::Identidade, Etapa::TesteConversa]);
+    assert_eq!(s.estado(Etapa::Idioma), crate::setup::EstadoEtapa::Validado);
+    assert_eq!(
+        s.estado(Etapa::Destino),
+        crate::setup::EstadoEtapa::Validado
+    );
+}
+
+#[test]
+fn escolhas_serializam_com_versao_e_recusam_campo_desconhecido() {
+    let e = base();
+    let json = serde_json::to_string(&e).unwrap();
+    assert!(json.contains("\"versao\":1"), "{json}");
+    let volta: Escolhas = serde_json::from_str(&json).unwrap();
+    assert_eq!(volta, e);
+
+    let mut valor: serde_json::Value = serde_json::from_str(&json).unwrap();
+    valor["campo_que_nao_existe"] = serde_json::json!(true);
+    let erro = serde_json::from_value::<Escolhas>(valor).unwrap_err();
+    assert!(erro.to_string().contains("unknown field"), "{erro}");
+}
+
+// --- Persistencia e migracao do onboarding legado (#2084, S01) ---
+
+fn persistido(concluido: bool, modo: Option<Modo>) -> OnboardingPersistido {
+    OnboardingPersistido {
+        concluido,
+        modo,
+        versao: VERSAO_PERSISTIDA,
+    }
+}
+
+#[test]
+fn migracao_do_onboarding_preserva_so_o_que_o_arquivo_prova() {
+    let destino = destino("/opt/garra", "/home/u/.garra", "/home/u/.garra/modelos");
+    let e = Escolhas::do_onboarding(
+        &persistido(true, Some(Modo::Dedicado)),
+        Intencao::Atualizar,
+        destino.clone(),
+    );
+
+    // O que o onboarding concluido prova: o canal WhatsApp e a sessao salva.
+    assert_eq!(e.canal, Canal::Whatsapp);
+    assert!(e.credencial_canal, "o pareamento concluido deixou sessao");
+    assert!(
+        !e.credencial_provedor,
+        "onboarding nunca gravou chave de provedor"
+    );
+
+    // O que ele nao guarda continua no default, sem invencao.
+    assert_eq!(e.intencao, Intencao::Atualizar);
+    assert_eq!(e.destino, destino);
+    assert_eq!(e.idioma, Idioma::PtBr);
+    assert_eq!(e.backend, Backend::GarraCloud);
+    assert_eq!(e.identidade, Identidade::padrao());
+    assert_eq!(e.versao, VERSAO_ESCOLHAS);
+}
+
+#[test]
+fn migracao_sem_pareamento_concluido_nao_inventa_canal() {
+    let destino = destino("/opt/garra", "/home/u/.garra", "/home/u/.garra/modelos");
+    for p in [
+        // Escolheu modo, mas o QR nunca concluiu: nao ha sessao.
+        persistido(false, Some(Modo::Proprio)),
+        // Concluido sem modo registrado: nada a preservar.
+        persistido(true, None),
+    ] {
+        let e = Escolhas::do_onboarding(&p, Intencao::Instalar, destino.clone());
+        assert_eq!(e.canal, Canal::Nenhum, "{p:?}");
+        assert!(!e.credencial_canal, "{p:?}");
+    }
+}
+
+#[test]
+fn gravar_e_ler_escolhas_faz_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(ler_escolhas(dir.path()).unwrap(), None, "primeira execucao");
+
+    let e = base();
+    gravar_escolhas(dir.path(), &e).unwrap();
+    assert_eq!(ler_escolhas(dir.path()).unwrap(), Some(e));
+    assert!(arquivo_escolhas(dir.path()).ends_with(ARQUIVO_ESCOLHAS));
+}
+
+#[test]
+fn documento_invalido_nunca_chega_ao_disco_e_nao_apaga_o_anterior() {
+    let dir = tempfile::tempdir().unwrap();
+    let valido = base();
+    gravar_escolhas(dir.path(), &valido).unwrap();
+
+    // Destino com programa == dados: invalido por construcao (campos pub).
+    let mut invalido = valido.clone();
+    invalido.destino = Destino {
+        programa: valido.destino.programa.clone(),
+        dados: valido.destino.programa.clone(),
+        modelos: valido.destino.modelos.clone(),
+    };
+    let erro = gravar_escolhas(dir.path(), &invalido).unwrap_err();
+    assert!(
+        matches!(
+            erro,
+            ErroEscolhasDisco::Invalido(ErroEscolha::CaminhosIguais {
+                a: Campo::Programa,
+                b: Campo::Dados
+            })
+        ),
+        "{erro:?}"
+    );
+
+    // O documento anterior sobreviveu intacto.
+    assert_eq!(ler_escolhas(dir.path()).unwrap(), Some(valido));
+}
+
+#[test]
+fn leitura_recusa_versao_incompativel_campo_desconhecido_e_destino_invalido() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let mut valor = serde_json::to_value(base()).unwrap();
+    valor["versao"] = serde_json::json!(2);
+    std::fs::write(arquivo_escolhas(dir.path()), valor.to_string()).unwrap();
+    let erro = ler_escolhas(dir.path()).unwrap_err();
+    assert!(
+        matches!(
+            erro,
+            ErroEscolhasDisco::Invalido(ErroEscolha::VersaoIncompativel { encontrada: 2 })
+        ),
+        "{erro:?}"
+    );
+
+    let mut valor = serde_json::to_value(base()).unwrap();
+    valor["extra"] = serde_json::json!(1);
+    std::fs::write(arquivo_escolhas(dir.path()), valor.to_string()).unwrap();
+    let erro = ler_escolhas(dir.path()).unwrap_err();
+    assert!(matches!(erro, ErroEscolhasDisco::Formato(_)), "{erro:?}");
+
+    // Documento sintaticamente valido mas com destino relativo: validar() roda
+    // na leitura.
+    let mut valor = serde_json::to_value(base()).unwrap();
+    valor["destino"]["dados"] = serde_json::json!("dados/relativo");
+    std::fs::write(arquivo_escolhas(dir.path()), valor.to_string()).unwrap();
+    let erro = ler_escolhas(dir.path()).unwrap_err();
+    assert!(
+        matches!(
+            erro,
+            ErroEscolhasDisco::Invalido(ErroEscolha::CaminhoRelativo {
+                campo: Campo::Dados
+            })
+        ),
+        "{erro:?}"
+    );
+}
+
+// ── Configuracao efetiva: a mesma decisao para CLI e Desktop (#2084) ────────
+
+#[test]
+fn config_efetiva_online_aponta_openrouter_com_modelo_idioma_e_prompt() {
+    let mut e = base();
+    e.backend = Backend::online("openai/gpt-4.1-mini").unwrap();
+    e.idioma = Idioma::En;
+    e.identidade = Identidade::nova("Nina", Some("seja breve")).unwrap();
+
+    let efetiva = e.config_efetiva();
+    assert_eq!(efetiva.provedor, Some("openrouter"));
+    assert_eq!(efetiva.modelo.as_deref(), Some("openai/gpt-4.1-mini"));
+    assert_eq!(efetiva.idioma, "en");
+    assert_eq!(efetiva.prompt.as_deref(), Some("seja breve"));
+}
+
+#[test]
+fn config_efetiva_local_aponta_ollama_e_garra_cloud_nao_escolhe_provedor() {
+    let mut local = base();
+    local.backend = Backend::local("qwen3:8b").unwrap();
+    let efetiva = local.config_efetiva();
+    assert_eq!(efetiva.provedor, Some("ollama"));
+    assert_eq!(efetiva.modelo.as_deref(), Some("qwen3:8b"));
+
+    // Garra Cloud: o login dele e o dono do roteamento; o Setup nao inventa
+    // provedor nem modelo que a escolha nao tem.
+    let cloud = base();
+    let efetiva = cloud.config_efetiva();
+    assert_eq!(efetiva.provedor, None);
+    assert_eq!(efetiva.modelo, None);
+    assert_eq!(efetiva.idioma, "pt-BR");
+    assert_eq!(efetiva.prompt, None);
+}
+
+#[test]
+fn config_efetiva_usa_os_mesmos_rotulos_do_set_routing_da_cli() {
+    // A CLI grava a chave `llm.<provider>` e `agent.default_provider` com o
+    // mesmo rotulo que `Provedor::como_cli`; um nome divergente aqui faria o
+    // Desktop gravar uma config que a CLI nao le.
+    let mut e = base();
+    e.backend = Backend::online("m").unwrap();
+    assert_eq!(
+        e.config_efetiva().provedor,
+        Some(Provedor::Openrouter.como_cli())
+    );
+    e.backend = Backend::local("m").unwrap();
+    assert_eq!(
+        e.config_efetiva().provedor,
+        Some(Provedor::Ollama.como_cli())
+    );
+}

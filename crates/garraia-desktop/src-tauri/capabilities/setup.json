@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "setup",
+  "description": "Garra Setup (#2084, S01): capability minima da janela do assistente de instalacao. A webview so faz IPC dos comandos `setup_*` (comandos da aplicacao, que o ACL do Tauri nao exige permissao para chamar). `core:default` cobre o IPC e o `event:listen`; NAO entram shell, dialog, notification, updater nem global-shortcut — instalacao, download e elevacao saem no Rust, nunca da webview.",
+  "windows": [
+    "setup"
+  ],
+  "permissions": [
+    "core:default"
+  ]
+}

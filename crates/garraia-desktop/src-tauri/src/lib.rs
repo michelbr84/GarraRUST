@@ -4,6 +4,7 @@ mod gateway;
 mod hotkey;
 mod onboarding;
 mod overlay;
+mod setup;
 mod tray;
 
 use tauri::Manager;
@@ -109,6 +110,12 @@ pub fn run() {
             onboarding::onboarding_aplicar_modo,
             onboarding::onboarding_fechar,
             onboarding::onboarding_reabrir,
+            // #2084 (S01): escolhas e checkpoint do Garra Setup no MESMO
+            // diretorio de config que o sidecar usa.
+            setup::setup_escolhas_ler,
+            setup::setup_escolhas_gravar,
+            setup::setup_checkpoint_ler,
+            setup::setup_checkpoint_gravar,
         ])
         .build(tauri::generate_context!())
         .expect("error while running garraia-desktop")

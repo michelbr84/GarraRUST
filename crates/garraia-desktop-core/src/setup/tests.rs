@@ -494,7 +494,7 @@ fn temporario_orfao_nao_trava_a_gravacao() {
     let nanos = 42;
     let base = SEQUENCIA_TMP.load(Ordering::Relaxed);
     let orfaos: Vec<_> = (base..base + 4)
-        .map(|seq| nome_tmp(dir.path(), nanos, seq))
+        .map(|seq| nome_tmp(dir.path(), ARQUIVO_CHECKPOINT, nanos, seq))
         .collect();
     for o in &orfaos {
         std::fs::write(o, b"lixo").unwrap();

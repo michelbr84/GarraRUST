@@ -62,6 +62,9 @@ use chrono::Utc;
 use garraia_config::{
     AgentConfig, AppConfig, ChannelConfig, GatewayConfig, LlmProviderConfig, VoiceConfig,
 };
+use garraia_desktop_core::setup::{ConfigEfetiva, ler_escolhas};
+
+use crate::config_cmd::{RoutingSide, SetRoutingRequest, apply_set_routing};
 
 use super::local_stack::{
     DEFAULT_OLLAMA_MODEL_TAG, OLLAMA_API_KEY, OLLAMA_OPENAI_BASE_URL, OLLAMA_PROVIDER_KEY,
@@ -460,6 +463,39 @@ pub fn merge_update(existing: &mut AppConfig, outcome: &WizardOutcome) -> bool {
     gateway_key_written
 }
 
+/// Aplica ao [`AppConfig`] a configuracao efetiva decidida pelas escolhas do
+/// Setup (#2084) — a mesma que a casca Tauri grava a partir de
+/// [`Escolhas::config_efetiva`](garraia_desktop_core::setup::Escolhas::config_efetiva).
+///
+/// Reutiliza o [`apply_set_routing`] do `config set-routing`: o roteiro e um
+/// so, entao o que o Setup escolheu e o que o operador digitaria na CLI
+/// terminam no mesmo `llm.<provedor>` e no mesmo `agent.default_provider`.
+///
+/// `prompt: None` **preserva** o `agent.system_prompt` existente — o prompt e
+/// opcional no Setup e apagar o do operador por ausencia de campo seria a
+/// escrita que ele nao pediu. `provedor: None` (Garra Cloud) nao toca em rota
+/// nenhuma: o login da nuvem e o dono dela.
+pub fn aplicar_config_efetiva(cfg: &mut AppConfig, efetiva: &ConfigEfetiva) {
+    if let (Some(provedor), Some(modelo)) = (efetiva.provedor, efetiva.modelo.as_deref()) {
+        apply_set_routing(
+            cfg,
+            &SetRoutingRequest {
+                primary: RoutingSide {
+                    provider: provedor,
+                    model: modelo,
+                    base_url: None,
+                },
+                backup: None,
+                api_key: None,
+            },
+        );
+    }
+    cfg.agent.persona_lang = Some(efetiva.idioma.to_string());
+    if let Some(prompt) = &efetiva.prompt {
+        cfg.agent.system_prompt = Some(prompt.clone());
+    }
+}
+
 // ---------- Top-level write --------------------------------------------------
 
 /// What [`write_config`] left on disk. Sem segredo dentro — logo, `Debug`
@@ -539,11 +575,19 @@ pub fn write_config(
     strategy: ExistingConfigStrategy,
 ) -> Result<WrittenConfig> {
     let config_path = config_dir.join("config.yml");
+    // #2084: a casca Tauri grava as escolhas do Setup neste diretorio. Quando
+    // existem, elas sao a fonte da config efetiva (provedor/modelo, persona e
+    // prompt); ler ANTES de qualquer escrita garante que um documento
+    // ilegivel falhe sem tocar no `config.yml`.
+    let escolhas = ler_escolhas(config_dir).context("ler escolhas do Setup")?;
     // Set by the branch that actually wrote it; `MergeUpdate` may decline.
     let mut gateway_api_key_written = false;
     match strategy {
         ExistingConfigStrategy::FirstWrite => {
-            let cfg = build_app_config(outcome);
+            let mut cfg = build_app_config(outcome);
+            if let Some(e) = &escolhas {
+                aplicar_config_efetiva(&mut cfg, &e.config_efetiva());
+            }
             gateway_api_key_written = cfg.gateway.api_key.is_some();
             let yaml = yaml_sem_bind(&cfg)?;
             escreve_config_com_permissao_restrita(&config_path, &yaml)
@@ -559,7 +603,10 @@ pub fn write_config(
                     )
                 })?;
             }
-            let cfg = build_app_config(outcome);
+            let mut cfg = build_app_config(outcome);
+            if let Some(e) = &escolhas {
+                aplicar_config_efetiva(&mut cfg, &e.config_efetiva());
+            }
             gateway_api_key_written = cfg.gateway.api_key.is_some();
             let yaml = yaml_sem_bind(&cfg)?;
             escreve_config_com_permissao_restrita(&config_path, &yaml)
@@ -572,6 +619,9 @@ pub fn write_config(
                 serde_norway::from_str(&raw).context("parse existing config.yml")?;
             if merge_update(&mut existing, outcome) {
                 gateway_api_key_written = true;
+            }
+            if let Some(e) = &escolhas {
+                aplicar_config_efetiva(&mut existing, &e.config_efetiva());
             }
             let yaml = yaml_sem_bind(&existing)?;
             escreve_config_com_permissao_restrita(&config_path, &yaml)
@@ -1217,5 +1267,71 @@ llm: {}
         let merged: AppConfig = serde_norway::from_str(&raw).unwrap();
         assert_eq!(merged.agent.default_provider.as_deref(), Some("openrouter"));
         assert!(merged.llm.contains_key("openrouter"));
+    }
+
+    // ── Escolhas do Setup → config efetiva (#2084) ─────────────────────────
+
+    fn abs(caminho: &str) -> String {
+        if cfg!(windows) {
+            format!("C:\\{}", caminho.trim_start_matches('/').replace('/', "\\"))
+        } else {
+            caminho.to_string()
+        }
+    }
+
+    fn escolhas_local_en() -> garraia_desktop_core::setup::Escolhas {
+        use garraia_desktop_core::setup::{
+            Backend, Destino, Escolhas, Identidade, Idioma, Intencao,
+        };
+        let destino = Destino::novo(
+            abs("/opt/garra"),
+            abs("/home/u/.garra"),
+            abs("/home/u/.garra/modelos"),
+        )
+        .unwrap();
+        let mut e = Escolhas::nova(Intencao::Instalar, destino);
+        e.backend = Backend::local("qwen3:8b").unwrap();
+        e.idioma = Idioma::En;
+        e.identidade = Identidade::nova("Nina", Some("seja breve")).unwrap();
+        e
+    }
+
+    /// A casca Tauri grava `setup-escolhas.json` no config_dir; o writer da CLI
+    /// tem de emitir a MESMA configuracao efetiva que ela (provedor/modelo,
+    /// persona e prompt), em vez de deixar o wizard sobrescrever a escolha.
+    #[test]
+    fn escolhas_do_setup_governam_o_config_escrito_pela_cli() {
+        let dir = tempdir().unwrap();
+        let escolhas = escolhas_local_en();
+        garraia_desktop_core::setup::gravar_escolhas(dir.path(), &escolhas).unwrap();
+
+        let out = outcome_cloud_only();
+        let p = write_config(dir.path(), &out, ExistingConfigStrategy::FirstWrite)
+            .unwrap()
+            .path;
+        let cfg: AppConfig = serde_norway::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+
+        assert_eq!(cfg.agent.default_provider.as_deref(), Some("ollama"));
+        let ollama = cfg.llm.get("ollama").expect("llm.ollama gravado");
+        assert_eq!(ollama.model.as_deref(), Some("qwen3:8b"));
+        assert_eq!(cfg.agent.persona_lang.as_deref(), Some("en"));
+        assert_eq!(cfg.agent.system_prompt.as_deref(), Some("seja breve"));
+    }
+
+    /// Escolhas ilegiveis nao viram config "quase certa": o writer falha e o
+    /// `config.yml` anterior continua intacto.
+    #[test]
+    fn escolhas_invalidas_fazem_o_writer_falhar_sem_tocar_no_config() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("config.yml"), "gateway: {}\n").unwrap();
+        std::fs::write(dir.path().join("setup-escolhas.json"), "{\"versao\":9}").unwrap();
+
+        let out = outcome_cloud_only();
+        let erro = write_config(dir.path(), &out, ExistingConfigStrategy::MergeUpdate).unwrap_err();
+        assert!(erro.to_string().contains("escolhas"), "{erro}");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("config.yml")).unwrap(),
+            "gateway: {}\n"
+        );
     }
 }

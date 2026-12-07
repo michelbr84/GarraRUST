@@ -219,6 +219,30 @@ Always reply in English. {tom}. \
 Be brief and helpful, and ask for missing details before acting."
             )
         }
+        Idioma::Es => {
+            let tom = match persona.estilo {
+                EstiloPersona::Amigavel => "Se calido, cercano y acogedor",
+                EstiloPersona::Profissional => "Se objetivo, cordial y profesional",
+                EstiloPersona::Divertido => "Se ligero, con buen humor y desenfadado",
+            };
+            format!(
+                "Eres {nome}, un asistente personal que conversa por WhatsApp. \
+Responde siempre en espanol. {tom}. \
+Se breve y util, y pide lo que falte antes de actuar."
+            )
+        }
+        Idioma::Fr => {
+            let tom = match persona.estilo {
+                EstiloPersona::Amigavel => "Sois chaleureux, proche et accueillant",
+                EstiloPersona::Profissional => "Sois objectif, courtois et professionnel",
+                EstiloPersona::Divertido => "Sois leger, plein d'humour et detendu",
+            };
+            format!(
+                "Tu es {nome}, un assistant personnel qui discute sur WhatsApp. \
+Reponds toujours en francais. {tom}. \
+Sois bref et utile, et demande les details manquants avant d'agir."
+            )
+        }
     }
 }
 
@@ -251,6 +275,23 @@ pub enum Idioma {
     #[default]
     PtBr,
     En,
+    /// Espanhol (S03 do Garra Setup, #2086).
+    Es,
+    /// Frances (S03 do Garra Setup, #2086).
+    Fr,
+}
+
+impl Idioma {
+    /// O codigo BCP-47 que a persona e a interface usam ("pt-BR", "en", "es",
+    /// "fr").
+    pub fn codigo(self) -> &'static str {
+        match self {
+            Idioma::PtBr => "pt-BR",
+            Idioma::En => "en",
+            Idioma::Es => "es",
+            Idioma::Fr => "fr",
+        }
+    }
 }
 
 /// O que o usuario respondeu na tela de personalidade. Em construcao enquanto a
