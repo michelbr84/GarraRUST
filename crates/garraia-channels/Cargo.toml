@@ -128,7 +128,7 @@ libc = { workspace = true }
 # contencao que alguem esquece de ligar. A versao 0.61 ja esta no Cargo.lock
 # (tokio, entre outros), entao nao acrescenta crate nova a arvore.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_JobObjects",
@@ -153,4 +153,4 @@ tempfile = "3"
 # `windows-sys` normal apenas no build de teste; o binario de release nao a
 # carrega. Mesma versao da dep normal acima.
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_ToolHelp"] }
+windows-sys = { version = "0.101", features = ["Win32_System_Diagnostics_ToolHelp"] }

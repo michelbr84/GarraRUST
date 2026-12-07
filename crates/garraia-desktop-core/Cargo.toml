@@ -26,7 +26,7 @@ tracing = { workspace = true }
 # Windows, sem feature gate (contencao atras de gate e contencao que alguem
 # esquece de ligar); a versao 0.61 ja esta no Cargo.lock, sem crate nova.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_JobObjects",
@@ -41,7 +41,7 @@ tempfile = "3"
 # ao SO se um PID ainda vive — integration tests nao enxergam as dependencias
 # normais da crate. Mesma versao/features do uso de producao.
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_System_Threading",
 ] }
