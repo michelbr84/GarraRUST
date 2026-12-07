@@ -28,7 +28,7 @@ opentelemetry-otlp = { version = "0.33", features = ["grpc-tonic", "trace"] }
 # MESMO recorder global. Duas versoes do facade na arvore dariam dois
 # recorders, e o `/metrics` do gateway nao veria as metricas da memoria.
 metrics = { workspace = true }
-metrics-exporter-prometheus = "0.18"
+metrics-exporter-prometheus = "0.19"
 
 # HTTP layers
 tower = { version = "0.5" }
