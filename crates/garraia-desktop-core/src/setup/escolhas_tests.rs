@@ -595,3 +595,17 @@ fn documento_contraditorio_no_disco_e_recusado() {
         "{erro:?}"
     );
 }
+
+#[test]
+fn consumir_restauracao_nao_e_mudanca_de_identidade() {
+    let mut pedido = base();
+    pedido.identidade = Identidade::nova("Nina", None)
+        .unwrap()
+        .restaurar_prompt_padrao();
+    let mut consumido = pedido.clone();
+    assert!(consumido.consumir_restauracao_do_prompt());
+    assert!(!consumido.consumir_restauracao_do_prompt(), "uma vez so");
+    assert_eq!(consumido.config_efetiva().prompt, PromptEfetivo::Preservar);
+    // Consumir o pedido nao reabre a etapa de identidade.
+    assert!(consumido.divergencias(&pedido).is_empty());
+}

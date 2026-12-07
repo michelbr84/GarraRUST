@@ -351,7 +351,14 @@ impl Identidade {
     }
 
     /// O que esta identidade faz com o `agent.system_prompt` efetivo.
+    ///
+    /// Invariante: `prompt_padrao` e `prompt` nunca coexistem num documento
+    /// valido ([`Identidade::validar`] recusa); se coexistirem, restaurar vence.
     pub fn prompt_efetivo(&self) -> PromptEfetivo {
+        debug_assert!(
+            !(self.prompt_padrao && self.prompt.is_some()),
+            "prompt_padrao com prompt definido deveria ter sido recusado"
+        );
         match (&self.prompt, self.prompt_padrao) {
             (_, true) => PromptEfetivo::RestaurarPadrao,
             (Some(p), false) => PromptEfetivo::Definir(p.clone()),
@@ -556,7 +563,12 @@ impl Escolhas {
         if self.credencial_provedor != anterior.credencial_provedor {
             mudancas.push(Mudanca::CredencialDoProvedor);
         }
-        if self.identidade != anterior.identidade {
+        // Consumir o pedido de restaurar ([`Escolhas::consumir_restauracao_do_prompt`])
+        // nao e escolha nova do usuario: so ligar o pedido conta.
+        if self.identidade.nome != anterior.identidade.nome
+            || self.identidade.prompt != anterior.identidade.prompt
+            || (self.identidade.prompt_padrao && !anterior.identidade.prompt_padrao)
+        {
             mudancas.push(Mudanca::Identidade);
         }
         if self.canal != anterior.canal {
@@ -602,6 +614,17 @@ impl Escolhas {
             idioma: self.idioma.codigo(),
             prompt: self.identidade.prompt_efetivo(),
         }
+    }
+
+    /// Marca o pedido de restaurar o prompt padrao como atendido. Devolve
+    /// `true` quando havia pedido.
+    ///
+    /// Restaurar e acao de uma vez so (#2086): depois que quem grava o
+    /// `config.yml` apagou o prompt, o pedido sai do documento, senao toda
+    /// escrita seguinte apagaria de novo um prompt definido depois — o
+    /// upgrade sobrescrevendo o prompt existente, que o S03 proibe.
+    pub fn consumir_restauracao_do_prompt(&mut self) -> bool {
+        std::mem::replace(&mut self.identidade.prompt_padrao, false)
     }
 
     /// Escolhas iniciais derivadas do `onboarding.json` legado.

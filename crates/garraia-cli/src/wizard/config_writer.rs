@@ -62,7 +62,7 @@ use chrono::Utc;
 use garraia_config::{
     AgentConfig, AppConfig, ChannelConfig, GatewayConfig, LlmProviderConfig, VoiceConfig,
 };
-use garraia_desktop_core::setup::{ConfigEfetiva, PromptEfetivo, ler_escolhas};
+use garraia_desktop_core::setup::{ConfigEfetiva, PromptEfetivo, gravar_escolhas, ler_escolhas};
 
 use crate::config_cmd::{RoutingSide, SetRoutingRequest, apply_set_routing};
 
@@ -639,6 +639,14 @@ pub fn write_config(
     // `harden_secret_file` is a no-op; that predates this change.
     garraia_config::harden_secret_file(&config_path)
         .with_context(|| format!("restrict permissions on {}", config_path.display()))?;
+    // #2086: restaurar o prompt padrao e acao de uma vez. Com o `config.yml`
+    // ja gravado, o pedido sai das escolhas — senao a proxima escrita
+    // apagaria de novo um prompt que o operador definiu depois.
+    if let Some(mut e) = escolhas
+        && e.consumir_restauracao_do_prompt()
+    {
+        gravar_escolhas(config_dir, &e).context("consumir pedido de restaurar o prompt")?;
+    }
     Ok(WrittenConfig {
         path: config_path,
         gateway_api_key_written,
@@ -1383,6 +1391,61 @@ llm: {}
         assert_eq!(cfg.agent.system_prompt, None);
         // O resto da config efetiva continua aplicado.
         assert_eq!(cfg.agent.persona_lang.as_deref(), Some("en"));
+    }
+
+    /// #2086: restaurar acontece uma vez. Um prompt definido depois (CLI ou
+    /// edicao manual) sobrevive ao `MergeUpdate` seguinte.
+    #[test]
+    fn restaurar_prompt_padrao_e_consumido_e_prompt_novo_sobrevive_ao_upgrade() {
+        use garraia_desktop_core::setup::{Identidade, ler_escolhas};
+        let dir = tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.yml"),
+            "agent:\n  system_prompt: \"Prompt antigo.\"\n",
+        )
+        .unwrap();
+        let mut escolhas = escolhas_local_en();
+        escolhas.identidade = Identidade::nova("Nina", None)
+            .unwrap()
+            .restaurar_prompt_padrao();
+        garraia_desktop_core::setup::gravar_escolhas(dir.path(), &escolhas).unwrap();
+
+        let out = outcome_cloud_only();
+        let p = write_config(dir.path(), &out, ExistingConfigStrategy::MergeUpdate)
+            .unwrap()
+            .path;
+        let cfg: AppConfig = serde_norway::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(cfg.agent.system_prompt, None);
+        let lidas = ler_escolhas(dir.path()).unwrap().unwrap();
+        assert!(!lidas.identidade.prompt_padrao, "pedido consumido");
+        assert_eq!(lidas.identidade.nome, "Nina");
+
+        // O operador define um prompt novo; o upgrade seguinte nao o apaga.
+        std::fs::write(&p, "agent:\n  system_prompt: \"Prompt novo.\"\n").unwrap();
+        write_config(dir.path(), &out, ExistingConfigStrategy::MergeUpdate).unwrap();
+        let cfg: AppConfig = serde_norway::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(cfg.agent.system_prompt.as_deref(), Some("Prompt novo."));
+    }
+
+    /// Campo vazio na primeira escrita mantem o prompt que o wizard traz.
+    #[test]
+    fn primeira_escrita_com_prompt_vazio_mantem_o_prompt_do_wizard() {
+        use garraia_desktop_core::setup::Identidade;
+        let dir = tempdir().unwrap();
+        let mut escolhas = escolhas_local_en();
+        escolhas.identidade = Identidade::nova("Nina", None).unwrap();
+        garraia_desktop_core::setup::gravar_escolhas(dir.path(), &escolhas).unwrap();
+
+        let mut out = outcome_cloud_only();
+        out.system_prompt = Some("Prompt do wizard.".into());
+        let p = write_config(dir.path(), &out, ExistingConfigStrategy::FirstWrite)
+            .unwrap()
+            .path;
+        let cfg: AppConfig = serde_norway::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(
+            cfg.agent.system_prompt.as_deref(),
+            Some("Prompt do wizard.")
+        );
     }
 
     /// Restaurar o padrao numa instalacao nova tambem descarta o prompt que o
