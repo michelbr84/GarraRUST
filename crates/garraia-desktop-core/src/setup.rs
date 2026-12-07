@@ -57,8 +57,9 @@ use serde::{Deserialize, Serialize};
 
 mod escolhas;
 pub use escolhas::{
-    Backend, Campo, Canal, Destino, ErroEscolha, Escolhas, Identidade, Idioma, MODELO_MAX_CHARS,
-    PROMPT_MAX_CHARS, VERSAO_ESCOLHAS,
+    ARQUIVO_ESCOLHAS, Backend, Campo, Canal, Destino, ErroEscolha, ErroEscolhasDisco, Escolhas,
+    Identidade, Idioma, MODELO_MAX_CHARS, PROMPT_MAX_CHARS, VERSAO_ESCOLHAS, arquivo_escolhas,
+    gravar_escolhas, ler_escolhas,
 };
 
 /// Versao do formato persistido do checkpoint. Sobe quando o formato muda de
@@ -714,22 +715,25 @@ pub fn gravar_checkpoint(config_dir: &Path, cp: &CheckpointSetup) -> Result<(), 
     gravar_checkpoint_com(config_dir, cp, nanos)
 }
 
-/// O nome do temporario de uma tentativa de gravacao.
-fn nome_tmp(config_dir: &Path, nanos: u128, sequencia: u64) -> PathBuf {
+/// O nome do temporario de uma tentativa de gravacao de `arquivo`.
+fn nome_tmp(config_dir: &Path, arquivo: &str, nanos: u128, sequencia: u64) -> PathBuf {
     config_dir.join(format!(
-        ".{ARQUIVO_CHECKPOINT}.{}.{nanos}.{sequencia}.tmp",
+        ".{arquivo}.{}.{nanos}.{sequencia}.tmp",
         std::process::id()
     ))
 }
 
-/// [`gravar_checkpoint`] com o relogio injetado (teste).
-fn gravar_checkpoint_com(
+/// Grava `bytes` em `config_dir/arquivo` com troca atomica: temporario no
+/// mesmo diretorio (criado com `create_new`), `sync_all` e `rename` por cima do
+/// destino. Usado pelo checkpoint e pelas escolhas do Setup, para que os dois
+/// documentos compartilhem a mesma garantia de troca.
+pub(crate) fn gravar_bytes_atomico(
     config_dir: &Path,
-    cp: &CheckpointSetup,
+    arquivo: &str,
+    bytes: &[u8],
     nanos: u128,
-) -> Result<(), ErroCheckpoint> {
-    let bytes = serde_json::to_vec_pretty(cp)?;
-    let destino = arquivo_checkpoint(config_dir);
+) -> std::io::Result<()> {
+    let destino = config_dir.join(arquivo);
     // O nome leva pid, sequencia e relogio; mesmo assim um temporario orfao
     // de um processo morto (crash entre o `create_new` e o `rename`) pode
     // ocupar o nome se o pid for reciclado. `create_new` recusado so prova que
@@ -739,6 +743,7 @@ fn gravar_checkpoint_com(
     let tmp = loop {
         let tmp = nome_tmp(
             config_dir,
+            arquivo,
             nanos,
             SEQUENCIA_TMP.fetch_add(1, Ordering::Relaxed),
         );
@@ -749,11 +754,11 @@ fn gravar_checkpoint_com(
         match aberto {
             Ok(mut f) => {
                 // Daqui em diante o temporario e nosso: erro o apaga.
-                let escrito = f.write_all(&bytes).and_then(|()| f.sync_all());
+                let escrito = f.write_all(bytes).and_then(|()| f.sync_all());
                 drop(f);
                 if let Err(e) = escrito {
                     let _ = std::fs::remove_file(&tmp);
-                    return Err(e.into());
+                    return Err(e);
                 }
                 break tmp;
             }
@@ -762,12 +767,12 @@ fn gravar_checkpoint_com(
             {
                 tentativa += 1;
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(e),
         }
     };
     if let Err(e) = std::fs::rename(&tmp, &destino) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(e.into());
+        return Err(e);
     }
     // Best-effort: torna o rename duravel em queda de energia (Unix). Falhar
     // aqui nao desfaz a troca, que ja aconteceu.
@@ -775,6 +780,17 @@ fn gravar_checkpoint_com(
     if let Ok(dir) = std::fs::File::open(config_dir) {
         let _ = dir.sync_all();
     }
+    Ok(())
+}
+
+/// [`gravar_checkpoint`] com o relogio injetado (teste).
+fn gravar_checkpoint_com(
+    config_dir: &Path,
+    cp: &CheckpointSetup,
+    nanos: u128,
+) -> Result<(), ErroCheckpoint> {
+    let bytes = serde_json::to_vec_pretty(cp)?;
+    gravar_bytes_atomico(config_dir, ARQUIVO_CHECKPOINT, &bytes, nanos)?;
     Ok(())
 }
 
