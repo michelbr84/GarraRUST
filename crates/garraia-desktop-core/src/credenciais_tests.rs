@@ -188,3 +188,92 @@ fn cofre_bloqueado_nao_cai_para_texto_aberto() {
     assert!(matches!(r, Err(FalhaTroca::Cofre(_))));
     assert_eq!(cofre.estado(), EstadoCofre::Bloqueado);
 }
+
+// ---- Fatia 2: estado visivel e acao de recuperacao (#2087) ----
+
+#[test]
+fn observar_reporta_estado_sem_expor_segredo() {
+    let mut cofre = Memoria::novo();
+    cofre.com(&alvo("a"), "chave-configurada");
+
+    let estado = observar(&cofre, &alvo("a"), false).unwrap();
+    assert_eq!(estado, EstadoCredencial::Configurado);
+    let texto = format!("{estado} {estado:?}");
+    assert!(!texto.contains("chave-configurada"), "vazou: {texto}");
+
+    let vazio = observar(&cofre, &alvo("sem-conta"), false).unwrap();
+    assert_eq!(vazio, EstadoCredencial::NaoConfigurado);
+}
+
+#[test]
+fn credencial_expirada_aparece_como_expirada() {
+    let mut cofre = Memoria::novo();
+    cofre.com(&alvo("a"), "token-velho");
+    let estado = observar(&cofre, &alvo("a"), true).unwrap();
+    assert_eq!(estado, EstadoCredencial::Expirado);
+    assert_eq!(
+        acao_para(EstadoCofre::Disponivel, estado),
+        AcaoRecuperacao::Reautenticar
+    );
+}
+
+#[test]
+fn cofre_bloqueado_pede_desbloqueio_grafico() {
+    let mut cofre = Memoria::novo();
+    cofre.estado = EstadoCofre::Bloqueado;
+    cofre.com(&alvo("a"), "guardada");
+
+    let estado = observar(&cofre, &alvo("a"), false).unwrap();
+    assert_eq!(estado, EstadoCredencial::Bloqueado);
+    assert_eq!(
+        acao_para(EstadoCofre::Bloqueado, estado),
+        AcaoRecuperacao::DesbloquearGrafico
+    );
+}
+
+#[test]
+fn cofre_ausente_oferece_alternativa_criptografada() {
+    let mut cofre = Memoria::novo();
+    cofre.estado = EstadoCofre::Ausente;
+
+    let estado = observar(&cofre, &alvo("a"), false).unwrap();
+    assert_eq!(estado, EstadoCredencial::Ausente);
+    // Nunca "nenhuma acao" (isso seria cair para texto aberto em silencio).
+    assert_eq!(
+        acao_para(EstadoCofre::Ausente, estado),
+        AcaoRecuperacao::OferecerAlternativaCriptografada
+    );
+}
+
+#[test]
+fn sem_permissao_pede_correcao_de_permissao() {
+    let mut cofre = Memoria::novo();
+    cofre.estado = EstadoCofre::SemPermissao;
+
+    let r = observar(&cofre, &alvo("a"), false);
+    assert!(matches!(
+        r,
+        Err(ErroCofre::Indisponivel {
+            estado: EstadoCofre::SemPermissao
+        })
+    ));
+    assert_eq!(
+        acao_para(EstadoCofre::SemPermissao, EstadoCredencial::Bloqueado),
+        AcaoRecuperacao::ReconfigurarPermissoes
+    );
+}
+
+#[test]
+fn cofre_disponivel_com_credencial_nao_pede_nada() {
+    let mut cofre = Memoria::novo();
+    cofre.com(&alvo("a"), "ok");
+    let estado = observar(&cofre, &alvo("a"), false).unwrap();
+    assert_eq!(
+        acao_para(EstadoCofre::Disponivel, estado),
+        AcaoRecuperacao::Nenhuma
+    );
+    assert_eq!(
+        acao_para(EstadoCofre::Disponivel, EstadoCredencial::NaoConfigurado),
+        AcaoRecuperacao::Configurar
+    );
+}

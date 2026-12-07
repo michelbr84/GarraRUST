@@ -219,3 +219,106 @@ pub fn revogar(cofre: &mut dyn Cofre, alvo: &Alvo) -> Result<(), ErroCofre> {
         None => Ok(()),
     }
 }
+
+// ---------------------------------------------------------------------------
+// Estado visivel e recuperacao (#2087)
+// ---------------------------------------------------------------------------
+
+/// Estado da credencial como a UI pode mostra-lo. Nunca carrega o valor: a
+/// interface so precisa saber se ha credencial e se ela esta utilizavel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EstadoCredencial {
+    /// Credencial presente e utilizavel neste contexto.
+    Configurado,
+    /// Credencial presente, mas o token venceu e exige novo login.
+    Expirado,
+    /// Existe cofre, mas ele esta trancado: precisa do desbloqueio do SO.
+    Bloqueado,
+    /// O SO/contexto nao oferece cofre algum.
+    Ausente,
+    /// Cofre acessivel e sem credencial para o alvo.
+    NaoConfigurado,
+}
+
+impl fmt::Display for EstadoCredencial {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            EstadoCredencial::Configurado => "configurado",
+            EstadoCredencial::Expirado => "expirado",
+            EstadoCredencial::Bloqueado => "bloqueado",
+            EstadoCredencial::Ausente => "ausente",
+            EstadoCredencial::NaoConfigurado => "nao configurado",
+        })
+    }
+}
+
+/// Proxima acao que a UI deve oferecer. Nao existe variante que grave em texto
+/// aberto: a queda silenciosa para arquivo/.env e impossivel por construcao.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcaoRecuperacao {
+    /// Nada a fazer: credencial valida.
+    Nenhuma,
+    /// Coletar credencial pela UI transitoria e gravar no cofre.
+    Configurar,
+    /// Abrir o dialogo grafico de desbloqueio do chaveiro do SO.
+    DesbloquearGrafico,
+    /// Oferecer o cofre criptografado alternativo (sem texto aberto).
+    OferecerAlternativaCriptografada,
+    /// Orientar a correcao de permissao/ACL do cofre do usuario.
+    ReconfigurarPermissoes,
+    /// Refazer o login do provedor/canal (token vencido).
+    Reautenticar,
+}
+
+impl fmt::Display for AcaoRecuperacao {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            AcaoRecuperacao::Nenhuma => "nenhuma",
+            AcaoRecuperacao::Configurar => "configurar",
+            AcaoRecuperacao::DesbloquearGrafico => "desbloquear (grafico)",
+            AcaoRecuperacao::OferecerAlternativaCriptografada => "alternativa criptografada",
+            AcaoRecuperacao::ReconfigurarPermissoes => "corrigir permissoes",
+            AcaoRecuperacao::Reautenticar => "reautenticar",
+        })
+    }
+}
+
+/// Observa o estado da credencial **sem devolver o segredo**.
+///
+/// `expirado` vem da validade do token (metadado do provedor/canal), nao do
+/// valor guardado. Cofre sem permissao e erro, porque exige acao do usuario
+/// fora do app.
+pub fn observar(
+    cofre: &dyn Cofre,
+    alvo: &Alvo,
+    expirado: bool,
+) -> Result<EstadoCredencial, ErroCofre> {
+    match cofre.estado() {
+        EstadoCofre::Bloqueado => Ok(EstadoCredencial::Bloqueado),
+        EstadoCofre::Ausente => Ok(EstadoCredencial::Ausente),
+        EstadoCofre::SemPermissao => Err(ErroCofre::Indisponivel {
+            estado: EstadoCofre::SemPermissao,
+        }),
+        EstadoCofre::Disponivel => match cofre.ler(alvo)? {
+            None => Ok(EstadoCredencial::NaoConfigurado),
+            Some(_) if expirado => Ok(EstadoCredencial::Expirado),
+            Some(_) => Ok(EstadoCredencial::Configurado),
+        },
+    }
+}
+
+/// Decide o que a UI mostra a partir do estado do cofre e da credencial.
+pub fn acao_para(estado_cofre: EstadoCofre, credencial: EstadoCredencial) -> AcaoRecuperacao {
+    match estado_cofre {
+        EstadoCofre::Bloqueado => AcaoRecuperacao::DesbloquearGrafico,
+        EstadoCofre::Ausente => AcaoRecuperacao::OferecerAlternativaCriptografada,
+        EstadoCofre::SemPermissao => AcaoRecuperacao::ReconfigurarPermissoes,
+        EstadoCofre::Disponivel => match credencial {
+            EstadoCredencial::Configurado => AcaoRecuperacao::Nenhuma,
+            EstadoCredencial::Expirado => AcaoRecuperacao::Reautenticar,
+            EstadoCredencial::NaoConfigurado
+            | EstadoCredencial::Bloqueado
+            | EstadoCredencial::Ausente => AcaoRecuperacao::Configurar,
+        },
+    }
+}
