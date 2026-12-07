@@ -8,11 +8,18 @@ use super::plano::*;
 use crate::instalacao::{Gerenciador, Origem};
 use std::path::PathBuf;
 
+/// Base absoluta e portátil: `Path::is_absolute` difere entre Unix e Windows,
+/// e um fixture `/opt/...` faria o teste de diretórios falhar no Windows sem
+/// que a regra estivesse errada.
+fn base() -> PathBuf {
+    std::env::temp_dir().join("garraia-plano-teste")
+}
+
 fn dirs() -> Diretorios {
     Diretorios {
-        programa: PathBuf::from("/opt/garraia"),
-        dados: PathBuf::from("/home/maria/.local/share/garraia"),
-        modelos: PathBuf::from("/home/maria/.local/share/garraia-modelos"),
+        programa: base().join("programa"),
+        dados: base().join("dados"),
+        modelos: base().join("modelos"),
     }
 }
 
@@ -81,7 +88,7 @@ fn instalacao_limpa_appimage_substitui_arquivo_sem_elevacao_em_diretorio_do_usua
 #[test]
 fn instalacao_limpa_dmg_nao_pede_elevacao_em_aplicacoes_do_usuario() {
     let mut e = entrada(None, Origem::Dmg);
-    e.dirs.programa = PathBuf::from("/home/maria/Applications/Garra.app");
+    e.dirs.programa = base().join("Applications").join("Garra.app");
     let plano = planejar(e).expect("plano valido");
 
     assert!(etapas(&plano).contains(&Etapa::SubstituirBinario));
@@ -107,7 +114,7 @@ fn upgrade_deb_sobre_deb_nao_remove_e_usa_o_gerenciador() {
 #[test]
 fn upgrade_appimage_em_diretorio_do_sistema_pede_elevacao_apenas_na_substituicao() {
     let mut e = entrada(Some(Origem::AppImage), Origem::AppImage);
-    e.dirs.programa = PathBuf::from("/opt/Garra.AppImage");
+    e.dirs.programa = base().join("sistema").join("Garra.AppImage");
     e.programa_do_sistema = true;
     let plano = planejar(e).expect("plano valido");
 
