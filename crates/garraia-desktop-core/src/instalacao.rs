@@ -399,6 +399,8 @@ mod artefato_tests;
 #[cfg(test)]
 mod plano_tests;
 #[cfg(test)]
+mod recuperacao_tests;
+#[cfg(test)]
 mod sonda_tests;
 #[cfg(test)]
 mod tests;
@@ -407,5 +409,6 @@ mod trava_tests;
 
 pub mod artefato;
 pub mod plano;
+pub mod recuperacao;
 pub mod sonda;
 pub mod trava;
