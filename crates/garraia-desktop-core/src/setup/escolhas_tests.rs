@@ -461,7 +461,7 @@ fn config_efetiva_online_aponta_openrouter_com_modelo_idioma_e_prompt() {
     assert_eq!(efetiva.provedor, Some("openrouter"));
     assert_eq!(efetiva.modelo.as_deref(), Some("openai/gpt-4.1-mini"));
     assert_eq!(efetiva.idioma, "en");
-    assert_eq!(efetiva.prompt.as_deref(), Some("seja breve"));
+    assert_eq!(efetiva.prompt, PromptEfetivo::Definir("seja breve".into()));
 }
 
 #[test]
@@ -479,7 +479,7 @@ fn config_efetiva_local_aponta_ollama_e_garra_cloud_nao_escolhe_provedor() {
     assert_eq!(efetiva.provedor, None);
     assert_eq!(efetiva.modelo, None);
     assert_eq!(efetiva.idioma, "pt-BR");
-    assert_eq!(efetiva.prompt, None);
+    assert_eq!(efetiva.prompt, PromptEfetivo::Preservar);
 }
 
 #[test]
@@ -498,4 +498,114 @@ fn config_efetiva_usa_os_mesmos_rotulos_do_set_routing_da_cli() {
         e.config_efetiva().provedor,
         Some(Provedor::Ollama.como_cli())
     );
+}
+
+// ── Prompt: preservar, definir e restaurar o padrao (#2086, S03) ────────────
+
+#[test]
+fn prompt_vazio_preserva_e_nunca_restaura_o_padrao() {
+    // Limpar o campo nao e a acao de restaurar: um upgrade com o campo vazio
+    // nao pode apagar o prompt que o operador ja tinha.
+    let i = Identidade::nova("Garra", Some("   ")).unwrap();
+    assert!(!i.prompt_padrao);
+    assert_eq!(i.prompt_efetivo(), PromptEfetivo::Preservar);
+    assert_eq!(
+        Identidade::padrao().prompt_efetivo(),
+        PromptEfetivo::Preservar
+    );
+}
+
+#[test]
+fn restaurar_padrao_e_acao_separada_e_definir_depois_desfaz() {
+    let definida = Identidade::nova("Nina", Some("seja breve")).unwrap();
+    let restaurada = definida.clone().restaurar_prompt_padrao();
+    assert_eq!(
+        restaurada.nome, "Nina",
+        "restaurar o prompt nao mexe no nome"
+    );
+    assert_eq!(restaurada.prompt, None);
+    assert_eq!(restaurada.prompt_efetivo(), PromptEfetivo::RestaurarPadrao);
+    restaurada.validar().unwrap();
+
+    // Definir um prompt de novo cancela o pedido de restaurar.
+    let redefinida = Identidade::nova(&restaurada.nome, Some("outro")).unwrap();
+    assert!(!redefinida.prompt_padrao);
+    assert_eq!(
+        redefinida.prompt_efetivo(),
+        PromptEfetivo::Definir("outro".into())
+    );
+}
+
+#[test]
+fn restaurar_padrao_com_prompt_definido_e_recusado_ao_validar() {
+    let mut i = Identidade::nova("Garra", Some("seja breve")).unwrap();
+    i.prompt_padrao = true;
+    assert_eq!(i.validar().unwrap_err(), ErroEscolha::PromptContraditorio);
+
+    let mut e = base();
+    e.identidade = i;
+    assert_eq!(e.validar().unwrap_err(), ErroEscolha::PromptContraditorio);
+}
+
+#[test]
+fn restaurar_padrao_e_mudanca_de_identidade() {
+    let anterior = base();
+    let mut e = anterior.clone();
+    e.identidade = Identidade::padrao().restaurar_prompt_padrao();
+    assert_eq!(e.divergencias(&anterior), vec![Mudanca::Identidade]);
+    assert_eq!(e.config_efetiva().prompt, PromptEfetivo::RestaurarPadrao);
+}
+
+#[test]
+fn prompt_padrao_falso_nao_aparece_no_json_e_documento_antigo_continua_valido() {
+    // Documento gravado antes do campo: sem `prompt_padrao`, le como `false`.
+    let e = base();
+    let json = serde_json::to_string(&e).unwrap();
+    assert!(!json.contains("prompt_padrao"), "{json}");
+    let lido: Escolhas = serde_json::from_str(&json).unwrap();
+    assert_eq!(lido, e);
+
+    // O pedido de restaurar sobrevive a ida e volta pelo disco.
+    let dir = tempfile::tempdir().unwrap();
+    let mut e = base();
+    e.identidade = Identidade::padrao().restaurar_prompt_padrao();
+    gravar_escolhas(dir.path(), &e).unwrap();
+    let lido = ler_escolhas(dir.path()).unwrap().unwrap();
+    assert_eq!(lido.config_efetiva().prompt, PromptEfetivo::RestaurarPadrao);
+}
+
+#[test]
+fn documento_contraditorio_no_disco_e_recusado() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut e = base();
+    e.identidade.prompt = Some("seja breve".into());
+    let mut v = serde_json::to_value(&e).unwrap();
+    v["identidade"]["prompt_padrao"] = serde_json::Value::Bool(true);
+    std::fs::write(
+        arquivo_escolhas(dir.path()),
+        serde_json::to_vec(&v).unwrap(),
+    )
+    .unwrap();
+    let erro = ler_escolhas(dir.path()).unwrap_err();
+    assert!(
+        matches!(
+            erro,
+            ErroEscolhasDisco::Invalido(ErroEscolha::PromptContraditorio)
+        ),
+        "{erro:?}"
+    );
+}
+
+#[test]
+fn consumir_restauracao_nao_e_mudanca_de_identidade() {
+    let mut pedido = base();
+    pedido.identidade = Identidade::nova("Nina", None)
+        .unwrap()
+        .restaurar_prompt_padrao();
+    let mut consumido = pedido.clone();
+    assert!(consumido.consumir_restauracao_do_prompt());
+    assert!(!consumido.consumir_restauracao_do_prompt(), "uma vez so");
+    assert_eq!(consumido.config_efetiva().prompt, PromptEfetivo::Preservar);
+    // Consumir o pedido nao reabre a etapa de identidade.
+    assert!(consumido.divergencias(&pedido).is_empty());
 }
