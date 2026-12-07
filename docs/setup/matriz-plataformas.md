@@ -1,0 +1,70 @@
+# Matriz de plataformas — Garra Setup (v0.6.0)
+
+Publicada por [`#2084`](https://github.com/michelbr84/GarraRUST/issues/2084) (S01) **antes** dos PRs de
+distribuição (S10–S12), como o critério exige: toda promessa de pacote tem de caber numa linha desta
+tabela com o artefato e o teste correspondentes.
+
+Cada linha traz **três estados possíveis**:
+
+- **publicado** — o artefato sai numa release estável hoje e o nome do arquivo está em `docs/installation.md`.
+- **testado** — existe job de CI que instala/atualiza esse artefato e falha alto quando quebra.
+- **pendente** — ainda não existe artefato ou teste; é trabalho das issues S10–S12, não promessa desta matriz.
+
+Este documento descreve o estado da `main`; é verificado por `scripts/setup/check_plataformas.py`, que
+confere os nomes de job/artefato citados aqui contra os workflows reais.
+
+## CLI (`garraia`, binário)
+
+| SO | Arquitetura | Artefatos | Estado | Evidência |
+| --- | --- | --- | --- | --- |
+| Linux (glibc) | x86_64 | `garraia-linux-x86_64`, `.deb`, `.rpm`, `.AppImage` | publicado | `release.yml` jobs `build-linux-x86_64` e `package-linux` |
+| Linux (glibc) | aarch64 | `garraia-linux-aarch64`, `.deb`, `.rpm` | publicado (best-effort) | `build-linux-arm64`; `package-linux` empacota `aarch64` só se o binário saiu |
+| Windows | x86_64 | `garraia-windows-x86_64.exe`, instalador NSIS/MSI | publicado | `build-windows-x86_64`, `build-windows-installer` |
+| Windows | aarch64 | `garraia-windows-aarch64.exe` | publicado (best-effort) | `build-windows-aarch64` |
+| macOS | aarch64 (Apple Silicon) | `garraia-macos-aarch64` | publicado | `build-macos-aarch64` |
+| macOS | x86_64 (Intel) | `garraia-macos-x86_64` | publicado | job de `release.yml` (`macos-13` aposentado; binário cross-compilado em runner atual) |
+| Android (Termux) | aarch64 | `garraia-android-aarch64` | publicado | `build-android` (bionic, API 21+) |
+
+## Desktop (`garraia-desktop` + sidecar `garraia`)
+
+| SO | Arquitetura | Artefatos | Estado | Evidência |
+| --- | --- | --- | --- | --- |
+| Windows | x86_64 | `.msi` (WiX, `pt-BR`) + `.exe` NSIS | publicado, instalação/upgrade testados | `desktop.yml` `Build MSI + NSIS (windows-latest)`; `Update/Uninstall Windows (MSI v0.4.9 -> 0.4.10)` |
+| Linux | x86_64 | `.deb` + `.AppImage` | publicado, smoke real | `Build Linux .deb + AppImage (ubuntu-22.04)`; `Smoke Linux`, `Smoke real do AppImage do desktop` |
+| Linux | x86_64 | `.rpm` | **pendente (S11/#2094)** | `bundle.linux.rpm` existe no `tauri.conf.json`, mas nenhum job empacota o desktop em `.rpm` hoje |
+| macOS | aarch64 (Apple Silicon) | `garraia-desktop-macos-aarch64.dmg` | publicado, smoke real | `Build macOS .dmg (macos-latest)`; `Smoke macOS` |
+| macOS | x86_64 (Intel) | `.dmg` | **pendente (S12/#2095)** | não há job Intel; ver limite de runner abaixo |
+| Windows | aarch64 | `.msi`/NSIS | **fora da promessa** | issue #2084: só entra quando houver artefato e teste próprio |
+| Linux | aarch64 | `.deb`/`.AppImage`/`.rpm` | **fora da promessa** | idem |
+
+## Pisos de sistema (versão mínima)
+
+| Plataforma | Piso | Origem |
+| --- | --- | --- |
+| Linux | glibc ≥ 2.35 (Ubuntu 22.04+, Debian 12+) | `install.sh` `MIN_GLIBC="2.35"`; runners `ubuntu-22.04` — o binário linka contra o que existe no runner |
+| Windows | Windows 10 1803+ com WebView2 | Tauri 2 usa WebView2 (evergreen); o app não embute motor próprio |
+| macOS | macOS 11 (Big Sur) | piso dos binários oficiais do Node 22 embutidos no bundle — **declarado, a confirmar com `LSMinimumSystemVersion` do DMG publicado** (S12) |
+| Android (Termux) | API 21+ (bionic) | `install.sh` baixa `garraia-android-aarch64` |
+
+## Limites dos empacotadores
+
+- **MSI/NSIS**: o diretório de programa é fixo do gerenciador (`Program Files`); o Setup não promete
+  escolha arbitrária ali. Dados/configuração e modelos continuam escolhíveis.
+- **`.deb`/`.rpm`**: caminhos fixos (`/usr/bin`, `/usr/lib/garraia-desktop`); o arquivo pertence ao dpkg/rpm.
+  O updater Tauri **não** deve sobrescrever esses arquivos — atualização de pacote nativo passa pelo
+  gerenciador (critério S02/#2085).
+- **AppImage**: árvore autossuficiente; config/dados vivem fora do AppImage, então trocar a versão não
+  perde configuração.
+- **DMG**: `.app` sem `Installer`; instalação é copiar para `/Applications`. Sem notarização, o Gatekeeper
+  pede confirmação manual — assinatura/notarização é decisão do dono e não faz parte da matriz.
+- **Runner macOS**: `macos-latest` é arm64; um DMG Intel exige cross-compile ou runner Intel dedicado
+  (S12 decide; hoje não existe).
+- **ARM64 desktop** (Windows e Linux): anunciado nos binários CLI, **não** no Desktop. A promessa do Setup
+  segue o artefato, nunca a arquitetura do binário de CLI.
+
+## O que esta matriz não afirma
+
+- Não promete instalação testada em máquina física de terceiro: os jobs provam instalação/atualização em
+  runners do GitHub. A validação física dos testadores do dono continua sendo passo separado do S13/#2096.
+- Não promete `.rpm` de desktop nem DMG Intel antes das issues S11/S12 correspondentes.
+- Não declara suporte oficial de autenticação além do que a S06/#2089 entregar (Claude por API no plano atual).
