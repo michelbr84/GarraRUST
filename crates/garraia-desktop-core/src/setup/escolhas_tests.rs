@@ -8,8 +8,22 @@ use super::*;
 use crate::provedor::Provedor;
 use crate::setup::{Etapa, Intencao, Setup};
 
+/// Caminho absoluto valido no SO do teste: as regras de caminho sao do SO e
+/// o CI roda tambem no Windows.
+fn abs(caminho: &str) -> String {
+    if cfg!(windows) {
+        format!("C:\\{}", caminho.trim_start_matches('/').replace('/', "\\"))
+    } else {
+        caminho.to_string()
+    }
+}
+
+fn destino_de(programa: &str, dados: &str, modelos: &str) -> Result<Destino, ErroEscolha> {
+    Destino::novo(abs(programa), abs(dados), abs(modelos))
+}
+
 fn destino(programa: &str, dados: &str, modelos: &str) -> Destino {
-    Destino::novo(programa, dados, modelos).expect("destino de teste valido")
+    destino_de(programa, dados, modelos).expect("destino de teste valido")
 }
 
 fn base() -> Escolhas {
@@ -32,21 +46,21 @@ fn idioma_cobre_os_quatro_e_tem_codigo_bcp47() {
 
 #[test]
 fn destino_recusa_caminho_relativo() {
-    let e = Destino::novo("opt/garra", "/d", "/m").unwrap_err();
+    let e = Destino::novo("opt/garra", abs("/d"), abs("/m")).unwrap_err();
     assert_eq!(
         e,
         ErroEscolha::CaminhoRelativo {
             campo: Campo::Programa
         }
     );
-    let e = Destino::novo("/opt/garra", "dados", "/m").unwrap_err();
+    let e = Destino::novo(abs("/opt/garra"), "dados", abs("/m")).unwrap_err();
     assert_eq!(
         e,
         ErroEscolha::CaminhoRelativo {
             campo: Campo::Dados
         }
     );
-    let e = Destino::novo("/opt/garra", "/d", "modelos").unwrap_err();
+    let e = Destino::novo(abs("/opt/garra"), abs("/d"), "modelos").unwrap_err();
     assert_eq!(
         e,
         ErroEscolha::CaminhoRelativo {
@@ -57,7 +71,7 @@ fn destino_recusa_caminho_relativo() {
 
 #[test]
 fn destino_recusa_dois_campos_com_o_mesmo_caminho() {
-    let e = Destino::novo("/opt/garra", "/opt/garra", "/m").unwrap_err();
+    let e = destino_de("/opt/garra", "/opt/garra", "/m").unwrap_err();
     assert_eq!(
         e,
         ErroEscolha::CaminhosIguais {
@@ -66,7 +80,7 @@ fn destino_recusa_dois_campos_com_o_mesmo_caminho() {
         }
     );
     // Normalizacao: `..` e `.` nao podem esconder a igualdade.
-    let e = Destino::novo("/opt/garra", "/opt/x/../garra", "/m").unwrap_err();
+    let e = destino_de("/opt/garra", "/opt/x/../garra", "/m").unwrap_err();
     assert_eq!(
         e,
         ErroEscolha::CaminhosIguais {
@@ -81,7 +95,7 @@ fn destino_recusa_aninhamento_em_qualquer_direcao() {
     // Um campo dentro do outro faz o fallback de diretorio atingir outra area
     // (dados apagados junto com o programa, ou vice-versa). Recusa os dois
     // sentidos.
-    let e = Destino::novo("/opt/garra", "/opt/garra/dados", "/m").unwrap_err();
+    let e = destino_de("/opt/garra", "/opt/garra/dados", "/m").unwrap_err();
     assert_eq!(
         e,
         ErroEscolha::CaminhoContido {
@@ -89,7 +103,7 @@ fn destino_recusa_aninhamento_em_qualquer_direcao() {
             externo: Campo::Programa
         }
     );
-    let e = Destino::novo("/opt/garra", "/opt", "/m").unwrap_err();
+    let e = destino_de("/opt/garra", "/opt", "/m").unwrap_err();
     assert_eq!(
         e,
         ErroEscolha::CaminhoContido {
@@ -104,10 +118,13 @@ fn destino_desserializado_com_ponto_duplo_ainda_e_pego_na_validacao() {
     // `validar()` roda sobre o que veio do disco, sem passar por `novo`:
     // a comparacao tem de normalizar para nao aceitar duas grafias do mesmo
     // diretorio.
-    let cru: Destino = serde_json::from_str(
-        r#"{"programa":"/opt/garra","dados":"/opt/x/../garra","modelos":"/m"}"#,
-    )
-    .unwrap();
+    let documento = format!(
+        r#"{{"programa":{:?},"dados":{:?},"modelos":{:?}}}"#,
+        abs("/opt/garra"),
+        abs("/opt/x/../garra"),
+        abs("/m")
+    );
+    let cru: Destino = serde_json::from_str(&documento).unwrap();
     assert_eq!(
         cru.validar().unwrap_err(),
         ErroEscolha::CaminhosIguais {
@@ -119,20 +136,20 @@ fn destino_desserializado_com_ponto_duplo_ainda_e_pego_na_validacao() {
 
 #[test]
 fn destino_aceita_espacos_unicode_e_caixa() {
-    let d = Destino::novo("/opt/Garrá IA", "/home/u/Dados Garra", "/home/u/模型os").unwrap();
-    assert_eq!(d.programa.to_str(), Some("/opt/Garrá IA"));
+    let d = destino_de("/opt/Garrá IA", "/home/u/Dados Garra", "/home/u/模型os").unwrap();
+    assert_eq!(d.programa.to_str(), Some(abs("/opt/Garrá IA").as_str()));
     // Prefixo textual nao e aninhamento: `/opt/garra2` nao esta dentro de
     // `/opt/garra`.
-    Destino::novo("/opt/garra", "/opt/garra2", "/m").unwrap();
+    destino_de("/opt/garra", "/opt/garra2", "/m").unwrap();
     // Modelos dentro de dados e o layout padrao, nao um conflito.
-    Destino::novo("/opt/garra", "/home/u/.garra", "/home/u/.garra/modelos").unwrap();
+    destino_de("/opt/garra", "/home/u/.garra", "/home/u/.garra/modelos").unwrap();
 }
 
 #[test]
 fn destino_aceita_raiz_normalizada_com_ponto() {
     // `.` no meio normaliza para o mesmo caminho, nao para "outro".
-    let d = Destino::novo("/opt/./garra", "/d", "/m").unwrap();
-    assert_eq!(d.programa.to_str(), Some("/opt/garra"));
+    let d = destino_de("/opt/./garra", "/d", "/m").unwrap();
+    assert_eq!(d.programa.to_str(), Some(abs("/opt/garra").as_str()));
 }
 
 #[test]
