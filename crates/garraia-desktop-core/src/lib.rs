@@ -51,6 +51,7 @@
 /// confirmacao explicita e backup.
 pub mod config_alheia;
 pub mod detect;
+pub mod instalacao;
 /// Job Object do Windows para conter o processo supervisionado (e sua arvore)
 /// em morte abrupta do pai. So existe no Windows; no Unix o papel seria do
 /// PDEATHSIG. Usado por [`supervise`].
