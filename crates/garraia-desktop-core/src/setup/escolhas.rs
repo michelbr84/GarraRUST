@@ -529,6 +529,27 @@ impl Escolhas {
         reabertas
     }
 
+    /// O que estas escolhas determinam no `config.yml` efetivo, num tipo que a
+    /// CLI e a casca Tauri podem gravar sem reinterpretar o contrato.
+    ///
+    /// E so a **decisao**: o provedor no rotulo que o `garraia config
+    /// set-routing` grava (`llm.<rotulo>` / `agent.default_provider`), o
+    /// modelo, o codigo BCP-47 da persona e o prompt opcional. Segredos e
+    /// canais continuam fora: `credencial_*` e presenca, e o fluxo de cada
+    /// canal e o dono da sessao/token.
+    ///
+    /// `GarraCloud` devolve `provedor: None` — o login dele e que instala a
+    /// rota. Inventar `openrouter` aqui faria o Setup sobrescrever a config
+    /// real da nuvem sem credencial nenhuma.
+    pub fn config_efetiva(&self) -> ConfigEfetiva {
+        ConfigEfetiva {
+            provedor: self.backend.provedor().map(Provedor::como_cli),
+            modelo: self.backend.modelo().map(str::to_string),
+            idioma: self.idioma.codigo(),
+            prompt: self.identidade.prompt.clone(),
+        }
+    }
+
     /// Escolhas iniciais derivadas do `onboarding.json` legado.
     ///
     /// O onboarding antigo so guarda `concluido` e o `Modo` do WhatsApp: nao ha
@@ -555,6 +576,26 @@ impl Escolhas {
         }
         escolhas
     }
+}
+
+/// O que as escolhas determinam no `config.yml` efetivo.
+///
+/// Tipo de dado puro, sem dependencia do schema de config: quem grava (CLI ou
+/// casca Tauri) traduz estes campos para `agent.default_provider`,
+/// `llm.<provedor>.model`, `agent.persona_lang` e `agent.system_prompt` sem
+/// redecidir nada. `provedor == None` significa "a rota e do login/do fluxo",
+/// nao "apague a rota".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigEfetiva {
+    /// Rotulo do provedor no `llm:` (`openrouter`/`ollama`), quando a escolha
+    /// tem um.
+    pub provedor: Option<&'static str>,
+    /// Modelo escolhido, quando a escolha tem um.
+    pub modelo: Option<String>,
+    /// Codigo BCP-47 da persona (`pt-BR`, `en`, `es`, `fr`).
+    pub idioma: &'static str,
+    /// Prompt de sistema opcional; `None` preserva o que ja existe.
+    pub prompt: Option<String>,
 }
 
 /// O caminho do documento de escolhas dentro de `config_dir`.

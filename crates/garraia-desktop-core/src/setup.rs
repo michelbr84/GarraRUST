@@ -57,9 +57,9 @@ use serde::{Deserialize, Serialize};
 
 mod escolhas;
 pub use escolhas::{
-    ARQUIVO_ESCOLHAS, Backend, Campo, Canal, Destino, ErroEscolha, ErroEscolhasDisco, Escolhas,
-    Identidade, Idioma, MODELO_MAX_CHARS, PROMPT_MAX_CHARS, VERSAO_ESCOLHAS, arquivo_escolhas,
-    gravar_escolhas, ler_escolhas,
+    ARQUIVO_ESCOLHAS, Backend, Campo, Canal, ConfigEfetiva, Destino, ErroEscolha,
+    ErroEscolhasDisco, Escolhas, Identidade, Idioma, MODELO_MAX_CHARS, PROMPT_MAX_CHARS,
+    VERSAO_ESCOLHAS, arquivo_escolhas, gravar_escolhas, ler_escolhas,
 };
 
 /// Versao do formato persistido do checkpoint. Sobe quando o formato muda de
