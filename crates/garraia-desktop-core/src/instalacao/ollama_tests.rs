@@ -269,3 +269,99 @@ fn status_nao_200_sem_corpo_json_nao_vira_sucesso() {
         Err(FalhaInferencia::Servidor)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Regressões da revisão independente
+// ---------------------------------------------------------------------------
+
+#[test]
+fn camada_anunciada_sem_completed_entra_no_denominador() {
+    // O primeiro evento de cada camada traz so `total`. Fora do denominador,
+    // a barra chegava a 100% com 90% do download ainda por vir.
+    let mut pull = Pull::novo();
+    pull.alimentar(r#"{"status":"pulling aa","digest":"sha256:aa","total":100,"completed":100}"#)
+        .expect("camada a");
+    pull.alimentar(r#"{"status":"pulling bb","digest":"sha256:bb","total":900}"#)
+        .expect("camada b anunciada");
+    assert_eq!(pull.percentual(), Some(10));
+    assert!(!pull.concluido());
+}
+
+#[test]
+fn linha_sem_completed_nao_zera_o_progresso_ja_visto() {
+    let mut pull = Pull::novo();
+    pull.alimentar(r#"{"status":"pulling aa","digest":"sha256:aa","total":100,"completed":40}"#)
+        .expect("progresso");
+    pull.alimentar(r#"{"status":"verifying","digest":"sha256:aa","total":100}"#)
+        .expect("linha sem completed");
+    assert_eq!(pull.percentual(), Some(40));
+}
+
+#[test]
+fn totais_absurdos_nao_estouram_a_soma() {
+    let mut pull = Pull::novo();
+    let linha = |d: &str| {
+        format!(
+            r#"{{"status":"pulling","digest":"{d}","total":18446744073709551615,"completed":18446744073709551615}}"#
+        )
+    };
+    pull.alimentar(&linha("sha256:aa")).expect("a");
+    pull.alimentar(&linha("sha256:bb")).expect("b");
+    let p = pull.percentual().expect("ha total");
+    assert!(p <= 100, "percentual {p}");
+}
+
+#[test]
+fn modelo_presente_com_tag_implicita_nao_e_baixado_de_novo() {
+    // `/api/tags` devolve sempre o nome com tag; pedir "llama3" e o mesmo
+    // modelo que "llama3:latest".
+    let estado = EstadoServidor::Rodando {
+        versao: Some("0.5.0".into()),
+        modelos: vec!["Llama3:latest".into()],
+    };
+    let passos = planejar(Sistema::Linux, &estado, "llama3").expect("planejavel");
+    assert!(
+        !passos.iter().any(|p| matches!(p, Passo::Baixar { .. })),
+        "{passos:?}"
+    );
+}
+
+#[test]
+fn tag_diferente_continua_sendo_outro_modelo() {
+    let corpo = r#"{"model":"llama3:8b","message":{"role":"assistant","content":"Ola!"}}"#;
+    assert_eq!(
+        verificar_resposta("llama3", 200, corpo),
+        Err(FalhaInferencia::ModeloTrocado)
+    );
+    let ok = r#"{"model":"llama3:latest","message":{"role":"assistant","content":"Ola!"}}"#;
+    assert!(verificar_resposta("llama3", 200, ok).is_ok());
+}
+
+#[test]
+fn json_de_outro_esquema_com_200_e_servidor_e_nao_resposta_vazia() {
+    // Servidor OpenAI-compativel na porta do Ollama: nao e "resposta vazia"
+    // (que sugere modelo menor), e servidor fora do esquema.
+    let corpo = r#"{"model":"llama3.2:3b","choices":[{"message":{"content":"oi"}}]}"#;
+    assert_eq!(
+        verificar_resposta("llama3.2:3b", 200, corpo),
+        Err(FalhaInferencia::Servidor)
+    );
+}
+
+#[test]
+fn modelo_trocado_vence_resposta_vazia() {
+    let corpo = r#"{"model":"outro:1b","message":{"content":"   "}}"#;
+    assert_eq!(
+        verificar_resposta("llama3.2:3b", 200, corpo),
+        Err(FalhaInferencia::ModeloTrocado)
+    );
+}
+
+#[test]
+fn erro_no_corpo_e_classificado_mesmo_com_status_200() {
+    let corpo = r#"{"error":"model requires more system memory (9 GiB) than is available"}"#;
+    assert_eq!(
+        verificar_resposta("llama3.2:3b", 200, corpo),
+        Err(FalhaInferencia::Memoria)
+    );
+}

@@ -112,14 +112,14 @@ pub fn planejar(
         modelo: modelo.clone(),
     };
 
-    let mut passos = match estado {
+    let passos = match estado {
         EstadoServidor::Incompativel { detalhe } => {
             return Err(ErroOllama::ServidorIncompativel {
                 detalhe: detalhe.clone(),
             });
         }
         EstadoServidor::Rodando { modelos, .. } => {
-            if modelos.iter().any(|m| m == &modelo) {
+            if modelos.iter().any(|m| mesmo_modelo(m, &modelo)) {
                 // Upgrade: modelo íntegro já baixado não é baixado de novo.
                 return Ok(vec![verificar]);
             }
@@ -143,11 +143,24 @@ pub fn planejar(
             ]
         }
     };
-    // `verificar` é o terminador obrigatório em todos os caminhos.
-    if !matches!(passos.last(), Some(Passo::Verificar { .. })) {
-        passos.push(Passo::Verificar { modelo });
-    }
+    // `verificar` é o último passo de todos os braços acima, por construção.
     Ok(passos)
+}
+
+/// Nome de modelo na forma que o Ollama compara: sem caixa e com a tag
+/// implícita `:latest` (`/api/tags` devolve sempre o nome com tag).
+fn nome_canonico(modelo: &str) -> String {
+    let m = modelo.trim().to_ascii_lowercase();
+    let ultimo = m.rsplit('/').next().unwrap_or(&m);
+    if ultimo.contains(':') {
+        m
+    } else {
+        format!("{m}:latest")
+    }
+}
+
+fn mesmo_modelo(a: &str, b: &str) -> bool {
+    nome_canonico(a) == nome_canonico(b)
 }
 
 /// Estado do pull segundo as linhas NDJSON do `ollama pull`.
@@ -204,8 +217,13 @@ impl Pull {
             self.estado = EstadoPull::Completo;
             return Ok(());
         }
-        if let (Some(total), Some(completed)) = (l.total, l.completed) {
+        if let Some(total) = l.total {
+            // A camada entra no denominador assim que é anunciada (a primeira
+            // linha traz só `total`); linha sem `completed` mantém o que já
+            // foi visto em vez de zerar.
             let chave = l.digest.unwrap_or_else(|| "__camada__".to_owned());
+            let visto = self.camadas.get(&chave).map_or(0, |(c, _)| *c);
+            let completed = l.completed.unwrap_or(visto);
             self.camadas.insert(chave, (completed.min(total), total));
         }
         Ok(())
@@ -223,12 +241,13 @@ impl Pull {
         if self.estado == EstadoPull::Completo {
             return Some(100);
         }
-        let total: u64 = self.camadas.values().map(|(_, t)| t).sum();
+        // u128: a soma de totais vindos do servidor não estoura nem trunca.
+        let total: u128 = self.camadas.values().map(|(_, t)| u128::from(*t)).sum();
         if total == 0 {
             return None;
         }
-        let feito: u64 = self.camadas.values().map(|(c, _)| c).sum();
-        Some(((feito.saturating_mul(100)) / total) as u8)
+        let feito: u128 = self.camadas.values().map(|(c, _)| u128::from(*c)).sum();
+        Some((feito.saturating_mul(100) / total).min(100) as u8)
     }
 
     /// Estado atual.
@@ -306,7 +325,8 @@ pub fn verificar_resposta(
     let envelope: ChatEnvelope =
         serde_json::from_str(corpo).map_err(|_| FalhaInferencia::Servidor)?;
 
-    if status != 200 {
+    // O campo `error` é lido mesmo com 200: o motivo vale mais que o status.
+    if status != 200 || envelope.error.is_some() {
         let texto = envelope.error.unwrap_or_default().to_ascii_lowercase();
         if texto.contains("memory") || texto.contains("out of memory") {
             return Err(FalhaInferencia::Memoria);
@@ -322,15 +342,16 @@ pub fn verificar_resposta(
         .map(|m| m.trim().to_owned())
         .filter(|m| !m.is_empty())
         .ok_or(FalhaInferencia::Servidor)?;
-    let conteudo = envelope
-        .message
-        .and_then(|m| m.content)
+    // Sem `message` não é o esquema do Ollama: é servidor, não resposta vazia.
+    let mensagem = envelope.message.ok_or(FalhaInferencia::Servidor)?;
+    if !mesmo_modelo(&modelo, modelo_pedido) {
+        return Err(FalhaInferencia::ModeloTrocado);
+    }
+    let conteudo = mensagem
+        .content
         .map(|c| c.trim().to_owned())
         .filter(|c| !c.is_empty())
         .ok_or(FalhaInferencia::RespostaVazia)?;
-    if modelo != modelo_pedido.trim() {
-        return Err(FalhaInferencia::ModeloTrocado);
-    }
     Ok(RespostaVerificada { modelo, conteudo })
 }
 

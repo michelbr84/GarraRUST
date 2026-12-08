@@ -8,4 +8,5 @@
   stream interrompido fica retomável. `verificar_resposta` só aceita `200` com o JSON do Ollama,
   o **mesmo modelo pedido** e conteúdo não vazio — HTML de host estático não passa — e classifica
   falha de memória, modelo ausente e troca de modelo com alternativas explícitas (modelo menor,
-  CPU, online) oferecidas ao usuário, nunca aplicadas sozinhas. 19 testes, dois mutantes mortos.
+  CPU, online) oferecidas ao usuário, nunca aplicadas sozinhas. Camada anunciada só com `total`
+  já entra no percentual, e `llama3` e `llama3:latest` são o mesmo modelo.
