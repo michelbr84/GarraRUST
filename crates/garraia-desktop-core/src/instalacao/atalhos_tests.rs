@@ -371,11 +371,23 @@ fn executavel_com_quebra_de_linha_e_recusado() {
 #[test]
 fn exec_do_desktop_escapa_o_que_a_especificacao_reserva() {
     // Desktop Entry Spec: argumento com caractere reservado vai entre aspas,
-    // com `"`, `` ` ``, `$` e `\` escapados; `%` literal e sempre `%%`.
+    // com `"`, `` ` ``, `$` e `\` escapados; `%` literal e sempre `%%`. O
+    // escape de valor do arquivo vem por cima, entao o cifrao sai `\\$` (o
+    // exemplo literal da especificacao) e a barra, quatro. Com uma barra so o
+    // GLib recusa a entrada inteira.
     let c = |exe: &str| conteudo_de(pedido(Platform::Linux, Escopo::Usuario, Tipo::Menu), exe);
     assert!(c("/opt/Garra IA/garra").contains("Exec=\"/opt/Garra IA/garra\"\n"));
-    assert!(c("/opt/a$b/garra").contains("Exec=\"/opt/a\\$b/garra\"\n"));
-    assert!(c("/opt/a`b/garra").contains("Exec=\"/opt/a\\`b/garra\"\n"));
+    assert!(c("/opt/a$b/garra").contains("Exec=\"/opt/a\\\\$b/garra\"\n"));
+    assert!(c("/opt/a`b/garra").contains("Exec=\"/opt/a\\\\`b/garra\"\n"));
     assert!(c("/opt/100%/garra").contains("Exec=/opt/100%%/garra\n"));
     assert!(c("/opt/a;b/garra").contains("Exec=\"/opt/a;b/garra\"\n"));
+    assert!(c("/opt/a\\b/garra").contains("Exec=\"/opt/a\\\\\\\\b/garra\"\n"));
+}
+
+#[test]
+fn nome_com_barra_invertida_e_escapado_no_desktop() {
+    let mut p = pedido(Platform::Linux, Escopo::Usuario, Tipo::Menu);
+    p.nome = "Garra\\Setup".to_string();
+    let c = decidir(&p).expect("decisao").conteudo.expect("conteudo");
+    assert!(c.contains("Name=Garra\\\\Setup\n"), "{c}");
 }

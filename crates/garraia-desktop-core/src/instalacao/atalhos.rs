@@ -294,6 +294,10 @@ fn nome_arquivo(nome: &str, extensao: &str) -> String {
 /// argumento com caractere reservado vai entre aspas duplas, e dentro delas
 /// `"`, `` ` ``, `$` e `\` levam barra invertida; `%` literal é sempre `%%`
 /// (sozinho ele é código de campo, `%f`/`%u`).
+///
+/// Esta é só a camada de argumento; [`valor_desktop`] aplica por cima o
+/// escape de valor do arquivo, e é a soma das duas que dá o `\\$` da
+/// especificação.
 fn exec_desktop(exe: &str) -> String {
     const RESERVADOS: &str = " \t\"'\\><~|&;$*?#()`";
     let precisa_de_aspas = exe.chars().any(|c| RESERVADOS.contains(c));
@@ -317,6 +321,14 @@ fn exec_desktop(exe: &str) -> String {
     saida
 }
 
+/// Valor do tipo `string` de um `.desktop`: a barra invertida é o escape do
+/// arquivo e é lida **antes** da regra de aspas do `Exec=`. Uma barra só
+/// diante de `$`, `` ` `` ou `"` é sequência inválida, e o GLib descarta a
+/// entrada inteira.
+fn valor_desktop(s: &str) -> String {
+    s.replace('\\', "\\\\")
+}
+
 /// Texto seguro dentro de um elemento XML.
 fn texto_xml(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -326,8 +338,9 @@ fn texto_xml(s: &str) -> String {
 
 fn desktop(nome: &str, exe: &str) -> String {
     format!(
-        "[Desktop Entry]\nType=Application\nName={nome}\nExec={}\nTerminal=false\n{MARCADOR}\n",
-        exec_desktop(exe)
+        "[Desktop Entry]\nType=Application\nName={}\nExec={}\nTerminal=false\n{MARCADOR}\n",
+        valor_desktop(nome),
+        valor_desktop(&exec_desktop(exe))
     )
 }
 
