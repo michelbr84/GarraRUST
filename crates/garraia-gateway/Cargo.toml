@@ -51,7 +51,7 @@ secrecy = "0.10"
 # Auth metrics — same version pin as garraia-telemetry to share the global
 # Prometheus exporter recorder. Behind cfg(feature = "telemetry") at the
 # call sites in `auth_metrics.rs`.
-metrics = "0.24"
+metrics = "0.25"
 
 # Telegram (for voice handler)
 teloxide = { workspace = true }
@@ -543,7 +543,7 @@ required-features = ["test-helpers"]
 # (via `PrometheusBuilder::build_recorder`) to obtain a handle without
 # installing the global recorder. Kept in sync with the version pin in
 # `garraia-telemetry`.
-metrics-exporter-prometheus = "0.18"
+metrics-exporter-prometheus = "0.19"
 tempfile = "3"
 serial_test = { workspace = true }
 wiremock = "0.6"

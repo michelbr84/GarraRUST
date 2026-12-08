@@ -26,8 +26,11 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::onboarding::{NOME_MAX_CHARS, OnboardingPersistido};
+
+mod identidade;
 use crate::provedor::Provedor;
 use crate::setup::{Etapa, Intencao, Mudanca, Setup};
+pub use identidade::{Identidade, PromptEfetivo};
 
 pub use crate::onboarding::Idioma;
 
@@ -103,6 +106,10 @@ pub enum ErroEscolha {
     /// Prompt acima de [`PROMPT_MAX_CHARS`].
     #[error("o prompt de sistema passa de {PROMPT_MAX_CHARS} caracteres")]
     PromptLongo,
+    /// Pedido de restaurar o prompt padrao junto com um prompt definido: as
+    /// duas acoes se excluem (#2086).
+    #[error("restaurar o prompt padrao e definir um prompt sao acoes exclusivas")]
+    PromptContraditorio,
     /// Backend local/online sem modelo.
     #[error("escolha um modelo para o backend selecionado")]
     ModeloVazio,
@@ -264,65 +271,6 @@ pub fn normalizar(p: &Path) -> PathBuf {
         saida.push(".");
     }
     saida
-}
-
-/// Nome do assistente e prompt de sistema opcional.
-///
-/// O nome padrao do projeto e **Garra**; nome vazio e recusado na construcao,
-/// mas [`Identidade::padrao`] e o que a tela mostra antes da primeira edicao.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Identidade {
-    /// Nome exibido e usado na persona.
-    pub nome: String,
-    /// Prompt de sistema opcional; `None` usa o texto padrao do idioma.
-    pub prompt: Option<String>,
-}
-
-impl Default for Identidade {
-    fn default() -> Self {
-        Self::padrao()
-    }
-}
-
-impl Identidade {
-    /// O padrao do projeto.
-    pub fn padrao() -> Self {
-        Self {
-            nome: "Garra".to_string(),
-            prompt: None,
-        }
-    }
-
-    /// Valida e normaliza nome e prompt (espacos em volta somem; prompt em
-    /// branco vira `None`).
-    pub fn nova(nome: &str, prompt: Option<&str>) -> Result<Self, ErroEscolha> {
-        let nome = nome.trim();
-        if nome.is_empty() {
-            return Err(ErroEscolha::NomeVazio);
-        }
-        if nome.chars().count() > NOME_MAX_CHARS {
-            return Err(ErroEscolha::NomeLongo);
-        }
-        let prompt = match prompt.map(str::trim) {
-            None | Some("") => None,
-            Some(p) => {
-                if p.chars().count() > PROMPT_MAX_CHARS {
-                    return Err(ErroEscolha::PromptLongo);
-                }
-                Some(p.to_string())
-            }
-        };
-        Ok(Self {
-            nome: nome.to_string(),
-            prompt,
-        })
-    }
-
-    /// Confere de novo o que veio do disco.
-    pub fn validar(&self) -> Result<(), ErroEscolha> {
-        Self::nova(&self.nome, self.prompt.as_deref()).map(|_| ())
-    }
 }
 
 /// Qual inteligencia o Setup vai usar.
@@ -502,7 +450,12 @@ impl Escolhas {
         if self.credencial_provedor != anterior.credencial_provedor {
             mudancas.push(Mudanca::CredencialDoProvedor);
         }
-        if self.identidade != anterior.identidade {
+        // Consumir o pedido de restaurar ([`Escolhas::consumir_restauracao_do_prompt`])
+        // nao e escolha nova do usuario: so ligar o pedido conta.
+        if self.identidade.nome != anterior.identidade.nome
+            || self.identidade.prompt != anterior.identidade.prompt
+            || (self.identidade.prompt_padrao && !anterior.identidade.prompt_padrao)
+        {
             mudancas.push(Mudanca::Identidade);
         }
         if self.canal != anterior.canal {
@@ -546,8 +499,19 @@ impl Escolhas {
             provedor: self.backend.provedor().map(Provedor::como_cli),
             modelo: self.backend.modelo().map(str::to_string),
             idioma: self.idioma.codigo(),
-            prompt: self.identidade.prompt.clone(),
+            prompt: self.identidade.prompt_efetivo(),
         }
+    }
+
+    /// Marca o pedido de restaurar o prompt padrao como atendido. Devolve
+    /// `true` quando havia pedido.
+    ///
+    /// Restaurar e acao de uma vez so (#2086): depois que quem grava o
+    /// `config.yml` apagou o prompt, o pedido sai do documento, senao toda
+    /// escrita seguinte apagaria de novo um prompt definido depois — o
+    /// upgrade sobrescrevendo o prompt existente, que o S03 proibe.
+    pub fn consumir_restauracao_do_prompt(&mut self) -> bool {
+        std::mem::replace(&mut self.identidade.prompt_padrao, false)
     }
 
     /// Escolhas iniciais derivadas do `onboarding.json` legado.
@@ -584,7 +548,8 @@ impl Escolhas {
 /// casca Tauri) traduz estes campos para `agent.default_provider`,
 /// `llm.<provedor>.model`, `agent.persona_lang` e `agent.system_prompt` sem
 /// redecidir nada. `provedor == None` significa "a rota e do login/do fluxo",
-/// nao "apague a rota".
+/// nao "apague a rota"; o prompt so e apagado com
+/// [`PromptEfetivo::RestaurarPadrao`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigEfetiva {
     /// Rotulo do provedor no `llm:` (`openrouter`/`ollama`), quando a escolha
@@ -594,8 +559,8 @@ pub struct ConfigEfetiva {
     pub modelo: Option<String>,
     /// Codigo BCP-47 da persona (`pt-BR`, `en`, `es`, `fr`).
     pub idioma: &'static str,
-    /// Prompt de sistema opcional; `None` preserva o que ja existe.
-    pub prompt: Option<String>,
+    /// O que fazer com o prompt de sistema.
+    pub prompt: PromptEfetivo,
 }
 
 /// O caminho do documento de escolhas dentro de `config_dir`.
