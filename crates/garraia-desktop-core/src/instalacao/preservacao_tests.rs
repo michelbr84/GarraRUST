@@ -142,3 +142,62 @@ fn todos_os_itens_do_upgrade_estao_listados() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// O retrato não carrega nem imprime o valor observado
+// ---------------------------------------------------------------------------
+
+#[test]
+fn retrato_nao_guarda_o_valor_em_claro() {
+    let mut r = Retrato::novo();
+    r.definir(Item::Credenciais, "sk-ant-TOKEN-SECRETO");
+    let fp = r.fingerprint(Item::Credenciais).expect("observado");
+    assert!(!fp.contains("TOKEN"), "fingerprint e o valor cru: {fp}");
+    assert_eq!(fp.len(), 64, "sha256 em hex");
+    assert!(fp.chars().all(|c| c.is_ascii_hexdigit()));
+}
+
+#[test]
+fn debug_do_retrato_nao_imprime_valor_nem_fingerprint() {
+    let mut r = Retrato::novo();
+    r.definir(Item::Credenciais, "sk-ant-TOKEN-SECRETO");
+    r.definir(Item::Prompt, "voce e o assistente da empresa X");
+    let fp = r.fingerprint(Item::Prompt).expect("observado").to_owned();
+
+    let texto = format!("{r:?}");
+    assert!(!texto.contains("TOKEN"), "{texto}");
+    assert!(!texto.contains("empresa"), "{texto}");
+    assert!(!texto.contains(&fp), "{texto}");
+    assert!(
+        texto.contains("credenciais") && texto.contains("prompt"),
+        "{texto}"
+    );
+}
+
+#[test]
+fn valores_iguais_tem_o_mesmo_fingerprint_e_diferentes_nao() {
+    let a = retrato(&[(Item::Prompt, "ola")]);
+    let b = retrato(&[(Item::Prompt, "ola")]);
+    let c = retrato(&[(Item::Prompt, "ola ")]);
+    assert_eq!(a.fingerprint(Item::Prompt), b.fingerprint(Item::Prompt));
+    assert_ne!(a.fingerprint(Item::Prompt), c.fingerprint(Item::Prompt));
+}
+
+#[test]
+fn valor_em_branco_continua_sem_prova_depois_do_hash() {
+    let antes = retrato(&[(Item::Dados, "x")]);
+    let depois = retrato(&[(Item::Dados, "  ")]);
+    assert_eq!(
+        verificar(&antes, &depois, &[]),
+        Err(vec![ErroPreservacao::SemProva(Item::Dados)])
+    );
+}
+
+#[test]
+fn nao_observados_lista_o_que_falta_dos_oito_itens() {
+    let r = retrato(&[(Item::Nome, "garra"), (Item::Idioma, "pt")]);
+    let faltam = r.nao_observados();
+    assert_eq!(faltam.len(), 6);
+    assert!(faltam.contains(&Item::Credenciais));
+    assert!(!faltam.contains(&Item::Nome));
+}

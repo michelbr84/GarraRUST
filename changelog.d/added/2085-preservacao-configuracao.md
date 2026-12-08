@@ -6,5 +6,6 @@
   mudar de propósito (`Item::TODOS` fixa os oito itens exigidos pela issue). Item que
   desaparece, muda sem autorização, ou aparece depois com carimbo em branco reprova a
   atualização — e todos os problemas são relatados de uma vez, não só o primeiro. O
-  retrato guarda apenas fingerprint sha256 de cada valor: dá para provar igualdade sem
-  expor prompt, token ou chave em log, mensagem de erro ou tela de diagnóstico.
+  retrato reduz cada valor a um fingerprint SHA-256 na entrada (`Retrato::definir`) e o
+  `Debug` dele lista só os itens observados: dá para provar igualdade sem expor prompt,
+  token ou chave em log, mensagem de erro ou tela de diagnóstico.
