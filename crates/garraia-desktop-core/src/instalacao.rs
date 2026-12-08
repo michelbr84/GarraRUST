@@ -401,6 +401,8 @@ mod download_tests;
 #[cfg(test)]
 mod execucao_tests;
 #[cfg(test)]
+mod nuvem_tests;
+#[cfg(test)]
 mod plano_tests;
 #[cfg(test)]
 mod provedor_online_tests;
@@ -416,6 +418,7 @@ mod trava_tests;
 pub mod artefato;
 pub mod download;
 pub mod execucao;
+pub mod nuvem;
 pub mod plano;
 pub mod provedor_online;
 pub mod recuperacao;
