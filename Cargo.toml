@@ -78,7 +78,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 # Facade de metricas (#957). Mesma versao que o `garraia-telemetry` ja usa —
 # duas versoes do facade na arvore dariam dois recorders globais, e o que o
 # gateway instala nao veria o que o agents emite.
-metrics = "0.24"
+metrics = "0.25"
 
 # Error handling
 thiserror = "2"
