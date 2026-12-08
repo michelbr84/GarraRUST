@@ -6,5 +6,7 @@
   `avaliar` devolve diagnóstico por dimensão (CPU, GPU, disco), o runtime local
   encontrado (Ollama já instalado é reaproveitado) e uma `Recomendacao` que só marca
   `Recomendado` quando há margem de ~15% (mínimo 1 GiB) para KV cache e sobrecarga;
-  disco curto reprova antes do download, e o catálogo embutido leva tamanho,
-  quantização, contexto e licença de cada modelo. 11 testes, mutante da margem morto.
+  disco curto reprova antes do download (a escolha só considera modelo que cabe no
+  disco livre; se nenhum cabe, o nível é `Insuficiente`), placa com pouca VRAM não
+  piora o veredito (a conta passa para a RAM, com o motivo dito), e o catálogo
+  embutido leva tamanho, quantização, contexto e licença de cada modelo.

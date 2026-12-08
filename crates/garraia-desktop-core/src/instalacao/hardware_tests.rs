@@ -191,3 +191,93 @@ fn catalogo_e_dados_serializam_para_a_casca_exibir() {
     let json = serde_json::to_string(&diag).expect("serializa");
     assert!(json.contains("\"recomendacao\""));
 }
+
+// ---------------------------------------------------------------------------
+// GPU fraca e disco curto mudam a ESCOLHA, não só o texto
+// ---------------------------------------------------------------------------
+
+#[test]
+fn gpu_fraca_nao_torna_pior_que_a_mesma_maquina_sem_gpu() {
+    // 32 GiB de RAM com uma placa de 2 GiB: nada cabe na VRAM, mas a CPU
+    // continua la. Antes a VRAM substituia a RAM e o veredito era
+    // Insuficiente / "use Online" — pior do que sem GPU nenhuma.
+    let sem_gpu = avaliar(&cpu_only(32), &catalogo());
+    let mut s = cpu_only(32);
+    s.gpu = GpuInformado::Nvidia {
+        vram_bytes: Some(2 * GIB),
+    };
+    let com_gpu = avaliar(&s, &catalogo());
+
+    let a = sem_gpu.recomendacao.clone().expect("recomenda sem gpu");
+    let b = com_gpu
+        .recomendacao
+        .clone()
+        .expect("recomenda com gpu fraca");
+    assert_eq!(a.nivel, Nivel::Recomendado);
+    assert_eq!(b.nivel, Nivel::Recomendado, "{b:?}");
+    assert_eq!(b.modelo.nome, a.modelo.nome);
+    assert_eq!(com_gpu.memoria_disponivel(), Some(32 * GIB));
+    assert!(
+        b.motivos.iter().any(|m| m.contains("RAM")),
+        "a tela precisa dizer que a conta foi pela RAM: {:?}",
+        b.motivos
+    );
+}
+
+#[test]
+fn amd_fraca_tambem_cai_para_a_ram() {
+    let mut s = cpu_only(32);
+    s.gpu = GpuInformado::Amd {
+        vram_bytes: Some(GIB),
+    };
+    let diag = avaliar(&s, &catalogo());
+    assert_eq!(diag.memoria_disponivel(), Some(32 * GIB));
+    assert_eq!(
+        diag.recomendacao.expect("recomenda").nivel,
+        Nivel::Recomendado
+    );
+}
+
+#[test]
+fn disco_curto_troca_o_modelo_por_um_que_cabe() {
+    // 5 GiB livres: o de 20 GiB nao pode ser a recomendacao, mas ha modelo
+    // pequeno no catalogo que cabe em disco e em memoria.
+    let mut s = cpu_only(32);
+    s.disco_livre_bytes = Some(5 * GIB);
+
+    let diag = avaliar(&s, &catalogo());
+    let rec = diag.recomendacao.as_ref().expect("recomenda");
+
+    assert!(
+        rec.modelo.tamanho_bytes + GIB <= 5 * GIB,
+        "escolheu {} ({} bytes) para 5 GiB livres",
+        rec.modelo.nome,
+        rec.modelo.tamanho_bytes
+    );
+    assert_eq!(diag.disco.estado, Capacidade::Ok);
+    assert_eq!(rec.nivel, Nivel::Recomendado);
+    assert!(
+        rec.motivos.iter().any(|m| m.contains("disco")),
+        "a tela precisa dizer que o disco limitou a escolha: {:?}",
+        rec.motivos
+    );
+}
+
+#[test]
+fn sem_disco_para_nenhum_modelo_o_nivel_nao_fica_recomendado() {
+    let mut s = cpu_only(32);
+    s.disco_livre_bytes = Some(GIB);
+
+    let diag = avaliar(&s, &catalogo());
+    let rec = diag.recomendacao.as_ref().expect("recomenda");
+
+    assert_eq!(diag.disco.estado, Capacidade::Insuficiente);
+    assert_eq!(rec.nivel, Nivel::Insuficiente, "{rec:?}");
+}
+
+#[test]
+fn catalogo_vazio_nao_descarta_a_sonda_de_disco() {
+    let diag = avaliar(&cpu_only(32), &CatalogoModelos { modelos: vec![] });
+    assert!(diag.recomendacao.is_none());
+    assert_eq!(diag.disco.estado, Capacidade::Ok);
+}
