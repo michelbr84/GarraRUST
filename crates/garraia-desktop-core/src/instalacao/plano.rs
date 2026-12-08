@@ -51,6 +51,10 @@ pub enum ErroDiretorios {
     /// Caminho relativo: depende do diretório de trabalho de quem executa.
     #[error("diretorio {0} precisa ser absoluto")]
     Relativo(&'static str),
+    /// Caminho contém `..`: o alvo real difere do que a checagem de
+    /// sobreposição compara por componente.
+    #[error("diretorio {0} contem '..' e precisa ser normalizado")]
+    NaoNormalizado(&'static str),
     /// Dois papéis apontam para o mesmo lugar.
     #[error("diretorios {a} e {b} sao o mesmo caminho")]
     Iguais { a: &'static str, b: &'static str },
@@ -65,7 +69,10 @@ pub enum ErroDiretorios {
 /// Valida os três diretórios antes de qualquer plano.
 ///
 /// A checagem de sobreposição é por componente de caminho (`Path::starts_with`)
-/// e não por prefixo de texto: `/opt/garra` não contém `/opt/garraia`.
+/// e não por prefixo de texto: `/opt/garra` não contém `/opt/garraia`. Caminhos
+/// com `..` são recusados porque o alvo real deixaria de corresponder aos
+/// componentes comparados; no Windows a comparação dobra a caixa, porque o
+/// filesystem não distingue `C:\Garra` de `c:\garra`.
 pub fn validar_diretorios(d: &Diretorios) -> Result<(), ErroDiretorios> {
     let papeis = [
         ("programa", &d.programa),
@@ -79,9 +86,17 @@ pub fn validar_diretorios(d: &Diretorios) -> Result<(), ErroDiretorios> {
         if !caminho.is_absolute() {
             return Err(ErroDiretorios::Relativo(nome));
         }
+        if caminho
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(ErroDiretorios::NaoNormalizado(nome));
+        }
     }
-    for (i, (a, pa)) in papeis.iter().enumerate() {
-        for (b, pb) in papeis.iter().skip(i + 1) {
+    let chaves: Vec<PathBuf> = papeis.iter().map(|(_, p)| chave(p)).collect();
+    for (i, (a, _)) in papeis.iter().enumerate() {
+        for (j, (b, _)) in papeis.iter().enumerate().skip(i + 1) {
+            let (pa, pb) = (&chaves[i], &chaves[j]);
             if pa == pb {
                 return Err(ErroDiretorios::Iguais { a, b });
             }
@@ -100,6 +115,24 @@ pub fn validar_diretorios(d: &Diretorios) -> Result<(), ErroDiretorios> {
         }
     }
     Ok(())
+}
+
+/// Caminho na forma em que o filesystem compara.
+///
+/// No Windows a caixa não distingue arquivos: `C:\Garra` e `c:\garra` são o
+/// mesmo diretório. No Unix são diretórios distintos e a chave preserva a caixa.
+#[cfg(windows)]
+fn chave(caminho: &Path) -> PathBuf {
+    match caminho.to_str() {
+        Some(s) => PathBuf::from(s.to_lowercase()),
+        // Caminho não-UTF-8: compara como veio, sem inventar equivalência.
+        None => caminho.to_path_buf(),
+    }
+}
+
+#[cfg(not(windows))]
+fn chave(caminho: &Path) -> PathBuf {
+    caminho.to_path_buf()
 }
 
 /// `interno` está contido em `externo` (e não é o próprio `externo`)?

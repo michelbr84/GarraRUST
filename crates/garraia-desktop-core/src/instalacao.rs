@@ -403,6 +403,8 @@ mod execucao_tests;
 #[cfg(test)]
 mod plano_tests;
 #[cfg(test)]
+mod recuperacao_tests;
+#[cfg(test)]
 mod sonda_tests;
 #[cfg(test)]
 mod tests;
@@ -413,5 +415,6 @@ pub mod artefato;
 pub mod download;
 pub mod execucao;
 pub mod plano;
+pub mod recuperacao;
 pub mod sonda;
 pub mod trava;
