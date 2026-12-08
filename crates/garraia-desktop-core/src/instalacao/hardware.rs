@@ -11,7 +11,9 @@
 //!   e Apple Silicon (memória unificada) são caminhos primeiro-classe;
 //! * sonda inconclusiva vira [`Capacidade::Desconhecida`], nunca zero;
 //! * recomendar exige motivo, tamanho, contexto e margem para KV cache;
-//! * disco curto reprova **antes** do download.
+//! * placa fraca não piora o veredito: VRAM pequena deixa a conta para a RAM;
+//! * disco curto reprova **antes** do download: a escolha só considera modelo
+//!   que cabe no disco livre, e se nenhum cabe o nível é `Insuficiente`.
 
 use serde::{Deserialize, Serialize};
 
@@ -226,8 +228,9 @@ pub struct Diagnostico {
 }
 
 impl Diagnostico {
-    /// A memória usada na conta: VRAM > unificada > RAM; `None` se nada foi
-    /// sondado.
+    /// A memória usada na conta: a do caminho que rende o melhor nível (VRAM
+    /// ou unificada; RAM quando a placa não comporta modelo melhor); `None`
+    /// se nada foi sondado.
     pub fn memoria_disponivel(&self) -> Option<u64> {
         self.memoria_bytes
     }
@@ -335,21 +338,68 @@ fn campo_gpu(s: &SistemaObservado) -> (Campo, Option<u64>) {
     }
 }
 
-/// Memória que limita o modelo: VRAM conhecida > memória unificada > RAM.
-fn memoria_limitante(s: &SistemaObservado) -> Option<u64> {
-    let da_gpu = match &s.gpu {
-        GpuInformado::Nvidia {
-            vram_bytes: Some(v),
-        }
-        | GpuInformado::Amd {
-            vram_bytes: Some(v),
-        } => Some(*v),
-        GpuInformado::AppleUnificada {
-            memoria_bytes: Some(v),
-        } => Some(*v),
-        _ => None,
+/// De onde veio a memória usada na conta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Caminho {
+    /// VRAM dedicada ou memória unificada da Apple.
+    Gpu,
+    /// RAM do sistema, execução em CPU.
+    Ram,
+}
+
+/// Memórias contra as quais o catálogo é medido, na ordem de preferência.
+///
+/// Placa dedicada **soma** um caminho, não tira o da CPU: uma VRAM pequena não
+/// pode deixar a máquina pior do que ela seria sem placa nenhuma. Na Apple a
+/// memória unificada já é a RAM, então há um caminho só.
+fn caminhos(s: &SistemaObservado, da_gpu: Option<u64>) -> Vec<(Caminho, u64)> {
+    let mut v = Vec::with_capacity(2);
+    if let Some(mem) = da_gpu {
+        v.push((Caminho::Gpu, mem));
+    }
+    let unificada = matches!(s.gpu, GpuInformado::AppleUnificada { .. });
+    if let Some(ram) = s.ram_bytes
+        && !(unificada && da_gpu.is_some())
+    {
+        v.push((Caminho::Ram, ram));
+    }
+    v
+}
+
+fn ordem_do_nivel(n: Nivel) -> u8 {
+    match n {
+        Nivel::Recomendado => 3,
+        Nivel::Possivel => 2,
+        Nivel::Insuficiente => 1,
+        Nivel::Desconhecido => 0,
+    }
+}
+
+fn cabe_no_disco(m: &ModeloLocal, livre: Option<u64>) -> bool {
+    match livre {
+        // Sonda inconclusiva não reprova: o campo de disco sai `Desconhecida`.
+        None => true,
+        Some(l) => l >= m.tamanho_bytes.saturating_add(RESERVA_DISCO_BYTES),
+    }
+}
+
+/// Maior modelo Recomendado que cabe no disco; senão o maior Possível que
+/// cabe; senão o menor do catálogo, marcado pelo nível real.
+fn escolher<'a>(
+    ordenados: &[&'a ModeloLocal],
+    memoria: Option<u64>,
+    disco_livre: Option<u64>,
+) -> Option<&'a ModeloLocal> {
+    let com_nivel = |alvo: Nivel| {
+        ordenados
+            .iter()
+            .rev()
+            .find(|m| cabe_no_disco(m, disco_livre) && classificar_modelo(m, memoria) == alvo)
+            .copied()
     };
-    da_gpu.or(s.ram_bytes)
+    com_nivel(Nivel::Recomendado)
+        .or_else(|| com_nivel(Nivel::Possivel))
+        .or_else(|| ordenados.first().copied())
 }
 
 fn disponivel_util(memoria: u64) -> u64 {
@@ -419,8 +469,7 @@ fn campo_disco_ok(livre: u64) -> Campo {
 /// [`Nivel::Desconhecido`] com o motivo — nunca "sem opinião" nem queda para
 /// Online sem o usuário escolher.
 pub fn avaliar(s: &SistemaObservado, catalogo: &CatalogoModelos) -> Diagnostico {
-    let (gpu, _vram) = campo_gpu(s);
-    let memoria = memoria_limitante(s);
+    let (gpu, da_gpu) = campo_gpu(s);
 
     let ordenados: Vec<&ModeloLocal> = {
         let mut v: Vec<&ModeloLocal> = catalogo.modelos.iter().collect();
@@ -428,33 +477,52 @@ pub fn avaliar(s: &SistemaObservado, catalogo: &CatalogoModelos) -> Diagnostico 
         v
     };
 
-    // Escolhe o maior modelo Recomendado; senão o maior Possível; senão o
-    // menor modelo do catálogo marcado pelo nível real.
-    let escolhido = ordenados
-        .iter()
-        .rev()
-        .find(|m| classificar_modelo(m, memoria) == Nivel::Recomendado)
-        .or_else(|| {
-            ordenados
-                .iter()
-                .rev()
-                .find(|m| classificar_modelo(m, memoria) == Nivel::Possivel)
-        })
-        .or_else(|| ordenados.first());
+    // Mede o catálogo em cada caminho e fica com o de melhor nível; no empate
+    // vence a GPU, que veio primeiro.
+    let mut caminho = None;
+    let mut memoria = None;
+    let mut escolhido = escolher(&ordenados, None, s.disco_livre_bytes);
+    let mut melhor = 0u8;
+    for (origem, mem) in caminhos(s, da_gpu) {
+        let candidato = escolher(&ordenados, Some(mem), s.disco_livre_bytes);
+        let ordem = candidato.map_or(0, |m| ordem_do_nivel(classificar_modelo(m, Some(mem))));
+        if memoria.is_none() || ordem > melhor {
+            caminho = Some(origem);
+            memoria = Some(mem);
+            escolhido = candidato;
+            melhor = ordem;
+        }
+    }
 
     let mut motivos = Vec::new();
     let mut recomendacao = None;
-    let mut disco_estado = Campo::novo(Capacidade::Desconhecida, None);
+    // Sem modelo escolhido ainda vale o que a sonda de disco viu.
+    let mut disco_estado = campo_disco(s, 0);
 
     if let Some(modelo) = escolhido {
-        let nivel = classificar_modelo(modelo, memoria);
+        let mut nivel = classificar_modelo(modelo, memoria);
         let necessario = modelo.tamanho_bytes.saturating_add(RESERVA_DISCO_BYTES);
         disco_estado = campo_disco(s, necessario);
         if disco_estado.estado == Capacidade::Insuficiente {
+            // Nem o menor modelo cabe: o download falharia, entao o nivel nao
+            // pode continuar dizendo "recomendado".
+            nivel = Nivel::Insuficiente;
             motivos.push(format!(
-                "disco insuficiente para baixar e verificar {}",
+                "disco insuficiente para baixar e verificar {}; libere espaco ou use Online",
                 modelo.nome
             ));
+        } else if escolher(&ordenados, memoria, None).is_some_and(|m| m.nome != modelo.nome) {
+            motivos.push(
+                "um modelo maior caberia na memoria, mas nao no disco livre; libere espaco para usa-lo"
+                    .into(),
+            );
+        }
+        let pela_ram_com_gpu = caminho == Some(Caminho::Ram) && da_gpu.is_some();
+        if pela_ram_com_gpu {
+            motivos.push(
+                "a VRAM da placa nao comporta um modelo melhor; conta feita pela RAM, com execucao em CPU"
+                    .into(),
+            );
         }
 
         match nivel {
@@ -465,6 +533,7 @@ pub fn avaliar(s: &SistemaObservado, catalogo: &CatalogoModelos) -> Diagnostico 
             Nivel::Possivel => {
                 motivos.push("cabe no limite, sem reserva confortavel; feche outros apps".into())
             }
+            Nivel::Insuficiente if disco_estado.estado == Capacidade::Insuficiente => {}
             Nivel::Insuficiente => {
                 motivos.push("nao cabe nesta memoria; escolha um modelo menor ou use Online".into())
             }
