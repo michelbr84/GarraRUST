@@ -1,0 +1,254 @@
+//! Testes das decisões de atalho e inicialização do Garra Setup (#2085, S02).
+//!
+//! Puro: nenhum teste cria arquivo, escreve no registro ou pede elevação. O
+//! que se prova é **onde** o atalho nasce em cada sistema, **quem** precisa de
+//! elevação, o que **não** deve ser criado (macOS, área de trabalho no Linux) e
+//! quando uma escrita é recusada por o atalho ser de outro dono.
+
+use super::atalhos::*;
+use crate::locate::Platform;
+use std::path::{Path, PathBuf};
+
+fn home() -> PathBuf {
+    Path::new("/home/ana").to_path_buf()
+}
+
+fn sistema() -> PathBuf {
+    Path::new("/usr/share").to_path_buf()
+}
+
+fn pedido(platform: Platform, escopo: Escopo, tipo: Tipo) -> Pedido {
+    Pedido {
+        platform,
+        escopo,
+        tipo,
+        nome: "Garra".to_string(),
+        executavel: Path::new("/usr/lib/garra/garraia-desktop").to_path_buf(),
+        home: home(),
+        base_sistema: sistema(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Linux — .desktop
+// ---------------------------------------------------------------------------
+
+#[test]
+fn linux_menu_de_usuario_vai_para_xdg_data_sem_elevacao() {
+    let d = decidir(&pedido(Platform::Linux, Escopo::Usuario, Tipo::Menu)).expect("decisao");
+    assert_eq!(
+        d.destino,
+        Destino::Arquivo(home().join(".local/share/applications/garra.desktop"))
+    );
+    assert!(!d.elevacao, "menu do usuario nao eleva");
+}
+
+#[test]
+fn linux_menu_de_sistema_usa_base_do_sistema_com_elevacao() {
+    let d = decidir(&pedido(Platform::Linux, Escopo::Sistema, Tipo::Menu)).expect("decisao");
+    assert_eq!(
+        d.destino,
+        Destino::Arquivo(sistema().join("applications/garra.desktop"))
+    );
+    assert!(d.elevacao, "escrever em /usr/share exige elevacao");
+}
+
+#[test]
+fn linux_entrada_desktop_aponta_para_o_executavel_e_se_identifica() {
+    let d = decidir(&pedido(Platform::Linux, Escopo::Usuario, Tipo::Menu)).expect("decisao");
+    let conteudo = d.conteudo.expect("arquivo .desktop tem conteudo");
+    assert!(conteudo.contains("Exec=/usr/lib/garra/garraia-desktop"));
+    assert!(conteudo.contains("Name=Garra"));
+    assert!(
+        conteudo.contains(MARCADOR),
+        "o arquivo precisa se identificar para nao sobrescrever atalho alheio"
+    );
+}
+
+#[test]
+fn linux_inicializacao_de_usuario_vai_para_autostart_do_usuario() {
+    let d = decidir(&pedido(
+        Platform::Linux,
+        Escopo::Usuario,
+        Tipo::Inicializacao,
+    ))
+    .expect("decisao");
+    assert_eq!(
+        d.destino,
+        Destino::Arquivo(home().join(".config/autostart/garra.desktop"))
+    );
+    assert!(!d.elevacao);
+}
+
+#[test]
+fn linux_area_de_trabalho_e_recusada_em_vez_de_adivinhar_o_diretorio() {
+    let e = decidir(&pedido(
+        Platform::Linux,
+        Escopo::Usuario,
+        Tipo::AreaDeTrabalho,
+    ))
+    .expect_err("nao adivinha Desktop localizado");
+    assert_eq!(e, Erro::AreaDeTrabalhoNaoSuportada);
+}
+
+// ---------------------------------------------------------------------------
+// Windows — .lnk / chave Run
+// ---------------------------------------------------------------------------
+
+#[test]
+fn windows_menu_de_usuario_fica_no_appdata_roaming() {
+    let d = decidir(&pedido(Platform::Windows, Escopo::Usuario, Tipo::Menu)).expect("decisao");
+    assert_eq!(
+        d.destino,
+        Destino::Arquivo(
+            home().join("AppData/Roaming/Microsoft/Windows/Start Menu/Programs/garra.lnk")
+        )
+    );
+    assert!(!d.elevacao);
+}
+
+#[test]
+fn windows_inicializacao_de_usuario_e_chave_de_registro_do_usuario() {
+    let d = decidir(&pedido(
+        Platform::Windows,
+        Escopo::Usuario,
+        Tipo::Inicializacao,
+    ))
+    .expect("decisao");
+    assert_eq!(
+        d.destino,
+        Destino::ChaveRegistro(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run".to_string())
+    );
+    assert!(!d.elevacao, "HKCU nao eleva");
+    assert!(
+        d.conteudo
+            .as_deref()
+            .unwrap_or("")
+            .contains("garraia-desktop"),
+        "o valor da chave Run precisa citar o executavel"
+    );
+}
+
+#[test]
+fn windows_inicializacao_de_sistema_usa_hklm_e_exige_elevacao() {
+    let d = decidir(&pedido(
+        Platform::Windows,
+        Escopo::Sistema,
+        Tipo::Inicializacao,
+    ))
+    .expect("decisao");
+    assert_eq!(
+        d.destino,
+        Destino::ChaveRegistro(r"HKLM\Software\Microsoft\Windows\CurrentVersion\Run".to_string())
+    );
+    assert!(d.elevacao, "HKLM exige elevacao");
+}
+
+// ---------------------------------------------------------------------------
+// macOS — o bundle É o atalho
+// ---------------------------------------------------------------------------
+
+#[test]
+fn macos_nao_cria_atalho_de_menu_nem_de_area_de_trabalho() {
+    for tipo in [Tipo::Menu, Tipo::AreaDeTrabalho] {
+        let d = decidir(&pedido(Platform::MacOs, Escopo::Usuario, tipo)).expect("decisao");
+        assert_eq!(d.destino, Destino::Nenhum);
+        assert!(!d.elevacao);
+    }
+}
+
+#[test]
+fn macos_inicializacao_de_usuario_cria_launch_agent() {
+    let d = decidir(&pedido(
+        Platform::MacOs,
+        Escopo::Usuario,
+        Tipo::Inicializacao,
+    ))
+    .expect("decisao");
+    assert_eq!(
+        d.destino,
+        Destino::Arquivo(home().join("Library/LaunchAgents/org.garra.setup.plist"))
+    );
+    assert!(!d.elevacao);
+    let plist = d.conteudo.expect("plist tem conteudo");
+    assert!(plist.contains("<key>Label</key>"));
+    assert!(plist.contains("garraia-desktop"));
+}
+
+#[test]
+fn macos_inicializacao_de_sistema_vai_para_library_launchdaemons_com_elevacao() {
+    let d = decidir(&pedido(
+        Platform::MacOs,
+        Escopo::Sistema,
+        Tipo::Inicializacao,
+    ))
+    .expect("decisao");
+    assert_eq!(
+        d.destino,
+        Destino::Arquivo(Path::new("/Library/LaunchDaemons/org.garra.setup.plist").to_path_buf())
+    );
+    assert!(d.elevacao);
+}
+
+#[test]
+fn plataforma_sem_aplicativo_desktop_nao_planeja_atalho() {
+    let e = decidir(&pedido(Platform::Other, Escopo::Usuario, Tipo::Menu))
+        .expect_err("sem empacotamento desktop");
+    assert_eq!(e, Erro::PlataformaSemAtalho);
+}
+
+// ---------------------------------------------------------------------------
+// Validação de entrada
+// ---------------------------------------------------------------------------
+
+#[test]
+fn executavel_relativo_e_recusado() {
+    let mut p = pedido(Platform::Linux, Escopo::Usuario, Tipo::Menu);
+    p.executavel = PathBuf::from("garraia-desktop");
+    assert_eq!(decidir(&p), Err(Erro::ExecutavelNaoAbsoluto));
+}
+
+#[test]
+fn nome_vazio_e_recusado_para_nao_gerar_arquivo_sem_rotulo() {
+    let mut p = pedido(Platform::Linux, Escopo::Usuario, Tipo::Menu);
+    p.nome = "   ".to_string();
+    assert_eq!(decidir(&p), Err(Erro::NomeVazio));
+}
+
+// ---------------------------------------------------------------------------
+// Escrita idempotente e recusa de atalho alheio
+// ---------------------------------------------------------------------------
+
+#[test]
+fn arquivo_ausente_e_criado() {
+    assert_eq!(acao_de_escrita(None, "[Desktop Entry]\n"), Acao::Criar);
+}
+
+#[test]
+fn mesmo_conteudo_nao_reescreve() {
+    let c = "[Desktop Entry]\nX-Garra-Setup=1\n";
+    assert_eq!(acao_de_escrita(Some(c), c), Acao::Nada);
+}
+
+#[test]
+fn conteudo_nosso_desatualizado_e_atualizado() {
+    let antigo = "[Desktop Entry]\nX-Garra-Setup=1\nName=Velho\n";
+    let novo = "[Desktop Entry]\nX-Garra-Setup=1\nName=Garra\n";
+    assert_eq!(acao_de_escrita(Some(antigo), novo), Acao::Atualizar);
+}
+
+#[test]
+fn atalho_de_outro_dono_e_recusado() {
+    let alheio = "[Desktop Entry]\nName=Outro App\nExec=/opt/outro\n";
+    assert_eq!(
+        acao_de_escrita(Some(alheio), "[Desktop Entry]\nX-Garra-Setup=1\n"),
+        Acao::Recusar(Conflito::SemMarcador)
+    );
+}
+
+#[test]
+fn arquivo_nosso_danificado_continua_nosso_e_e_reescrito() {
+    let quebrado = "[Desktop Entry]\nX-Garra-Setup=1\n"; // sem Exec
+    let novo = "[Desktop Entry]\nX-Garra-Setup=1\nExec=/x\n";
+    assert_eq!(acao_de_escrita(Some(quebrado), novo), Acao::Atualizar);
+}
