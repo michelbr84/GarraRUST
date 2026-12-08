@@ -201,3 +201,15 @@ fn nao_observados_lista_o_que_falta_dos_oito_itens() {
     assert!(faltam.contains(&Item::Credenciais));
     assert!(!faltam.contains(&Item::Nome));
 }
+
+#[test]
+fn item_em_branco_antes_conta_como_nao_observado() {
+    // Cofre trancado: a casca registra Credenciais sem valor. Presenca de
+    // chave nao e prova — sem o "antes" nada garante que o item sobreviveu.
+    let mut r = Retrato::novo();
+    for item in Item::TODOS {
+        r.definir(item, "x");
+    }
+    r.definir(Item::Credenciais, "  ");
+    assert_eq!(r.nao_observados(), vec![Item::Credenciais]);
+}
