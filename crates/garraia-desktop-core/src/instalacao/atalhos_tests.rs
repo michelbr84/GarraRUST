@@ -298,3 +298,84 @@ fn arquivo_nosso_danificado_continua_nosso_e_e_reescrito() {
     let novo = "[Desktop Entry]\nX-Garra-Setup=1\nExec=/x\n";
     assert_eq!(acao_de_escrita(Some(quebrado), novo), Acao::Atualizar);
 }
+
+// ---------------------------------------------------------------------------
+// Propriedade e escape do conteúdo gerado
+// ---------------------------------------------------------------------------
+
+fn conteudo_de(mut p: Pedido, exe: &str) -> String {
+    p.executavel = PathBuf::from(exe);
+    decidir(&p)
+        .expect("decisao")
+        .conteudo
+        .expect("formato textual tem conteudo")
+}
+
+#[test]
+fn plist_gerado_se_identifica_como_nosso() {
+    let plist = conteudo_de(
+        pedido(Platform::MacOs, Escopo::Usuario, Tipo::Inicializacao),
+        "/Applications/Garra.app/Contents/MacOS/garraia-desktop",
+    );
+    assert!(
+        plist.contains(MARCADOR),
+        "todo arquivo gerado leva o marcador, o plist inclusive"
+    );
+}
+
+#[test]
+fn plist_nosso_com_executavel_antigo_e_atualizado_e_nao_recusado() {
+    // Upgrade que move o aplicativo: o LaunchAgent antigo e nosso e precisa
+    // ser reescrito. Sem marcador no plist ele era tratado como alheio e a
+    // inicializacao ficava presa ao caminho velho.
+    let p = || pedido(Platform::MacOs, Escopo::Usuario, Tipo::Inicializacao);
+    let antigo = conteudo_de(
+        p(),
+        "/Applications/Garra.app/Contents/MacOS/garraia-desktop",
+    );
+    let novo = conteudo_de(
+        p(),
+        "/Users/ana/Applications/Garra.app/Contents/MacOS/garraia-desktop",
+    );
+    assert_eq!(acao_de_escrita(Some(&antigo), &novo), Acao::Atualizar);
+    assert_eq!(acao_de_escrita(Some(&novo), &novo), Acao::Nada);
+}
+
+#[test]
+fn plist_escapa_caracteres_de_xml_do_caminho() {
+    let plist = conteudo_de(
+        pedido(Platform::MacOs, Escopo::Usuario, Tipo::Inicializacao),
+        "/Applications/A&B <x>/garraia-desktop",
+    );
+    assert!(plist.contains("<string>/Applications/A&amp;B &lt;x&gt;/garraia-desktop</string>"));
+    assert!(!plist.contains("A&B"), "'&' cru invalida o plist inteiro");
+}
+
+#[test]
+fn nome_com_quebra_de_linha_e_recusado_em_vez_de_injetar_chave() {
+    // "Garra\nExec=/tmp/x" viraria uma segunda linha Exec no .desktop.
+    for platform in [Platform::Linux, Platform::Windows, Platform::MacOs] {
+        let mut p = pedido(platform, Escopo::Usuario, Tipo::Inicializacao);
+        p.nome = "Garra\nExec=/tmp/x".to_string();
+        assert_eq!(decidir(&p).unwrap_err(), Erro::CaractereDeControle);
+    }
+}
+
+#[test]
+fn executavel_com_quebra_de_linha_e_recusado() {
+    let mut p = pedido(Platform::Linux, Escopo::Usuario, Tipo::Menu);
+    p.executavel = PathBuf::from("/usr/lib/garra/x\nTerminal=true");
+    assert_eq!(decidir(&p).unwrap_err(), Erro::CaractereDeControle);
+}
+
+#[test]
+fn exec_do_desktop_escapa_o_que_a_especificacao_reserva() {
+    // Desktop Entry Spec: argumento com caractere reservado vai entre aspas,
+    // com `"`, `` ` ``, `$` e `\` escapados; `%` literal e sempre `%%`.
+    let c = |exe: &str| conteudo_de(pedido(Platform::Linux, Escopo::Usuario, Tipo::Menu), exe);
+    assert!(c("/opt/Garra IA/garra").contains("Exec=\"/opt/Garra IA/garra\"\n"));
+    assert!(c("/opt/a$b/garra").contains("Exec=\"/opt/a\\$b/garra\"\n"));
+    assert!(c("/opt/a`b/garra").contains("Exec=\"/opt/a\\`b/garra\"\n"));
+    assert!(c("/opt/100%/garra").contains("Exec=/opt/100%%/garra\n"));
+    assert!(c("/opt/a;b/garra").contains("Exec=\"/opt/a;b/garra\"\n"));
+}

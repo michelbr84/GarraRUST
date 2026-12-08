@@ -15,9 +15,17 @@
 //! 3. **Elevação só no escopo do sistema.** Atalho e autostart de usuário
 //!    escrevem em `$HOME`/`HKCU`; o escopo de sistema escreve em
 //!    `/usr/share`, `/etc/xdg`, `/Library` ou `HKLM` e eleva.
-//! 4. **Marcador de propriedade.** Todo arquivo gerado leva [`MARCADOR`]. Sem o
-//!    marcador, o destino é de outro dono e a escrita é recusada — nunca
-//!    sobrescrever um atalho alheio que por acaso tem o mesmo nome.
+//! 4. **Marcador de propriedade.** Todo arquivo de texto gerado leva
+//!    [`MARCADOR`] (`.desktop` como chave, `.plist` como comentário XML). Sem
+//!    o marcador, o destino é de outro dono e a escrita é recusada — nunca
+//!    sobrescrever um atalho alheio que por acaso tem o mesmo nome. O que não
+//!    é arquivo de texto (`.lnk`, valor `Run` do registro) não cabe em
+//!    [`acao_de_escrita`]: ali a propriedade é do nome do valor/alvo, e quem
+//!    compara é a casca.
+//! 5. **Rótulo e caminho não escrevem estrutura.** Caractere de controle em
+//!    qualquer dos dois é recusado, e cada formato escapa o que reserva
+//!    (`Exec=` do `.desktop`, texto XML do `.plist`): um nome com quebra de
+//!    linha não vira uma segunda chave `Exec=`.
 //!
 //! Nada aqui cria arquivo, escreve no registro nem pede elevação: a decisão é
 //! uma função pura e a casca executa. É o que permite testar as três
@@ -99,6 +107,10 @@ pub enum Erro {
     /// Diretório traduzido/redirecionado: não se adivinha.
     #[error("area de trabalho nao e suportada: diretorio localizado")]
     AreaDeTrabalhoNaoSuportada,
+    /// Quebra de linha (ou outro controle) no rótulo ou no caminho abriria
+    /// uma linha nova no `.desktop`/`.plist` — conteúdo vira estrutura.
+    #[error("nome e executavel do atalho nao podem ter caractere de controle")]
+    CaractereDeControle,
     /// Alvo sem aplicativo desktop empacotado.
     #[error("plataforma sem atalho de aplicativo")]
     PlataformaSemAtalho,
@@ -134,6 +146,9 @@ pub fn decidir(p: &Pedido) -> Result<Decisao, Erro> {
     }
     let elevacao = p.escopo == Escopo::Sistema;
     let exe = p.executavel.display().to_string();
+    if p.nome.chars().chain(exe.chars()).any(char::is_control) {
+        return Err(Erro::CaractereDeControle);
+    }
 
     match (p.platform, p.tipo) {
         (Platform::Other, _) => Err(Erro::PlataformaSemAtalho),
@@ -275,26 +290,53 @@ fn nome_arquivo(nome: &str, extensao: &str) -> String {
     format!("{base}.{extensao}")
 }
 
-/// Caminho entre aspas quando tem espaço, para `Exec=` e `Run` funcionarem.
-fn aspas(exe: &str) -> String {
-    if exe.contains(' ') || exe.contains('"') {
-        format!("\"{}\"", exe.replace('"', "\\\""))
-    } else {
-        exe.to_string()
+/// Caminho como argumento de `Exec=`, pela Desktop Entry Specification:
+/// argumento com caractere reservado vai entre aspas duplas, e dentro delas
+/// `"`, `` ` ``, `$` e `\` levam barra invertida; `%` literal é sempre `%%`
+/// (sozinho ele é código de campo, `%f`/`%u`).
+fn exec_desktop(exe: &str) -> String {
+    const RESERVADOS: &str = " \t\"'\\><~|&;$*?#()`";
+    let precisa_de_aspas = exe.chars().any(|c| RESERVADOS.contains(c));
+    let mut saida = String::with_capacity(exe.len() + 2);
+    if precisa_de_aspas {
+        saida.push('"');
     }
+    for c in exe.chars() {
+        match c {
+            '%' => saida.push_str("%%"),
+            '"' | '`' | '$' | '\\' if precisa_de_aspas => {
+                saida.push('\\');
+                saida.push(c);
+            }
+            _ => saida.push(c),
+        }
+    }
+    if precisa_de_aspas {
+        saida.push('"');
+    }
+    saida
+}
+
+/// Texto seguro dentro de um elemento XML.
+fn texto_xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 fn desktop(nome: &str, exe: &str) -> String {
     format!(
         "[Desktop Entry]\nType=Application\nName={nome}\nExec={}\nTerminal=false\n{MARCADOR}\n",
-        aspas(exe)
+        exec_desktop(exe)
     )
 }
 
 fn plist(exe: &str) -> String {
+    let exe = texto_xml(exe);
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- {MARCADOR} -->
 <plist version="1.0">
 <dict>
   <key>Label</key><string>org.garra.setup</string>
