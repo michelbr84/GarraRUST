@@ -6,6 +6,8 @@
 
 use super::canais::*;
 
+const ID_DO_BOT: i64 = 123_456_789;
+
 /// Segredo fictício, montado em tempo de teste para não parecer um token
 /// real a quem varre o repositório atrás de credenciais.
 fn segredo() -> String {
@@ -14,7 +16,7 @@ fn segredo() -> String {
 
 /// Token com a forma do BotFather (`<id>:<segredo>`).
 fn token() -> String {
-    format!("123456789:{}", segredo())
+    format!("{ID_DO_BOT}:{}", segredo())
 }
 
 // ---------------------------------------------------------------------------
@@ -74,27 +76,36 @@ fn capacidade_declarada_nao_duplica_linha() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn token_do_botfather_tem_forma_valida() {
-    assert_eq!(validar_token_bot(&token()), Ok(()));
-    assert_eq!(validar_token_bot(&format!("  {}\n", token())), Ok(()));
+fn token_do_botfather_devolve_o_id_do_bot() {
+    assert_eq!(validar_token_bot(&token()), Ok(ID_DO_BOT));
+    assert_eq!(
+        validar_token_bot(&format!("  {}\n", token())),
+        Ok(ID_DO_BOT)
+    );
     assert_eq!(
         validar_token_bot(&format!("1:{}", "aB3_-".repeat(6))),
-        Ok(())
+        Ok(1)
     );
 }
 
 #[test]
 fn chave_de_provedor_nao_e_token_de_bot() {
-    for chave in [
-        "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789",
-        "sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345",
-        "sk-or-v1-abcdefghijklmnopqrstuvwxyz0123456789",
-        "gsk_abcdefghijklmnopqrstuvwxyz0123456789",
+    // Só o prefixo é literal; o resto é enchimento, para a chave fictícia
+    // não ter a forma de uma credencial real de provedor nenhum.
+    for prefixo in [
+        "sk-proj-",
+        "sk-ant-",
+        "sk-or-v1-",
+        "sk_",
+        "gsk_",
+        "xai-",
+        "AIza",
     ] {
+        let chave = format!("{prefixo}{}", "0".repeat(40));
         assert_eq!(
-            validar_token_bot(chave),
+            validar_token_bot(&chave),
             Err(ErroToken::PareceChaveDeProvedor),
-            "{chave}"
+            "{prefixo}"
         );
     }
 }
@@ -112,6 +123,8 @@ fn token_malformado_e_recusado_antes_da_rede() {
         format!("123456789:{s}:extra"),
         format!("123456789:{}", "x".repeat(65)),
         format!("123456789012345678901:{s}"),
+        // 20 dígitos cabem na forma, mas não num id do Telegram.
+        format!("99999999999999999999:{s}"),
     ] {
         assert_eq!(
             validar_token_bot(&ruim),
@@ -128,13 +141,24 @@ fn token_malformado_e_recusado_antes_da_rede() {
 const GET_ME_OK: &str = r#"{"ok":true,"result":{"id":123456789,"is_bot":true,"first_name":"Garra","username":"garra_teste_bot"}}"#;
 
 #[test]
-fn get_me_de_um_bot_valida_o_token() {
+fn get_me_do_bot_do_token_valida() {
     assert_eq!(
-        verificar_get_me(200, GET_ME_OK),
+        verificar_get_me(ID_DO_BOT, 200, GET_ME_OK),
         Ok(Bot {
-            id: 123_456_789,
+            id: ID_DO_BOT,
             usuario: "garra_teste_bot".to_owned(),
         })
+    );
+}
+
+#[test]
+fn resposta_de_outro_bot_nao_valida_o_token() {
+    // Envelope perfeito, mas de um bot que não é o do token digitado: aceitar
+    // mandaria o dono, com o código de associação, para o bot errado.
+    let corpo = r#"{"ok":true,"result":{"id":99,"is_bot":true,"username":"bot_de_terceiro"}}"#;
+    assert_eq!(
+        verificar_get_me(ID_DO_BOT, 200, corpo),
+        Err(FalhaTelegram::OutroBot)
     );
 }
 
@@ -142,68 +166,91 @@ fn get_me_de_um_bot_valida_o_token() {
 fn token_recusado_e_token_invalido() {
     let corpo = r#"{"ok":false,"error_code":401,"description":"Unauthorized"}"#;
     assert_eq!(
-        verificar_get_me(401, corpo),
+        verificar_get_me(ID_DO_BOT, 401, corpo),
         Err(FalhaTelegram::TokenInvalido)
     );
     assert_eq!(
-        verificar_get_me(404, r#"{"ok":false,"error_code":404}"#),
+        verificar_get_me(ID_DO_BOT, 404, r#"{"ok":false,"error_code":404}"#),
         Err(FalhaTelegram::TokenInvalido)
     );
     // Proxy que achata o status para 200 não transforma recusa em sucesso.
     assert_eq!(
-        verificar_get_me(200, corpo),
+        verificar_get_me(ID_DO_BOT, 200, corpo),
         Err(FalhaTelegram::TokenInvalido)
     );
 }
 
 #[test]
 fn status_200_sem_bot_nao_valida() {
-    assert_eq!(
-        verificar_get_me(200, "<html>login do wifi</html>"),
-        Err(FalhaTelegram::RespostaInvalida)
-    );
-    assert_eq!(
-        verificar_get_me(200, r#"{"ok":true}"#),
-        Err(FalhaTelegram::RespostaInvalida)
-    );
-    assert_eq!(
-        verificar_get_me(
-            200,
-            r#"{"result":{"id":1,"is_bot":true,"username":"x_bot"}}"#
-        ),
-        Err(FalhaTelegram::RespostaInvalida),
-        "sem `ok: true` nao e resposta da API"
-    );
-    assert_eq!(
-        verificar_get_me(
-            200,
-            r#"{"ok":true,"result":{"id":1,"is_bot":true,"username":" "}}"#
-        ),
-        Err(FalhaTelegram::RespostaInvalida)
-    );
+    for corpo in [
+        "<html>login do wifi</html>",
+        r#"{"ok":true}"#,
+        // Sem `ok: true` não é resposta da API.
+        r#"{"result":{"id":123456789,"is_bot":true,"username":"garra_teste_bot"}}"#,
+        r#"{"ok":true,"result":{"is_bot":true,"username":"garra_teste_bot"}}"#,
+        r#"{"ok":true,"result":{"id":123456789,"is_bot":true,"username":" "}}"#,
+        // O usuário vai para o link de início: nada que mude o caminho.
+        r#"{"ok":true,"result":{"id":123456789,"is_bot":true,"username":"x/y?z=1#bot"}}"#,
+        r#"{"ok":true,"result":{"id":123456789,"is_bot":true,"username":"bot"}}"#,
+    ] {
+        assert_eq!(
+            verificar_get_me(ID_DO_BOT, 200, corpo),
+            Err(FalhaTelegram::RespostaInvalida),
+            "{corpo}"
+        );
+    }
 }
 
 #[test]
 fn conta_de_pessoa_nao_e_bot() {
-    let corpo = r#"{"ok":true,"result":{"id":42,"is_bot":false,"username":"alguem"}}"#;
-    assert_eq!(verificar_get_me(200, corpo), Err(FalhaTelegram::NaoEBot));
+    let corpo = r#"{"ok":true,"result":{"id":123456789,"is_bot":false,"username":"alguem"}}"#;
+    assert_eq!(
+        verificar_get_me(ID_DO_BOT, 200, corpo),
+        Err(FalhaTelegram::NaoEBot)
+    );
 }
 
 #[test]
 fn falha_do_servidor_nao_condena_o_token() {
-    assert_eq!(verificar_get_me(502, ""), Err(FalhaTelegram::Servidor));
-    assert_eq!(verificar_get_me(429, "{}"), Err(FalhaTelegram::Servidor));
+    assert_eq!(
+        verificar_get_me(ID_DO_BOT, 502, ""),
+        Err(FalhaTelegram::Servidor)
+    );
+    assert_eq!(
+        verificar_get_me(ID_DO_BOT, 429, "{}"),
+        Err(FalhaTelegram::Servidor)
+    );
+    // O mesmo com o status achatado para 200.
+    for codigo in [429, 500, 503] {
+        assert_eq!(
+            verificar_get_me(
+                ID_DO_BOT,
+                200,
+                &format!(r#"{{"ok":false,"error_code":{codigo}}}"#)
+            ),
+            Err(FalhaTelegram::Servidor),
+            "{codigo}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Associação do dono
 // ---------------------------------------------------------------------------
 
+/// Código fictício no formato que a casca gera (aleatório, 16+).
+const CODIGO: &str = "k7Qp2x9Z-teste_01";
+const T0: u64 = 1_000;
+
 fn bot() -> Bot {
     Bot {
-        id: 123_456_789,
+        id: ID_DO_BOT,
         usuario: "garra_teste_bot".to_owned(),
     }
+}
+
+fn associacao() -> Associacao {
+    Associacao::aguardar(bot(), CODIGO, T0).unwrap()
 }
 
 fn inicio(codigo: &str, usuario_id: i64) -> Inicio {
@@ -217,15 +264,19 @@ fn inicio(codigo: &str, usuario_id: i64) -> Inicio {
 }
 
 #[test]
-fn codigo_fraco_nao_abre_associacao() {
-    assert_eq!(
-        Associacao::aguardar(bot(), "abc"),
-        Err(ErroAssociacao::CodigoFraco)
-    );
-    // O código vai no parâmetro `start` do link: nada que quebre a URL.
-    for ruim in ["abc def", "abcdef&x=1", "código1", &"a".repeat(65)] {
+fn codigo_fora_do_formato_nao_abre_associacao() {
+    // O código vai no parâmetro `start` do link e vale como credencial:
+    // curto demais, ou com algo que quebre a URL, não entra.
+    for ruim in [
+        "abc",
+        "k7Qp2x9Z-teste_",
+        "k7Qp2x9Z teste_01",
+        "k7Qp2x9Z-teste&x=1",
+        "código-de-teste-01",
+        &"a".repeat(65),
+    ] {
         assert_eq!(
-            Associacao::aguardar(bot(), ruim),
+            Associacao::aguardar(bot(), ruim, T0),
             Err(ErroAssociacao::CodigoFraco),
             "{ruim}"
         );
@@ -234,20 +285,20 @@ fn codigo_fraco_nao_abre_associacao() {
 
 #[test]
 fn bot_nao_iniciado_nao_autoriza_ninguem() {
-    let associacao = Associacao::aguardar(bot(), "k7Qp2x9Z").unwrap();
+    let associacao = associacao();
     assert_eq!(associacao.dono(), None);
     assert!(!associacao.autoriza(1001, 1001));
     assert_eq!(
         associacao.link_de_inicio(),
-        "https://t.me/garra_teste_bot?start=k7Qp2x9Z"
+        format!("https://t.me/garra_teste_bot?start={CODIGO}")
     );
 }
 
 #[test]
 fn start_com_o_codigo_associa_o_dono() {
-    let mut associacao = Associacao::aguardar(bot(), "k7Qp2x9Z").unwrap();
+    let mut associacao = associacao();
     let dono = associacao
-        .registrar_start(&inicio("k7Qp2x9Z", 1001))
+        .registrar_start(&inicio(CODIGO, 1001), T0 + 30)
         .unwrap();
     assert_eq!(
         dono,
@@ -263,32 +314,36 @@ fn start_com_o_codigo_associa_o_dono() {
 
 #[test]
 fn start_sem_o_codigo_certo_nao_associa() {
-    let mut associacao = Associacao::aguardar(bot(), "k7Qp2x9Z").unwrap();
-    assert_eq!(
-        associacao.registrar_start(&inicio("", 1001)),
-        Err(ErroAssociacao::CodigoDivergente)
-    );
-    assert_eq!(
-        associacao.registrar_start(&inicio("k7Qp2x9z", 1001)),
-        Err(ErroAssociacao::CodigoDivergente)
-    );
+    let mut associacao = associacao();
+    for errado in [
+        "",
+        "k7Qp2x9Z-teste_02",
+        "K7QP2X9Z-TESTE_01",
+        "k7Qp2x9Z-teste_011",
+    ] {
+        assert_eq!(
+            associacao.registrar_start(&inicio(errado, 1001), T0),
+            Err(ErroAssociacao::CodigoDivergente),
+            "{errado}"
+        );
+    }
     assert_eq!(associacao.dono(), None);
 }
 
 #[test]
 fn start_em_grupo_ou_de_bot_nao_associa() {
-    let mut associacao = Associacao::aguardar(bot(), "k7Qp2x9Z").unwrap();
-    let mut em_grupo = inicio("k7Qp2x9Z", 1001);
+    let mut associacao = associacao();
+    let mut em_grupo = inicio(CODIGO, 1001);
     em_grupo.chat_privado = false;
     em_grupo.chat_id = -100_200;
     assert_eq!(
-        associacao.registrar_start(&em_grupo),
+        associacao.registrar_start(&em_grupo, T0),
         Err(ErroAssociacao::ChatNaoPrivado)
     );
-    let mut de_bot = inicio("k7Qp2x9Z", 3003);
+    let mut de_bot = inicio(CODIGO, 3003);
     de_bot.remetente_e_bot = true;
     assert_eq!(
-        associacao.registrar_start(&de_bot),
+        associacao.registrar_start(&de_bot, T0),
         Err(ErroAssociacao::RemetenteBot)
     );
     assert_eq!(associacao.dono(), None);
@@ -296,108 +351,137 @@ fn start_em_grupo_ou_de_bot_nao_associa() {
 
 #[test]
 fn codigo_ja_usado_nao_troca_o_dono() {
-    let mut associacao = Associacao::aguardar(bot(), "k7Qp2x9Z").unwrap();
+    let mut associacao = associacao();
     let dono = associacao
-        .registrar_start(&inicio("k7Qp2x9Z", 1001))
+        .registrar_start(&inicio(CODIGO, 1001), T0)
         .unwrap();
-    // O mesmo dono repetindo é idempotente.
+    // O mesmo dono repetindo é idempotente, mesmo depois do prazo.
     assert_eq!(
-        associacao.registrar_start(&inicio("k7Qp2x9Z", 1001)),
+        associacao.registrar_start(&inicio(CODIGO, 1001), T0 + PRAZO_ASSOCIACAO_S + 1),
         Ok(dono)
     );
     // Outra pessoa com o código vazado não herda o vínculo.
     assert_eq!(
-        associacao.registrar_start(&inicio("k7Qp2x9Z", 2002)),
+        associacao.registrar_start(&inicio(CODIGO, 2002), T0),
         Err(ErroAssociacao::JaAssociado)
     );
     assert_eq!(associacao.dono(), Some(dono));
 }
 
-// ---------------------------------------------------------------------------
-// Acesso
-// ---------------------------------------------------------------------------
-
 #[test]
-fn canal_pareado_nasce_restrito() {
-    assert_eq!(Acesso::default(), Acesso::Restrito);
+fn codigo_expira_sem_dono() {
+    let mut vencida = associacao();
+    assert_eq!(
+        vencida.registrar_start(&inicio(CODIGO, 1001), T0 + PRAZO_ASSOCIACAO_S),
+        Err(ErroAssociacao::Expirado)
+    );
+    assert_eq!(vencida.dono(), None);
+
+    // Um instante antes ainda vale.
+    let mut no_prazo = associacao();
+    assert!(
+        no_prazo
+            .registrar_start(&inicio(CODIGO, 1001), T0 + PRAZO_ASSOCIACAO_S - 1)
+            .is_ok()
+    );
 }
 
 #[test]
-fn abrir_o_canal_exige_confirmacao() {
+fn palpites_demais_queimam_o_codigo() {
+    let mut associacao = associacao();
+    for _ in 0..TENTATIVAS_MAX {
+        assert_eq!(
+            associacao.registrar_start(&inicio("palpite-errado-0001", 9009), T0),
+            Err(ErroAssociacao::CodigoDivergente)
+        );
+    }
+    // Daí em diante nem o código certo associa: a tela gera outro.
     assert_eq!(
-        escolher_acesso(Acesso::Aberto, false),
-        Err(ErroAcesso::AberturaSemConfirmacao)
+        associacao.registrar_start(&inicio(CODIGO, 1001), T0),
+        Err(ErroAssociacao::Esgotado)
     );
-    assert_eq!(escolher_acesso(Acesso::Aberto, true), Ok(Acesso::Aberto));
-    assert_eq!(
-        escolher_acesso(Acesso::Restrito, false),
-        Ok(Acesso::Restrito)
-    );
+    assert_eq!(associacao.dono(), None);
+}
+
+#[test]
+fn debug_nao_imprime_o_codigo_de_associacao() {
+    let associacao = associacao();
+    let texto = format!("{associacao:?} {:?}", inicio(CODIGO, 1001));
+    assert!(!texto.contains(CODIGO), "{texto}");
+    assert!(texto.contains("<redigido>"));
+    assert!(texto.contains("garra_teste_bot"), "o resto segue legivel");
 }
 
 // ---------------------------------------------------------------------------
 // Prova de conversa
 // ---------------------------------------------------------------------------
 
-fn evento(correlacao: &str, chat: &str, fase: Fase) -> Evento {
+fn evento(canal: &str, correlacao: &str, chat: &str, fase: Fase) -> Evento {
     Evento {
+        canal: canal.to_owned(),
         correlacao: correlacao.to_owned(),
         chat: chat.to_owned(),
         fase,
     }
 }
 
-fn prova_fechada() -> Prova {
-    let mut prova = Prova::abrir("t-1", "1001").unwrap();
+fn tg(correlacao: &str, chat: &str, fase: Fase) -> Evento {
+    evento(TELEGRAM, correlacao, chat, fase)
+}
+
+fn prova_fechada(canal: &str, chat: &str) -> Prova {
+    let mut prova = Prova::abrir(canal, "t-1", chat).unwrap();
     for fase in [Fase::Recebida, Fase::Processada, Fase::Respondida] {
-        prova.registrar(&evento("t-1", "1001", fase)).unwrap();
+        prova.registrar(&evento(canal, "t-1", chat, fase)).unwrap();
     }
     prova
 }
 
 #[test]
-fn prova_sem_correlacao_ou_chat_nao_abre() {
-    assert!(Prova::abrir(" ", "1001").is_none());
-    assert!(Prova::abrir("t-1", "").is_none());
+fn prova_sem_canal_correlacao_ou_chat_nao_abre() {
+    assert!(Prova::abrir(" ", "t-1", "1001").is_none());
+    assert!(Prova::abrir(TELEGRAM, " ", "1001").is_none());
+    assert!(Prova::abrir(TELEGRAM, "t-1", "").is_none());
 }
 
 #[test]
 fn prova_fecha_com_as_tres_etapas_em_ordem() {
-    let mut prova = Prova::abrir("t-1", "1001").unwrap();
-    prova
-        .registrar(&evento("t-1", "1001", Fase::Recebida))
-        .unwrap();
+    let mut prova = Prova::abrir(TELEGRAM, "t-1", "1001").unwrap();
+    prova.registrar(&tg("t-1", "1001", Fase::Recebida)).unwrap();
     assert!(!prova.aprovada(), "recebida nao e resposta");
+    // Espaço em volta do id não impede a prova legítima de fechar.
     prova
-        .registrar(&evento("t-1", "1001", Fase::Processada))
+        .registrar(&tg(" t-1 ", " 1001\n", Fase::Processada))
         .unwrap();
     assert!(!prova.aprovada(), "processada nao e resposta");
     prova
-        .registrar(&evento("t-1", "1001", Fase::Respondida))
+        .registrar(&tg("t-1", "1001", Fase::Respondida))
         .unwrap();
     assert!(prova.aprovada());
 }
 
 #[test]
 fn evento_de_outra_conversa_nao_entra_na_prova() {
-    let mut prova = Prova::abrir("t-1", "1001").unwrap();
+    let mut prova = Prova::abrir(TELEGRAM, "t-1", "1001").unwrap();
     assert_eq!(
-        prova.registrar(&evento("t-2", "1001", Fase::Recebida)),
+        prova.registrar(&evento(WHATSAPP, "t-1", "1001", Fase::Recebida)),
+        Err(Recusa::OutroCanal)
+    );
+    assert_eq!(
+        prova.registrar(&tg("t-2", "1001", Fase::Recebida)),
         Err(Recusa::OutraCorrelacao)
     );
     assert_eq!(
-        prova.registrar(&evento("t-1", "2002", Fase::Recebida)),
+        prova.registrar(&tg("t-1", "2002", Fase::Recebida)),
         Err(Recusa::OutroChat)
     );
+    prova.registrar(&tg("t-1", "1001", Fase::Recebida)).unwrap();
     prova
-        .registrar(&evento("t-1", "1001", Fase::Recebida))
-        .unwrap();
-    prova
-        .registrar(&evento("t-1", "1001", Fase::Processada))
+        .registrar(&tg("t-1", "1001", Fase::Processada))
         .unwrap();
     // A resposta foi para outro chat: a conversa de teste não fechou.
     assert_eq!(
-        prova.registrar(&evento("t-1", "2002", Fase::Respondida)),
+        prova.registrar(&tg("t-1", "2002", Fase::Respondida)),
         Err(Recusa::OutroChat)
     );
     assert!(!prova.aprovada());
@@ -405,20 +489,18 @@ fn evento_de_outra_conversa_nao_entra_na_prova() {
 
 #[test]
 fn resposta_sem_recebimento_e_fora_de_ordem() {
-    let mut prova = Prova::abrir("t-1", "1001").unwrap();
+    let mut prova = Prova::abrir(TELEGRAM, "t-1", "1001").unwrap();
     assert_eq!(
-        prova.registrar(&evento("t-1", "1001", Fase::Respondida)),
+        prova.registrar(&tg("t-1", "1001", Fase::Respondida)),
         Err(Recusa::ForaDeOrdem)
     );
-    prova
-        .registrar(&evento("t-1", "1001", Fase::Recebida))
-        .unwrap();
+    prova.registrar(&tg("t-1", "1001", Fase::Recebida)).unwrap();
     assert_eq!(
-        prova.registrar(&evento("t-1", "1001", Fase::Respondida)),
+        prova.registrar(&tg("t-1", "1001", Fase::Respondida)),
         Err(Recusa::ForaDeOrdem)
     );
     assert_eq!(
-        prova.registrar(&evento("t-1", "1001", Fase::Recebida)),
+        prova.registrar(&tg("t-1", "1001", Fase::Recebida)),
         Err(Recusa::Duplicado)
     );
     assert!(!prova.aprovada());
@@ -426,9 +508,9 @@ fn resposta_sem_recebimento_e_fora_de_ordem() {
 
 #[test]
 fn evento_depois_da_prova_fechada_e_duplicado() {
-    let mut prova = prova_fechada();
+    let mut prova = prova_fechada(TELEGRAM, "1001");
     assert_eq!(
-        prova.registrar(&evento("t-1", "1001", Fase::Respondida)),
+        prova.registrar(&tg("t-1", "1001", Fase::Respondida)),
         Err(Recusa::Duplicado)
     );
     assert!(prova.aprovada());
@@ -440,76 +522,140 @@ fn evento_depois_da_prova_fechada_e_duplicado() {
 
 #[test]
 fn conectado_nao_e_conversa_aprovada() {
-    let mut canal = Situacao::escolhido();
+    let mut canal = Situacao::escolhido(TELEGRAM);
     assert_eq!(canal.estado(), Estado::Pendente);
-    canal.conectar();
+    assert!(canal.conectar("1001"));
     assert_eq!(canal.estado(), Estado::Conectado);
 
-    let mut incompleta = Prova::abrir("t-1", "1001").unwrap();
+    let mut incompleta = Prova::abrir(TELEGRAM, "t-1", "1001").unwrap();
     incompleta
-        .registrar(&evento("t-1", "1001", Fase::Recebida))
+        .registrar(&tg("t-1", "1001", Fase::Recebida))
         .unwrap();
-    canal.aprovar(&incompleta);
+    assert!(!canal.aprovar(&incompleta));
     assert_eq!(canal.estado(), Estado::Conectado);
 
-    canal.aprovar(&prova_fechada());
+    assert!(canal.aprovar(&prova_fechada(TELEGRAM, "1001")));
     assert_eq!(canal.estado(), Estado::ConversaAprovada);
 }
 
 #[test]
+fn prova_de_outro_canal_ou_chat_nao_aprova() {
+    // A conversa que fechou no Telegram não prova nada sobre o WhatsApp.
+    let mut whatsapp = Situacao::escolhido(WHATSAPP);
+    assert!(whatsapp.conectar("1001"));
+    assert!(!whatsapp.aprovar(&prova_fechada(TELEGRAM, "1001")));
+    assert_eq!(whatsapp.estado(), Estado::Conectado);
+
+    // Nem a conversa de outro chat do mesmo canal.
+    let mut telegram = Situacao::escolhido(TELEGRAM);
+    assert!(telegram.conectar("1001"));
+    assert!(!telegram.aprovar(&prova_fechada(TELEGRAM, "2002")));
+    assert_eq!(telegram.estado(), Estado::Conectado);
+}
+
+#[test]
 fn prova_nao_aprova_canal_sem_vinculo() {
-    let mut pendente = Situacao::escolhido();
-    pendente.aprovar(&prova_fechada());
+    let mut pendente = Situacao::escolhido(TELEGRAM);
+    assert!(!pendente.aprovar(&prova_fechada(TELEGRAM, "1001")));
     assert_eq!(pendente.estado(), Estado::Pendente);
     // A prova apresentada antes do vínculo não fica guardada para depois.
-    pendente.conectar();
+    assert!(pendente.conectar("1001"));
     assert_eq!(pendente.estado(), Estado::Conectado);
 
-    let mut pulado = Situacao::pulado();
-    pulado.conectar();
-    pulado.aprovar(&prova_fechada());
+    let mut pulado = Situacao::pulado(TELEGRAM);
+    assert!(!pulado.conectar("1001"), "canal pulado nao conecta");
+    assert!(!pulado.aprovar(&prova_fechada(TELEGRAM, "1001")));
     assert_eq!(pulado.estado(), Estado::NaoConfigurado);
+
+    let mut sem_chat = Situacao::escolhido(TELEGRAM);
+    assert!(!sem_chat.conectar("  "), "vinculo sem chat nao existe");
+    assert_eq!(sem_chat.estado(), Estado::Pendente);
+}
+
+#[test]
+fn telegram_so_conecta_com_dono_associado() {
+    let mut associacao = associacao();
+    let mut telegram = Situacao::escolhido(TELEGRAM);
+    assert!(!telegram.conectar_dono(&associacao), "bot nao iniciado");
+    assert_eq!(telegram.estado(), Estado::Pendente);
+
+    associacao
+        .registrar_start(&inicio(CODIGO, 1001), T0)
+        .unwrap();
+    assert!(telegram.conectar_dono(&associacao));
+    assert_eq!(telegram.estado(), Estado::Conectado);
+    // O vínculo é o chat do dono: só a conversa dele aprova.
+    assert!(!telegram.aprovar(&prova_fechada(TELEGRAM, "2002")));
+    assert!(telegram.aprovar(&prova_fechada(TELEGRAM, "1001")));
 }
 
 #[test]
 fn refazer_o_teste_preserva_o_vinculo_e_desconectar_derruba_tudo() {
-    let mut canal = Situacao::escolhido();
-    canal.conectar();
-    canal.aprovar(&prova_fechada());
+    let mut canal = Situacao::escolhido(TELEGRAM);
+    assert!(canal.conectar("1001"));
+    assert!(canal.aprovar(&prova_fechada(TELEGRAM, "1001")));
 
     canal.refazer_teste();
     assert_eq!(canal.estado(), Estado::Conectado);
 
-    canal.aprovar(&prova_fechada());
+    assert!(canal.aprovar(&prova_fechada(TELEGRAM, "1001")));
     canal.desconectar();
     assert_eq!(canal.estado(), Estado::Pendente);
     // Reconectar não ressuscita a prova antiga.
-    canal.conectar();
+    assert!(canal.conectar("1001"));
+    assert_eq!(canal.estado(), Estado::Conectado);
+}
+
+#[test]
+fn trocar_o_chat_vinculado_derruba_a_prova() {
+    let mut canal = Situacao::escolhido(TELEGRAM);
+    assert!(canal.conectar("1001"));
+    assert!(canal.aprovar(&prova_fechada(TELEGRAM, "1001")));
+    // Repetir o mesmo vínculo não invalida nada.
+    assert!(canal.conectar("1001"));
+    assert_eq!(canal.estado(), Estado::ConversaAprovada);
+    // Outro chat, outra conversa a provar.
+    assert!(canal.conectar("2002"));
     assert_eq!(canal.estado(), Estado::Conectado);
 }
 
 #[test]
 fn resumo_distingue_pulado_pendente_e_aprovado() {
-    let so_local = Resumo::de(&Situacao::pulado(), &Situacao::pulado());
+    let so_local = Resumo::de(&[Situacao::pulado(TELEGRAM), Situacao::pulado(WHATSAPP)]);
     assert!(so_local.so_chat_local());
     assert!(!so_local.tem_pendencia(), "pulado nao e pendencia");
 
-    let mut telegram = Situacao::escolhido();
-    telegram.conectar();
-    let resumo = Resumo::de(&telegram, &Situacao::pulado());
-    assert_eq!(resumo.telegram, Estado::Conectado);
-    assert_eq!(resumo.whatsapp, Estado::NaoConfigurado);
+    let mut telegram = Situacao::escolhido(TELEGRAM);
+    assert!(telegram.conectar("1001"));
+    let resumo = Resumo::de(&[telegram.clone(), Situacao::pulado(WHATSAPP)]);
+    assert_eq!(resumo.estado(TELEGRAM), Estado::Conectado);
+    assert_eq!(resumo.estado(WHATSAPP), Estado::NaoConfigurado);
     assert!(!resumo.so_chat_local());
     assert!(resumo.tem_pendencia(), "conectado sem conversa e pendencia");
 
-    telegram.aprovar(&prova_fechada());
-    let resumo = Resumo::de(&telegram, &Situacao::escolhido());
+    assert!(telegram.aprovar(&prova_fechada(TELEGRAM, "1001")));
+    let resumo = Resumo::de(&[telegram.clone(), Situacao::escolhido(WHATSAPP)]);
     assert!(
         resumo.tem_pendencia(),
         "o WhatsApp escolhido segue pendente"
     );
-    let resumo = Resumo::de(&telegram, &Situacao::pulado());
+    let resumo = Resumo::de(&[telegram, Situacao::pulado(WHATSAPP)]);
     assert!(!resumo.tem_pendencia());
+}
+
+#[test]
+fn resumo_conta_o_canal_extra_do_picker() {
+    // Só o canal extra foi escolhido: não é "só chat local", e ele pendente
+    // segura a conclusão.
+    let resumo = Resumo::de(&[
+        Situacao::pulado(TELEGRAM),
+        Situacao::pulado(WHATSAPP),
+        Situacao::escolhido("discord"),
+    ]);
+    assert_eq!(resumo.estado("discord"), Estado::Pendente);
+    assert!(!resumo.so_chat_local());
+    assert!(resumo.tem_pendencia());
+    assert_eq!(resumo.estado("slack"), Estado::NaoConfigurado);
 }
 
 // ---------------------------------------------------------------------------
