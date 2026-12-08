@@ -64,6 +64,11 @@ pub mod provedor;
 // checkpoint atomico da jornada de instalacao/configuracao.
 pub mod instancia;
 pub mod setup;
+// #2087 (S04 do Garra Setup): contrato do cofre de credenciais e troca
+// verificada, sem queda para texto aberto.
+pub mod credenciais;
+#[cfg(test)]
+mod credenciais_tests;
 pub mod state;
 pub mod supervise;
 
