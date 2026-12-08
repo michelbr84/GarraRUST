@@ -130,12 +130,17 @@ impl Retrato {
         self.itens.insert(item, fingerprint);
     }
 
-    /// Os itens de [`Item::TODOS`] que este retrato não observou.
+    /// Os itens de [`Item::TODOS`] que este retrato não observou. Item
+    /// registrado com valor em branco conta como não observado: presença de
+    /// chave não é prova.
     ///
     /// Item omitido não é verificado por [`verificar`]; quem precisa da
     /// garantia sobre os oito itens exige esta lista vazia antes da troca.
     pub fn nao_observados(&self) -> Vec<Item> {
-        Item::TODOS.into_iter().filter(|i| !self.tem(*i)).collect()
+        Item::TODOS
+            .into_iter()
+            .filter(|i| self.fingerprint(*i).is_none_or(str::is_empty))
+            .collect()
     }
 
     /// O item foi observado neste retrato?
@@ -144,7 +149,11 @@ impl Retrato {
     }
 
     /// O fingerprint observado, quando houver.
-    pub fn fingerprint(&self, item: Item) -> Option<&str> {
+    ///
+    /// Restrito à crate de propósito: o hash não tem sal, e hash de valor
+    /// curto (idioma, nome) se adivinha por tentativa. Fora daqui só se
+    /// pergunta pelo resultado de [`verificar`].
+    pub(crate) fn fingerprint(&self, item: Item) -> Option<&str> {
         self.itens.get(&item).map(String::as_str)
     }
 
