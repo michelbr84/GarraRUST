@@ -9,4 +9,6 @@
   As duas provas são sempre medidas: quando apenas uma falha o erro é o dela, quando
   as duas falham o resultado traz a divergência de versão e a lista completa de itens
   perdidos/alterados juntas. O estado da transação continua refletindo o fato da
-  confirmação, que é o que decide o rollback.
+  confirmação, que é o que decide o rollback. A atualização não abre com retrato
+  incompleto (item não lido antes da troca é falha, não omissão) nem com versão alvo
+  em branco.

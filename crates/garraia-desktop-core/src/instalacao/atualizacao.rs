@@ -41,6 +41,10 @@ pub enum ErroAtualizacao {
     /// A configuração não sobreviveu à troca.
     #[error("configuracao nao preservada: {0:?}")]
     Preservacao(Vec<ErroPreservacao>),
+    /// Sem versão alvo não há o que confirmar: alvo vazio e `--version` vazio
+    /// "bateriam" sem provar que a versão subiu.
+    #[error("versao alvo da atualizacao esta vazia")]
+    VersaoAlvoVazia,
     /// As duas provas falharam ao mesmo tempo.
     #[error("versao e preservacao falharam: {execucao}; {preservacao:?}")]
     Conjunto {
@@ -62,7 +66,12 @@ impl Atualizacao {
     /// Abre a atualização com o retrato do que existe **antes** da troca.
     ///
     /// Um retrato vazio não abre: sem nada observado, a verificação final
-    /// aprovaria qualquer resultado, que é exatamente o defeito a evitar.
+    /// aprovaria qualquer resultado, que é exatamente o defeito a evitar. Pelo
+    /// mesmo motivo o retrato tem de cobrir **todos** os itens de
+    /// [`Item::TODOS`]: item que a casca não conseguiu ler (cofre trancado,
+    /// por exemplo) é falha antes da troca, não omissão — o que não foi
+    /// observado antes não é verificado depois. Item que legitimamente não
+    /// existe (sem prompt, sem canal) entra com um carimbo de ausência.
     pub fn nova(
         versao_alvo: impl Into<String>,
         dados_exigem_migracao: bool,
@@ -74,6 +83,19 @@ impl Atualizacao {
             return Err(ErroAtualizacao::Preservacao(vec![
                 ErroPreservacao::SemItensComparados,
             ]));
+        }
+        let faltam = antes.nao_observados();
+        if !faltam.is_empty() {
+            return Err(ErroAtualizacao::Preservacao(
+                faltam
+                    .into_iter()
+                    .map(ErroPreservacao::NaoObservado)
+                    .collect(),
+            ));
+        }
+        let versao_alvo = versao_alvo.into();
+        if versao_alvo.trim().is_empty() {
+            return Err(ErroAtualizacao::VersaoAlvoVazia);
         }
         Ok(Self {
             transacao: Transacao::nova(
@@ -87,6 +109,10 @@ impl Atualizacao {
     }
 
     /// A transação por baixo, para leitura de estado e decisão de rollback.
+    ///
+    /// **Não é o sinal de sucesso.** `EstadoTransacao::Confirmada` diz só que
+    /// a versão subiu; a atualização só deu certo quando [`Self::concluir`]
+    /// devolve `Ok`, que também exige a configuração preservada.
     pub fn transacao(&self) -> &Transacao {
         &self.transacao
     }

@@ -27,17 +27,20 @@ fn manifesto() -> ManifestoBackup {
     }
 }
 
+/// Os oito itens com o valor que a casca teria lido.
+const VALORES: [(Item, &str); 8] = [
+    (Item::Nome, "garra"),
+    (Item::Prompt, "p1"),
+    (Item::Idioma, "pt"),
+    (Item::Credenciais, "k1"),
+    (Item::Canais, "tg"),
+    (Item::Dados, "db1"),
+    (Item::Modelos, "local"),
+    (Item::Permissoes, "always"),
+];
+
 fn antes_completo() -> Retrato {
-    retrato(&[
-        (Item::Nome, "garra"),
-        (Item::Prompt, "p1"),
-        (Item::Idioma, "pt"),
-        (Item::Credenciais, "k1"),
-        (Item::Canais, "tg"),
-        (Item::Dados, "db1"),
-        (Item::Modelos, "local"),
-        (Item::Permissoes, "always"),
-    ])
+    retrato(&VALORES)
 }
 
 fn pronta(antes: Retrato) -> Atualizacao {
@@ -65,10 +68,12 @@ fn credencial_perdida_reprova_mesmo_com_a_versao_certa() {
     // O caso real: o binário novo subiu e responde, mas a chave do provedor
     // sumiu. A versão está certa; a atualização não está.
     let antes = antes_completo();
+    // O retrato hasheia na entrada, entao o "depois" e relido dos valores,
+    // como a casca faz — nao copiado do fingerprint de antes.
     let mut sem_chave = Retrato::novo();
-    for item in Item::TODOS {
+    for (item, valor) in VALORES {
         if item != Item::Credenciais {
-            sem_chave.definir(item, antes.fingerprint(item).unwrap_or_default());
+            sem_chave.definir(item, valor);
         }
     }
     let mut a = pronta(antes);
@@ -203,4 +208,62 @@ fn migracao_obrigatoria_sem_prova_impede_a_troca_e_a_conclusao() {
     .unwrap();
     a.trocar().expect("migracao validada libera a troca");
     assert_eq!(a.concluir("0.6.0", &antes), Ok(()));
+}
+
+#[test]
+fn retrato_incompleto_nao_abre_a_atualizacao() {
+    // Cofre trancado na leitura: a casca omite Credenciais. Sem o "antes",
+    // a troca poderia apagar a chave e a conclusao aprovaria.
+    let mut pares = vec![
+        (Item::Nome, "garra"),
+        (Item::Prompt, "p1"),
+        (Item::Idioma, "pt"),
+        (Item::Canais, "tg"),
+        (Item::Dados, "db1"),
+        (Item::Modelos, "local"),
+    ];
+    let erro = Atualizacao::nova("0.6.0", false, false, retrato(&pares), Vec::new())
+        .expect_err("retrato sem credenciais e permissoes nao abre");
+    assert_eq!(
+        erro,
+        ErroAtualizacao::Preservacao(vec![
+            ErroPreservacao::NaoObservado(Item::Credenciais),
+            ErroPreservacao::NaoObservado(Item::Permissoes),
+        ])
+    );
+
+    pares.push((Item::Credenciais, "k1"));
+    pares.push((Item::Permissoes, "always"));
+    assert!(Atualizacao::nova("0.6.0", false, false, retrato(&pares), Vec::new()).is_ok());
+}
+
+#[test]
+fn versao_alvo_em_branco_nao_abre_a_atualizacao() {
+    // Alvo vazio + `--version` que devolve vazio "confirmaria" a troca sem
+    // prova nenhuma de que a versao subiu.
+    for alvo in ["", "   "] {
+        let erro = Atualizacao::nova(alvo, false, false, antes_completo(), Vec::new())
+            .expect_err("alvo em branco nao abre");
+        assert_eq!(erro, ErroAtualizacao::VersaoAlvoVazia);
+    }
+}
+
+#[test]
+fn versao_executada_em_branco_nunca_conclui() {
+    let antes = antes_completo();
+    let mut a = pronta(antes.clone());
+    assert!(matches!(
+        a.concluir("", &antes),
+        Err(ErroAtualizacao::Execucao(
+            ErroExecucao::VersaoDivergente { .. }
+        ))
+    ));
+}
+
+#[test]
+fn debug_da_atualizacao_nao_imprime_o_que_foi_observado() {
+    let mut antes = antes_completo();
+    antes.definir(Item::Credenciais, "sk-ant-TOKEN-SECRETO");
+    let a = pronta(antes);
+    assert!(!format!("{a:?}").contains("TOKEN"));
 }
