@@ -403,6 +403,8 @@ mod execucao_tests;
 #[cfg(test)]
 mod hardware_tests;
 #[cfg(test)]
+mod ollama_tests;
+#[cfg(test)]
 mod plano_tests;
 #[cfg(test)]
 mod recuperacao_tests;
@@ -417,6 +419,7 @@ pub mod artefato;
 pub mod download;
 pub mod execucao;
 pub mod hardware;
+pub mod ollama;
 pub mod plano;
 pub mod recuperacao;
 pub mod sonda;
