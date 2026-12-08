@@ -37,7 +37,7 @@ pub struct Textos {
     /// Nome do produto, exibido no titulo.
     pub app: &'static str,
     /// Titulo de cada etapa, na ordem de [`Etapa::TODAS`].
-    pub passo: [&'static str; 7],
+    pub passo: [&'static str; Etapa::TODAS.len()],
     /// Rotulo do botao de voltar.
     pub voltar: &'static str,
     /// Rotulo do botao de avancar.
@@ -159,7 +159,8 @@ impl Resumo {
 /// Navegacao da jornada sobre um [`Setup`] e um conjunto de [`Escolhas`].
 #[derive(Debug, Clone)]
 pub struct Assistente {
-    idioma: Idioma,
+    /// O idioma da tela mora **so** em `escolhas.idioma`: um segundo campo
+    /// deixaria os rotulos num idioma e o arquivo gravado em outro.
     escolhas: Escolhas,
     setup: Setup,
     /// Mostra a etapa de canal mesmo quando foi deliberadamente pulada.
@@ -173,9 +174,12 @@ impl Assistente {
     /// A ordem de leitura e a topologica ([`Etapa::TODAS`]). A etapa de canal
     /// pulada sai da trilha; se todas estiverem satisfeitas, o cursor fica na
     /// ultima etapa (revisao do teste de conversa).
-    pub fn novo(idioma: Idioma, escolhas: Escolhas, setup: Setup) -> Self {
+    ///
+    /// `idioma` e o idioma em que a tela esta agora e passa a ser o das
+    /// escolhas (ver [`Assistente::definir_idioma`]).
+    pub fn novo(idioma: Idioma, mut escolhas: Escolhas, setup: Setup) -> Self {
+        escolhas.idioma = idioma;
         let mut a = Self {
-            idioma,
             escolhas,
             setup,
             trilha_completa: false,
@@ -187,9 +191,9 @@ impl Assistente {
 
     /// Igual a [`Assistente::novo`], mas mantendo na trilha as etapas
     /// deliberadamente puladas (para a tela oferecer reabri-las).
-    pub fn novo_com_trilha_completa(idioma: Idioma, escolhas: Escolhas, setup: Setup) -> Self {
+    pub fn novo_com_trilha_completa(idioma: Idioma, mut escolhas: Escolhas, setup: Setup) -> Self {
+        escolhas.idioma = idioma;
         let mut a = Self {
-            idioma,
             escolhas,
             setup,
             trilha_completa: true,
@@ -201,12 +205,11 @@ impl Assistente {
 
     /// Idioma atual dos rotulos.
     pub fn idioma(&self) -> Idioma {
-        self.idioma
+        self.escolhas.idioma
     }
 
     /// Troca o idioma da interface. Nao invalida evidencia nenhuma.
     pub fn definir_idioma(&mut self, idioma: Idioma) {
-        self.idioma = idioma;
         self.escolhas.idioma = idioma;
     }
 
@@ -263,16 +266,23 @@ impl Assistente {
 
     /// Titulo localizado da etapa (independe da trilha).
     pub fn rotulo(&self, etapa: Etapa) -> &'static str {
-        let i = Etapa::TODAS
-            .iter()
-            .position(|e| *e == etapa)
-            .expect("toda etapa de Etapa::TODAS tem indice");
-        self.idioma.textos().passo[i]
+        // `match` total e indices constantes: etapa nova sem titulo, ou
+        // indice fora do catalogo, nao compila — em vez de panicar na tela.
+        let passo = &self.idioma().textos().passo;
+        match etapa {
+            Etapa::Idioma => passo[0],
+            Etapa::Destino => passo[1],
+            Etapa::Preparacao => passo[2],
+            Etapa::Inteligencia => passo[3],
+            Etapa::Identidade => passo[4],
+            Etapa::Canal => passo[5],
+            Etapa::TesteConversa => passo[6],
+        }
     }
 
     /// Rotulos deste assistente.
     pub fn textos(&self) -> &'static Textos {
-        self.idioma.textos()
+        self.idioma().textos()
     }
 
     /// Resumo por estado real da maquina, na ordem da trilha.
@@ -315,7 +325,16 @@ impl Assistente {
         if novas.canal != self.escolhas.canal {
             mudancas.push(Mudanca::Canal);
         }
-        // Idioma de interface nao invalida evidencia (ver `Mudanca`).
+        // Credencial que some (ou aparece) derruba a evidencia de quem a
+        // usou: sem isso a tela ofereceria "concluir" sem credencial.
+        if novas.credencial_provedor != self.escolhas.credencial_provedor {
+            mudancas.push(Mudanca::CredencialDoProvedor);
+        }
+        if novas.credencial_canal != self.escolhas.credencial_canal {
+            mudancas.push(Mudanca::CredencialDoCanal);
+        }
+        // Idioma de interface nao invalida evidencia (ver `Mudanca`); ele
+        // acompanha as escolhas novas, que sao a unica fonte do idioma.
 
         self.escolhas = novas;
         let mut reabertas = Vec::new();

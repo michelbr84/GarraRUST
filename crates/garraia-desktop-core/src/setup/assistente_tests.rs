@@ -115,7 +115,7 @@ fn avancar_para_o_fim_e_voltar_ao_inicio_respeitam_limites() {
 }
 
 #[test]
-fn avancar_pula_etapas_ja_validadas() {
+fn novo_posiciona_o_cursor_na_primeira_etapa_pendente() {
     let mut s = setup_instalar();
     validar(&mut s, Etapa::Idioma);
     validar(&mut s, Etapa::Destino);
@@ -133,21 +133,86 @@ fn canal_pulado_some_da_trilha_mas_pode_ser_reaberto() {
     validar(&mut s, Etapa::Identidade);
     s.pular(Etapa::Canal).unwrap();
 
-    let a = Assistente::novo(Idioma::Es, escolhas(), s);
+    let a = Assistente::novo(Idioma::Es, escolhas(), s.clone());
     assert!(
         !a.etapas().contains(&Etapa::Canal),
         "canal deliberadamente pulado nao aparece na trilha"
     );
     assert_eq!(a.atual(), Some(Etapa::TesteConversa));
 
-    let a = Assistente::novo_com_trilha_completa(Idioma::Es, escolhas(), setup_instalar());
+    // O MESMO setup, com o canal pulado: a trilha completa o devolve a tela.
+    let a = Assistente::novo_com_trilha_completa(Idioma::Es, escolhas(), s);
+    assert_eq!(a.setup().estado(Etapa::Canal), EstadoEtapa::NaoSelecionado);
     assert!(a.etapas().contains(&Etapa::Canal));
+}
+
+#[test]
+fn idioma_da_tela_e_das_escolhas_nunca_divergem() {
+    // `escolhas()` nasce em PT-BR; o idioma pedido na construcao e o da tela
+    // e tem de ser o que as escolhas carregam (e o que a casca vai gravar).
+    let mut a = Assistente::novo(Idioma::Fr, escolhas(), setup_instalar());
+    assert_eq!(a.idioma(), Idioma::Fr);
+    assert_eq!(a.escolhas().idioma, Idioma::Fr);
+
+    a.definir_idioma(Idioma::Es);
+    assert_eq!(a.escolhas().idioma, Idioma::Es);
+
+    // Escolhas novas trazem o idioma delas: rotulos e escolhas mudam juntos,
+    // em vez de a tela ficar num idioma e o arquivo gravado em outro.
+    let mut novas = escolhas();
+    novas.idioma = Idioma::En;
+    a.atualizar_escolhas(novas);
+    assert_eq!(a.escolhas().idioma, Idioma::En);
+    assert_eq!(a.idioma(), Idioma::En);
+    assert_eq!(a.rotulo(Etapa::Idioma), Idioma::En.textos().passo[0]);
+
+    let a = Assistente::novo_com_trilha_completa(Idioma::Es, escolhas(), setup_instalar());
+    assert_eq!(a.escolhas().idioma, Idioma::Es);
+}
+
+fn setup_tudo_validado() -> Setup {
+    let mut s = setup_instalar();
+    for e in Etapa::TODAS {
+        validar(&mut s, e);
+    }
+    s
+}
+
+#[test]
+fn credencial_do_provedor_removida_reabre_inteligencia_e_teste() {
+    let mut com_credencial = escolhas();
+    com_credencial.credencial_provedor = true;
+    let mut a = Assistente::novo(Idioma::PtBr, com_credencial, setup_tudo_validado());
+    assert!(a.resumo().completo());
+
+    let reabertas = a.atualizar_escolhas(escolhas());
+    assert!(reabertas.contains(&Etapa::Inteligencia), "{reabertas:?}");
+    assert!(reabertas.contains(&Etapa::TesteConversa), "{reabertas:?}");
+    assert!(
+        !a.resumo().completo(),
+        "sem credencial do provedor a tela nao pode oferecer concluir"
+    );
+}
+
+#[test]
+fn credencial_do_canal_removida_reabre_canal_e_teste() {
+    let mut com_credencial = escolhas();
+    com_credencial.credencial_canal = true;
+    let mut a = Assistente::novo(Idioma::PtBr, com_credencial, setup_tudo_validado());
+
+    let reabertas = a.atualizar_escolhas(escolhas());
+    assert!(reabertas.contains(&Etapa::Canal), "{reabertas:?}");
+    assert!(reabertas.contains(&Etapa::TesteConversa), "{reabertas:?}");
+    assert!(!reabertas.contains(&Etapa::Inteligencia), "{reabertas:?}");
 }
 
 #[test]
 fn navegar_nao_perde_as_escolhas_ja_preenchidas() {
     let mut e = escolhas();
     e.identidade = Identidade::nova("Nina", Some("seja breve")).unwrap();
+    // O idioma da tela e o das escolhas (fonte unica); o que este teste
+    // observa e a navegacao.
+    e.idioma = Idioma::Fr;
     let mut a = Assistente::novo(Idioma::Fr, e.clone(), setup_instalar());
     a.avancar();
     a.avancar();
