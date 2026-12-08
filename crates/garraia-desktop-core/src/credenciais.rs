@@ -9,7 +9,9 @@
 //!
 //! 1. **Troca verificada.** Um valor novo so substitui o antigo depois de ser
 //!    validado e relido do cofre. Falha em qualquer passo restaura o valor
-//!    anterior (ou remove o parcial, no primeiro provisionamento).
+//!    anterior (ou remove o parcial, no primeiro provisionamento); quando a
+//!    propria restauracao falha, o erro diz que o estado e incerto em vez de
+//!    afirmar que nada mudou.
 //! 2. **Sem segredo em diagnostico.** Nem [`ErroCofre`] nem [`FalhaTroca`]
 //!    carregam o valor; so campo, conta e estado. [`Segredo`] tem `Debug`
 //!    redigido e nunca e serializavel.
@@ -169,19 +171,31 @@ pub enum FalhaTroca {
     /// O valor novo foi recusado pela validacao antes de tocar o cofre.
     #[error("credencial recusada: {0}")]
     Recusada(String),
-    /// O cofre recusou leitura/escrita; o valor anterior continua valido.
+    /// O cofre recusou a leitura inicial ou a escrita, **antes** de qualquer
+    /// valor novo entrar; o valor anterior continua valido.
     #[error("cofre: {0}")]
     Cofre(#[from] ErroCofre),
-    /// A releitura nao confirmou o valor gravado; a troca foi revertida.
+    /// A releitura nao confirmou o valor gravado (divergiu ou falhou); a troca
+    /// foi revertida e o cofre voltou ao estado anterior.
     #[error("a releitura do cofre nao confirmou a credencial; troca revertida")]
     Verificacao,
+    /// O valor novo foi gravado, nao foi confirmado **e a reversao tambem
+    /// falhou**: o cofre pode conter uma credencial nao verificada e a
+    /// anterior pode ter sido perdida. A UI nao pode dizer "nada mudou" —
+    /// precisa pedir a credencial de novo depois de destravar o cofre.
+    #[error("credencial nao confirmada e a reversao falhou; informe a credencial novamente")]
+    EstadoIncerto,
 }
 
 /// Substitui a credencial de `alvo` por `novo`, sem perder a anterior.
 ///
 /// 1. `validar` roda primeiro, em memoria; recusa nao toca o cofre.
 /// 2. Le a credencial anterior (se houver).
-/// 3. Grava a nova e **rele**: divergencia reverte para a anterior.
+/// 3. Grava a nova e **rele**: releitura divergente *ou que falha* reverte
+///    para a anterior ([`FalhaTroca::Verificacao`]).
+/// 4. Se a propria reversao falhar, o resultado e
+///    [`FalhaTroca::EstadoIncerto`] — nunca um erro que afirme que o valor
+///    anterior continua la.
 pub fn substituir(
     cofre: &mut dyn Cofre,
     alvo: &Alvo,
@@ -195,16 +209,22 @@ pub fn substituir(
     let anterior = cofre.ler(alvo)?;
     cofre.gravar(alvo, Segredo::novo(novo))?;
 
-    let relido = cofre.ler(alvo)?;
-    let confere = relido.as_ref().map(|s| s.expor() == novo).unwrap_or(false);
+    // Daqui em diante o valor novo ja esta no cofre: nenhuma falha pode sair
+    // por `?` como `FalhaTroca::Cofre`, que promete o anterior intacto. Uma
+    // releitura que falha (cofre que tranca entre escrita e leitura) conta
+    // como nao confirmada, igual a uma releitura divergente.
+    let confere = matches!(cofre.ler(alvo), Ok(Some(relido)) if relido.expor() == novo);
     if !confere {
         // Reverte para o estado anterior: nunca deixa o cofre com um valor
-        // que nao foi confirmado.
-        match anterior.as_ref() {
-            Some(antigo) => cofre.gravar(alvo, Segredo::novo(antigo.expor()))?,
-            None => cofre.apagar(alvo)?,
-        }
-        return Err(FalhaTroca::Verificacao);
+        // que nao foi confirmado. Se a reversao falhar, diz isso.
+        let revertido = match anterior {
+            Some(antigo) => cofre.gravar(alvo, antigo),
+            None => cofre.apagar(alvo),
+        };
+        return Err(match revertido {
+            Ok(()) => FalhaTroca::Verificacao,
+            Err(_) => FalhaTroca::EstadoIncerto,
+        });
     }
 
     Ok(RelatoTroca {
