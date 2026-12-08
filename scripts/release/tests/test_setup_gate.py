@@ -1,0 +1,246 @@
+"""Testes do portao de release do Garra Setup (`scripts/release/setup_gate.py`).
+
+O portao existe para que a v0.6.0 (Setup completo) nao seja publicada sem
+manifesto, artefatos prometidos, assinaturas, hashes e evidencias amarradas ao
+SHA inteiro do candidato. Cada teste abaixo corresponde a um caminho que, na
+release real, produziria uma promessa quebrada no ar.
+"""
+
+from __future__ import annotations
+
+import copy
+import importlib.util
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+MODULE_PATH = Path(__file__).resolve().parents[1] / "setup_gate.py"
+_spec = importlib.util.spec_from_file_location("setup_gate", MODULE_PATH)
+assert _spec and _spec.loader
+setup_gate = importlib.util.module_from_spec(_spec)
+sys.modules["setup_gate"] = setup_gate
+_spec.loader.exec_module(setup_gate)
+
+SHA = "a" * 40
+SHA_ANTERIOR = "b" * 40
+
+
+def _artefato(plataforma, arquitetura, formato, nome, hash_="1" * 64):
+    assinatura = {
+        "windows": {"tipo": "authenticode", "verificada": True, "identidade": "BANANUKI"},
+        "macos": {"tipo": "developer-id", "verificada": True, "identidade": "BANANUKI",
+                  "notarizacao": "stapled"},
+        "linux": {"tipo": "sha256", "verificada": True, "identidade": "SHA256SUMS"},
+    }[plataforma]
+    return {
+        "plataforma": plataforma,
+        "arquitetura": arquitetura,
+        "formato": formato,
+        "nome": nome,
+        "sha256": hash_,
+        "assinatura": assinatura,
+    }
+
+
+def manifesto_valido():
+    artefatos = [
+        _artefato("windows", "x86_64", "exe-nsis", "Garra_0.6.0_x64-setup.exe", "1" * 64),
+        _artefato("windows", "x86_64", "msi", "Garra_0.6.0_x64_en-US.msi", "2" * 64),
+        _artefato("linux", "x86_64", "appimage", "Garra_0.6.0_amd64.AppImage", "3" * 64),
+        _artefato("linux", "x86_64", "deb", "garra_0.6.0_amd64.deb", "4" * 64),
+        _artefato("linux", "x86_64", "rpm", "garra-0.6.0-1.x86_64.rpm", "5" * 64),
+        _artefato("macos", "aarch64", "dmg", "Garra_0.6.0_aarch64.dmg", "6" * 64),
+        _artefato("macos", "x86_64", "dmg", "Garra_0.6.0_x64.dmg", "7" * 64),
+    ]
+    hashes = {a["nome"]: a["sha256"] for a in artefatos}
+
+    evidencias = []
+    for plataforma in ("windows", "linux", "macos"):
+        for tipo in ("instalacao-limpa", "atualizacao"):
+            evidencias.append({
+                "id": f"{tipo}-{plataforma}",
+                "tipo": tipo,
+                "plataforma": plataforma,
+                "commit": SHA,
+                "status": "success",
+                "artefatos_sha256": sorted(
+                    a["sha256"] for a in artefatos if a["plataforma"] == plataforma
+                ),
+                "canal": "stable",
+            })
+    for tipo, cobertura in (
+        ("idiomas", ["en", "pt", "es", "fr"]),
+        ("modalidades", ["local", "online", "cloud"]),
+        ("canais", ["telegram", "whatsapp", "app"]),
+        ("retomada", ["cancelamento", "reinicio"]),
+    ):
+        evidencias.append({
+            "id": f"{tipo}-geral",
+            "tipo": tipo,
+            "commit": SHA,
+            "status": "success",
+            "artefatos_sha256": [hashes["Garra_0.6.0_x64-setup.exe"]],
+            "cobertura": cobertura,
+            "canal": "stable",
+        })
+
+    return {
+        "contrato": "garra-setup/v0.6.0",
+        "versao": "0.6.0",
+        "commit": SHA,
+        "artefatos": artefatos,
+        "atualizador": {
+            "nome": "latest.json",
+            "entradas": ["windows-x86_64", "linux-x86_64", "darwin-aarch64", "darwin-x86_64"],
+        },
+        "promessas": {
+            "idiomas": ["en", "pt", "es", "fr"],
+            "modalidades": ["local", "online", "cloud"],
+            "canais": ["telegram", "whatsapp", "app"],
+        },
+        "evidencias": evidencias,
+    }
+
+
+def hashes_reais(manifesto):
+    return {a["nome"]: a["sha256"] for a in manifesto["artefatos"]}
+
+
+def avaliar(manifesto, **kw):
+    kw.setdefault("canal", "stable")
+    kw.setdefault("artefatos_reais", hashes_reais(manifesto))
+    return setup_gate.avaliar(manifesto, **kw)
+
+
+def codigos(relatorio):
+    return {f.codigo for f in relatorio.falhas}
+
+
+class PortaoSetupTest(unittest.TestCase):
+    def test_manifesto_completo_e_verde(self):
+        rel = avaliar(manifesto_valido())
+        self.assertTrue(rel.ok, [f.codigo for f in rel.falhas])
+        self.assertEqual(rel.falhas, [])
+
+    def test_manifesto_ausente_bloqueia_060(self):
+        rel = setup_gate.portao("0.6.0", None, canal="stable", artefatos_reais={})
+        self.assertFalse(rel.ok)
+        self.assertIn("MANIFESTO_AUSENTE", codigos(rel))
+
+    def test_serie_05x_sem_manifesto_nao_bloqueia(self):
+        rel = setup_gate.portao("0.5.5", None, canal="stable", artefatos_reais={})
+        self.assertTrue(rel.ok, [f.codigo for f in rel.falhas])
+
+    def test_arquivo_ausente_no_diretorio_bloqueia(self):
+        m = manifesto_valido()
+        reais = hashes_reais(m)
+        del reais["garra-0.6.0-1.x86_64.rpm"]
+        rel = avaliar(m, artefatos_reais=reais)
+        self.assertFalse(rel.ok)
+        self.assertIn("ARTEFATO_AUSENTE", codigos(rel))
+
+    def test_hash_divergente_bloqueia(self):
+        m = manifesto_valido()
+        reais = hashes_reais(m)
+        reais["garra_0.6.0_amd64.deb"] = "9" * 64
+        rel = avaliar(m, artefatos_reais=reais)
+        self.assertIn("HASH_DIVERGENTE", codigos(rel))
+
+    def test_assinatura_nao_verificada_bloqueia(self):
+        m = manifesto_valido()
+        m["artefatos"][0]["assinatura"]["verificada"] = False
+        rel = avaliar(m)
+        self.assertIn("ASSINATURA_NAO_VERIFICADA", codigos(rel))
+
+    def test_dmg_sem_notarizacao_bloqueia(self):
+        m = manifesto_valido()
+        for a in m["artefatos"]:
+            if a["plataforma"] == "macos":
+                a["assinatura"]["notarizacao"] = "none"
+        rel = avaliar(m)
+        self.assertIn("ASSINATURA_NAO_VERIFICADA", codigos(rel))
+
+    def test_sha_curto_recusado(self):
+        m = manifesto_valido()
+        m["commit"] = m["commit"][:12]
+        rel = avaliar(m)
+        self.assertIn("COMMIT_INVALIDO", codigos(rel))
+
+    def test_evidencia_de_outro_sha_bloqueia(self):
+        m = manifesto_valido()
+        m["evidencias"][0]["commit"] = SHA_ANTERIOR
+        rel = avaliar(m)
+        self.assertIn("EVIDENCIA_SHA_DIVERGENTE", codigos(rel))
+
+    def test_evidencia_skipped_nao_aprova(self):
+        m = manifesto_valido()
+        m["evidencias"][1]["status"] = "skipped"
+        rel = avaliar(m)
+        self.assertIn("EVIDENCIA_NAO_EXECUTADA", codigos(rel))
+
+    def test_evidencia_apos_troca_de_artefato_nao_vale(self):
+        m = manifesto_valido()
+        m["artefatos"][2]["sha256"] = "8" * 64  # AppImage reconstruido
+        reais = hashes_reais(m)
+        rel = avaliar(m, artefatos_reais=reais)
+        self.assertIn("EVIDENCIA_ANTIGA", codigos(rel))
+
+    def test_rc_no_canal_estavel_bloqueia(self):
+        m = manifesto_valido()
+        m["versao"] = "0.6.0-rc1"
+        rel = avaliar(m)
+        self.assertIn("CANAL_INCOMPATIVEL", codigos(rel))
+
+    def test_estavel_diverge_do_latest_json(self):
+        m = manifesto_valido()
+        rel = avaliar(m, latest_estavel="0.6.0-rc1")
+        self.assertIn("CANAL_INCOMPATIVEL", codigos(rel))
+
+    def test_contrato_renomeado_nao_escapa(self):
+        m = manifesto_valido()
+        m["contrato"] = "garra-setup/v0.6.0-custom"
+        rel = avaliar(m)
+        self.assertIn("CONTRATO_INVALIDO", codigos(rel))
+
+    def test_updater_sem_entrada_da_plataforma_bloqueia(self):
+        m = manifesto_valido()
+        m["atualizador"]["entradas"] = ["windows-x86_64"]
+        rel = avaliar(m)
+        self.assertIn("UPDATER_INCOMPLETO", codigos(rel))
+
+    def test_promessa_de_idioma_sem_evidencia_bloqueia(self):
+        m = manifesto_valido()
+        m["promessas"]["idiomas"].append("de")
+        rel = avaliar(m)
+        self.assertIn("PROMESSA_NAO_COBERTA", codigos(rel))
+
+    def test_portao_le_manifesto_do_disco(self):
+        m = manifesto_valido()
+        with tempfile.TemporaryDirectory() as td:
+            caminho = Path(td) / "setup-0.6.0.json"
+            caminho.write_text(json.dumps(m), encoding="utf-8")
+            rel = setup_gate.portao("0.6.0", caminho, canal="stable",
+                                    artefatos_reais=hashes_reais(m),
+                                    latest_estavel="0.6.0")
+        self.assertTrue(rel.ok, [f.codigo for f in rel.falhas])
+
+    def test_manifesto_invalido_nao_e_silencioso(self):
+        with tempfile.TemporaryDirectory() as td:
+            caminho = Path(td) / "setup-0.6.0.json"
+            caminho.write_text("{nao-e-json", encoding="utf-8")
+            rel = setup_gate.portao("0.6.0", caminho, canal="stable", artefatos_reais={})
+        self.assertFalse(rel.ok)
+        self.assertIn("MANIFESTO_INVALIDO", codigos(rel))
+
+    def test_relatorio_nao_vaza_detalhe_de_segredo(self):
+        m = manifesto_valido()
+        m["artefatos"][0]["assinatura"]["identidade"] = "token=abc123"
+        rel = avaliar(m)
+        texto = rel.render()
+        self.assertNotIn("abc123", texto)
+
+
+if __name__ == "__main__":
+    unittest.main()
