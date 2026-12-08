@@ -20,6 +20,8 @@
 //! que a casca obteve. Assim o contrato é testável em qualquer host e o mesmo
 //! código serve ao servidor de testes e ao serviço real.
 
+use std::fmt;
+
 use serde::Serialize;
 
 /// Prazo da autorização de uso único, em segundos.
@@ -28,10 +30,12 @@ pub const VALIDADE_SEGUNDOS: u64 = 600;
 /// Falhas de contrato da conexão Cloud.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ErroNuvem {
-    #[error("url do servico nao usa https")]
+    #[error("url do servico nao e https com host simples")]
     UrlInsegura,
     #[error("state ou desafio PKCE vazio")]
     MaterialVazio,
+    #[error("state ou desafio PKCE com caractere fora do alfabeto de url")]
+    MaterialInvalido,
     #[error("state do retorno nao corresponde ao pedido")]
     StateDivergente,
     #[error("retorno sem codigo de autorizacao")]
@@ -70,11 +74,22 @@ pub enum Estado {
 }
 
 /// Conta, instância e modelos que o serviço autorizou.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Autorizacao {
     pub conta: String,
     pub instancia: String,
     pub modelos: Vec<String>,
+}
+
+/// `conta` costuma ser e-mail: fica fora do `Debug`, que acaba em log.
+impl fmt::Debug for Autorizacao {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Autorizacao")
+            .field("conta", &"<redigido>")
+            .field("instancia", &self.instancia)
+            .field("modelos", &self.modelos)
+            .finish()
+    }
 }
 
 impl Autorizacao {
@@ -84,7 +99,7 @@ impl Autorizacao {
 }
 
 /// Máquina de estados da conexão com o Garra Cloud.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Conexao {
     base: String,
     state: String,
@@ -95,24 +110,67 @@ pub struct Conexao {
     autorizacao: Option<Autorizacao>,
 }
 
+/// `state` e desafio correlacionam o pedido: ficam fora do `Debug`.
+impl fmt::Debug for Conexao {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Conexao")
+            .field("base", &self.base)
+            .field("state", &"<redigido>")
+            .field("desafio", &"<redigido>")
+            .field("expira_em", &self.expira_em)
+            .field("estado", &self.estado)
+            .field("consumido", &self.consumido)
+            .field("autorizacao", &self.autorizacao)
+            .finish()
+    }
+}
+
+/// Alfabeto "unreserved" da RFC 3986 — o mesmo do `code_challenge` (RFC 7636).
+/// `state` e desafio entram na URL sem encoding e voltam comparados byte a
+/// byte, então qualquer caractere fora daqui ou injeta parâmetro (`&`) ou
+/// nunca mais casa na volta (`%26`).
+fn material_de_url(valor: &str) -> bool {
+    valor
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'))
+}
+
+/// `https://host[:porta][/caminho]`, sem userinfo, consulta, fragmento, espaço
+/// ou caractere de controle. `https://garra.cloud@evil.example` levaria o
+/// navegador (e o `state`) para `evil.example`.
+fn base_segura(base: &str) -> bool {
+    let Some(resto) = base.strip_prefix("https://") else {
+        return false;
+    };
+    if base
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#' | '\\'))
+    {
+        return false;
+    }
+    let host = resto.split('/').next().unwrap_or("");
+    !host.is_empty() && !host.contains('@')
+}
+
 impl Conexao {
-    /// Cria o pedido de conexão. `base` deve ser https; `state` e `desafio`
-    /// vêm da casca (aleatoriedade é dela) e não podem ser vazios.
+    /// Cria o pedido de conexão. `base` deve ser https com host simples;
+    /// `state` e `desafio` vêm da casca (aleatoriedade é dela), não podem ser
+    /// vazios e ficam no alfabeto que não precisa de encoding em URL.
     pub fn iniciar(base: &str, state: &str, desafio: &str, agora: u64) -> Result<Self, ErroNuvem> {
-        if !base.starts_with("https://") {
+        if !base_segura(base) {
             return Err(ErroNuvem::UrlInsegura);
         }
-        if base.trim_start_matches("https://").trim().is_empty()
-            || state.trim().is_empty()
-            || desafio.trim().is_empty()
-        {
+        if state.is_empty() || desafio.is_empty() {
             return Err(ErroNuvem::MaterialVazio);
+        }
+        if !material_de_url(state) || !material_de_url(desafio) {
+            return Err(ErroNuvem::MaterialInvalido);
         }
         Ok(Self {
             base: base.trim_end_matches('/').to_string(),
             state: state.to_string(),
             desafio: desafio.to_string(),
-            expira_em: agora + VALIDADE_SEGUNDOS,
+            expira_em: agora.saturating_add(VALIDADE_SEGUNDOS),
             estado: Estado::Iniciada,
             consumido: false,
             autorizacao: None,
@@ -143,9 +201,19 @@ impl Conexao {
     ///
     /// A ordem importa: replay é recusado antes de qualquer avanço, prazo
     /// antes de consumir, e a URL não pode carregar credencial permanente.
+    ///
+    /// Só um pedido em [`Estado::Iniciada`] aceita retorno. Cancelado,
+    /// indisponível e desconectado não voltam a andar com um callback
+    /// atrasado, e expiração é irreversível: o relógio recuando (NTP, volta
+    /// de suspensão) não reabre a janela.
     pub fn retorno(&mut self, consulta: &str, agora: u64) -> Result<(), ErroNuvem> {
         if self.consumido {
             return Err(ErroNuvem::Replay);
+        }
+        match self.estado {
+            Estado::Iniciada => {}
+            Estado::Expirada => return Err(ErroNuvem::Expirado),
+            _ => return Err(ErroNuvem::EtapaInvalida),
         }
         if agora > self.expira_em {
             self.estado = Estado::Expirada;
@@ -209,7 +277,7 @@ impl Conexao {
             self.estado = Estado::Expirada;
             return Err(ErroNuvem::Expirado);
         }
-        self.expira_em = agora + VALIDADE_SEGUNDOS;
+        self.expira_em = agora.saturating_add(VALIDADE_SEGUNDOS);
         Ok(())
     }
 

@@ -177,3 +177,104 @@ fn desconectar_nao_autoriza_uso_de_sessao_antiga() {
     assert!(!c.testar_sessao("garra-cloud-mini", "inst-01"));
     assert_eq!(c.estado(), Estado::Desconectado);
 }
+
+#[test]
+fn retorno_fora_da_etapa_iniciada_nao_ressuscita_o_fluxo() {
+    // Cancelado, indisponivel e desconectado nao voltam a andar com um
+    // callback atrasado: so um pedido novo abre outra autorizacao.
+    let transicoes: [fn(&mut Conexao); 3] = [
+        Conexao::cancelar,
+        Conexao::indisponivel,
+        Conexao::desconectar,
+    ];
+    for transicao in transicoes {
+        let mut c = iniciada();
+        transicao(&mut c);
+        let antes = c.estado();
+        let erro = c
+            .retorno("code=uma-vez&state=st-abc123", AGORA + 10)
+            .unwrap_err();
+        assert_eq!(erro, ErroNuvem::EtapaInvalida);
+        assert_eq!(c.estado(), antes);
+        c.vincular(autorizacao());
+        assert!(!c.testar_sessao("garra-cloud-mini", "inst-01"));
+    }
+}
+
+#[test]
+fn expiracao_e_irreversivel_mesmo_com_relogio_recuando() {
+    let mut c = iniciada();
+    let consulta = "code=uma-vez&state=st-abc123";
+    assert_eq!(
+        c.retorno(consulta, AGORA + 601).unwrap_err(),
+        ErroNuvem::Expirado
+    );
+    // Ajuste de NTP ou volta de suspensao: o relogio recua para dentro do prazo.
+    assert_eq!(
+        c.retorno(consulta, AGORA + 10).unwrap_err(),
+        ErroNuvem::Expirado
+    );
+    assert_eq!(c.estado(), Estado::Expirada);
+}
+
+#[test]
+fn base_com_userinfo_consulta_ou_fragmento_e_recusada() {
+    for base in [
+        "https://garra.cloud@evil.example",
+        "https://usuario:senha@garra.cloud",
+        "https:///caminho",
+        "https://garra.cloud#f",
+        "https://garra.cloud/?x=1",
+        "https://garra.cloud /x",
+        "https://garra.cloud\n",
+    ] {
+        assert_eq!(
+            Conexao::iniciar(base, STATE, DESAFIO, AGORA).unwrap_err(),
+            ErroNuvem::UrlInsegura,
+            "base: {base:?}"
+        );
+    }
+    assert!(Conexao::iniciar("https://garra.cloud/api/", STATE, DESAFIO, AGORA).is_ok());
+}
+
+#[test]
+fn state_e_desafio_fora_do_alfabeto_de_url_sao_recusados() {
+    // Interpolados sem encoding na URL: um `&` injetaria parametro no pedido.
+    for ruim in ["st&scope=admin", "st abc", "st=1", "st#x", "st%26", "çã"] {
+        assert_eq!(
+            Conexao::iniciar(BASE, ruim, DESAFIO, AGORA).unwrap_err(),
+            ErroNuvem::MaterialInvalido,
+            "state: {ruim:?}"
+        );
+        assert_eq!(
+            Conexao::iniciar(BASE, STATE, ruim, AGORA).unwrap_err(),
+            ErroNuvem::MaterialInvalido,
+            "desafio: {ruim:?}"
+        );
+    }
+    assert!(Conexao::iniciar(BASE, "aZ09-._~", "aZ09-._~", AGORA).is_ok());
+}
+
+#[test]
+fn prazo_satura_em_vez_de_estourar() {
+    let mut c = Conexao::iniciar(BASE, STATE, DESAFIO, u64::MAX - 5).expect("inicio");
+    assert_eq!(c.expira_em(), u64::MAX);
+    c.retorno("code=uma-vez&state=st-abc123", u64::MAX - 1)
+        .expect("retorno");
+    c.vincular(autorizacao());
+    assert!(c.testar_sessao("garra-cloud-mini", "inst-01"));
+    c.renovar(u64::MAX - 1).expect("renova");
+    assert_eq!(c.expira_em(), u64::MAX);
+}
+
+#[test]
+fn debug_nao_expoe_state_desafio_nem_conta() {
+    let mut c = iniciada();
+    c.retorno("code=uma-vez&state=st-abc123", AGORA + 10)
+        .expect("retorno");
+    c.vincular(autorizacao());
+    let texto = format!("{c:?} {:?}", autorizacao());
+    for segredo in [STATE, DESAFIO, "conta@teste.invalid"] {
+        assert!(!texto.contains(segredo), "Debug vazou {segredo}: {texto}");
+    }
+}
