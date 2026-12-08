@@ -1,0 +1,286 @@
+//! DMG macOS do Garra Setup (#2095, S12).
+//!
+//! A release publica hoje um DMG de Apple Silicon. O Setup promete instalação
+//! sem terminal em **Intel e Apple Silicon**, com assinatura Developer ID,
+//! hardened runtime, notarização e stapling — e sem ensinar o usuário a
+//! desativar o Gatekeeper. Este módulo responde, só com dados de entrada, se a
+//! matriz de artefatos cobre os dois alvos, se cada DMG está distribuível e o
+//! que impede a instalação numa máquina concreta.
+//!
+//! # Somente leitura
+//!
+//! Não executa `codesign`, `spctl`, `hdiutil` nem lê o `.app`: assinatura,
+//! notarização e stapling entram como fatos observados pela casca. A decisão é
+//! pura para poder ser testada sem uma máquina macOS.
+
+use std::fmt;
+
+/// Arquitetura endereçada por um DMG.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arch {
+    AppleSilicon,
+    Intel,
+}
+
+impl Arch {
+    /// Alvos exigidos pela entrega; o teste falha se algum sair da lista.
+    pub const TODOS: [Arch; 2] = [Arch::AppleSilicon, Arch::Intel];
+}
+
+impl fmt::Display for Arch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Arch::AppleSilicon => f.write_str("arm64"),
+            Arch::Intel => f.write_str("x86_64"),
+        }
+    }
+}
+
+/// Versão do macOS no formato `maior.menor`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Versao {
+    pub maior: u16,
+    pub menor: u16,
+}
+
+impl Versao {
+    pub const fn new(maior: u16, menor: u16) -> Self {
+        Versao { maior, menor }
+    }
+
+    /// Lê `13`, `13.5` ou `14.2.1`. Texto fora desse formato é `None` — e um
+    /// sistema ilegível não pode virar "compatível".
+    pub fn parse(texto: &str) -> Option<Self> {
+        let texto = texto.trim();
+        if texto.is_empty() {
+            return None;
+        }
+        let mut partes = texto.split('.');
+        let maior = partes.next()?.parse::<u16>().ok()?;
+        let menor = match partes.next() {
+            Some(m) => m.parse::<u16>().ok()?,
+            None => 0,
+        };
+        // Segmento extra (patch) precisa ser numérico; `13.5.beta` é ilegível.
+        for extra in partes {
+            extra.parse::<u16>().ok()?;
+        }
+        Some(Versao { maior, menor })
+    }
+}
+
+/// Versão mínima de macOS por arquitetura.
+///
+/// arm64 só existe a partir do macOS 11; Intel acompanha o mínimo do runtime
+/// (10.15). Anunciar 10.15 para Apple Silicon entrega um app que não abre.
+pub fn versao_minima(arch: Arch) -> Versao {
+    match arch {
+        Arch::AppleSilicon => Versao::new(11, 0),
+        Arch::Intel => Versao::new(10, 15),
+    }
+}
+
+/// A máquina informada roda este alvo?
+pub fn suporta(arch: Arch, versao_maquina: &str) -> bool {
+    match Versao::parse(versao_maquina) {
+        Some(v) => v >= versao_minima(arch),
+        None => false,
+    }
+}
+
+/// Um DMG "universal" só vale com as duas fatias dentro.
+pub fn universal_valido(slices: &[Arch]) -> bool {
+    slices.contains(&Arch::AppleSilicon) && slices.contains(&Arch::Intel)
+}
+
+/// Fatos observados de um DMG publicado.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Artefato {
+    /// Arquitetura nominal do arquivo (`arm64`, `x86_64` ou o rótulo universal).
+    pub arch: Arch,
+    /// O arquivo se anuncia como universal?
+    pub universal: bool,
+    /// Fatias realmente contidas no binário.
+    pub slices: Vec<Arch>,
+    pub assinado: bool,
+    pub notarizado: bool,
+    pub stapleado: bool,
+}
+
+impl Artefato {
+    fn cobre(&self, arch: Arch) -> bool {
+        if self.universal {
+            universal_valido(&self.slices) && self.slices.contains(&arch)
+        } else {
+            self.arch == arch
+        }
+    }
+}
+
+/// Impedimento encontrado na matriz de artefatos.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Problema {
+    AlvoAusente(Arch),
+    UniversalIncompleto(Arch),
+    NaoAssinado(Arch),
+    NaoNotarizado(Arch),
+    SemStaple(Arch),
+}
+
+/// Lista de impedimentos da entrega; vazia significa matriz íntegra.
+pub fn problemas(artefatos: &[Artefato]) -> Vec<Problema> {
+    let mut achados = Vec::new();
+
+    for alvo in Arch::TODOS {
+        if !artefatos.iter().any(|a| a.cobre(alvo)) {
+            achados.push(Problema::AlvoAusente(alvo));
+        }
+    }
+
+    for artefato in artefatos {
+        if artefato.universal && !universal_valido(&artefato.slices) {
+            achados.push(Problema::UniversalIncompleto(artefato.arch));
+        }
+        if !artefato.assinado {
+            achados.push(Problema::NaoAssinado(artefato.arch));
+        }
+        if !artefato.notarizado {
+            achados.push(Problema::NaoNotarizado(artefato.arch));
+        }
+        if !artefato.stapleado {
+            achados.push(Problema::SemStaple(artefato.arch));
+        }
+    }
+
+    achados
+}
+
+/// A entrega S13 fica bloqueada enquanto houver qualquer impedimento.
+pub fn entrega_bloqueada(artefatos: &[Artefato]) -> bool {
+    !problemas(artefatos).is_empty()
+}
+
+/// Identidade que assinou o artefato, lida de `codesign -dv`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Identidade {
+    DeveloperIdApplication,
+    AppleDevelopment,
+    AdHoc,
+    Desconhecida,
+    Ausente,
+}
+
+impl Identidade {
+    /// Só Developer ID Application notariza e abre no Gatekeeper do usuário.
+    pub fn distribuivel(&self) -> bool {
+        matches!(self, Identidade::DeveloperIdApplication)
+    }
+}
+
+/// Classifica a identidade relatada pelo `codesign`.
+pub fn assinatura_aceita(identidade: &str) -> Identidade {
+    let t = identidade.trim();
+    if t.is_empty() {
+        return Identidade::Ausente;
+    }
+    if t == "-"
+        || t.to_ascii_lowercase().contains("ad-hoc")
+        || t.to_ascii_lowercase().contains("adhoc")
+    {
+        return Identidade::AdHoc;
+    }
+    if t.starts_with("Developer ID Application") {
+        return Identidade::DeveloperIdApplication;
+    }
+    if t.starts_with("Apple Development") {
+        return Identidade::AppleDevelopment;
+    }
+    Identidade::Desconhecida
+}
+
+/// Instruções que ensinam a contornar o Gatekeeper em vez de assinar.
+const PROIBIDAS: [(&str, &str); 4] = [
+    ("spctl --master-disable", "spctl --master-disable"),
+    (
+        "com.apple.quarantine",
+        "remocao manual do atributo com.apple.quarantine",
+    ),
+    ("csrutil disable", "csrutil disable"),
+    (
+        "desative o gatekeeper",
+        "instrucao para desativar o Gatekeeper",
+    ),
+];
+
+/// Instruções proibidas presentes num texto do fluxo de instalação.
+///
+/// O aceite proíbe tratar "desligue a proteção" como solução; a lista devolve
+/// os rótulos encontrados para a UI recusar o texto antes de publicá-lo.
+pub fn instrucoes_proibidas(texto: &str) -> Vec<&'static str> {
+    let minusculo = texto.to_ascii_lowercase();
+    let alternativa = minusculo
+        .replace("desligue o gatekeeper", "desative o gatekeeper")
+        .replace("disable gatekeeper", "desative o gatekeeper");
+
+    PROIBIDAS
+        .iter()
+        .filter(|(agulha, _)| alternativa.contains(agulha))
+        .map(|(_, rotulo)| *rotulo)
+        .collect()
+}
+
+/// Motivo pelo qual este DMG não instala nesta máquina.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bloqueio {
+    Nenhum,
+    SistemaAntigo,
+    ArtefatoDeOutraArquitetura,
+    QuarentenaSemNotarizacao,
+}
+
+/// Decide a instalação a partir da versão da máquina, da arquitetura e dos
+/// fatos do artefato.
+///
+/// A ordem importa para a mensagem que o usuário lê: arquitetura errada é o
+/// erro mais provável de quem baixou o DMG do vizinho; sistema antigo vem
+/// antes de assinatura porque não há o que assinar resolva.
+pub fn bloqueio_instalacao(versao_maquina: &str, arm64: bool, artefato: &Artefato) -> Bloqueio {
+    let alvo = if arm64 {
+        Arch::AppleSilicon
+    } else {
+        Arch::Intel
+    };
+
+    if !artefato.cobre(alvo) {
+        return Bloqueio::ArtefatoDeOutraArquitetura;
+    }
+    if !suporta(alvo, versao_maquina) {
+        return Bloqueio::SistemaAntigo;
+    }
+    // Download real chega com quarentena: sem assinatura, notarização e
+    // staple o sistema recusa a primeira abertura.
+    if !(artefato.assinado && artefato.notarizado && artefato.stapleado) {
+        return Bloqueio::QuarentenaSemNotarizacao;
+    }
+    Bloqueio::Nenhum
+}
+
+/// Forma de empacotamento escolhida para a matriz.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Estrategia {
+    Universal,
+    PorArquitetura,
+    Recusada,
+}
+
+/// Decide entre um DMG universal e dois DMGs por arquitetura.
+pub fn estrategia(slices: &[Arch], universal: bool) -> Estrategia {
+    if !universal_valido(slices) {
+        return Estrategia::Recusada;
+    }
+    if universal {
+        Estrategia::Universal
+    } else {
+        Estrategia::PorArquitetura
+    }
+}
