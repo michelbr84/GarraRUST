@@ -282,6 +282,9 @@ pub enum Idioma {
 }
 
 impl Idioma {
+    /// Os quatro idiomas da interface, na ordem em que a tela os oferece.
+    pub const TODOS: [Idioma; 4] = [Idioma::En, Idioma::PtBr, Idioma::Es, Idioma::Fr];
+
     /// O codigo BCP-47 que a persona e a interface usam ("pt-BR", "en", "es",
     /// "fr").
     pub fn codigo(self) -> &'static str {

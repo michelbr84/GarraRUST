@@ -55,6 +55,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+mod assistente;
+pub use assistente::{Assistente, Resumo, Textos};
+
 mod escolhas;
 pub use escolhas::{
     ARQUIVO_ESCOLHAS, Backend, Campo, Canal, ConfigEfetiva, Destino, ErroEscolha,
@@ -819,3 +822,7 @@ mod tests;
 #[cfg(test)]
 #[path = "setup/escolhas_tests.rs"]
 mod escolhas_tests;
+
+#[cfg(test)]
+#[path = "setup/assistente_tests.rs"]
+mod assistente_tests;
