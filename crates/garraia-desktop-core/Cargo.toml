@@ -17,6 +17,9 @@ serde_json = { workspace = true }
 # #1821 (revisao): a chave do provedor e zerada na memoria ao sair de escopo.
 # Ja esta no Cargo.lock (garraia-channels).
 zeroize = "1.8"
+# #2085: o retrato da configuracao guarda so o SHA-256 de cada valor. Ja esta
+# no Cargo.lock (garraia-agents, garraia-auth).
+sha2 = "0.10"
 thiserror = { workspace = true }
 tracing = { workspace = true }
 
