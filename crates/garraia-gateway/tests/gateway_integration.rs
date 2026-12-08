@@ -2,13 +2,13 @@ use std::net::TcpListener;
 
 use futures::{SinkExt, StreamExt};
 use garraia_config::AppConfig;
-use garraia_gateway::GatewayServer;
 use serde_json::{Value, json};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 mod config_dir_descartavel;
+mod gateway_de_teste;
 
 /// Pick a random available port.
 fn random_port() -> u16 {
@@ -56,19 +56,7 @@ async fn start_test_gateway(config: AppConfig) -> String {
     // testes.
     config_dir_descartavel::isolar();
     let port = config.gateway.port;
-    tokio::spawn(async move {
-        let server = GatewayServer::new(config);
-        let _ = server.run().await;
-    });
-
-    // Wait for the server to be ready (30 s de teto, saída antecipada no
-    // bind — runner frio de CI leva mais que a janela antiga de 2.5 s).
-    for _ in 0..300 {
-        if TcpListener::bind(format!("127.0.0.1:{port}")).is_err() {
-            break; // port is in use = server is up
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
+    gateway_de_teste::subir(config).await;
 
     format!("ws://127.0.0.1:{port}/ws")
 }
