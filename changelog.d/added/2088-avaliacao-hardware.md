@@ -8,5 +8,5 @@
   `Recomendado` quando há margem de ~15% (mínimo 1 GiB) para KV cache e sobrecarga;
   disco curto reprova antes do download (a escolha só considera modelo que cabe no
   disco livre; se nenhum cabe, o nível é `Insuficiente`), placa com pouca VRAM não
-  piora o veredito (a conta passa para a RAM, com o motivo dito), e o catálogo
+  piora o veredito (se nada cabe na VRAM a conta passa para a RAM, com o motivo dito), e o catálogo
   embutido leva tamanho, quantização, contexto e licença de cada modelo.
