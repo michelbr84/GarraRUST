@@ -407,6 +407,8 @@ mod execucao_tests;
 #[cfg(test)]
 mod plano_tests;
 #[cfg(test)]
+mod preservacao_tests;
+#[cfg(test)]
 mod provedor_online_tests;
 #[cfg(test)]
 mod recuperacao_tests;
@@ -422,6 +424,7 @@ pub mod canais;
 pub mod download;
 pub mod execucao;
 pub mod plano;
+pub mod preservacao;
 pub mod provedor_online;
 pub mod recuperacao;
 pub mod sonda;
