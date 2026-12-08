@@ -50,16 +50,46 @@ function rowFor(page: Page, last4: string) {
   return page.locator(`[data-testid="wa-access-principal-row"][data-last4="…${last4}"]`);
 }
 
+// #2099: the Confirm handler POSTs the change and THEN re-renders the page
+// itself (`pageWhatsappAccess()`). If the test navigates on before that
+// re-render lands, the late `renderContent` replaces the NEXT step's preview
+// panel mid-dry-run: the panel was seen visible ("Computing impact…") and
+// `wa-access-preview-changes` never shows up — a 10 s timeout with no server
+// message. So: wait for the apply response (and fail with its body if it is
+// not 2xx), then for the handler's own re-render, which swaps the panel for
+// a fresh hidden one. No `.catch(() => {})` — a stuck panel is a failure.
+async function clickConfirmAndSettle(page: Page) {
+  const applied = page.waitForResponse(
+    (r) =>
+      r.request().method() === 'POST' &&
+      new URL(r.url()).pathname === '/admin/api/whatsapp/access' &&
+      !(r.request().postData() ?? '').includes('"dry_run":true'),
+    { timeout: 15_000 },
+  );
+  await page.getByTestId('wa-access-confirm').click();
+  const res = await applied;
+  if (!res.ok()) {
+    throw new Error(`apply rejected by the server: HTTP ${res.status()} ${await res.text()}`);
+  }
+  await page.getByTestId('wa-access-preview').waitFor({ state: 'hidden', timeout: 10_000 });
+}
+
 async function confirmPreview(page: Page) {
   await page.getByTestId('wa-access-preview').waitFor({ state: 'visible', timeout: 10_000 });
-  await page.getByTestId('wa-access-preview-changes').waitFor({ state: 'visible', timeout: 10_000 });
+  // #2099: the dry-run either renders the changes or the server's rejection.
+  // Wait for either, and surface the rejection text instead of timing out.
+  const changes = page.getByTestId('wa-access-preview-changes');
+  const error = page.getByTestId('wa-access-preview-error');
+  await changes.or(error).first().waitFor({ state: 'visible', timeout: 10_000 });
+  if (await error.isVisible()) {
+    throw new Error(`preview rejected by the server: ${await error.textContent()}`);
+  }
   // #1433: a step that grants a sensitive class (e.g. an unblock that gives
   // back `write`, depending on the mode floor) needs the explicit ack first.
   if ((await page.getByTestId('wa-access-elevation-ack').count()) > 0) {
     await page.getByTestId('wa-access-elevation-ack').check();
   }
-  await page.getByTestId('wa-access-confirm').click();
-  await page.getByTestId('wa-access-preview').waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {});
+  await clickConfirmAndSettle(page);
 }
 
 test.describe('WhatsApp Access page', () => {
@@ -91,6 +121,15 @@ test.describe('WhatsApp Access page', () => {
   });
 
   test('add phone, adjust level/write, block, unblock and remove — masked all the way', async ({ page }) => {
+    // #2099: a retry runs against the policy the failed attempt left behind.
+    // Without this, "add" previews "Nothing to change", there is no Confirm,
+    // and the retry dies on an unrelated 30 s click timeout.
+    if ((await rowFor(page, LAST4).count()) > 0) {
+      await rowFor(page, LAST4).getByTestId('wa-access-remove').click();
+      await confirmPreview(page);
+      await goToAccessPage(page);
+      await expect(rowFor(page, LAST4)).toHaveCount(0);
+    }
     await page.getByTestId('wa-access-add-identity').fill(PHONE);
     await page.getByTestId('wa-access-add-level').selectOption('read');
     await page.getByTestId('wa-access-add').click();
@@ -121,7 +160,7 @@ test.describe('WhatsApp Access page', () => {
       await page.getByTestId('wa-access-elevation-ack').check();
       await expect(page.getByTestId('wa-access-confirm')).toBeEnabled();
     }
-    await page.getByTestId('wa-access-confirm').click();
+    await clickConfirmAndSettle(page);
     await goToAccessPage(page);
     await expect(rowFor(page, LAST4).getByTestId('wa-access-write')).toBeChecked();
 
