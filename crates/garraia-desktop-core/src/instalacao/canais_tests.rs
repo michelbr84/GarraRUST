@@ -350,6 +350,41 @@ fn start_em_grupo_ou_de_bot_nao_associa() {
 }
 
 #[test]
+fn privado_com_id_de_grupo_nao_associa() {
+    // No privado o chat é o usuário; "privado" com outro id é grupo mal lido.
+    let mut associacao = associacao();
+    let mut falso_privado = inicio(CODIGO, 1001);
+    falso_privado.chat_id = -500;
+    assert_eq!(
+        associacao.registrar_start(&falso_privado, T0),
+        Err(ErroAssociacao::ChatNaoPrivado)
+    );
+    falso_privado.chat_id = 2002;
+    assert_eq!(
+        associacao.registrar_start(&falso_privado, T0),
+        Err(ErroAssociacao::ChatNaoPrivado)
+    );
+    assert_eq!(associacao.dono(), None);
+}
+
+#[test]
+fn start_sem_codigo_nao_gasta_tentativa() {
+    // Quem abre o bot pela busca manda `/start` nu: não é palpite.
+    let mut associacao = associacao();
+    for _ in 0..(TENTATIVAS_MAX * 3) {
+        assert_eq!(
+            associacao.registrar_start(&inicio("  ", 9009), T0),
+            Err(ErroAssociacao::CodigoDivergente)
+        );
+    }
+    assert!(
+        associacao
+            .registrar_start(&inicio(CODIGO, 1001), T0)
+            .is_ok()
+    );
+}
+
+#[test]
 fn codigo_ja_usado_nao_troca_o_dono() {
     let mut associacao = associacao();
     let dono = associacao
@@ -522,19 +557,19 @@ fn evento_depois_da_prova_fechada_e_duplicado() {
 
 #[test]
 fn conectado_nao_e_conversa_aprovada() {
-    let mut canal = Situacao::escolhido(TELEGRAM);
+    let mut canal = Situacao::escolhido(WHATSAPP);
     assert_eq!(canal.estado(), Estado::Pendente);
     assert!(canal.conectar("1001"));
     assert_eq!(canal.estado(), Estado::Conectado);
 
-    let mut incompleta = Prova::abrir(TELEGRAM, "t-1", "1001").unwrap();
+    let mut incompleta = Prova::abrir(WHATSAPP, "t-1", "1001").unwrap();
     incompleta
-        .registrar(&tg("t-1", "1001", Fase::Recebida))
+        .registrar(&evento(WHATSAPP, "t-1", "1001", Fase::Recebida))
         .unwrap();
     assert!(!canal.aprovar(&incompleta));
     assert_eq!(canal.estado(), Estado::Conectado);
 
-    assert!(canal.aprovar(&prova_fechada(TELEGRAM, "1001")));
+    assert!(canal.aprovar(&prova_fechada(WHATSAPP, "1001")));
     assert_eq!(canal.estado(), Estado::ConversaAprovada);
 }
 
@@ -547,27 +582,25 @@ fn prova_de_outro_canal_ou_chat_nao_aprova() {
     assert_eq!(whatsapp.estado(), Estado::Conectado);
 
     // Nem a conversa de outro chat do mesmo canal.
-    let mut telegram = Situacao::escolhido(TELEGRAM);
-    assert!(telegram.conectar("1001"));
-    assert!(!telegram.aprovar(&prova_fechada(TELEGRAM, "2002")));
-    assert_eq!(telegram.estado(), Estado::Conectado);
+    assert!(!whatsapp.aprovar(&prova_fechada(WHATSAPP, "2002")));
+    assert_eq!(whatsapp.estado(), Estado::Conectado);
 }
 
 #[test]
 fn prova_nao_aprova_canal_sem_vinculo() {
-    let mut pendente = Situacao::escolhido(TELEGRAM);
-    assert!(!pendente.aprovar(&prova_fechada(TELEGRAM, "1001")));
+    let mut pendente = Situacao::escolhido(WHATSAPP);
+    assert!(!pendente.aprovar(&prova_fechada(WHATSAPP, "1001")));
     assert_eq!(pendente.estado(), Estado::Pendente);
     // A prova apresentada antes do vínculo não fica guardada para depois.
     assert!(pendente.conectar("1001"));
     assert_eq!(pendente.estado(), Estado::Conectado);
 
-    let mut pulado = Situacao::pulado(TELEGRAM);
+    let mut pulado = Situacao::pulado(WHATSAPP);
     assert!(!pulado.conectar("1001"), "canal pulado nao conecta");
-    assert!(!pulado.aprovar(&prova_fechada(TELEGRAM, "1001")));
+    assert!(!pulado.aprovar(&prova_fechada(WHATSAPP, "1001")));
     assert_eq!(pulado.estado(), Estado::NaoConfigurado);
 
-    let mut sem_chat = Situacao::escolhido(TELEGRAM);
+    let mut sem_chat = Situacao::escolhido(WHATSAPP);
     assert!(!sem_chat.conectar("  "), "vinculo sem chat nao existe");
     assert_eq!(sem_chat.estado(), Estado::Pendente);
 }
@@ -590,15 +623,32 @@ fn telegram_so_conecta_com_dono_associado() {
 }
 
 #[test]
+fn telegram_nao_conecta_sem_passar_pela_associacao() {
+    // Um chat qualquer não vira vínculo do Telegram, e o dono do Telegram não
+    // vira vínculo de outro canal.
+    let mut telegram = Situacao::escolhido(TELEGRAM);
+    assert!(!telegram.conectar("1001"));
+    assert_eq!(telegram.estado(), Estado::Pendente);
+
+    let mut associacao = associacao();
+    associacao
+        .registrar_start(&inicio(CODIGO, 1001), T0)
+        .unwrap();
+    let mut whatsapp = Situacao::escolhido(WHATSAPP);
+    assert!(!whatsapp.conectar_dono(&associacao));
+    assert_eq!(whatsapp.estado(), Estado::Pendente);
+}
+
+#[test]
 fn refazer_o_teste_preserva_o_vinculo_e_desconectar_derruba_tudo() {
-    let mut canal = Situacao::escolhido(TELEGRAM);
+    let mut canal = Situacao::escolhido(WHATSAPP);
     assert!(canal.conectar("1001"));
-    assert!(canal.aprovar(&prova_fechada(TELEGRAM, "1001")));
+    assert!(canal.aprovar(&prova_fechada(WHATSAPP, "1001")));
 
     canal.refazer_teste();
     assert_eq!(canal.estado(), Estado::Conectado);
 
-    assert!(canal.aprovar(&prova_fechada(TELEGRAM, "1001")));
+    assert!(canal.aprovar(&prova_fechada(WHATSAPP, "1001")));
     canal.desconectar();
     assert_eq!(canal.estado(), Estado::Pendente);
     // Reconectar não ressuscita a prova antiga.
@@ -608,9 +658,9 @@ fn refazer_o_teste_preserva_o_vinculo_e_desconectar_derruba_tudo() {
 
 #[test]
 fn trocar_o_chat_vinculado_derruba_a_prova() {
-    let mut canal = Situacao::escolhido(TELEGRAM);
+    let mut canal = Situacao::escolhido(WHATSAPP);
     assert!(canal.conectar("1001"));
-    assert!(canal.aprovar(&prova_fechada(TELEGRAM, "1001")));
+    assert!(canal.aprovar(&prova_fechada(WHATSAPP, "1001")));
     // Repetir o mesmo vínculo não invalida nada.
     assert!(canal.conectar("1001"));
     assert_eq!(canal.estado(), Estado::ConversaAprovada);
@@ -625,21 +675,21 @@ fn resumo_distingue_pulado_pendente_e_aprovado() {
     assert!(so_local.so_chat_local());
     assert!(!so_local.tem_pendencia(), "pulado nao e pendencia");
 
-    let mut telegram = Situacao::escolhido(TELEGRAM);
-    assert!(telegram.conectar("1001"));
-    let resumo = Resumo::de(&[telegram.clone(), Situacao::pulado(WHATSAPP)]);
-    assert_eq!(resumo.estado(TELEGRAM), Estado::Conectado);
-    assert_eq!(resumo.estado(WHATSAPP), Estado::NaoConfigurado);
+    let mut whatsapp = Situacao::escolhido(WHATSAPP);
+    assert!(whatsapp.conectar("1001"));
+    let resumo = Resumo::de(&[Situacao::pulado(TELEGRAM), whatsapp.clone()]);
+    assert_eq!(resumo.estado(WHATSAPP), Estado::Conectado);
+    assert_eq!(resumo.estado(TELEGRAM), Estado::NaoConfigurado);
     assert!(!resumo.so_chat_local());
     assert!(resumo.tem_pendencia(), "conectado sem conversa e pendencia");
 
-    assert!(telegram.aprovar(&prova_fechada(TELEGRAM, "1001")));
-    let resumo = Resumo::de(&[telegram.clone(), Situacao::escolhido(WHATSAPP)]);
+    assert!(whatsapp.aprovar(&prova_fechada(WHATSAPP, "1001")));
+    let resumo = Resumo::de(&[Situacao::escolhido(TELEGRAM), whatsapp.clone()]);
     assert!(
         resumo.tem_pendencia(),
-        "o WhatsApp escolhido segue pendente"
+        "o Telegram escolhido segue pendente"
     );
-    let resumo = Resumo::de(&[telegram, Situacao::pulado(WHATSAPP)]);
+    let resumo = Resumo::de(&[Situacao::pulado(TELEGRAM), whatsapp]);
     assert!(!resumo.tem_pendencia());
 }
 
@@ -648,7 +698,7 @@ fn resumo_conta_o_canal_extra_do_picker() {
     // Só o canal extra foi escolhido: não é "só chat local", e ele pendente
     // segura a conclusão.
     let resumo = Resumo::de(&[
-        Situacao::pulado(TELEGRAM),
+        Situacao::pulado(WHATSAPP),
         Situacao::pulado(WHATSAPP),
         Situacao::escolhido("discord"),
     ]);

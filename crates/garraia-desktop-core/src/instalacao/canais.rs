@@ -335,6 +335,7 @@ impl Associacao {
     }
 
     /// Link que a tela abre para o usuário iniciar a conversa já com o código.
+    /// Carrega o código em claro: é para abrir, **não para logar**.
     pub fn link_de_inicio(&self) -> String {
         format!("https://t.me/{}?start={}", self.bot.usuario, self.codigo)
     }
@@ -343,12 +344,16 @@ impl Associacao {
     /// certo e dentro do prazo associa; repetição do mesmo dono é idempotente.
     ///
     /// Sem dono, o código morre no prazo ou depois de [`TENTATIVAS_MAX`]
-    /// códigos errados — daí em diante nem o código certo associa.
+    /// códigos errados — daí em diante nem o código certo associa. O teto é
+    /// por código, não por remetente: um terceiro que erre cinco vezes queima
+    /// o código do dono, que gera outro. Ninguém vira dono por isso.
     pub fn registrar_start(&mut self, inicio: &Inicio, agora: u64) -> Result<Dono, ErroAssociacao> {
         if inicio.remetente_e_bot {
             return Err(ErroAssociacao::RemetenteBot);
         }
-        if !inicio.chat_privado {
+        // No privado do Telegram o chat **é** o usuário. Um "privado" com outro
+        // id é grupo mal lido pela casca, e o dono não se associa a grupo.
+        if !inicio.chat_privado || inicio.chat_id != inicio.usuario_id || inicio.chat_id <= 0 {
             return Err(ErroAssociacao::ChatNaoPrivado);
         }
         let candidato = Dono {
@@ -370,8 +375,13 @@ impl Associacao {
         if self.erros >= TENTATIVAS_MAX {
             return Err(ErroAssociacao::Esgotado);
         }
-        if !codigo_confere(inicio.codigo.trim(), &self.codigo) {
-            self.erros += 1;
+        let apresentado = inicio.codigo.trim();
+        if !codigo_confere(apresentado, &self.codigo) {
+            // `/start` sem payload (quem abriu o bot pela busca) não é
+            // palpite: não gasta tentativa.
+            if !apresentado.is_empty() {
+                self.erros += 1;
+            }
             return Err(ErroAssociacao::CodigoDivergente);
         }
         self.dono = Some(candidato);
@@ -541,8 +551,18 @@ impl Situacao {
 
     /// Registra o chat vinculado. Devolve `false`, sem efeito, em canal pulado
     /// ou com chat vazio. Vínculo com **outro** chat derruba a prova anterior.
+    ///
+    /// O Telegram não passa por aqui: o vínculo dele é o dono verificado, e só
+    /// [`Situacao::conectar_dono`] o registra.
     #[must_use]
     pub fn conectar(&mut self, chat: &str) -> bool {
+        if self.canal == TELEGRAM {
+            return false;
+        }
+        self.vincular(chat)
+    }
+
+    fn vincular(&mut self, chat: &str) -> bool {
         let chat = chat.trim();
         if !self.escolhido || chat.is_empty() {
             return false;
@@ -559,8 +579,8 @@ impl Situacao {
     #[must_use]
     pub fn conectar_dono(&mut self, associacao: &Associacao) -> bool {
         match associacao.dono() {
-            Some(dono) => self.conectar(&dono.chat_id.to_string()),
-            None => false,
+            Some(dono) if self.canal == TELEGRAM => self.vincular(&dono.chat_id.to_string()),
+            _ => false,
         }
     }
 
