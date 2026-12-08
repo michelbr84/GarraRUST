@@ -358,10 +358,10 @@ fn caminhos(s: &SistemaObservado, da_gpu: Option<u64>) -> Vec<(Caminho, u64)> {
         v.push((Caminho::Gpu, mem));
     }
     let unificada = matches!(s.gpu, GpuInformado::AppleUnificada { .. });
-    if let Some(ram) = s.ram_bytes {
-        if !(unificada && da_gpu.is_some()) {
-            v.push((Caminho::Ram, ram));
-        }
+    if let Some(ram) = s.ram_bytes
+        && !(unificada && da_gpu.is_some())
+    {
+        v.push((Caminho::Ram, ram));
     }
     v
 }
