@@ -39,11 +39,16 @@ const PASSO: Duration = Duration::from_millis(100);
 /// Sobe o gateway em segundo plano na porta de `config` e espera o
 /// `/health` responder.
 ///
+/// Desvia o config dir antes de construir o servidor (#2021): quem sobe o
+/// gateway por aqui nao tem como esquecer, e o binario precisa declarar
+/// `mod config_dir_descartavel;`.
+///
 /// # Panics
 ///
 /// Se o `run()` terminar antes de o servidor responder (com o erro dele na
 /// mensagem) ou se o teto estourar.
 pub async fn subir(config: AppConfig) {
+    crate::config_dir_descartavel::isolar();
     let porta = config.gateway.port;
     let servidor = tokio::spawn(async move { GatewayServer::new(config).run().await });
     esperar_health(porta, servidor, TETO).await;

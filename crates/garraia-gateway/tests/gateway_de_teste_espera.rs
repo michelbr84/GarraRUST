@@ -10,6 +10,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::routing::get;
 
+mod config_dir_descartavel;
 mod gateway_de_teste;
 
 /// Uma porta livre, ja com o listener, para nao haver janela entre escolher
