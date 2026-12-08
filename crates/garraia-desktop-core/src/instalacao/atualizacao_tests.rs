@@ -267,3 +267,26 @@ fn debug_da_atualizacao_nao_imprime_o_que_foi_observado() {
     let a = pronta(antes);
     assert!(!format!("{a:?}").contains("TOKEN"));
 }
+
+#[test]
+fn item_em_branco_antes_nao_abre_nem_com_mudanca_declarada() {
+    // Declarar a mudanca dispensa "Alterado", nunca a existencia do "antes".
+    let mut antes = antes_completo();
+    antes.definir(Item::Credenciais, "");
+    let erro = Atualizacao::nova("0.6.0", false, false, antes, vec![Item::Credenciais])
+        .expect_err("credencial sem prova antes nao abre");
+    assert_eq!(
+        erro,
+        ErroAtualizacao::Preservacao(vec![ErroPreservacao::NaoObservado(Item::Credenciais)])
+    );
+}
+
+#[test]
+fn versao_alvo_com_espaco_em_volta_ainda_confirma() {
+    let antes = antes_completo();
+    let mut a =
+        Atualizacao::nova(" 0.6.0 ", false, false, antes.clone(), Vec::new()).expect("abre");
+    a.registrar_backup(manifesto()).expect("backup");
+    a.trocar().expect("troca");
+    assert_eq!(a.concluir("0.6.0", &antes), Ok(()));
+}

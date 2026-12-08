@@ -71,7 +71,8 @@ impl Atualizacao {
     /// [`Item::TODOS`]: item que a casca não conseguiu ler (cofre trancado,
     /// por exemplo) é falha antes da troca, não omissão — o que não foi
     /// observado antes não é verificado depois. Item que legitimamente não
-    /// existe (sem prompt, sem canal) entra com um carimbo de ausência.
+    /// existe (sem prompt, sem canal) entra com um carimbo de ausência **não
+    /// vazio** (`"ausente"`): valor em branco é falta de prova, e reprova.
     pub fn nova(
         versao_alvo: impl Into<String>,
         dados_exigem_migracao: bool,
@@ -93,8 +94,8 @@ impl Atualizacao {
                     .collect(),
             ));
         }
-        let versao_alvo = versao_alvo.into();
-        if versao_alvo.trim().is_empty() {
+        let versao_alvo = versao_alvo.into().trim().to_owned();
+        if versao_alvo.is_empty() {
             return Err(ErroAtualizacao::VersaoAlvoVazia);
         }
         Ok(Self {
