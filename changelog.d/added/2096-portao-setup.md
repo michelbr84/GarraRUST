@@ -7,4 +7,6 @@
   job `skipped`/`cancelled`/`missing` ou cita artefato cujo hash mudou, quando pré-release aparece
   no canal `stable` e quando idioma/modalidade/canal prometido não tem cobertura. Manifesto
   ausente, ilegível ou de outro contrato bloqueia em vez de liberar; a série 0.5.x mantém o
-  processo atual. O chamado no `release.yml` antes da publicação fica para o restante da S13.
+  processo atual. `--versao` aceita a tag com `v` (`v0.6.0`); versão ilegível, manifesto de outra
+  versão e `latest.json` informado mas ilegível também bloqueiam. O chamado no `release.yml`
+  antes da publicação fica para o restante da S13.

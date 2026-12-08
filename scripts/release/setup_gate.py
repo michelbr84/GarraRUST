@@ -83,14 +83,25 @@ class Relatorio:
         return "\n".join(linhas)
 
 
-def _tupla_versao(versao: str) -> tuple[int, int, int]:
-    base = versao.split("-", 1)[0].split("+", 1)[0]
-    partes = (base.split(".") + ["0", "0"])[:3]
-    try:
-        a, b, c = (int(p) for p in partes)
-        return (a, b, c)
-    except ValueError:
-        return (0, 0, 0)
+VERSAO_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?(?:[-+].*)?$")
+
+
+def _normalizar_versao(versao: str) -> str:
+    """Tira o `v` da tag: o `release.yml` deriva VERSION de `refs/tags/v0.6.0`."""
+    versao = versao.strip()
+    return versao[1:] if versao[:1] in ("v", "V") else versao
+
+
+def _tupla_versao(versao: str) -> tuple[int, int, int] | None:
+    """`None` quando a versao nao e legivel.
+
+    Ilegivel nunca vira `(0, 0, 0)`: isso cairia abaixo de `VERSAO_MINIMA` e
+    liberaria a publicacao sem manifesto — o caso de `--versao v0.6.0`.
+    """
+    m = VERSAO_RE.match(_normalizar_versao(versao))
+    if m is None:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
 
 
 def _eh_pre_release(versao: str) -> bool:
@@ -240,7 +251,12 @@ def portao(
     latest_estavel: str | None = None,
 ) -> Relatorio:
     """Aplica o gate para `versao`; a serie 0.5.x mantem o proprio processo."""
-    if _tupla_versao(versao) < VERSAO_MINIMA:
+    tupla = _tupla_versao(versao)
+    if tupla is None:
+        rel = Relatorio()
+        rel.adicionar("VERSAO_INVALIDA", "versao pedida nao e MAJOR.MINOR[.PATCH] legivel")
+        return rel
+    if tupla < VERSAO_MINIMA:
         return Relatorio()
 
     if manifesto_path is None:
@@ -262,12 +278,20 @@ def portao(
         rel = Relatorio()
         rel.adicionar("MANIFESTO_INVALIDO", f"{caminho.name} nao e um objeto JSON")
         return rel
-    return avaliar(
+    rel = avaliar(
         manifesto,
         canal=canal,
         artefatos_reais=artefatos_reais,
         latest_estavel=latest_estavel,
     )
+    # Manifesto valido de OUTRA versao nao prova nada sobre esta.
+    if str(manifesto.get("versao", "")) != _normalizar_versao(versao):
+        rel.adicionar(
+            "VERSAO_DIVERGENTE",
+            f"manifesto e da versao '{manifesto.get('versao')}', "
+            f"pedida '{_normalizar_versao(versao)}'",
+        )
+    return rel
 
 
 def _hashes_do_diretorio(diretorio: Path) -> dict[str, str]:
@@ -298,8 +322,12 @@ def main(argv: list[str] | None = None) -> int:
         try:
             dados = json.loads(Path(args.latest_json).read_text(encoding="utf-8"))
             latest_estavel = str(dados.get("version", "")) or None
-        except (OSError, json.JSONDecodeError):
-            latest_estavel = None
+        except (OSError, json.JSONDecodeError, AttributeError):
+            # Pedir a conferencia e nao conseguir ler nao e "sem divergencia".
+            rel = Relatorio()
+            rel.adicionar("LATEST_JSON_ILEGIVEL", "latest.json informado nao e um objeto JSON legivel")
+            print(rel.render())
+            return 1
 
     rel = portao(
         args.versao,

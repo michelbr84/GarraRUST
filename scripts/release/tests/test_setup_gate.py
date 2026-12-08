@@ -8,8 +8,10 @@ release real, produziria uma promessa quebrada no ar.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import importlib.util
+import io
 import json
 import sys
 import tempfile
@@ -233,6 +235,52 @@ class PortaoSetupTest(unittest.TestCase):
             rel = setup_gate.portao("0.6.0", caminho, canal="stable", artefatos_reais={})
         self.assertFalse(rel.ok)
         self.assertIn("MANIFESTO_INVALIDO", codigos(rel))
+
+    def test_tag_com_prefixo_v_nao_escapa_do_portao(self):
+        # O `release.yml` deriva VERSION da tag (`v0.6.0`). Um prefixo que o
+        # parser nao entende nao pode virar "serie antiga, sem exigencia".
+        for versao in ("v0.6.0", "V0.7.1", "v1.0.0-rc1"):
+            rel = setup_gate.portao(versao, None, canal="stable", artefatos_reais={})
+            self.assertIn("MANIFESTO_AUSENTE", codigos(rel), versao)
+
+    def test_versao_ilegivel_bloqueia_em_vez_de_liberar(self):
+        for versao in ("0.6.x", "", "latest", "seis", "0.6.0.1", "-1.0.0"):
+            rel = setup_gate.portao(versao, None, canal="stable", artefatos_reais={})
+            self.assertEqual(codigos(rel), {"VERSAO_INVALIDA"}, versao)
+
+    def test_serie_05x_com_prefixo_v_segue_liberada(self):
+        rel = setup_gate.portao("v0.5.9", None, canal="stable", artefatos_reais={})
+        self.assertTrue(rel.ok, [f.codigo for f in rel.falhas])
+
+    def test_manifesto_de_outra_versao_bloqueia(self):
+        m = manifesto_valido()
+        with tempfile.TemporaryDirectory() as td:
+            caminho = Path(td) / "setup-0.6.0.json"
+            caminho.write_text(json.dumps(m), encoding="utf-8")
+            rel = setup_gate.portao("v0.6.1", caminho, canal="stable",
+                                    artefatos_reais=hashes_reais(m))
+            aceito = setup_gate.portao("v0.6.0", caminho, canal="stable",
+                                       artefatos_reais=hashes_reais(m))
+        self.assertIn("VERSAO_DIVERGENTE", codigos(rel))
+        self.assertTrue(aceito.ok, [f.codigo for f in aceito.falhas])
+
+    def test_latest_json_ilegivel_bloqueia_na_cli(self):
+        m = manifesto_valido()
+        with tempfile.TemporaryDirectory() as td:
+            raiz = Path(td)
+            manifesto = raiz / "setup-0.6.0.json"
+            manifesto.write_text(json.dumps(m), encoding="utf-8")
+            quebrado = raiz / "latest.json"
+            quebrado.write_text("{nao-e-json", encoding="utf-8")
+            for alvo in (quebrado, raiz / "nao-existe.json"):
+                texto = io.StringIO()
+                with contextlib.redirect_stdout(texto):
+                    saida = setup_gate.main([
+                        "--versao", "0.6.0", "--manifesto", str(manifesto),
+                        "--latest-json", str(alvo),
+                    ])
+                self.assertEqual(saida, 1, alvo.name)
+                self.assertIn("LATEST_JSON_ILEGIVEL", texto.getvalue(), alvo.name)
 
     def test_relatorio_nao_vaza_detalhe_de_segredo(self):
         m = manifesto_valido()

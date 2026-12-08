@@ -75,6 +75,12 @@ O manifesto é um JSON versionado cujo campo `contrato` deve ser exatamente
   não passam como `stable` (`CANAL_INCOMPATIVEL`).
 - **Promessa coberta**: idioma/modalidade/canal anunciado sem evidência de
   cobertura reprova (`PROMESSA_NAO_COBERTA`).
+- **Versão legível e a mesma do manifesto**: `--versao` aceita a tag como o
+  `release.yml` a entrega (`v0.6.0`) e o número puro (`0.6.0`). Versão que o
+  gate não consegue ler reprova (`VERSAO_INVALIDA`) em vez de ser tratada como
+  série antiga, e manifesto de outra versão não vale (`VERSAO_DIVERGENTE`).
+- **`latest.json` pedido tem de ser lido**: `--latest-json` apontando para
+  arquivo ausente ou ilegível reprova (`LATEST_JSON_ILEGIVEL`).
 
 ## Uso
 
