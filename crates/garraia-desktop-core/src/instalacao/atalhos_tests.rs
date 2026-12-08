@@ -17,13 +17,22 @@ fn sistema() -> PathBuf {
     Path::new("/usr/share").to_path_buf()
 }
 
+fn exe_da_plataforma(platform: Platform) -> PathBuf {
+    match platform {
+        // O fixture tem de ser absoluto pelas regras do ALVO, nao do host:
+        // "/usr/lib" nao e absoluto para o Windows e "C:\" nao e para o Linux.
+        Platform::Windows => PathBuf::from(r"C:\Program Files\Garra\garraia-desktop.exe"),
+        _ => Path::new("/usr/lib/garra/garraia-desktop").to_path_buf(),
+    }
+}
+
 fn pedido(platform: Platform, escopo: Escopo, tipo: Tipo) -> Pedido {
     Pedido {
         platform,
         escopo,
         tipo,
         nome: "Garra".to_string(),
-        executavel: Path::new("/usr/lib/garra/garraia-desktop").to_path_buf(),
+        executavel: exe_da_plataforma(platform),
         home: home(),
         base_sistema: sistema(),
     }
@@ -206,6 +215,43 @@ fn executavel_relativo_e_recusado() {
     let mut p = pedido(Platform::Linux, Escopo::Usuario, Tipo::Menu);
     p.executavel = PathBuf::from("garraia-desktop");
     assert_eq!(decidir(&p), Err(Erro::ExecutavelNaoAbsoluto));
+}
+
+// A decisao e pura e vale para as tres plataformas em qualquer host, entao a
+// regra de "caminho absoluto" tem de ser a do ALVO. Usar `Path::is_absolute()`
+// do host reprovava todo o fixture no CI do Windows e aprovava caminho POSIX
+// para um atalho Windows.
+#[test]
+fn windows_aceita_caminho_com_unidade_em_host_de_outra_plataforma() {
+    let mut p = pedido(Platform::Windows, Escopo::Usuario, Tipo::Inicializacao);
+    p.executavel = PathBuf::from(r"C:\Program Files\Garra\garraia-desktop.exe");
+    let d = decidir(&p).expect("caminho com unidade e absoluto para o alvo Windows");
+    assert!(
+        d.conteudo
+            .as_deref()
+            .unwrap_or("")
+            .contains(r"C:\Program Files\Garra\garraia-desktop.exe")
+    );
+}
+
+#[test]
+fn windows_recusa_caminho_posix_que_o_alvo_nao_resolve() {
+    let mut p = pedido(Platform::Windows, Escopo::Usuario, Tipo::Menu);
+    p.executavel = Path::new("/usr/lib/garra/garraia-desktop").to_path_buf();
+    assert_eq!(decidir(&p), Err(Erro::ExecutavelNaoAbsoluto));
+}
+
+#[test]
+fn linux_e_macos_recusam_caminho_de_windows() {
+    for platform in [Platform::Linux, Platform::MacOs] {
+        let mut p = pedido(platform, Escopo::Usuario, Tipo::Menu);
+        p.executavel = PathBuf::from(r"C:\Program Files\Garra\garraia-desktop.exe");
+        assert_eq!(
+            decidir(&p),
+            Err(Erro::ExecutavelNaoAbsoluto),
+            "caminho de unidade nao existe no alvo {platform:?}"
+        );
+    }
 }
 
 #[test]

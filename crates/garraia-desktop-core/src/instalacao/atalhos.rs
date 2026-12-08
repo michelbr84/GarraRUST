@@ -104,12 +104,32 @@ pub enum Erro {
     PlataformaSemAtalho,
 }
 
+/// Se `p` é absoluto **pelas regras do alvo**, não do host.
+///
+/// [`decidir`] é pura e testada nas três plataformas em qualquer host: usar
+/// `Path::is_absolute()` do host reprovava todo caminho POSIX no CI do Windows
+/// e aceitava caminho de unidade num atalho Linux. O alvo manda.
+fn absoluto_para(platform: Platform, p: &std::path::Path) -> bool {
+    let s = p.to_string_lossy();
+    match platform {
+        Platform::Windows => {
+            let b = s.as_bytes();
+            let com_unidade = b.len() >= 3
+                && b[0].is_ascii_alphabetic()
+                && b[1] == b':'
+                && (b[2] == b'\\' || b[2] == b'/');
+            com_unidade || s.starts_with("\\\\")
+        }
+        Platform::Linux | Platform::MacOs | Platform::Other => s.starts_with('/'),
+    }
+}
+
 /// Decide onde criar a entrada.
 pub fn decidir(p: &Pedido) -> Result<Decisao, Erro> {
     if p.nome.trim().is_empty() {
         return Err(Erro::NomeVazio);
     }
-    if !p.executavel.is_absolute() {
+    if !absoluto_para(p.platform, &p.executavel) {
         return Err(Erro::ExecutavelNaoAbsoluto);
     }
     let elevacao = p.escopo == Escopo::Sistema;
