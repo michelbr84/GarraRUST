@@ -16,9 +16,10 @@
 //!    escrevem em `$HOME`/`HKCU`; o escopo de sistema escreve em
 //!    `/usr/share`, `/etc/xdg`, `/Library` ou `HKLM` e eleva.
 //! 4. **Marcador de propriedade.** Todo arquivo de texto gerado leva
-//!    [`MARCADOR`] (`.desktop` como chave, `.plist` como comentário XML). Sem
-//!    o marcador, o destino é de outro dono e a escrita é recusada — nunca
-//!    sobrescrever um atalho alheio que por acaso tem o mesmo nome. O que não
+//!    [`MARCADOR`] (`.desktop` como chave, `.plist` como comentário XML),
+//!    sempre **sozinho numa linha**. Sem essa linha, o destino é de outro dono
+//!    e a escrita é recusada — nunca sobrescrever um atalho alheio que por
+//!    acaso tem o mesmo nome, nem um que só cite a literal num valor. O que não
 //!    é arquivo de texto (`.lnk`, valor `Run` do registro) não cabe em
 //!    [`acao_de_escrita`]: ali a propriedade é do nome do valor/alvo, e quem
 //!    compara é a casca.
@@ -26,6 +27,14 @@
 //!    qualquer dos dois é recusado, e cada formato escapa o que reserva
 //!    (`Exec=` do `.desktop`, texto XML do `.plist`): um nome com quebra de
 //!    linha não vira uma segunda chave `Exec=`.
+//!
+//! 6. **Inicialização se identifica.** A entrada de autostart passa
+//!    [`ARGUMENTO_AUTOSTART`] nas três plataformas — o mesmo argumento que a
+//!    casca já registra no plugin de autostart —, para o aplicativo distinguir
+//!    login de abertura manual. A entrada de menu não passa.
+//! 7. **Base absoluta.** `home` e `base_sistema` valem pela regra do alvo,
+//!    como o executável: base relativa em escopo de sistema seria escrita
+//!    elevada relativa ao diretório de trabalho da casca.
 //!
 //! Nada aqui cria arquivo, escreve no registro nem pede elevação: a decisão é
 //! uma função pura e a casca executa. É o que permite testar as três
@@ -37,6 +46,9 @@ use thiserror::Error;
 
 /// Linha que identifica um arquivo gerado pelo Garra Setup.
 pub const MARCADOR: &str = "X-Garra-Setup=1";
+
+/// Argumento que a entrada de inicialização passa ao aplicativo.
+pub const ARGUMENTO_AUTOSTART: &str = "--autostart";
 
 /// Em nome de quem o atalho é criado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +123,15 @@ pub enum Erro {
     /// uma linha nova no `.desktop`/`.plist` — conteúdo vira estrutura.
     #[error("nome e executavel do atalho nao podem ter caractere de controle")]
     CaractereDeControle,
+    /// `home`/`base_sistema` relativo ou vazio: o destino dependeria do
+    /// diretório de trabalho de quem executa — com elevação, no escopo de
+    /// sistema.
+    #[error("diretorio base do atalho precisa ser absoluto")]
+    BaseNaoAbsoluta,
+    /// O valor `Run` do Windows cita o caminho; uma aspa fecharia a citação e
+    /// o resto viraria argumento da linha executada no login.
+    #[error("executavel do atalho nao pode ter aspas no Windows")]
+    AspasNoExecutavel,
     /// Alvo sem aplicativo desktop empacotado.
     #[error("plataforma sem atalho de aplicativo")]
     PlataformaSemAtalho,
@@ -149,6 +170,17 @@ pub fn decidir(p: &Pedido) -> Result<Decisao, Erro> {
     if p.nome.chars().chain(exe.chars()).any(char::is_control) {
         return Err(Erro::CaractereDeControle);
     }
+    if p.platform == Platform::Windows && exe.contains('"') {
+        return Err(Erro::AspasNoExecutavel);
+    }
+    // Só a base que a decisão realmente usa é exigida.
+    let base = |dir: &PathBuf| -> Result<PathBuf, Erro> {
+        if absoluto_para(p.platform, dir) {
+            Ok(dir.clone())
+        } else {
+            Err(Erro::BaseNaoAbsoluta)
+        }
+    };
 
     match (p.platform, p.tipo) {
         (Platform::Other, _) => Err(Erro::PlataformaSemAtalho),
@@ -161,13 +193,13 @@ pub fn decidir(p: &Pedido) -> Result<Decisao, Erro> {
         }),
         (Platform::MacOs, Tipo::Inicializacao) => {
             let (caminho, elevacao) = match p.escopo {
-                Escopo::Usuario => (p.home.join("Library/LaunchAgents"), false),
+                Escopo::Usuario => (base(&p.home)?.join("Library/LaunchAgents"), false),
                 Escopo::Sistema => (PathBuf::from("/Library/LaunchDaemons"), true),
             };
             Ok(Decisao {
                 destino: Destino::Arquivo(caminho.join("org.garra.setup.plist")),
                 elevacao,
-                conteudo: Some(plist(&exe)),
+                conteudo: Some(plist(&exe, &[ARGUMENTO_AUTOSTART])),
             })
         }
         // Sem área de trabalho própria: o `.app` já é o item arrastável.
@@ -179,20 +211,19 @@ pub fn decidir(p: &Pedido) -> Result<Decisao, Erro> {
 
         // Linux: .desktop em XDG (usuário) ou base do sistema.
         (Platform::Linux, Tipo::Menu) => {
-            let base = match p.escopo {
-                Escopo::Usuario => p.home.join(".local/share/applications"),
-                Escopo::Sistema => p.base_sistema.join("applications"),
+            let dir = match p.escopo {
+                Escopo::Usuario => base(&p.home)?.join(".local/share/applications"),
+                Escopo::Sistema => base(&p.base_sistema)?.join("applications"),
             };
             Ok(Decisao {
-                destino: Destino::Arquivo(base.join(nome_arquivo(&p.nome, "desktop"))),
+                destino: Destino::Arquivo(dir.join(nome_arquivo(&p.nome, "desktop"))),
                 elevacao,
-                conteudo: Some(desktop(&p.nome, &exe)),
+                conteudo: Some(desktop(&p.nome, &exe, &[])),
             })
         }
         (Platform::Linux, Tipo::Inicializacao) => {
             let caminho = match p.escopo {
-                Escopo::Usuario => p
-                    .home
+                Escopo::Usuario => base(&p.home)?
                     .join(".config/autostart")
                     .join(nome_arquivo(&p.nome, "desktop")),
                 Escopo::Sistema => {
@@ -202,23 +233,25 @@ pub fn decidir(p: &Pedido) -> Result<Decisao, Erro> {
             Ok(Decisao {
                 destino: Destino::Arquivo(caminho),
                 elevacao,
-                conteudo: Some(desktop(&p.nome, &exe)),
+                conteudo: Some(desktop(&p.nome, &exe, &[ARGUMENTO_AUTOSTART])),
             })
         }
         (Platform::Linux, Tipo::AreaDeTrabalho) => Err(Erro::AreaDeTrabalhoNaoSuportada),
 
         // Windows: .lnk no Menu Iniciar; Run no registro para autostart.
         (Platform::Windows, Tipo::Menu) => {
-            let base = match p.escopo {
-                Escopo::Usuario => p
-                    .home
-                    .join("AppData/Roaming/Microsoft/Windows/Start Menu/Programs"),
-                Escopo::Sistema => p.base_sistema.join("Microsoft/Windows/Start Menu/Programs"),
+            let dir = match p.escopo {
+                Escopo::Usuario => {
+                    base(&p.home)?.join("AppData/Roaming/Microsoft/Windows/Start Menu/Programs")
+                }
+                Escopo::Sistema => {
+                    base(&p.base_sistema)?.join("Microsoft/Windows/Start Menu/Programs")
+                }
             };
             Ok(Decisao {
                 // .lnk é binário: a casca cria o link (COM), o marcador fica no
                 // nome do alvo gravado, não em texto comparável aqui.
-                destino: Destino::Arquivo(base.join(nome_arquivo(&p.nome, "lnk"))),
+                destino: Destino::Arquivo(dir.join(nome_arquivo(&p.nome, "lnk"))),
                 elevacao,
                 conteudo: None,
             })
@@ -233,7 +266,7 @@ pub fn decidir(p: &Pedido) -> Result<Decisao, Erro> {
                     r"{raiz}\Software\Microsoft\Windows\CurrentVersion\Run"
                 )),
                 elevacao,
-                conteudo: Some(format!("\"{exe}\" --autostart")),
+                conteudo: Some(format!("\"{exe}\" {ARGUMENTO_AUTOSTART}")),
             })
         }
         (Platform::Windows, Tipo::AreaDeTrabalho) => Err(Erro::AreaDeTrabalhoNaoSuportada),
@@ -262,17 +295,33 @@ pub enum Conflito {
 
 /// Compara o conteúdo existente com o novo e decide a escrita.
 ///
-/// A comparação é textual e exata: só um arquivo **com** o marcador é
-/// considerado nosso. Um arquivo nosso porém inválido (sem `Exec`, truncado)
+/// A comparação é textual e exata: só um arquivo **com** a linha do marcador
+/// é considerado nosso (ver [`tem_marcador`]). Um arquivo nosso porém inválido (sem `Exec`, truncado)
 /// continua nosso e é reescrito — o marcador é a prova de propriedade, não de
 /// integridade.
 pub fn acao_de_escrita(existente: Option<&str>, novo: &str) -> Acao {
     match existente {
         None => Acao::Criar,
         Some(atual) if atual == novo => Acao::Nada,
-        Some(atual) if atual.contains(MARCADOR) => Acao::Atualizar,
+        Some(atual) if tem_marcador(atual) => Acao::Atualizar,
         Some(_) => Acao::Recusar(Conflito::SemMarcador),
     }
+}
+
+/// Se o texto traz o marcador **como linha inteira**, nas duas formas que este
+/// módulo grava: a chave do `.desktop` e o comentário XML do `.plist`.
+///
+/// Substring não serve: um arquivo de outro programa com
+/// `Comment=X-Garra-Setup=1`, ou que cite a literal em prosa, seria tomado por
+/// nosso e sobrescrito.
+fn tem_marcador(texto: &str) -> bool {
+    texto.lines().map(str::trim).any(|linha| {
+        linha == MARCADOR
+            || linha
+                .strip_prefix("<!--")
+                .and_then(|l| l.strip_suffix("-->"))
+                .is_some_and(|l| l.trim() == MARCADOR)
+    })
 }
 
 /// Nome de arquivo derivado do rótulo, sem depender de transliteração.
@@ -336,16 +385,28 @@ fn texto_xml(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-fn desktop(nome: &str, exe: &str) -> String {
+/// `argumentos` são constantes deste módulo, nunca entrada: cada um passa
+/// pelo mesmo escape de argumento do executável e entra separado por espaço,
+/// fora das aspas do caminho.
+fn desktop(nome: &str, exe: &str, argumentos: &[&str]) -> String {
+    let mut exec = exec_desktop(exe);
+    for argumento in argumentos {
+        exec.push(' ');
+        exec.push_str(&exec_desktop(argumento));
+    }
     format!(
         "[Desktop Entry]\nType=Application\nName={}\nExec={}\nTerminal=false\n{MARCADOR}\n",
         valor_desktop(nome),
-        valor_desktop(&exec_desktop(exe))
+        valor_desktop(&exec)
     )
 }
 
-fn plist(exe: &str) -> String {
-    let exe = texto_xml(exe);
+fn plist(exe: &str, argumentos: &[&str]) -> String {
+    let mut exe = texto_xml(exe);
+    for argumento in argumentos {
+        exe.push_str("</string><string>");
+        exe.push_str(&texto_xml(argumento));
+    }
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

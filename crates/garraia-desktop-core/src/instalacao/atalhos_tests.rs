@@ -17,6 +17,21 @@ fn sistema() -> PathBuf {
     Path::new("/usr/share").to_path_buf()
 }
 
+// Como o executavel, `home` e `base_sistema` sao absolutos pelas regras do ALVO.
+fn home_de(platform: Platform) -> PathBuf {
+    match platform {
+        Platform::Windows => PathBuf::from(r"C:\Users\ana"),
+        _ => home(),
+    }
+}
+
+fn sistema_de(platform: Platform) -> PathBuf {
+    match platform {
+        Platform::Windows => PathBuf::from(r"C:\ProgramData"),
+        _ => sistema(),
+    }
+}
+
 fn exe_da_plataforma(platform: Platform) -> PathBuf {
     match platform {
         // O fixture tem de ser absoluto pelas regras do ALVO, nao do host:
@@ -33,8 +48,8 @@ fn pedido(platform: Platform, escopo: Escopo, tipo: Tipo) -> Pedido {
         tipo,
         nome: "Garra".to_string(),
         executavel: exe_da_plataforma(platform),
-        home: home(),
-        base_sistema: sistema(),
+        home: home_de(platform),
+        base_sistema: sistema_de(platform),
     }
 }
 
@@ -110,7 +125,8 @@ fn windows_menu_de_usuario_fica_no_appdata_roaming() {
     assert_eq!(
         d.destino,
         Destino::Arquivo(
-            home().join("AppData/Roaming/Microsoft/Windows/Start Menu/Programs/garra.lnk")
+            home_de(Platform::Windows)
+                .join("AppData/Roaming/Microsoft/Windows/Start Menu/Programs/garra.lnk")
         )
     );
     assert!(!d.elevacao);
@@ -390,4 +406,107 @@ fn nome_com_barra_invertida_e_escapado_no_desktop() {
     p.nome = "Garra\\Setup".to_string();
     let c = decidir(&p).expect("decisao").conteudo.expect("conteudo");
     assert!(c.contains("Name=Garra\\\\Setup\n"), "{c}");
+}
+
+// ---------------------------------------------------------------------------
+// Revisao independente da #2128: marcador, --autostart e bases absolutas
+// ---------------------------------------------------------------------------
+
+#[test]
+fn marcador_citado_dentro_de_um_valor_nao_prova_propriedade() {
+    // Arquivo de OUTRO programa que apenas menciona a literal: por substring
+    // ele seria tratado como nosso e sobrescrito.
+    let novo = "[Desktop Entry]\nX-Garra-Setup=1\nExec=/x\n";
+    for alheio in [
+        "[Desktop Entry]\nName=Outro\nComment=X-Garra-Setup=1\nExec=/opt/outro\n",
+        "[Desktop Entry]\nName=Outro\nX-Garra-Setup=10\n",
+        "[Desktop Entry]\nName=Outro\n# veja X-Garra-Setup=1 na documentacao\n",
+        "<plist><string>X-Garra-Setup=1</string></plist>\n",
+    ] {
+        assert_eq!(
+            acao_de_escrita(Some(alheio), novo),
+            Acao::Recusar(Conflito::SemMarcador),
+            "alheio: {alheio:?}"
+        );
+    }
+    // Final de linha CRLF e espaco em volta nao tiram a propriedade.
+    let nosso = "[Desktop Entry]\r\n  X-Garra-Setup=1  \r\nName=Velho\r\n";
+    assert_eq!(acao_de_escrita(Some(nosso), novo), Acao::Atualizar);
+}
+
+#[test]
+fn inicializacao_leva_autostart_nas_tres_plataformas_e_o_menu_nao() {
+    // O aplicativo distingue login de abertura manual por `--autostart`; a
+    // casca ja registra o plugin de autostart com esse argumento.
+    let conteudo = |platform, tipo| {
+        decidir(&pedido(platform, Escopo::Usuario, tipo))
+            .expect("decisao")
+            .conteudo
+    };
+    let linux = conteudo(Platform::Linux, Tipo::Inicializacao).expect("desktop");
+    assert!(
+        linux.contains("Exec=/usr/lib/garra/garraia-desktop --autostart\n"),
+        "{linux}"
+    );
+    let mac = conteudo(Platform::MacOs, Tipo::Inicializacao).expect("plist");
+    assert!(
+        mac.contains("<string>/usr/lib/garra/garraia-desktop</string><string>--autostart</string>"),
+        "{mac}"
+    );
+    let win = conteudo(Platform::Windows, Tipo::Inicializacao).expect("valor Run");
+    assert!(win.ends_with("\" --autostart"), "{win}");
+
+    let menu = conteudo(Platform::Linux, Tipo::Menu).expect("desktop");
+    assert!(!menu.contains("--autostart"), "{menu}");
+}
+
+#[test]
+fn autostart_com_caminho_entre_aspas_mantem_a_flag_fora_das_aspas() {
+    let c = conteudo_de(
+        pedido(Platform::Linux, Escopo::Usuario, Tipo::Inicializacao),
+        "/opt/Garra IA/garra",
+    );
+    assert!(
+        c.contains("Exec=\"/opt/Garra IA/garra\" --autostart\n"),
+        "{c}"
+    );
+}
+
+#[test]
+fn home_e_base_do_sistema_precisam_ser_absolutos_quando_usados() {
+    // Base relativa em escopo de sistema seria escrita ELEVADA relativa ao
+    // diretorio de trabalho da casca.
+    for (platform, escopo, tipo) in [
+        (Platform::Linux, Escopo::Usuario, Tipo::Menu),
+        (Platform::Linux, Escopo::Usuario, Tipo::Inicializacao),
+        (Platform::Linux, Escopo::Sistema, Tipo::Menu),
+        (Platform::Windows, Escopo::Usuario, Tipo::Menu),
+        (Platform::Windows, Escopo::Sistema, Tipo::Menu),
+        (Platform::MacOs, Escopo::Usuario, Tipo::Inicializacao),
+    ] {
+        for ruim in ["", "relativo/dir"] {
+            let mut p = pedido(platform, escopo, tipo);
+            p.home = PathBuf::from(ruim);
+            p.base_sistema = PathBuf::from(ruim);
+            assert_eq!(
+                decidir(&p).unwrap_err(),
+                Erro::BaseNaoAbsoluta,
+                "{platform:?} {escopo:?} {tipo:?} base {ruim:?}"
+            );
+        }
+    }
+    // Base que a decisao nao usa nao e exigida.
+    let mut p = pedido(Platform::Linux, Escopo::Sistema, Tipo::Inicializacao);
+    p.home = PathBuf::new();
+    p.base_sistema = PathBuf::new();
+    assert!(decidir(&p).is_ok());
+}
+
+#[test]
+fn windows_recusa_aspas_no_executavel_do_valor_run() {
+    // O valor Run cita o caminho; uma aspa fecharia a citacao e o resto
+    // viraria argumento da linha executada no login.
+    let mut p = pedido(Platform::Windows, Escopo::Sistema, Tipo::Inicializacao);
+    p.executavel = PathBuf::from("C:\\Garra\" --outra-coisa \"\\garra.exe");
+    assert_eq!(decidir(&p).unwrap_err(), Erro::AspasNoExecutavel);
 }

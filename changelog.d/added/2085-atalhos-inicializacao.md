@@ -8,3 +8,6 @@
   um destino sem ele e de outro dono: a escrita e recusada, nunca sobrescrita.
   Rotulo ou caminho com caractere de controle e recusado, e `Exec=` e o XML do
   `.plist` escapam o que cada formato reserva.
+  O marcador so vale como linha inteira (arquivo alheio que apenas cite a literal e recusado),
+  a inicializacao passa `--autostart` nas tres plataformas, `home`/base do sistema relativos
+  sao recusados e o Windows recusa aspas no executavel do valor `Run`.
