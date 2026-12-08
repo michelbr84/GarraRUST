@@ -11,7 +11,7 @@
 //!   e Apple Silicon (memória unificada) são caminhos primeiro-classe;
 //! * sonda inconclusiva vira [`Capacidade::Desconhecida`], nunca zero;
 //! * recomendar exige motivo, tamanho, contexto e margem para KV cache;
-//! * placa fraca não piora o veredito: VRAM pequena deixa a conta para a RAM;
+//! * placa fraca não piora o veredito: se nada cabe na VRAM, a conta é pela RAM;
 //! * disco curto reprova **antes** do download: a escolha só considera modelo
 //!   que cabe no disco livre, e se nenhum cabe o nível é `Insuficiente`.
 
@@ -228,9 +228,9 @@ pub struct Diagnostico {
 }
 
 impl Diagnostico {
-    /// A memória usada na conta: a do caminho que rende o melhor nível (VRAM
-    /// ou unificada; RAM quando a placa não comporta modelo melhor); `None`
-    /// se nada foi sondado.
+    /// A memória usada na conta: VRAM ou unificada quando algum modelo cabe
+    /// nela; RAM sem placa ou quando nada cabe na VRAM; `None` se nada foi
+    /// sondado.
     pub fn memoria_disponivel(&self) -> Option<u64> {
         self.memoria_bytes
     }
@@ -477,8 +477,10 @@ pub fn avaliar(s: &SistemaObservado, catalogo: &CatalogoModelos) -> Diagnostico 
         v
     };
 
-    // Mede o catálogo em cada caminho e fica com o de melhor nível; no empate
-    // vence a GPU, que veio primeiro.
+    // A GPU vem primeiro e fica sempre que comporta algum modelo (Possível ou
+    // melhor). A RAM só assume quando nada cabe na VRAM: comparar nível entre
+    // caminhos faria uma placa de 4 GiB recomendar modelo maior que uma de
+    // 24 GiB, porque o nível é relativo à memória de cada caminho.
     let mut caminho = None;
     let mut memoria = None;
     let mut escolhido = escolher(&ordenados, None, s.disco_livre_bytes);
@@ -486,7 +488,8 @@ pub fn avaliar(s: &SistemaObservado, catalogo: &CatalogoModelos) -> Diagnostico 
     for (origem, mem) in caminhos(s, da_gpu) {
         let candidato = escolher(&ordenados, Some(mem), s.disco_livre_bytes);
         let ordem = candidato.map_or(0, |m| ordem_do_nivel(classificar_modelo(m, Some(mem))));
-        if memoria.is_none() || ordem > melhor {
+        let gpu_serve = melhor >= ordem_do_nivel(Nivel::Possivel);
+        if memoria.is_none() || (!gpu_serve && ordem > melhor) {
             caminho = Some(origem);
             memoria = Some(mem);
             escolhido = candidato;
@@ -520,7 +523,7 @@ pub fn avaliar(s: &SistemaObservado, catalogo: &CatalogoModelos) -> Diagnostico 
         let pela_ram_com_gpu = caminho == Some(Caminho::Ram) && da_gpu.is_some();
         if pela_ram_com_gpu {
             motivos.push(
-                "a VRAM da placa nao comporta um modelo melhor; conta feita pela RAM, com execucao em CPU"
+                "nenhum modelo cabe na VRAM da placa; conta feita pela RAM, com execucao em CPU"
                     .into(),
             );
         }

@@ -281,3 +281,32 @@ fn catalogo_vazio_nao_descarta_a_sonda_de_disco() {
     assert!(diag.recomendacao.is_none());
     assert_eq!(diag.disco.estado, Capacidade::Ok);
 }
+
+#[test]
+fn placa_melhor_nunca_recomenda_modelo_menor_que_placa_pior() {
+    // Com a GPU comportando algum modelo, a conta fica na VRAM: mais VRAM
+    // so pode manter ou aumentar o modelo. Comparar nivel entre caminhos
+    // dava 32b para 4 GiB de VRAM e 3b para 6 GiB.
+    let escolha = |vram: u64| {
+        let mut s = cpu_only(64);
+        s.gpu = GpuInformado::Nvidia {
+            vram_bytes: Some(vram * GIB),
+        };
+        let d = avaliar(&s, &catalogo());
+        (
+            d.memoria_disponivel(),
+            d.recomendacao.expect("recomenda").modelo,
+        )
+    };
+    let mut anterior = 0u64;
+    for vram in [4, 6, 8, 12, 16, 24] {
+        let (memoria, modelo) = escolha(vram);
+        assert_eq!(memoria, Some(vram * GIB), "{vram} GiB deveria usar a VRAM");
+        assert!(
+            modelo.tamanho_bytes >= anterior,
+            "{vram} GiB escolheu {} menor que a placa anterior",
+            modelo.nome
+        );
+        anterior = modelo.tamanho_bytes;
+    }
+}
