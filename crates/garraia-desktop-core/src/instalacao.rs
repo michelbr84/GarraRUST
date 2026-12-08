@@ -407,6 +407,8 @@ mod ollama_tests;
 #[cfg(test)]
 mod plano_tests;
 #[cfg(test)]
+mod provedor_online_tests;
+#[cfg(test)]
 mod recuperacao_tests;
 #[cfg(test)]
 mod sonda_tests;
@@ -421,6 +423,7 @@ pub mod execucao;
 pub mod hardware;
 pub mod ollama;
 pub mod plano;
+pub mod provedor_online;
 pub mod recuperacao;
 pub mod sonda;
 pub mod trava;
