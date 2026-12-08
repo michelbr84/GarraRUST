@@ -2,11 +2,11 @@ use std::net::TcpListener;
 
 use futures::StreamExt;
 use garraia_config::AppConfig;
-use garraia_gateway::GatewayServer;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::handshake::client::generate_key;
 
 mod config_dir_descartavel;
+mod gateway_de_teste;
 
 /// Pick a random available port.
 fn random_port() -> u16 {
@@ -21,21 +21,7 @@ async fn start_test_gateway_base(config: AppConfig) -> String {
     // testes.
     config_dir_descartavel::isolar();
     let port = config.gateway.port;
-    tokio::spawn(async move {
-        let server = GatewayServer::new(config);
-        let _ = server.run().await;
-    });
-
-    // Wait for the server to be ready. O bootstrap completo (runtime, pools
-    // de DB) pode levar dezenas de segundos num runner frio de CI; a janela
-    // antiga de 2.5 s dava ConnectionRefused antes do bind. Sai cedo assim
-    // que a porta fica ocupada — o teto de 30 s só cobre o pior caso.
-    for _ in 0..300 {
-        if TcpListener::bind(format!("127.0.0.1:{port}")).is_err() {
-            break; // port is in use = server is up
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
+    gateway_de_teste::subir(config).await;
 
     format!("ws://127.0.0.1:{port}")
 }

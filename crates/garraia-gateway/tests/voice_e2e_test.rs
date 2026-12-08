@@ -9,11 +9,11 @@ use std::net::TcpListener;
 use std::time::Duration;
 
 use garraia_config::AppConfig;
-use garraia_gateway::GatewayServer;
 use garraia_voice::{VoiceError, VoiceMetrics};
 use tracing::info;
 
 mod config_dir_descartavel;
+mod gateway_de_teste;
 
 /// Pick a random available port.
 fn random_port() -> u16 {
@@ -53,21 +53,7 @@ async fn start_test_gateway(config: AppConfig) -> String {
     // testes.
     config_dir_descartavel::isolar();
     let port = config.gateway.port;
-    tokio::spawn(async move {
-        let server = GatewayServer::new(config);
-        let _ = server.run().await;
-    });
-
-    // Wait for the server to be ready with retries (30 s de teto, saída
-    // antecipada no bind — runner frio de CI leva mais que a janela antiga).
-    let mut retries = 0;
-    while retries < 300 {
-        if TcpListener::bind(format!("127.0.0.1:{port}")).is_err() {
-            break; // port is in use = server is up
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        retries += 1;
-    }
+    gateway_de_teste::subir(config).await;
 
     // Additional delay to ensure server is fully initialized
     tokio::time::sleep(Duration::from_millis(1000)).await;
