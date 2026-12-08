@@ -257,6 +257,76 @@ fn caminho_vazio_e_rejeitado() {
     assert_eq!(validar_diretorios(&d), Err(ErroDiretorios::Vazio("dados")));
 }
 
+#[test]
+fn parent_dir_que_esconde_sobreposicao_e_rejeitado() {
+    // `.../outro/../programa/dados` é fisicamente `.../programa/dados`, mas
+    // `starts_with` compara componentes e não enxerga o `..`: a validação
+    // aceitaria dados dentro do programa (o upgrade apagaria a configuração).
+    let mut d = dirs();
+    d.dados = base()
+        .join("outro")
+        .join("..")
+        .join("programa")
+        .join("dados");
+    assert_eq!(
+        validar_diretorios(&d),
+        Err(ErroDiretorios::NaoNormalizado("dados"))
+    );
+}
+
+#[test]
+fn parent_dir_no_programa_e_rejeitado_mesmo_sem_sobreposicao_aparente() {
+    let mut d = dirs();
+    d.programa = base().join("programa").join("..").join("programa");
+    assert_eq!(
+        validar_diretorios(&d),
+        Err(ErroDiretorios::NaoNormalizado("programa"))
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn variacao_de_caixa_no_windows_e_o_mesmo_caminho() {
+    // NTFS não distingue `Programa` de `programa`; a checagem por componentes
+    // distingue, então o plano aceitaria dados fisicamente dentro do programa.
+    let mut d = dirs();
+    d.programa = base().join("Programa");
+    d.dados = base().join("programa").join("dados");
+    assert_eq!(
+        validar_diretorios(&d),
+        Err(ErroDiretorios::Sobreposto {
+            interno: "dados",
+            externo: "programa",
+        })
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn variacao_de_caixa_no_windows_conta_como_igualdade() {
+    let mut d = dirs();
+    d.programa = base().join("Garra");
+    d.dados = base().join("GARRA");
+    assert_eq!(
+        validar_diretorios(&d),
+        Err(ErroDiretorios::Iguais {
+            a: "programa",
+            b: "dados",
+        })
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn no_unix_caixa_diferente_continua_sendo_caminho_diferente() {
+    // Controle: o dobramento de caixa é só do Windows; no Unix `Garra` e
+    // `garra` são diretórios distintos e não podem ser recusados.
+    let mut d = dirs();
+    d.programa = base().join("Garra");
+    d.dados = base().join("garra");
+    validar_diretorios(&d).expect("caixa diferente e caminho diferente no unix");
+}
+
 // ---------------------------------------------------------------------------
 // Recusas
 // ---------------------------------------------------------------------------
