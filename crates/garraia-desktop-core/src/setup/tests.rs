@@ -565,13 +565,14 @@ fn reconciliar_versao_diferente_reabre_preparacao_e_dependentes() {
             encontrada: Some("0.6.1".to_string()),
         }]
     );
-    // Destino e Idioma continuam validos; da Preparacao para baixo, nao.
+    // Destino, Idioma e Identidade continuam validos (identidade e nome/prompt
+    // persistidos, independentes da versao); da Preparacao para baixo, nao.
     assert_eq!(s.estado(Etapa::Idioma), EstadoEtapa::Validado);
     assert_eq!(s.estado(Etapa::Destino), EstadoEtapa::Validado);
+    assert_eq!(s.estado(Etapa::Identidade), EstadoEtapa::Validado);
     for e in [
         Etapa::Preparacao,
         Etapa::Inteligencia,
-        Etapa::Identidade,
         Etapa::Canal,
         Etapa::TesteConversa,
     ] {
@@ -692,11 +693,12 @@ fn registrar_versao_nova_reabre_preparacao_uma_vez() {
         vec![
             Etapa::Preparacao,
             Etapa::Inteligencia,
-            Etapa::Identidade,
             Etapa::Canal,
             Etapa::TesteConversa,
         ]
     );
+    // Identidade e nome/prompt persistidos: a troca de versao nao a reabre.
+    assert_eq!(s.estado(Etapa::Identidade), EstadoEtapa::Validado);
     assert_eq!(s.estado(Etapa::Destino), EstadoEtapa::Validado);
     // Repetir a mesma versao nao reabre nada.
     validar(&mut s, Etapa::Preparacao);
@@ -730,12 +732,33 @@ fn versao_registrada_sobrevive_ao_checkpoint() {
 /// Escolhas de uma instalacao ja configurada e o que existe no disco.
 fn escolhas_de_instalacao(intencao: Intencao) -> Escolhas {
     let destino = Destino::novo(
-        "/opt/garra",
-        "/home/ana/.config/garra",
-        "/home/ana/.local/share/garra/modelos",
+        caminho_absoluto("/opt/garra"),
+        caminho_absoluto("/home/ana/.config/garra"),
+        caminho_absoluto("/home/ana/.local/share/garra/modelos"),
     )
-    .unwrap();
+    .expect("destino de teste valido no SO corrente");
     Escolhas::nova(intencao, destino)
+}
+
+/// Caminho absoluto valido no SO do teste: as regras de caminho sao do SO e a
+/// suite roda tambem no Windows, onde `/opt/garra` nao e absoluto (falta o
+/// volume). Sem isso a fixture de heranca reprovava so no Windows.
+fn caminho_absoluto(caminho: &str) -> String {
+    if cfg!(windows) {
+        format!("C:\\{}", caminho.trim_start_matches('/').replace('/', "\\"))
+    } else {
+        caminho.to_string()
+    }
+}
+
+#[test]
+fn fixture_de_instalacao_usa_caminhos_absolutos_no_so_corrente() {
+    // Guarda contra regressao: literal POSIX volta a quebrar a suite no
+    // Windows com CaminhoRelativo { campo: Programa }.
+    let e = escolhas_de_instalacao(Intencao::Atualizar);
+    assert!(e.destino.programa.is_absolute(), "{:?}", e.destino.programa);
+    assert!(e.destino.dados.is_absolute(), "{:?}", e.destino.dados);
+    assert!(e.destino.modelos.is_absolute(), "{:?}", e.destino.modelos);
 }
 
 fn obs_instalada() -> Observacao {
@@ -759,16 +782,13 @@ fn atualizar_herda_so_o_que_o_disco_e_o_arquivo_provam() {
 
     // Idioma, destino e identidade sao declaracoes persistidas; preparacao
     // (versao nova), inteligencia, canal e conversa continuam exigindo prova.
-    // Identidade depende de Preparacao, e a Preparacao desta versao ainda nao
-    // foi provada: herda-la deixaria um checkpoint que `retomar` reabre.
-    assert_eq!(herdadas, vec![Etapa::Idioma, Etapa::Destino]);
+    assert_eq!(
+        herdadas,
+        vec![Etapa::Idioma, Etapa::Destino, Etapa::Identidade]
+    );
     assert_eq!(s.estado(Etapa::Idioma), EstadoEtapa::Validado);
     assert_eq!(s.estado(Etapa::Destino), EstadoEtapa::Validado);
-    assert_eq!(s.estado(Etapa::Identidade), EstadoEtapa::NaoIniciado);
-    // O que foi herdado sobrevive a ida e volta pelo checkpoint.
-    let volta = Setup::retomar(s.checkpoint()).unwrap();
-    assert_eq!(volta.estado(Etapa::Idioma), EstadoEtapa::Validado);
-    assert_eq!(volta.estado(Etapa::Destino), EstadoEtapa::Validado);
+    assert_eq!(s.estado(Etapa::Identidade), EstadoEtapa::Validado);
     for pendente in [
         Etapa::Preparacao,
         Etapa::Inteligencia,
@@ -795,16 +815,14 @@ fn herdar_libera_a_preparacao_mas_nao_conclui_a_jornada() {
     .unwrap();
 
     // As dependencias do destino ja estao satisfeitas: a preparacao pode
-    // comecar sem refazer idioma/destino.
+    // comecar sem refazer idioma/destino/identidade.
     s.iniciar(Etapa::Preparacao).expect("destino herdado");
-    // Mas o aceite final continua exigindo as etapas nao provadas, inclusive
-    // a identidade, que depende da preparacao.
+    // Mas o aceite final continua exigindo as etapas nao provadas.
     assert_eq!(
         s.pendentes_para_concluir(),
         vec![
             Etapa::Preparacao,
             Etapa::Inteligencia,
-            Etapa::Identidade,
             Etapa::Canal,
             Etapa::TesteConversa
         ]
@@ -919,6 +937,32 @@ fn herdar_nao_pisa_em_etapa_em_curso() {
     assert_eq!(s.estado(Etapa::Preparacao), EstadoEtapa::EmAndamento);
 }
 
+#[test]
+fn identidade_herdada_sobrevive_ao_retomar_do_checkpoint() {
+    // S02: o que a instalacao anterior prova e declaracao persistida mais
+    // presenca no disco — nao depende da preparacao DESTA versao. Um
+    // checkpoint salvo logo apos herdar nao pode reabrir idioma/destino/
+    // identidade ao retomar: se dependessem da preparacao (nao iniciada),
+    // `retomar` os consideraria corrompidos e a heranca seria perdida.
+    let mut s = Setup::novo(Intencao::Atualizar);
+    s.herdar_atualizacao(
+        &escolhas_de_instalacao(Intencao::Atualizar),
+        &obs_instalada(),
+    )
+    .unwrap();
+    let cp = s.checkpoint();
+    let r = Setup::retomar(cp).expect("checkpoint compativel");
+    for etapa in [Etapa::Idioma, Etapa::Destino, Etapa::Identidade] {
+        assert_eq!(
+            r.estado(etapa),
+            EstadoEtapa::Validado,
+            "{etapa:?} herdada nao pode ser reaberta por retomar"
+        );
+    }
+    // E a preparacao continua exigindo prova propria.
+    assert_eq!(r.estado(Etapa::Preparacao), EstadoEtapa::NaoIniciado);
+}
+
 // ── Preparo da jornada de atualizacao (#2085, S02) ─────────────────────────
 
 /// Checkpoint de uma jornada de atualizacao que ja validou destinos e
@@ -943,14 +987,16 @@ fn preparo_de_atualizacao_herda_o_que_a_instalacao_anterior_prova() {
     let escolhas = escolhas_de_instalacao(Intencao::Atualizar);
     let preparo = preparar_atualizacao(&escolhas, None, &obs_instalada()).unwrap();
 
-    // Idioma e destino sao declaracoes persistidas sem dependencia de
-    // preparo. Identidade depende de Preparacao (prova do binario novo) e so
-    // valida depois do pre-voo — herda-la seria evidencia que `retomar`
-    // desfaz.
-    assert_eq!(preparo.herdadas, vec![Etapa::Idioma, Etapa::Destino]);
+    // Idioma, destino e identidade sao declaracoes persistidas; identidade
+    // depende de Destino (a instalacao existe), nao da preparacao DESTA
+    // versao — herda-la sobrevive ao `retomar` (regra da S33).
+    assert_eq!(
+        preparo.herdadas,
+        vec![Etapa::Idioma, Etapa::Destino, Etapa::Identidade]
+    );
     assert_eq!(
         preparo.setup.estado(Etapa::Identidade),
-        EstadoEtapa::NaoIniciado
+        EstadoEtapa::Validado
     );
     assert!(preparo.divergencias.is_empty());
     assert_eq!(preparo.setup.intencao(), Intencao::Atualizar);
@@ -1058,11 +1104,15 @@ fn preparo_retoma_e_reconcilia_antes_de_registrar_a_versao_nova() {
     assert_eq!(preparo.setup.estado(Etapa::Idioma), EstadoEtapa::Validado);
     assert_eq!(preparo.setup.estado(Etapa::Destino), EstadoEtapa::Validado);
     // Tudo o que foi provado com o binario anterior e os seus dependentes
-    // reabre: o 0.6.0 nao herdou a evidencia do 0.5.4.
+    // reabre: o 0.6.0 nao herdou a evidencia do 0.5.4. Identidade depende de
+    // Destino, nao do binario, e sobrevive a troca de versao.
+    assert_eq!(
+        preparo.setup.estado(Etapa::Identidade),
+        EstadoEtapa::Validado
+    );
     for reaberta in [
         Etapa::Preparacao,
         Etapa::Inteligencia,
-        Etapa::Identidade,
         Etapa::Canal,
         Etapa::TesteConversa,
     ] {

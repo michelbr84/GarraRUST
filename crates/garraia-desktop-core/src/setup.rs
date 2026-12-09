@@ -128,7 +128,13 @@ impl Etapa {
         match self {
             Etapa::Idioma | Etapa::Destino => &[],
             Etapa::Preparacao => &[Etapa::Destino],
-            Etapa::Inteligencia | Etapa::Identidade | Etapa::Canal => &[Etapa::Preparacao],
+            // A identidade (nome e prompt) mora no arquivo de escolhas e so
+            // precisa da instalacao de destino para existir. Uma atualizacao
+            // herda a identidade anterior; se ela dependesse da preparacao
+            // desta versao (nao iniciada no momento em que herda), `retomar`
+            // reabriria a heranca como checkpoint corrompido.
+            Etapa::Identidade => &[Etapa::Destino],
+            Etapa::Inteligencia | Etapa::Canal => &[Etapa::Preparacao],
             Etapa::TesteConversa => &[Etapa::Inteligencia, Etapa::Identidade, Etapa::Canal],
         }
     }
