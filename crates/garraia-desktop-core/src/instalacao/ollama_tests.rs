@@ -382,6 +382,8 @@ fn linha_tardia_depois_de_success_nao_desfaz_o_pull() {
     pull.alimentar(r#"{"status":"success"}"#).expect("success");
     pull.alimentar(r#"{"error":"connection reset"}"#)
         .expect("linha tardia e ignorada");
+    pull.alimentar(r#"{"status":"#)
+        .expect("pedaco truncado depois de success e ignorado");
     pull.finalizar();
     assert!(pull.concluido());
     assert!(!pull.retomavel());

@@ -206,14 +206,10 @@ impl Pull {
     /// recebe um último pedaço vazio. Depois de `success` o pull está
     /// concluído e nenhuma linha tardia muda isso.
     pub fn alimentar(&mut self, linha: &str) -> Result<(), ErroOllama> {
-        if linha.trim().is_empty() {
+        if linha.trim().is_empty() || self.estado == EstadoPull::Completo {
             return Ok(());
         }
         let l: LinhaPull = serde_json::from_str(linha).map_err(|_| ErroOllama::LinhaInvalida)?;
-
-        if self.estado == EstadoPull::Completo {
-            return Ok(());
-        }
 
         if let Some(motivo) = l.error {
             self.estado = EstadoPull::Falhou;

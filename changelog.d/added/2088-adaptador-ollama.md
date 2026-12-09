@@ -10,3 +10,5 @@
   falha de memória, modelo ausente e troca de modelo com alternativas explícitas (modelo menor,
   CPU, online) oferecidas ao usuário, nunca aplicadas sozinhas. Camada anunciada só com `total`
   já entra no percentual, e `llama3` e `llama3:latest` são o mesmo modelo.
+  Linha em branco do stream do pull e ignorada, e depois de `success` nenhuma linha tardia
+  (erro ou pedaco truncado) desfaz o pull concluido.
