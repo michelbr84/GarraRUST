@@ -422,6 +422,8 @@ mod sonda_tests;
 mod tests;
 #[cfg(test)]
 mod trava_tests;
+#[cfg(test)]
+mod windows_tests;
 
 pub mod artefato;
 pub mod atualizacao;
@@ -436,3 +438,4 @@ pub mod provedor_online;
 pub mod recuperacao;
 pub mod sonda;
 pub mod trava;
+pub mod windows;
