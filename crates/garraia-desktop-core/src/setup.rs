@@ -343,7 +343,8 @@ pub struct Observacao {
 }
 
 /// Diferenca entre o que o checkpoint afirma e o que existe agora.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "tipo", rename_all = "snake_case")]
 pub enum Divergencia {
     /// As evidencias de preparacao foram coletadas com outra versao do
     /// programa (ou o programa nao foi encontrado).
@@ -821,6 +822,91 @@ impl Setup {
         self.concluido = false;
         reabertas
     }
+}
+
+/// Resultado de preparar a jornada de atualizacao (#2085, S02).
+///
+/// `setup` ja reflete o que a instalacao anterior prova; a casca persiste
+/// [`Setup::checkpoint`] com [`gravar_checkpoint`]. `herdadas` e
+/// `divergencias` existem para a interface explicar o que foi aproveitado e o
+/// que mudou — nada disso e silencioso.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparoAtualizacao {
+    /// Jornada retomada e reconciliada com o disco.
+    pub setup: Setup,
+    /// Etapas que deixaram de estar nao iniciadas por heranca.
+    pub herdadas: Vec<Etapa>,
+    /// Diferencas entre o checkpoint anterior e o que existe agora.
+    pub divergencias: Vec<Divergencia>,
+}
+
+/// Por que o preparo da jornada de atualizacao foi recusado (#2085, S02).
+#[derive(Debug, thiserror::Error)]
+pub enum ErroPreparo {
+    /// As escolhas persistidas nao passam na validacao do contrato.
+    #[error("as escolhas do Setup nao passam na validacao: {0}")]
+    EscolhasInvalidas(#[from] ErroEscolha),
+    /// O checkpoint e de outra intencao: retomar misturaria jornadas.
+    #[error("o checkpoint e de '{checkpoint:?}' e as escolhas sao de '{escolhas:?}'")]
+    CheckpointDeOutraIntencao {
+        /// Intencao gravada no checkpoint.
+        checkpoint: Intencao,
+        /// Intencao das escolhas atuais.
+        escolhas: Intencao,
+    },
+    /// O checkpoint lido nao descreve uma jornada valida.
+    #[error("retomar o checkpoint do Setup: {0}")]
+    Retomada(#[from] ErroCheckpoint),
+    /// A instalacao anterior nao sustenta a heranca pedida.
+    #[error("herdar a instalacao anterior: {0}")]
+    Heranca(#[from] ErroHeranca),
+}
+
+/// Prepara a jornada de atualizacao a partir do que a instalacao anterior
+/// prova no disco (#2085, S02).
+///
+/// Recebe as escolhas, o checkpoint da execucao anterior (se houver) e o que a
+/// casca encontrou agora; devolve a [`Setup`] retomada, as etapas herdadas e
+/// as divergencias relatadas. O preparo **nao toca no disco**: quem grava o
+/// checkpoint devolvido e a casca, com [`gravar_checkpoint`], e uma recusa nao
+/// deixa jornada pela metade em lugar nenhum.
+///
+/// Ordem deliberada: reconciliar **antes** de registrar a versao nova.
+/// Registrar primeiro apagaria a divergencia (o registro passaria a coincidir
+/// com o observado) e a pessoa perderia o aviso de que o binario mudou.
+pub fn preparar_atualizacao(
+    escolhas: &Escolhas,
+    checkpoint: Option<CheckpointSetup>,
+    obs: &Observacao,
+) -> Result<PreparoAtualizacao, ErroPreparo> {
+    escolhas.validar()?;
+    let mut setup = match checkpoint {
+        Some(cp) => {
+            if cp.intencao != escolhas.intencao {
+                return Err(ErroPreparo::CheckpointDeOutraIntencao {
+                    checkpoint: cp.intencao,
+                    escolhas: escolhas.intencao,
+                });
+            }
+            Setup::retomar(cp)?
+        }
+        None => Setup::novo(escolhas.intencao),
+    };
+    let herdadas = match setup.intencao() {
+        Intencao::Atualizar | Intencao::Reparar => setup.herdar_atualizacao(escolhas, obs)?,
+        // Instalacao nova nao tem o que herdar: o disco pode ate ter restos de
+        // uma instalacao removida, e nada ali e evidencia desta jornada.
+        Intencao::Instalar => Vec::new(),
+    };
+    let divergencias = setup.reconciliar(obs);
+    if let Some(versao) = obs.versao_programa.as_deref() {
+        setup.registrar_versao(versao);
+    }
+    Ok(PreparoAtualizacao {
+        setup,
+        herdadas,
+        divergencias,
+    })
 }
 
 /// O caminho do checkpoint dentro de `config_dir`.

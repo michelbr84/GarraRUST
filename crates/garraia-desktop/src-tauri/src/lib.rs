@@ -116,6 +116,7 @@ pub fn run() {
             setup::setup_escolhas_gravar,
             setup::setup_checkpoint_ler,
             setup::setup_checkpoint_gravar,
+            setup::setup_atualizacao_preparar,
         ])
         .build(tauri::generate_context!())
         .expect("error while running garraia-desktop")
