@@ -518,7 +518,7 @@ impl SandboxPolicy {
 
     /// O nucleo de [`Self::wrap_command_nomeado`], com plataforma e sonda
     /// injetadas.
-    fn wrap_command_nomeado_com(
+    pub(crate) fn wrap_command_nomeado_com(
         &self,
         alvo_unix: bool,
         disponivel: impl Fn(&SandboxBackend) -> bool,
