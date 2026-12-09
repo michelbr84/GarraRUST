@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
 """Trava de release: o commit que vai ser publicado passou pelos gates.
 
-O `release.yml` roda para qualquer tag `v*` empurrada, e uma tag pode apontar
-para qualquer commit — inclusive um que nunca entrou numa branch protegida ou
-cujos checks falharam. Este script e o primeiro job da release; todos os
-outros dependem dele. Ele so aprova quando:
+O `release.yml` e o `deploy.yml` rodam para qualquer tag `v*` empurrada, e uma
+tag pode apontar para qualquer commit. Este script e o primeiro job dos dois;
+todos os outros dependem dele. Ele so aprova quando TODAS as evidencias abaixo
+existem — evidencia ausente reprova:
 
-1. o commit esta contido numa branch de release protegida (`main` ou
-   `maint/*`), isto e, chegou la por PR, sem force push;
-2. as regras efetivas dessa branch (as que o GitHub aplica, lidas da API)
+1. o evento e o push de uma tag `v*` e a tag aponta exatamente para o commit
+   do run (`workflow_dispatch` e recusado: ele criaria a tag no proprio run);
+2. o commit e o merge de um PR ja mesclado numa branch de release (`main` ou
+   `maint/*`);
+3. as regras efetivas dessa branch (as que o GitHub aplica, lidas da API)
    exigem PR, bloqueiam force push e exclusao e listam checks obrigatorios;
-3. cada um desses checks obrigatorios terminou com sucesso NO PROPRIO commit
-   (o run disparado pelo push na branch). Enquanto algum estiver rodando, o
-   script espera ate o prazo; um check que falhou reprova na hora.
+4. o PR tem as aprovacoes que essas regras exigem, de alguem que nao e o
+   autor;
+5. cada check obrigatorio terminou com sucesso NO PROPRIO commit (o run
+   disparado pelo push na branch). Enquanto algum estiver rodando, o script
+   espera ate o prazo; um check que falhou reprova na hora.
+
+O commit aprovado sai em `sha` no `$GITHUB_OUTPUT`: os jobs de publicacao
+conferem que estao publicando exatamente ele.
 
 `success`, `neutral` e `skipped` contam como sucesso, o mesmo criterio que o
 GitHub usa para liberar o merge com checks obrigatorios.
@@ -69,6 +76,42 @@ def required_contexts(rules: list[dict]) -> list[str]:
             if ctx and ctx not in nomes:
                 nomes.append(ctx)
     return nomes
+
+
+def tag_problem(event: str, ref: str) -> str | None:
+    if event != "push":
+        return f"evento {event!r}: release so por push de tag"
+    if not ref.startswith("refs/tags/v"):
+        return f"ref {ref!r} nao e uma tag v*"
+    return None
+
+
+def required_approvals(rules: list[dict]) -> int:
+    n = 0
+    for r in rules:
+        if r.get("type") == "pull_request":
+            n = max(n, int((r.get("parameters") or {}).get("required_approving_review_count") or 0))
+    return n
+
+
+def approvers(reviews: list[dict], author: str) -> list[str]:
+    """Quem aprovou, pelo ultimo review de cada pessoa, sem contar o autor.
+    Um `CHANGES_REQUESTED` ou `DISMISSED` posterior anula a aprovacao."""
+    ultimo: dict[str, str] = {}
+    for rv in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
+        quem = (rv.get("user") or {}).get("login")
+        estado = rv.get("state")
+        if not quem or quem == author or estado == "COMMENTED":
+            continue
+        ultimo[quem] = estado
+    return sorted(q for q, e in ultimo.items() if e == "APPROVED")
+
+
+def merged_pr_for(pulls: list[dict], sha: str, branch: str) -> dict | None:
+    for pr in pulls:
+        if pr.get("merged_at") and pr.get("merge_commit_sha") == sha and (pr.get("base") or {}).get("ref") == branch:
+            return pr
+    return None
 
 
 def latest_results(check_runs: list[dict], statuses: list[dict]) -> dict[str, tuple[str, str | None]]:
@@ -144,9 +187,9 @@ class Api:
         return itens
 
 
-def protected_branch_containing(api: Api, repo: str, sha: str) -> tuple[str, list[str]] | str:
-    """(branch, checks obrigatorios) da primeira branch de release protegida
-    que contem o commit, ou a explicacao de por que nenhuma serve."""
+def protected_branch_containing(api: Api, repo: str, sha: str) -> tuple[str, list[dict]] | str:
+    """(branch, regras efetivas) da primeira branch de release protegida que
+    contem o commit, ou a explicacao de por que nenhuma serve."""
     motivos = []
     branches = [b["name"] for b in api.paged(f"/repos/{repo}/branches") if is_release_branch(b["name"])]
     for nome in sorted(branches, key=lambda n: (n != "main", n)):
@@ -159,7 +202,7 @@ def protected_branch_containing(api: Api, repo: str, sha: str) -> tuple[str, lis
         if problema:
             motivos.append(f"{nome} contem o commit mas nao esta protegida ({problema})")
             continue
-        return nome, required_contexts(regras)
+        return nome, regras
     if not motivos:
         motivos.append("nenhuma branch de release (main, maint/*) contem o commit")
     return "; ".join(motivos)
@@ -169,6 +212,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--repo", required=True)
     ap.add_argument("--sha", required=True)
+    ap.add_argument("--ref", default=os.environ.get("GITHUB_REF", ""))
+    ap.add_argument("--event", default=os.environ.get("GITHUB_EVENT_NAME", ""))
     ap.add_argument("--wait-minutes", type=float, default=90)
     ap.add_argument("--poll-seconds", type=float, default=60)
     a = ap.parse_args(argv)
@@ -177,12 +222,37 @@ def main(argv: list[str] | None = None) -> int:
         print("::error::GH_TOKEN ausente", file=sys.stderr)
         return 2
     api = Api(token)
+
+    def recusa(motivo: str) -> int:
+        print(f"::error::release recusada para {a.sha}: {motivo}", file=sys.stderr)
+        return 1
+
+    problema = tag_problem(a.event, a.ref)
+    if problema:
+        return recusa(problema)
+    tag = a.ref[len("refs/tags/"):]
+    alvo = api.get(f"/repos/{a.repo}/git/ref/tags/{urllib.parse.quote(tag, safe='')}")["object"]
+    for _ in range(5):  # tag anotada aponta para um objeto tag
+        if alvo.get("type") != "tag":
+            break
+        alvo = api.get(f"/repos/{a.repo}/git/tags/{alvo['sha']}")["object"]
+    if alvo.get("type") != "commit" or alvo.get("sha") != a.sha:
+        return recusa(f"a tag {tag} aponta para {alvo.get('sha')}, nao para o commit do run")
     origem = protected_branch_containing(api, a.repo, a.sha)
     if isinstance(origem, str):
-        print(f"::error::release recusada para {a.sha}: {origem}", file=sys.stderr)
-        return 1
-    branch, obrigatorios = origem
-    print(f"commit {a.sha} esta em {branch}; checks obrigatorios: {', '.join(obrigatorios)}")
+        return recusa(origem)
+    branch, regras = origem
+    obrigatorios = required_contexts(regras)
+    pr = merged_pr_for(api.paged(f"/repos/{a.repo}/commits/{a.sha}/pulls"), a.sha, branch)
+    if not pr:
+        return recusa(f"o commit nao e o merge de um PR mesclado em {branch}")
+    autor = (pr.get("user") or {}).get("login") or ""
+    aprovaram = approvers(api.paged(f"/repos/{a.repo}/pulls/{pr['number']}/reviews"), autor)
+    exigidas = required_approvals(regras)
+    if len(aprovaram) < exigidas:
+        return recusa(f"PR #{pr['number']} tem {len(aprovaram)} aprovacao(oes); {branch} exige {exigidas}")
+    print(f"tag {tag} -> {a.sha}, merge do PR #{pr['number']} em {branch}; "
+          f"aprovacoes: {len(aprovaram)} (exigidas {exigidas}); checks obrigatorios: {', '.join(obrigatorios)}")
     prazo = time.monotonic() + a.wait_minutes * 60
     while True:
         runs = api.paged(f"/repos/{a.repo}/commits/{a.sha}/check-runs", "check_runs")
@@ -190,6 +260,10 @@ def main(argv: list[str] | None = None) -> int:
         veredito, itens = evaluate(obrigatorios, latest_results(runs, statuses))
         if veredito == "ok":
             print("todos os checks obrigatorios passaram neste commit")
+            saida = os.environ.get("GITHUB_OUTPUT")
+            if saida:
+                with open(saida, "a", encoding="utf-8") as f:
+                    f.write(f"sha={a.sha}\n")
             return 0
         if veredito == "fail":
             print("::error::checks obrigatorios reprovados: " + "; ".join(itens), file=sys.stderr)

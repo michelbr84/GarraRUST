@@ -89,6 +89,44 @@ def test_veredito():
         assert vc.evaluate(obrig, r)[0] == "fail", ruim
 
 
+def test_so_push_de_tag_v_publica():
+    assert vc.tag_problem("push", "refs/tags/v0.5.5") is None
+    assert vc.tag_problem("push", "refs/tags/v0.5.5-rc1") is None
+    for evento, ref in (("workflow_dispatch", "refs/heads/main"), ("workflow_dispatch", "refs/tags/v0.5.5"),
+                        ("push", "refs/heads/main"), ("push", "refs/tags/x0.5.5"), ("", "")):
+        assert vc.tag_problem(evento, ref) is not None, (evento, ref)
+
+
+def test_aprovacoes_nao_contam_o_autor_e_seguem_o_ultimo_review():
+    rv = lambda quem, estado, t: {"user": {"login": quem}, "state": estado, "submitted_at": t}
+    reviews = [
+        rv("autor", "APPROVED", "1"),
+        rv("ana", "APPROVED", "1"),
+        rv("ana", "COMMENTED", "2"),
+        rv("bia", "APPROVED", "1"),
+        rv("bia", "CHANGES_REQUESTED", "3"),
+        rv("caio", "CHANGES_REQUESTED", "1"),
+        rv("caio", "APPROVED", "4"),
+        rv("davi", "APPROVED", "1"),
+        rv("davi", "DISMISSED", "2"),
+    ]
+    assert vc.approvers(reviews, "autor") == ["ana", "caio"]
+    assert vc.required_approvals(REGRAS) == 0
+    regras = [dict(r) for r in REGRAS]
+    regras[2] = {"type": "pull_request", "parameters": {"required_approving_review_count": 1}}
+    assert vc.required_approvals(regras) == 1
+    assert vc.required_approvals([]) == 0
+
+
+def test_o_commit_tem_de_ser_o_merge_de_um_pr_na_branch():
+    pr = {"number": 7, "merged_at": "x", "merge_commit_sha": "abc", "base": {"ref": "maint/v0.5"}}
+    assert vc.merged_pr_for([pr], "abc", "maint/v0.5") is pr
+    assert vc.merged_pr_for([pr], "abc", "main") is None
+    assert vc.merged_pr_for([pr], "def", "maint/v0.5") is None
+    assert vc.merged_pr_for([dict(pr, merged_at=None)], "abc", "maint/v0.5") is None
+    assert vc.merged_pr_for([], "abc", "main") is None
+
+
 def test_release_yml_depende_da_trava_em_todo_job():
     import yaml
 
@@ -113,3 +151,25 @@ def test_release_yml_depende_da_trava_em_todo_job():
         cond = str(job.get("if", ""))
         if "always()" in cond:
             assert "needs.verify-release-commit.result == 'success'" in cond, nome
+    # Quem publica: espera a aprovacao do environment `release`, confere que o
+    # commit e o aprovado pela trava e confere os checksums antes de subir.
+    rel = jobs["release"]
+    assert rel.get("environment") == "release"
+    texto = " ".join(str(p.get("run", "")) for p in rel["steps"])
+    assert "needs.verify-release-commit.outputs.sha" in str(rel) or "APPROVED_SHA" in texto
+    assert "sha256sum -c" in texto
+
+
+def test_deploy_yml_tambem_passa_pela_trava():
+    import yaml
+
+    wf = yaml.safe_load((REPO / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8"))
+    jobs = wf["jobs"]
+    assert "verify-release-commit" in jobs
+    for nome, job in jobs.items():
+        if nome == "verify-release-commit":
+            continue
+        needs = job.get("needs") or []
+        needs = [needs] if isinstance(needs, str) else needs
+        assert "verify-release-commit" in needs, nome
+        assert job.get("environment") == "release", nome
