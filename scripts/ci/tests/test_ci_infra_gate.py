@@ -360,6 +360,21 @@ def test_sha_invalido_no_dispatch_e_recusado(fake, tmp_path):
     assert fake.writes == []
 
 
+def test_gate_concluido_e_reavaliado_depois_de_um_rerun(fake, tmp_path):
+    # run cancelado sem prova -> failure; o dono reexecuta e passa -> a varredura reabre e aprova
+    fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)", conclusion="cancelled")))
+    fake.open_prs = [{"head": {"sha": SHA}, "base": {"ref": "main"}}]
+    run_gate(fake, tmp_path, sha="")
+    assert fake.gate()["conclusion"] == "failure" and fake.gate()["external_id"] == "10:1"
+    n = len(fake.writes)
+    run_gate(fake, tmp_path, sha="")
+    assert len(fake.writes) == n, "mesmo run: nada a reavaliar"
+    fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)")), attempt=2)
+    run_gate(fake, tmp_path, sha="")
+    g = fake.gate()
+    assert g["conclusion"] == "success" and g["external_id"] == "10:2"
+
+
 def test_varredura_avalia_commits_recentes_de_main_e_maint(fake, tmp_path):
     m1, m2, k1 = "1" * 40, "2" * 40, "3" * 40
     fake.branch_heads = {"main": [m1, m2], "maint/v0.5": [k1], "feature/x": ["4" * 40]}

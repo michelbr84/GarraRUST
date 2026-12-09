@@ -44,7 +44,8 @@ workflow `CI` (`Unit tests`, `Test` e `Orphan-process guards`, todos `macos-late
 | sem runner depois da tentativa 3 | **`neutral`**: macOS **nao validado**; o PR recebe uma observacao |
 
 A avaliacao e uma varredura a cada 10 minutos: PRs abertos para `main`/`maint/**` e os commits
-recentes dessas branches (8 da `main`, 3 de cada `maint/*`) cujo gate ainda nao esta concluido. Depois
+recentes dessas branches (8 da `main`, 3 de cada `maint/*`) cujo gate ainda nao esta concluido, ou foi
+concluido sobre outra execucao do CI (cada check guarda o run e a tentativa avaliados; um rerun reabre). Depois
 que o CI termina, o check aparece em ate uns 10 minutos (o agendamento do GitHub pode atrasar).
 
 `neutral` satisfaz o check obrigatorio, mas nao e `success`: o titulo diz "macOS NAO validado" e

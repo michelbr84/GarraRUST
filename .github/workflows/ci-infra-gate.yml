@@ -190,14 +190,20 @@ jobs:
               return max(runs, key=lambda r: r["id"]) if runs else None
 
 
-          def publish(sha, status, conclusion, title, text):
+          def run_key(run):
+              """Qual execucao do CI o gate avaliou: run e tentativa. Um rerun muda a chave."""
+              return f"{run['id']}:{run.get('run_attempt') or 1}" if run else ""
+
+
+          def publish(sha, status, conclusion, title, text, key=""):
               prev = latest_gate(sha)
               out = {"title": title[:250], "summary": text[:60000]}
               if (prev and prev.get("status") == status
                       and prev.get("conclusion") == (conclusion if status == "completed" else None)
-                      and (prev.get("output") or {}).get("title") == out["title"]):
+                      and (prev.get("output") or {}).get("title") == out["title"]
+                      and (prev.get("external_id") or "") == key):
                   return f"inalterado ({prev['id']})"
-              body = {"status": status, "output": out}
+              body = {"status": status, "output": out, "external_id": key}
               if status == "completed":
                   body["conclusion"] = conclusion
                   body["completed_at"] = now()
@@ -277,8 +283,8 @@ jobs:
               return "\n".join(lines)
 
 
-          def evaluate(sha):
-              run = latest_ci_run(sha)
+          def evaluate(sha, run=None):
+              run = run or latest_ci_run(sha)
               if run is None:
                   return {"sha": sha, "gate": publish(sha, "in_progress", None, "Aguardando o CI deste commit",
                                                       "Nenhum run do CI encontrado ainda para este commit."),
@@ -334,7 +340,7 @@ jobs:
                   "de runner do GitHub Actions apos as novas tentativas permitidas. Falha real de codigo ou de "
                   f"seguranca no macOS deixa este check `failure` e bloqueia o merge. Politica: `{POLICY}`.",
               ])
-              gate = publish(sha, status, concl, title, body)
+              gate = publish(sha, status, concl, title, body, run_key(run))
               if concl == "neutral" and "INFRASTRUCTURE_UNAVAILABLE" in kinds:
                   notes = note(sha, run, "\n".join([
                       f"**macOS nao validado neste commit** (`{sha[:12]}`): INFRASTRUCTURE_UNAVAILABLE.", "",
@@ -354,7 +360,7 @@ jobs:
               if SHA_IN:
                   if not re.fullmatch(r"[0-9a-f]{40}", SHA_IN):
                       raise SystemExit("sha invalido: use os 40 caracteres hexadecimais")
-                  return [SHA_IN]
+                  return [(SHA_IN, None)]
               candidates = []
               for page in range(1, 4):
                   prs = get(f"/repos/{REPO}/pulls?state=open&per_page=100&page={page}")
@@ -376,15 +382,20 @@ jobs:
                       continue
                   seen.add(sha)
                   g = latest_gate(sha)
+                  run = None
                   if g and g.get("status") == "completed":
-                      continue
-                  shas.append(sha)
+                      # Concluido vale enquanto o ultimo run do CI for o mesmo que o gate
+                      # avaliou; um rerun (do gate, do dono ou de outro agente) reabre.
+                      run = latest_ci_run(sha)
+                      if run is None or (g.get("external_id") or "") == run_key(run):
+                          continue
+                  shas.append((sha, run))
                   if len(shas) >= MAX_EVALUATIONS:
                       break
               return shas
 
 
-          results = [evaluate(sha) for sha in targets()]
+          results = [evaluate(sha, run) for sha, run in targets()]
           lines = ["## macOS gate", "", "| Commit | Run | Tentativa | Gate | Acao |", "|---|---|---|---|---|"]
           for r in results:
               print(json.dumps(r, ensure_ascii=False))
