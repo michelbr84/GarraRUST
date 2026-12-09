@@ -47,6 +47,67 @@ struct RegisteredTool {
     source: ToolSource,
 }
 
+/// Monta as chamadas de ferramenta de um stream a partir dos eventos.
+///
+/// As chamadas sao guardadas por `index`, na ordem em que apareceram:
+///
+/// - chamadas paralelas num stream OpenAI-compatible chegam em sequencia, sem
+///   um `ContentBlockStop` entre elas — o inicio da seguinte nao apaga a
+///   anterior;
+/// - ha servidor que repete o `id` em todo pedaco de argumento — mesmo indice
+///   e mesmo id e a MESMA chamada, e os argumentos seguem acumulando;
+/// - pedacos de chamadas INTERCALADAS (0,1,0,1) vem precedidos de um inicio
+///   com id vazio para o indice (o marcador de retomada do `openai.rs`), e
+///   cada pedaco vai para a chamada do seu indice;
+/// - ha servidor que manda toda chamada com `index: 0` e ids diferentes — id
+///   diferente no mesmo indice e outra chamada.
+#[derive(Default)]
+struct MontadorDeTools {
+    /// `(index, id, nome, json_dos_argumentos)`.
+    chamadas: Vec<(usize, String, String, String)>,
+    atual: Option<usize>,
+}
+
+impl MontadorDeTools {
+    fn inicio(&mut self, index: usize, id: String, nome: String) {
+        if let Some(pos) = self.chamadas.iter().rposition(|c| c.0 == index) {
+            let c = &mut self.chamadas[pos];
+            if id.is_empty() || c.1.is_empty() || c.1 == id {
+                if c.1.is_empty() {
+                    c.1 = id;
+                }
+                if c.2.is_empty() {
+                    c.2 = nome;
+                }
+                self.atual = Some(pos);
+                return;
+            }
+        }
+        self.chamadas.push((index, id, nome, String::new()));
+        self.atual = Some(self.chamadas.len() - 1);
+    }
+
+    fn argumentos(&mut self, json: &str) {
+        if let Some(pos) = self.atual {
+            self.chamadas[pos].3.push_str(json);
+        }
+    }
+
+    fn fim_do_bloco(&mut self) {
+        self.atual = None;
+    }
+
+    /// `(id, nome, json)` de cada chamada, na ordem de chegada. Uma retomada
+    /// de indice que nunca teve inicio com nome nao e chamada: e descartada.
+    fn fechar(self) -> Vec<(String, String, String)> {
+        self.chamadas
+            .into_iter()
+            .filter(|c| !c.2.is_empty())
+            .map(|(_, id, nome, json)| (id, nome, json))
+            .collect()
+    }
+}
+
 /// What one `replace_mcp_tools` call changed. Returned so callers can log a
 /// real delta instead of "sync ran".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3203,8 +3264,7 @@ impl AgentRuntime {
                 Some(Ok(mut stream)) => {
                     // Consume stream, collecting the full response and forwarding text deltas
                     let mut response_text = String::new();
-                    let mut tool_uses: Vec<(String, String, String)> = Vec::new(); // (id, name, input_json)
-                    let mut current_tool: Option<(String, String, String)> = None;
+                    let mut montador = MontadorDeTools::default();
                     let mut _stop_reason: Option<String> = None;
                     let mut debug_event_count = 0;
 
@@ -3224,18 +3284,14 @@ impl AgentRuntime {
                                 response_text.push_str(&text);
                                 sink.text(text).await;
                             }
-                            Ok(StreamEvent::ToolUseStart { id, name, .. }) => {
-                                current_tool = Some((id, name, String::new()));
+                            Ok(StreamEvent::ToolUseStart { index, id, name }) => {
+                                montador.inicio(index, id, name);
                             }
                             Ok(StreamEvent::InputJsonDelta(json)) => {
-                                if let Some((_, _, ref mut input)) = current_tool {
-                                    input.push_str(&json);
-                                }
+                                montador.argumentos(&json);
                             }
                             Ok(StreamEvent::ContentBlockStop { .. }) => {
-                                if let Some(tool) = current_tool.take() {
-                                    tool_uses.push(tool);
-                                }
+                                montador.fim_do_bloco();
                             }
                             Ok(StreamEvent::MessageDelta {
                                 stop_reason: sr, ..
@@ -3251,12 +3307,10 @@ impl AgentRuntime {
                         debug_event_count += 1;
                     }
 
-                    // Some OpenAI-compatible streaming APIs (e.g. OpenRouter via /v1/chat/completions)
-                    // don't emit an explicit ContentBlockStop event for tool calls.
-                    // If we ended the stream and still have a pending tool, flush it so it executes.
-                    if let Some(tool) = current_tool.take() {
-                        tool_uses.push(tool);
-                    }
+                    // As chamadas saem todas aqui, no fim do stream: ha API
+                    // OpenAI-compatible que nao manda ContentBlockStop por
+                    // chamada, so o `finish_reason`.
+                    let mut tool_uses = montador.fechar();
 
                     if let Some(e) = stream_broke {
                         // Mesma regra do #1048 (turno vazio): se nada ainda

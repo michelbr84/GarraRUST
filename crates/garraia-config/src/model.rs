@@ -607,6 +607,14 @@ pub struct McpHttpConfig {
     #[serde(default)]
     pub allow_agent: bool,
 
+    /// Nivel de acesso de uma execucao de `garra_agent` por esta ponte:
+    /// `consultation` (default: so o LLM, nenhuma tool), `read_only` ou
+    /// `restricted_execution`. O mesmo vocabulario de `GARRAIA_MCP_ACCESS_LEVEL`
+    /// no MCP stdio; valor desconhecido vale `consultation`. `allow_agent`
+    /// continua sendo o interruptor: sozinho ele nao da tool nenhuma.
+    #[serde(default = "default_mcp_http_agent_access_level")]
+    pub agent_access_level: String,
+
     /// Execucoes de `garra_agent` por minuto, na janela da ponte inteira. Orcamento
     /// PROPRIO (sessao `mcp-http-agent`): nunca divide o de envio nem o de
     /// `garra_ask`. Default baixo de proposito, porque cada execucao pode rodar
@@ -824,6 +832,7 @@ impl Default for McpHttpConfig {
             ask_allowed_models: Vec::new(),
             ask_budget_per_minute: default_mcp_http_ask_budget_per_minute(),
             allow_agent: false,
+            agent_access_level: default_mcp_http_agent_access_level(),
             agent_budget_per_minute: default_mcp_http_agent_budget_per_minute(),
             agent_max_seconds: default_mcp_http_agent_max_seconds(),
             orchestrators: Vec::new(),
@@ -1652,6 +1661,10 @@ fn default_transport() -> String {
     "stdio".to_string()
 }
 
+fn default_mcp_http_agent_access_level() -> String {
+    "consultation".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpServerConfig {
     /// Shell command to run (stdio transport).
@@ -1681,6 +1694,49 @@ pub struct McpServerConfig {
 
     /// Whether this server is enabled (default: true)
     pub enabled: Option<bool>,
+
+    /// O nivel de acesso que as tools deste servidor exercem em nome de quem
+    /// chama: `consultation`, `read_only` ou `restricted_execution`. E o
+    /// operador quem declara. Ausente ou desconhecido, o gateway NAO registra
+    /// as tools do servidor — e isso que impede um turno de canal remoto de
+    /// alcancar, por uma ponte, o terminal de outro agente. Declarado, ele so
+    /// entra se o nivel nao passar do que o proprio gateway pode (`read_only`
+    /// sem sandbox verificado).
+    #[serde(
+        default,
+        alias = "delegationLevel",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub delegation_level: Option<String>,
+
+    /// O que o servidor e, para a politica de autorizacao: `standard` (MCP
+    /// convencional: busca, calendario, banco, n8n...), `agent` (ponte para
+    /// outro agente) ou `execution` (executa comando ou codigo). Sem `kind` o
+    /// servidor e desconhecido e o gateway nao registra as tools dele; o
+    /// `filesystem` de referencia dispensa (o gateway confina os caminhos).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+
+    /// `standard`: das tools em `allowed_tools`, as que o operador autoriza a
+    /// escrever ou a ter efeito externo. As outras entram como leitura — e
+    /// saem se o proprio servidor as anotar como escrita.
+    #[serde(default, alias = "writeTools", skip_serializing_if = "Vec::is_empty")]
+    pub write_tools: Vec<String>,
+
+    /// `standard` por stdio: o operador aceita que este programa LOCAL rode
+    /// com os direitos do usuario. Sem isto ele nao entra no gateway: um
+    /// processo local alcanca o que o usuario alcanca, seja qual for o `kind`.
+    #[serde(
+        default,
+        alias = "trustLocalProcess",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub trust_local_process: bool,
+
+    /// `agent`/`execution`: a identidade que o atestado do servidor tem de
+    /// trazer. Ausente, vale a que ele atestar.
+    #[serde(default, alias = "agentId", skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
 
     /// Window, in seconds, of every call to this server (spawn + handshake,
     /// `tools/list`, `resources/*`, `prompts/*`, each `tools/call`). Absent =

@@ -1515,6 +1515,7 @@ async fn sem_orquestradores_o_dono_segue_como_antes() {
 fn config_com_agent(endereco_falso: &str, allow_agent: bool, orcamento: u32) -> AppConfig {
     let mut config = config_com_ask(endereco_falso, false, &[], 10);
     config.gateway.mcp_http.allow_agent = allow_agent;
+    config.gateway.mcp_http.agent_access_level = "restricted_execution".to_string();
     config.gateway.mcp_http.agent_budget_per_minute = orcamento;
     config
 }
@@ -1567,6 +1568,7 @@ fn com_llm_falso(mut config: AppConfig, endereco_falso: &str) -> AppConfig {
 fn config_agent_para(endereco: &str) -> AppConfig {
     let mut config = config_de(Ligacao::leitura());
     config.gateway.mcp_http.allow_agent = true;
+    config.gateway.mcp_http.agent_access_level = "restricted_execution".to_string();
     com_llm_falso(config, endereco)
 }
 
@@ -1678,6 +1680,7 @@ async fn orcamento_de_agent_e_proprio_e_nao_divide_com_ask() {
     let endereco = MockEndpoint::start().await;
     let mut config = config_com_ask(&endereco.uri(), true, &[], 1);
     config.gateway.mcp_http.allow_agent = true;
+    config.gateway.mcp_http.agent_access_level = "restricted_execution".to_string();
     config.gateway.mcp_http.agent_budget_per_minute = 1;
     let router = router_com(config);
 
@@ -1898,6 +1901,14 @@ fn config_agent_com_bash(endereco: &str) -> AppConfig {
 #[cfg(unix)]
 #[tokio::test]
 async fn garra_agent_bash_executa_o_comando_e_devolve_a_saida_ao_modelo() {
+    // `isolated-pod` so vale num processo sem privilegio de host: numa maquina
+    // de desenvolvimento com o usuario no grupo `docker`, a regra nova recusa o
+    // perfil declarado e nao ha `bash` — o desfecho certo ali, afirmado em
+    // `exposicao_do_bash` e no portao de seguranca.
+    if !garraia_agents::isolamento::privilegios_de_host().is_empty() {
+        eprintln!("[skip] processo com privilegio de host: isolated-pod e recusado aqui");
+        return;
+    }
     let falso = MockServer::start().await;
     Mock::given(method("POST"))
         .respond_with(PedeBash {
@@ -2085,6 +2096,7 @@ fn config_jail(
 ) -> AppConfig {
     let mut config = config_com_orquestradores(Ligacao::leitura(), orquestradores, &[]);
     config.gateway.mcp_http.allow_agent = true;
+    config.gateway.mcp_http.agent_access_level = "restricted_execution".to_string();
     config.gateway.mcp_http.agent_budget_per_minute = 20;
     config.data_dir = Some(data_dir);
     com_llm_falso(config, endereco)

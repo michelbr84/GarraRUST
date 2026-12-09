@@ -357,7 +357,20 @@ fn register_cli_tools(
     // subida do `garra chat`. Fora de `sandbox_policy_from` porque no MCP a
     // policy e reconstruida por chamada.
     avisa_cobertura_do_sandbox(&config.agent.sandbox);
-    runtime.register_tool(Box::new(bash_tool));
+    // A MESMA decisao do gateway e do MCP: `bash` e `run_tests` so existem
+    // com isolamento verificado (ou num pod coerente). O pedido de
+    // confirmacao do chat cobre so o tier arriscado, entao ela nao substitui o
+    // sandbox, e a allowlist tambem nao.
+    let perfil = config.execution.perfil();
+    let exposicao_bash = garraia_gateway::bootstrap::exposicao_do_bash(
+        perfil,
+        &politica,
+        !config.agent.bash_allowlist.is_empty(),
+    );
+    garraia_gateway::bootstrap::anuncia_exposicao_do_bash("chat", &exposicao_bash);
+    if exposicao_bash.registra_bash() {
+        runtime.register_tool(Box::new(bash_tool));
+    }
     runtime.register_tool(Box::new(
         GitDiffTool::new(None, None).com_sandbox(politica.clone()),
     ));
@@ -373,7 +386,19 @@ fn register_cli_tools(
         .com_jail(file_jail)
         .com_auditoria_yolo(auditoria_yolo.clone());
     run_tests.set_approval_level(nivel_aprovacao);
-    runtime.register_tool(Box::new(run_tests));
+    let exposicao_run_tests = garraia_gateway::bootstrap::exposicao_de(
+        garraia_gateway::bootstrap::RUN_TESTS,
+        perfil,
+        &politica,
+    );
+    garraia_gateway::bootstrap::anuncia_exposicao_de(
+        "chat",
+        garraia_gateway::bootstrap::RUN_TESTS,
+        &exposicao_run_tests,
+    );
+    if exposicao_run_tests.registra() {
+        runtime.register_tool(Box::new(run_tests));
+    }
     runtime.register_tool(Box::new(WebFetchTool::new(None)));
     // ADR 0020 / epic #1124: tools de hardware. O CLI é interativo — sempre
     // com canal de confirmação (R3/R4 pedem "sim" na própria conversa). O
@@ -5181,16 +5206,41 @@ mod cli_tools_tests {
         for expected in [
             "file_read",
             "file_write",
-            "bash",
             "git_diff",
             "list_dir",
             "repo_search",
-            "run_tests",
             "web_fetch",
         ] {
             assert!(
                 names.iter().any(|n| n == expected),
                 "{expected} ausente em {names:?}"
+            );
+        }
+        // Sem sandbox verificado (o default) o chat NAO tem `bash` nem
+        // `run_tests`, igual ao gateway e ao MCP — e uma allowlist declarada
+        // nao muda isso.
+        for sem_isolamento in ["bash", "run_tests"] {
+            assert!(
+                !names.iter().any(|n| n == sem_isolamento),
+                "{sem_isolamento} registrado sem sandbox: {names:?}"
+            );
+        }
+        let com_allowlist = AgentRuntime::new();
+        let mut config = AppConfig::default();
+        config.agent.bash_allowlist = vec!["*".to_string()];
+        register_cli_tools(
+            &com_allowlist,
+            &config,
+            None,
+            None,
+            vec!["*".to_string()],
+            garraia_common::ApprovalLevel::NeverConfirm,
+        );
+        let names_com_allowlist = com_allowlist.tool_names();
+        for sem_isolamento in ["bash", "run_tests"] {
+            assert!(
+                !names_com_allowlist.iter().any(|n| n == sem_isolamento),
+                "{sem_isolamento} registrado por allowlist/never-confirm: {names_com_allowlist:?}"
             );
         }
         assert!(

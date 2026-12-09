@@ -65,7 +65,7 @@ use std::path::Path;
 /// comando nunca entrava no container: rodava no host, contornando
 /// `--network none` e `--security-opt no-new-privileges`. Fail-closed no
 /// backend ausente, fail-open no conteúdo — o pior dos dois.
-fn sh_quote(s: &str) -> String {
+pub(crate) fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 

@@ -874,9 +874,7 @@ fn tools_capabilities_check(
 fn tools_bash_check(exposicao: &crate::bootstrap::ExposicaoDoBash) -> DiagnosticCheck {
     use crate::bootstrap::{ExposicaoDoBash, MotivoDoBashDesligado};
     let (status, next_step) = match exposicao {
-        ExposicaoDoBash::Sandbox { .. }
-        | ExposicaoDoBash::HostDoPod
-        | ExposicaoDoBash::HostComAllowlist => (CheckStatus::Ok, None),
+        ExposicaoDoBash::Sandbox { .. } | ExposicaoDoBash::HostDoPod => (CheckStatus::Ok, None),
         ExposicaoDoBash::Desligado {
             motivo:
                 MotivoDoBashDesligado::SandboxDesligado | MotivoDoBashDesligado::PlataformaNaoUnix,

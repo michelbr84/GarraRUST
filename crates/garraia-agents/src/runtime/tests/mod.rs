@@ -90,6 +90,8 @@ mod tool_program_gate_e_orcamento;
 mod tool_program_loop_e_streaming;
 mod tool_program_pausa;
 /// #1912: aprovacao, `ToolContext` e pausa leem o MESMO workspace do turno.
+/// Chamadas paralelas num stream OpenAI-compatible: as duas rodam.
+mod tools_paralelas_no_streaming;
 mod workspace_do_turno;
 mod workspace_por_sessao;
 
