@@ -13,7 +13,10 @@
 //!    `%LOCALAPPDATA%` e não eleva; por máquina grava em `%PROGRAMFILES%` e
 //!    exige elevação. Diretório do sistema com escopo por usuário é recusado em
 //!    vez de "corrigido" para por máquina — mudar o destino por conta própria
-//!    é como se misturam duas instalações no mesmo host.
+//!    é como se misturam duas instalações no mesmo host. A comparação é por
+//!    componente e vale para qualquer unidade, para o prefixo `\\?\`, para
+//!    separador repetido e para o nome curto `PROGRA~1`; a casca acrescenta
+//!    os diretórios que observou nas variáveis do sistema.
 //! 2. **Escopo diferente do existente é recusado.** Atualizar uma instalação
 //!    por usuário com um pacote por máquina deixaria dois registros de
 //!    desinstalação e dois diretórios de dados; o usuário precisa remover antes.
@@ -74,6 +77,10 @@ pub struct Instalacao {
     pub escopo: Escopo,
     /// Diretório de programa pretendido.
     pub diretorio: PathBuf,
+    /// Diretórios do sistema que a casca observou (`%ProgramFiles%`,
+    /// `%ProgramFiles(x86)%`, `%ProgramData%`). Somam-se aos nomes
+    /// conhecidos; vazio quando a casca não observou nada.
+    pub diretorios_sistema: Vec<PathBuf>,
     /// O processo já está elevado.
     pub elevado: bool,
     /// O executável instalado está em uso.
@@ -103,8 +110,8 @@ pub enum ErroInstalacao {
     /// Caminho relativo: o destino dependeria do diretório de trabalho.
     #[error("diretorio de instalacao precisa ser absoluto")]
     NaoAbsoluto,
-    /// Caminho com `..`: o alvo real difere do que a checagem compara.
-    #[error("diretorio de instalacao contem '..' e precisa ser normalizado")]
+    /// Caminho com `.` ou `..`: o alvo real difere do que a checagem compara.
+    #[error("diretorio de instalacao contem '.' ou '..' e precisa ser normalizado")]
     NaoNormalizado,
     /// Escopo por usuário apontando para diretório do sistema.
     #[error("escopo por usuario nao pode gravar em diretorio do sistema")]
@@ -142,39 +149,115 @@ pub enum AvisoRemocao {
     DadosPerdidos,
 }
 
-/// Diretórios do sistema em que só o escopo por máquina pode gravar.
-const DIRETORIOS_SISTEMA: [&str; 3] = [
-    r"C:\Program Files",
-    r"C:\Program Files (x86)",
-    r"C:\ProgramData",
+/// Primeiro componente, em qualquer unidade, que só o escopo por máquina
+/// grava. A unidade não entra na comparação: o Windows pode estar em `D:`.
+const NOMES_SISTEMA: [&str; 4] = [
+    "program files",
+    "program files (x86)",
+    "programdata",
+    "windows",
 ];
 
-/// `Path::is_absolute` segue o host, não o alvo: `C:\x` não é absoluto no
-/// Linux. A regra do Windows é letra de unidade com `:` seguida de separador,
-/// ou caminho UNC (`\\servidor\share`).
-fn absoluto_windows(caminho: &str) -> bool {
-    if caminho.starts_with(r"\\") {
-        return true;
+/// Prefixo dos nomes curtos (8.3) de `Program Files`, `Program Files (x86)`
+/// e `ProgramData`: `PROGRA~1`, `PROGRA~2`, `PROGRA~3`. Qual número aponta
+/// para qual diretório depende do volume, então o prefixo inteiro é tratado
+/// como diretório do sistema.
+const PREFIXO_CURTO_SISTEMA: &str = "progra~";
+
+/// Raiz de um caminho absoluto do Windows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Raiz {
+    /// Letra de unidade, em minúscula.
+    Unidade(char),
+    /// Caminho UNC (`\\servidor\share`); servidor e share são os dois
+    /// primeiros componentes.
+    Unc,
+}
+
+/// Caminho já separado em componentes comparáveis.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Partes {
+    raiz: Raiz,
+    /// Componentes em minúscula, sem vazio, sem ponto ou espaço final.
+    componentes: Vec<String>,
+}
+
+/// Separa o caminho pela regra do **Windows**, não a do host:
+/// `Path::is_absolute` segue o host, e `C:\x` não é absoluto no Linux.
+///
+/// Absoluto é letra de unidade com `:` seguida de separador, ou UNC com
+/// servidor e share. Os prefixos de dispositivo `\\?\` e `\\.\` são
+/// retirados antes, para que `\\?\C:\Program Files` seja comparado como
+/// `C:\Program Files`. Separador repetido não cria componente; `.` e `..`
+/// são recusados, porque o alvo real deixaria de ser o que a checagem compara.
+fn partes(caminho: &str) -> Result<Partes, ErroInstalacao> {
+    let texto = caminho.replace('/', "\\");
+    let (sem_dispositivo, dispositivo) = match texto
+        .strip_prefix(r"\\?\")
+        .or_else(|| texto.strip_prefix(r"\\.\"))
+    {
+        Some(resto) => (resto, true),
+        None => (texto.as_str(), false),
+    };
+    let unc_de_dispositivo = dispositivo
+        .then(|| sem_dispositivo.get(..4))
+        .flatten()
+        .filter(|inicio| inicio.eq_ignore_ascii_case(r"UNC\"))
+        .and_then(|_| sem_dispositivo.get(4..));
+    let (raiz, resto) = if let Some(resto) = unc_de_dispositivo {
+        (Raiz::Unc, resto)
+    } else if let Some(resto) = sem_dispositivo.strip_prefix(r"\\").filter(|_| !dispositivo) {
+        (Raiz::Unc, resto)
+    } else {
+        let mut letras = sem_dispositivo.chars();
+        match (letras.next(), letras.next(), letras.next()) {
+            (Some(unidade), Some(':'), Some('\\')) if unidade.is_ascii_alphabetic() => {
+                (Raiz::Unidade(unidade.to_ascii_lowercase()), letras.as_str())
+            }
+            _ => return Err(ErroInstalacao::NaoAbsoluto),
+        }
+    };
+    let mut componentes = Vec::new();
+    for bruto in resto.split('\\').filter(|c| !c.is_empty()) {
+        if bruto == "." || bruto == ".." {
+            return Err(ErroInstalacao::NaoNormalizado);
+        }
+        // O Windows ignora ponto e espaço no fim do nome: `Program Files.`
+        // abre `Program Files`.
+        let nome = bruto.trim_end_matches(['.', ' ']);
+        if nome.is_empty() {
+            return Err(ErroInstalacao::NaoNormalizado);
+        }
+        componentes.push(nome.to_lowercase());
     }
-    let b = caminho.as_bytes();
-    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
+    if raiz == Raiz::Unc && componentes.len() < 2 {
+        return Err(ErroInstalacao::NaoAbsoluto);
+    }
+    Ok(Partes { raiz, componentes })
 }
 
-fn normalizado(caminho: &str) -> bool {
-    !caminho
-        .split(['\\', '/'])
-        .any(|componente| componente == "..")
-}
-
-fn em_diretorio_sistema(caminho: &str) -> bool {
-    let baixo = caminho.to_ascii_lowercase().replace('/', "\\");
-    DIRETORIOS_SISTEMA.iter().any(|dir| {
-        let dir = dir.to_ascii_lowercase();
-        baixo == dir
-            || baixo
-                .strip_prefix(&dir)
-                .is_some_and(|resto| resto.starts_with('\\'))
-    })
+/// O destino fica em diretório que só o escopo por máquina grava?
+///
+/// Vale a lista de nomes conhecidos em qualquer unidade, os nomes curtos
+/// 8.3 e os diretórios que a casca observou em `%ProgramFiles%`,
+/// `%ProgramFiles(x86)%` e `%ProgramData%` (que podem ter sido movidos).
+/// A comparação é por componente: `C:\ProgramData2` não é `C:\ProgramData`.
+/// Compartilhamento administrativo (`\\host\C$\Program Files`) não é
+/// reconhecido aqui.
+fn em_diretorio_sistema(destino: &Partes, observados: &[PathBuf]) -> bool {
+    let por_nome = matches!(destino.raiz, Raiz::Unidade(_))
+        && destino.componentes.first().is_some_and(|primeiro| {
+            NOMES_SISTEMA.contains(&primeiro.as_str())
+                || primeiro.starts_with(PREFIXO_CURTO_SISTEMA)
+        });
+    por_nome
+        || observados.iter().any(|dir| {
+            partes(&dir.to_string_lossy()).is_ok_and(|sistema| {
+                sistema.raiz == destino.raiz
+                    && !sistema.componentes.is_empty()
+                    && destino.componentes.starts_with(&sistema.componentes)
+            })
+        })
 }
 
 /// Decide o que fazer com o pedido, antes de qualquer escrita.
@@ -182,14 +265,10 @@ pub fn decidir(
     pedido: &Instalacao,
     existente: Option<&InstalacaoExistente>,
 ) -> Result<Decisao, ErroInstalacao> {
-    let caminho = pedido.diretorio.to_string_lossy();
-    if !normalizado(&caminho) {
-        return Err(ErroInstalacao::NaoNormalizado);
-    }
-    if !absoluto_windows(&caminho) {
-        return Err(ErroInstalacao::NaoAbsoluto);
-    }
-    if pedido.escopo == Escopo::PorUsuario && em_diretorio_sistema(&caminho) {
+    let destino = partes(&pedido.diretorio.to_string_lossy())?;
+    if pedido.escopo == Escopo::PorUsuario
+        && em_diretorio_sistema(&destino, &pedido.diretorios_sistema)
+    {
         return Err(ErroInstalacao::DestinoDoSistema {
             motivo: MotivoElevacao::PorMaquina,
         });
@@ -202,13 +281,6 @@ pub fn decidir(
             pedido: pedido.escopo,
         });
     }
-    if !formato_suporta_escopo(pedido.formato, pedido.escopo) {
-        // Não há formato sem suporte hoje; a função existe para que um formato
-        // futuro com escopo limitado seja recusado aqui, e não em runtime.
-        return Err(ErroInstalacao::DestinoDoSistema {
-            motivo: MotivoElevacao::PorMaquina,
-        });
-    }
     if pedido.escopo == Escopo::PorMaquina && !pedido.elevado {
         return Ok(Decisao::RequerElevacao {
             motivo: MotivoElevacao::PorMaquina,
@@ -218,14 +290,6 @@ pub fn decidir(
         escopo: pedido.escopo,
         requer_reboot: pedido.processo_em_uso,
     })
-}
-
-/// Ambos os formatos entregues hoje suportam os dois escopos; o por máquina
-/// sempre passa pela checagem de elevação acima.
-pub fn formato_suporta_escopo(formato: Formato, escopo: Escopo) -> bool {
-    match (formato, escopo) {
-        (Formato::Msi, _) | (Formato::Nsis, _) => true,
-    }
 }
 
 /// Plano de desinstalação; dados só saem com pedido explícito.

@@ -10,6 +10,7 @@ fn por_usuario(d: &str) -> Instalacao {
         formato: Formato::Nsis,
         escopo: Escopo::PorUsuario,
         diretorio: dir(d),
+        diretorios_sistema: Vec::new(),
         elevado: false,
         processo_em_uso: false,
     }
@@ -50,6 +51,7 @@ fn instalacao_por_maquina_elevada_prossegue() {
         formato: Formato::Msi,
         escopo: Escopo::PorMaquina,
         diretorio: dir(r"C:\Program Files\Garraia"),
+        diretorios_sistema: Vec::new(),
         elevado: true,
         processo_em_uso: false,
     };
@@ -122,6 +124,7 @@ fn pulo_de_escopo_e_recusado_para_nao_misturar_destinos() {
         formato: Formato::Msi,
         escopo: Escopo::PorMaquina,
         diretorio: dir(r"C:\Program Files\Garraia"),
+        diretorios_sistema: Vec::new(),
         elevado: true,
         processo_em_uso: false,
     };
@@ -144,6 +147,7 @@ fn upgrade_no_mesmo_escopo_e_mesmo_diretorio_prossegue() {
         formato: Formato::Msi,
         escopo: Escopo::PorMaquina,
         diretorio: dir(r"C:\Program Files\Garraia"),
+        diretorios_sistema: Vec::new(),
         elevado: true,
         processo_em_uso: true,
     };
@@ -167,6 +171,7 @@ fn upgrade_no_mesmo_escopo_com_instalacao_existente_prossegue() {
         formato: Formato::Nsis,
         escopo: Escopo::PorUsuario,
         diretorio: dir(r"D:\Garraia"),
+        diretorios_sistema: Vec::new(),
         elevado: false,
         processo_em_uso: false,
     };
@@ -174,7 +179,13 @@ fn upgrade_no_mesmo_escopo_com_instalacao_existente_prossegue() {
         escopo: Escopo::PorUsuario,
         diretorio: dir(r"D:\Garraia"),
     };
-    assert!(decidir(&i, Some(&existente)).is_ok());
+    assert_eq!(
+        decidir(&i, Some(&existente)),
+        Ok(Decisao::Instalar {
+            escopo: Escopo::PorUsuario,
+            requer_reboot: false
+        })
+    );
 }
 
 #[test]
@@ -195,10 +206,148 @@ fn desinstalacao_so_apaga_dados_quando_pedido() {
     );
 }
 
+const DESTINO_DO_SISTEMA: Result<Decisao, ErroInstalacao> = Err(ErroInstalacao::DestinoDoSistema {
+    motivo: MotivoElevacao::PorMaquina,
+});
+
+const ACEITO: Result<Decisao, ErroInstalacao> = Ok(Decisao::Instalar {
+    escopo: Escopo::PorUsuario,
+    requer_reboot: false,
+});
+
 #[test]
-fn ambos_os_formatos_sao_aceitos_por_escopo_suportado() {
-    assert!(formato_suporta_escopo(Formato::Msi, Escopo::PorMaquina));
-    assert!(formato_suporta_escopo(Formato::Msi, Escopo::PorUsuario));
-    assert!(formato_suporta_escopo(Formato::Nsis, Escopo::PorUsuario));
-    assert!(formato_suporta_escopo(Formato::Nsis, Escopo::PorMaquina));
+fn por_usuario_e_recusado_em_toda_grafia_de_diretorio_do_sistema() {
+    for caminho in [
+        r"C:\Program Files",
+        r"C:\Program Files\Garraia",
+        r"c:\program files\garraia",
+        r"C:/Program Files/Garraia",
+        r"C:\Program Files (x86)\Garraia",
+        r"C:\ProgramData\Garraia",
+        r"C:\Windows\Garraia",
+        // Windows fora de C:.
+        r"D:\Program Files\Garraia",
+        r"D:\ProgramData\Garraia",
+        // Prefixos de dispositivo.
+        r"\\?\C:\Program Files\Garraia",
+        r"\\.\C:\Program Files\Garraia",
+        // Separador repetido.
+        r"C:\\Program Files\Garraia",
+        r"C:\Program Files\\Garraia",
+        // Nome curto 8.3.
+        r"C:\PROGRA~1\Garraia",
+        r"C:\progra~2\Garraia",
+        // O Windows ignora ponto e espaco no fim do nome.
+        r"C:\Program Files.\Garraia",
+        r"C:\Program Files \Garraia",
+    ] {
+        assert_eq!(
+            decidir(&por_usuario(caminho), None),
+            DESTINO_DO_SISTEMA,
+            "{caminho} e diretorio do sistema"
+        );
+    }
+}
+
+#[test]
+fn vizinho_de_nome_parecido_nao_e_diretorio_do_sistema() {
+    for caminho in [
+        r"C:\ProgramData2\Garraia",
+        r"C:\Program Files Extra\Garraia",
+        r"C:\Programas\Garraia",
+        r"C:\Users\Maria\Program Files\Garraia",
+        r"\\?\C:\Users\Maria\AppData\Local\Garraia",
+        r"\\servidor\share\Garraia",
+        r"\\?\UNC\servidor\share\Garraia",
+    ] {
+        assert_eq!(
+            decidir(&por_usuario(caminho), None),
+            ACEITO,
+            "{caminho} nao e diretorio do sistema"
+        );
+    }
+}
+
+#[test]
+fn diretorio_do_sistema_observado_pela_casca_e_recusado() {
+    let i = Instalacao {
+        diretorios_sistema: vec![dir(r"E:\Aplicativos"), dir(r"\\srv\apps\sistema")],
+        ..por_usuario(r"e:\aplicativos\Garraia")
+    };
+    assert_eq!(decidir(&i, None), DESTINO_DO_SISTEMA);
+
+    let unc = Instalacao {
+        diretorio: dir(r"\\SRV\apps\sistema\Garraia"),
+        ..i.clone()
+    };
+    assert_eq!(decidir(&unc, None), DESTINO_DO_SISTEMA);
+
+    // Mesmo nome em outra unidade, ou vizinho de nome mais longo, passa.
+    for caminho in [r"F:\Aplicativos\Garraia", r"E:\Aplicativos2\Garraia"] {
+        let fora = Instalacao {
+            diretorio: dir(caminho),
+            ..i.clone()
+        };
+        assert_eq!(decidir(&fora, None), ACEITO, "{caminho}");
+    }
+}
+
+#[test]
+fn diretorio_observado_invalido_nao_recusa_nem_libera_nada() {
+    let i = Instalacao {
+        diretorios_sistema: vec![dir("relativo"), dir(r"C:\"), dir("")],
+        ..por_usuario(r"C:\Users\Maria\AppData\Local\Garraia")
+    };
+    assert_eq!(decidir(&i, None), ACEITO);
+}
+
+#[test]
+fn componente_ponto_e_recusado_como_nao_normalizado() {
+    for caminho in [
+        r"C:\.\Program Files\Garraia",
+        r"C:\Users\Maria\.\Garraia",
+        r"C:\Users\..\Program Files\Garraia",
+        r"C:\Users\ . \Garraia",
+    ] {
+        assert_eq!(
+            decidir(&por_usuario(caminho), None),
+            Err(ErroInstalacao::NaoNormalizado),
+            "{caminho}"
+        );
+    }
+}
+
+#[test]
+fn caminho_sem_raiz_do_windows_nao_e_absoluto() {
+    for caminho in [
+        r"C:Garraia",
+        r"\Garraia",
+        r"..\Garraia",
+        r"\\",
+        r"\\servidor",
+        r"\\?\Garraia",
+        r"\\?\UNC\servidor",
+        "/usr/local/garraia",
+        "",
+    ] {
+        assert_eq!(
+            decidir(&por_usuario(caminho), None),
+            Err(ErroInstalacao::NaoAbsoluto),
+            "{caminho:?}"
+        );
+    }
+}
+
+#[test]
+fn por_maquina_em_diretorio_do_sistema_segue_pela_elevacao() {
+    let i = Instalacao {
+        escopo: Escopo::PorMaquina,
+        ..por_usuario(r"D:\Program Files\Garraia")
+    };
+    assert_eq!(
+        decidir(&i, None),
+        Ok(Decisao::RequerElevacao {
+            motivo: MotivoElevacao::PorMaquina
+        })
+    );
 }
