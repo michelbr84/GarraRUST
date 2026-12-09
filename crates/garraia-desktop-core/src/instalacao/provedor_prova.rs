@@ -16,7 +16,7 @@
 //!   token;
 //! * a chave viaja no cabeçalho, nunca no corpo.
 
-use super::provedor_online::{Escolha, FalhaProvedor, RespostaProvedor, Validacao};
+use super::provedor_online::{Escolha, Etapa, FalhaProvedor, RespostaProvedor, Validacao};
 use super::provedor_online::{Provedor, verificar_resposta};
 use super::provedor_requisicao::{
     ErroRequisicao, Requisicao, requisicao_de_teste, verificar_resposta_anthropic,
@@ -89,4 +89,50 @@ pub fn executar_prova<T: TransporteHttp>(
     validacao.registrar_inferencia(resposta.provedor, &resposta.modelo);
 
     Ok(resposta)
+}
+
+/// Relatório da prova para a interface (e para o checkpoint).
+///
+/// Separa **o que foi provado** do que apenas foi tentado: os três passos são
+/// booleanos próprios, o conteúdo só existe quando a resposta completa do
+/// modelo escolhido chegou e o motivo só existe quando não provou. Nunca
+/// carrega a chave — o construtor não recebe nem guarda credencial.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RelatorioProva {
+    /// As três etapas fecharam para o provedor/modelo escolhidos.
+    pub proved: bool,
+    /// A credencial respondeu (autenticação).
+    pub credencial: bool,
+    /// O modelo escolhido está acessível à credencial.
+    pub acesso: bool,
+    /// A inferência terminou completa, sem stream interrompido nem fallback.
+    pub inferencia: bool,
+    /// Resposta completa do modelo escolhido; `None` quando não provou.
+    pub conteudo: Option<String>,
+    /// Por que não provou; `None` no sucesso.
+    pub motivo: Option<String>,
+}
+
+/// Executa a prova e devolve o relatório que a casca entrega à interface.
+///
+/// Não decide nada por conta própria: o avanço das etapas continua em
+/// [`executar_prova`]. Na falha, o relatório descreve a [`Validacao`] como ela
+/// ficou — e ela não avança em caminho de erro por construção.
+pub fn prova_e_relatorio<T: TransporteHttp>(
+    escolha: &Escolha,
+    chave: &str,
+    transporte: &T,
+) -> RelatorioProva {
+    let mut validacao = Validacao::para(escolha.clone());
+    let resultado = executar_prova(escolha, chave, transporte, &mut validacao);
+    let etapa = validacao.etapa();
+
+    RelatorioProva {
+        proved: validacao.pode_concluir(),
+        credencial: matches!(etapa, Etapa::Credencial | Etapa::Acesso | Etapa::Inferencia),
+        acesso: matches!(etapa, Etapa::Acesso | Etapa::Inferencia),
+        inferencia: matches!(etapa, Etapa::Inferencia),
+        conteudo: resultado.as_ref().ok().map(|r| r.conteudo.clone()),
+        motivo: resultado.as_ref().err().map(ToString::to_string),
+    }
 }

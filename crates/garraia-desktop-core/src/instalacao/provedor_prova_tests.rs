@@ -272,3 +272,65 @@ fn a_chave_nao_aparece_no_corpo_enviado() {
         "a chave vai só no cabeçalho: {corpo}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Relatório da prova: o que a casca entrega à interface
+// ---------------------------------------------------------------------------
+
+#[test]
+fn relatorio_de_sucesso_prova_as_tres_etapas_e_devolve_conteudo() {
+    let escolha = escolha(Provedor::OpenAi, "gpt-4.1-mini");
+    let transporte = TransporteFalso::com(200, &corpo_openai("gpt-4.1-mini", "pong", "stop"));
+
+    let relatorio = prova_e_relatorio(&escolha, "sk-teste-relatorio", &transporte);
+
+    assert!(
+        relatorio.proved,
+        "resposta completa do modelo escolhido prova"
+    );
+    assert!(relatorio.credencial, "autenticação provada");
+    assert!(relatorio.acesso, "acesso ao modelo provado");
+    assert!(relatorio.inferencia, "inferência completa provada");
+    assert_eq!(relatorio.conteudo.as_deref(), Some("pong"));
+    assert_eq!(relatorio.motivo, None);
+
+    let json = serde_json::to_string(&relatorio).expect("relatório serializa");
+    assert!(
+        !json.contains("sk-teste-relatorio"),
+        "a chave nunca vai para a interface: {json}"
+    );
+}
+
+#[test]
+fn relatorio_de_credencial_invalida_nao_prova_etapa_nenhuma() {
+    let escolha = escolha(Provedor::OpenAi, "gpt-4.1-mini");
+    let transporte =
+        TransporteFalso::com(401, r#"{"error":{"message":"Incorrect API key provided"}}"#);
+
+    let relatorio = prova_e_relatorio(&escolha, "sk-invalida", &transporte);
+
+    assert!(!relatorio.proved, "401 não prova nada");
+    assert!(!relatorio.credencial);
+    assert!(!relatorio.acesso);
+    assert!(!relatorio.inferencia);
+    assert_eq!(relatorio.conteudo, None, "sem resposta não há conteúdo");
+    assert!(
+        relatorio.motivo.is_some(),
+        "o motivo da recusa vai para a tela"
+    );
+}
+
+#[test]
+fn relatorio_de_falha_de_rede_nao_prova_e_nomeia_a_rede() {
+    let escolha = escolha(Provedor::OpenRouter, "anthropic/claude-sonnet-4");
+    let transporte = TransporteFalso::sem_rede();
+
+    let relatorio = prova_e_relatorio(&escolha, "sk-or-teste", &transporte);
+
+    assert!(!relatorio.proved);
+    let motivo = relatorio.motivo.expect("falha de rede tem motivo");
+    assert!(
+        motivo.contains("rede"),
+        "motivo distingue rede de provedor: {motivo}"
+    );
+}
