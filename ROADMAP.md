@@ -1274,12 +1274,20 @@ Related: GAR-333 (provisionar `api.garraia.org` com gateway cloud — em aberto 
 - Release pipeline: tag → build → checksum (`SHA256SUMS` + `.sha256` por asset) → publish (GitHub Releases: binários, archives, `.deb`/`.rpm`/AppImage, MSI/NSIS, desktop Linux; imagem no GHCR via `deploy.yml`). Assinatura, crates.io e Docker Hub pendentes.
 - **Cadeia de distribuicao (#2146).** Feito: tag `v*` so por admin; trava `verify-release-commit` (commit de PR mesclado em `main`/`maint/*`, aprovacoes e checks obrigatorios no proprio commit); environment `release` com o dono como revisor, so tags `v*` e sem bypass de admin; chave do updater e keystore Android so nos steps que assinam, no environment, com actions fixadas por SHA e sem cache; CI de PR assina com chave descartavel; `verify_updater_sig.py` e a checagem do certificado do APK recusam assinatura de outra chave; `check_signing_secrets.py` no CI. Melhorias registradas, nenhuma bloqueia release:
   - [ ] Separar build e assinatura: jobs de build sem chave produzem os artefatos e um job de assinatura curto, sem compilar nada, baixa, confere o checksum e assina (hoje o `cargo tauri build` roda os build scripts das dependencias com a chave no ambiente do step).
-  - [ ] Identidade propria para os agentes (GitHub App sem *Administration*, *Environments*, *Secrets* nem *Workflows*) e usuario de sistema separado do dono; depois, aprovacao obrigatoria de nao-autor com *code owner* em `.github/workflows/`, `scripts/release/` e `SECURITY.md`, e *prevent self-review* no environment `release`.
+  - [x] Identidade propria para os agentes: GitHub App sem *Administration*, *Environments*, *Secrets*, *Workflows* nem escrita em *Actions*, com tokens de 1 h emitidos por um servico local em usuario de sistema proprio (a chave da App nao chega aos agentes). Ver `docs/security/credential-management.md` (2026-12-09).
+  - [x] Fase 1 das protecoes: checks obrigatorios so do GitHub Actions; todas as tags so para admin; trava de release ignora commit status (2026-12-09).
+  - [x] Chaves de assinatura no environment `release` e copia offline cifrada com o dono (2026-12-09).
+  - [ ] Fase 2: aprovacao obrigatoria de *code owner* em `main` e `maint/**`, depois que os PRs abertos com a conta do dono forem mesclados ou refeitos pela App.
+  - [ ] Fase 3: releases imutaveis, depois de o `release.yml` publicar prerelease como rascunho antes de enviar os assets (a action fixada publica prerelease direto).
+  - [ ] Remover as copias dos secrets de assinatura no nivel do repositorio, depois da primeira release assinada pelas copias do environment.
+  - [ ] Separacao de usuarios Linux: runner self-hosted de outro projeto, sessoes dos agentes, Hera/Hermes, modelos locais e Hefesto em usuarios proprios; disco compartilhado com permissoes reais.
+  - [ ] Publicar as ferramentas (emissor de tokens, protecoes por fase, backup offline, migracao de secrets) de forma generica, sem padroes da maquina do mantenedor.
+  - [ ] *Required workflows* (rodar o gate de uma ref fixa) exige organizacao; avaliar mover o repositorio para uma organizacao.
   - [ ] Conferir a attestation de proveniencia de cada artefato (`gh attestation verify`) antes de publicar, e publicar o `latest.json` so com artefatos atestados.
   - [ ] Fixar a toolchain Rust dos jobs de release (hoje `stable` do dia, pela action fixada por SHA).
   - [ ] Confirmar que o Dependabot (`github-actions`) atualiza os pins por SHA com o comentario de versao.
   - [ ] Tornar *Changelog fragments* (onde roda `check_signing_secrets.py`) check obrigatorio da `main` e de `maint/**`.
-  - [ ] Procedimento de rotacao pronto antes de precisar: release de transicao com a pubkey nova para o updater; linhagem APK Signature Scheme v3 para o Android; copia offline das chaves atuais com o dono.
+  - [ ] Procedimento de rotacao ensaiado com chaves ficticias: release de transicao com a pubkey nova para o updater; linhagem APK Signature Scheme v3 para o Android (copia offline das chaves atuais: feita).
   - [ ] Assinatura de plataforma: Authenticode (Windows) e notarizacao (macOS).
   - [ ] Entender a vazao baixa do GitHub Actions no repositorio (1 a 4 jobs simultaneos contra 20 do plano) e reduzir jobs por push nos PRs.
 

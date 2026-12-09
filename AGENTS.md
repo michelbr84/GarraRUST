@@ -52,6 +52,13 @@ packages".
   that runs in the `release` environment after `verify-release-commit`. CI for
   pull requests signs with a throwaway key (`scripts/ci/ephemeral-updater-key.sh`)
   or the debug keystore. `scripts/release/check_signing_secrets.py` enforces this.
+- Write to GitHub only with the agents' GitHub App tokens (1 hour, one
+  repository) from the local token issuer, never with the owner's login or a
+  personal token. The App cannot edit workflow files: a change under
+  `.github/workflows/` is proposed in the pull request description and applied
+  by the owner.
+- Do not approve a pull request as a substitute for the owner's review: only the
+  owner, as code owner, can make a pull request mergeable.
 - Never print, log or commit a credential. Use fictitious data in tests.
 - The access model and its current limits are described in
   [docs/releasing.md](docs/releasing.md#agentes-e-credenciais).

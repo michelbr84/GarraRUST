@@ -96,6 +96,15 @@ agents) that work on this repository:
   trust. `scripts/release/check_signing_secrets.py` fails a pull request that
   would hand a signing secret to any other job. Details:
   [docs/releasing.md](docs/releasing.md#chaves-de-assinatura-e-credenciais-de-publicacao).
+- **The release gate trusts only GitHub Actions results.** Required checks of
+  `main` and `maint/**` count only when produced by GitHub Actions, and the
+  release gate ignores commit statuses and check runs from any other app, so a
+  status posted with any write credential cannot replace a failed check.
+- **Every tag is admin-only**, not only `v*`: no other identity can create,
+  move or delete a tag, and therefore cannot publish a release on one.
+- **Signing keys have an offline, encrypted backup** held disconnected by the
+  owner; the passphrase is not stored with it. Recovery and rotation:
+  [docs/security/credential-management.md](docs/security/credential-management.md).
 - **Agents work with their own, non-administrative identity.** Development
   agents may read the repository, push development branches, open and update
   issues and pull requests, read CI results and answer reviews. They must not

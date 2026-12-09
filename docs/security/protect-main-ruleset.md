@@ -11,6 +11,15 @@ divergência entre o JSON commitado e a ruleset live é considerada **drift** e
 precisa ser reconciliada antes que mudanças adicionais sejam aplicadas (ver
 seção [Drift detection](#drift-detection)).
 
+## Atualizacao 2026-12-09
+
+O JSON acima foi realinhado com a ruleset live: 9 checks obrigatorios (os que a tabela abaixo
+lista mais `Test (windows-latest)`, `Unit tests (windows-latest)` e `Unit tests (macos-latest)`),
+sem fila de merge, e **cada check fixado ao GitHub Actions** (`integration_id: 15368`): um commit
+status ou check run de outro app com o mesmo nome nao satisfaz mais a regra. A mesma fixacao vale
+para `maint/**`. A revisao obrigatoria de *code owner* (fase 2) e o resto do modelo estao em
+[`credential-management.md`](credential-management.md).
+
 ## Regras enforçadas
 
 A ruleset aplica os seguintes controles à branch `main`:
