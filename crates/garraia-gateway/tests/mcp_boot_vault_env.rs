@@ -30,6 +30,13 @@ const VALOR_RESOLVIDO: &str = "token-do-cofre-1237";
 
 fn server_stdio(env: HashMap<String, String>) -> garraia_config::McpServerConfig {
     garraia_config::McpServerConfig {
+        // O gateway sem sandbox e `read_only` para fins de delegacao: um
+        // servidor so entra com o nivel declarado pelo operador.
+        delegation_level: Some("consultation".to_string()),
+        kind: Some("agent".to_string()),
+        write_tools: Vec::new(),
+        trust_local_process: false,
+        agent_id: None,
         command: "python3".to_string(),
         args: vec![
             format!(
@@ -37,6 +44,13 @@ fn server_stdio(env: HashMap<String, String>) -> garraia_config::McpServerConfig
                 env!("CARGO_MANIFEST_DIR")
             ),
             "--expose-env".to_string(),
+            // O servidor prova que aplica concessoes com a chave que o gateway
+            // cria no config dir do teste (lida so na hora do atestado).
+            "--attest-key-file".to_string(),
+            format!(
+                "{}/delegation.key",
+                std::env::var("GARRAIA_CONFIG_DIR").expect("config dir do teste")
+            ),
         ],
         env,
         transport: "stdio".to_string(),

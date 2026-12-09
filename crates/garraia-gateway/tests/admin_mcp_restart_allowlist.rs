@@ -94,6 +94,11 @@ fn admin() -> AuthenticatedAdmin {
 /// leave it absent.
 fn config_yml_entry(command: &str, allowed_tools: Vec<String>) -> garraia_config::McpServerConfig {
     garraia_config::McpServerConfig {
+        delegation_level: None,
+        kind: None,
+        write_tools: Vec::new(),
+        trust_local_process: false,
+        agent_id: None,
         command: command.to_string(),
         args: fixture_args(),
         env: HashMap::new(),

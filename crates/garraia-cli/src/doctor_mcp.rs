@@ -354,6 +354,11 @@ mod tests {
 
     fn cfg_stdio() -> McpServerConfig {
         McpServerConfig {
+            delegation_level: None,
+            kind: None,
+            write_tools: Vec::new(),
+            trust_local_process: false,
+            agent_id: None,
             command: "python3".into(),
             args: vec!["server.py".into()],
             env: HashMap::new(),

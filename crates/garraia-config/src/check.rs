@@ -4197,6 +4197,11 @@ mod tests {
     #[test]
     fn vault_ref_sem_cofre_no_env_de_servidor_mcp_avisa() {
         let server = |env: HashMap<String, String>| McpServerConfig {
+            delegation_level: None,
+            kind: None,
+            write_tools: Vec::new(),
+            trust_local_process: false,
+            agent_id: None,
             command: "npx".into(),
             args: vec![],
             env,
@@ -4265,6 +4270,11 @@ mod tests {
         cfg.mcp.insert(
             "broken".into(),
             McpServerConfig {
+                delegation_level: None,
+                kind: None,
+                write_tools: Vec::new(),
+                trust_local_process: false,
+                agent_id: None,
                 command: "".into(),
                 args: vec![],
                 env: HashMap::new(),

@@ -45,6 +45,11 @@ async fn a_failed_http_boot_still_remembers_the_allowlist() {
     config.mcp.insert(
         SERVER.to_string(),
         garraia_config::McpServerConfig {
+            delegation_level: None,
+            kind: None,
+            write_tools: Vec::new(),
+            trust_local_process: false,
+            agent_id: None,
             command: String::new(),
             args: vec![],
             env: HashMap::new(),

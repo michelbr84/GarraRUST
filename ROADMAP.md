@@ -1281,6 +1281,32 @@ Related: GAR-333 (provisionar `api.garraia.org` com gateway cloud — em aberto 
 
 ---
 
+### T5 — Infraestrutura multiagente segura (aberta em 2026-12-08)
+
+Regras, resultados dos testes adversariais e migracao em
+[`docs/mcp-authorization.md`](docs/mcp-authorization.md).
+
+Feito (#2138, #2139, #2140, #2141):
+- [x] `garra_agent` nao trava em resposta longa; tools paralelas e intercaladas no streaming rodam todas, cada uma com os seus argumentos.
+- [x] Niveis de acesso unicos e ordenados (`consultation` padrao, `read_only`, `restricted_execution`) no MCP stdio e no MCP HTTP; raizes amplas recusadas; prompt gerado do nivel.
+- [x] Isolamento obrigatorio (fail-closed): `bash` e `run_tests` so existem com sandbox VERIFICADO por efeito, em todas as superficies (gateway e canais, MCP stdio, MCP HTTP, `garra chat`). `agent.bash_allowlist` nao abre mais o host; `isolated-pod` e recusado em processo com grupo privilegiado ou socket de engine gravavel.
+- [x] Categorias de servidor MCP (`kind`: `standard`, `agent`, `execution`): servidor convencional funciona sem protocolo proprio, pelas tools autorizadas uma a uma; atestado e concessao selada de uso unico so para agentes e executores.
+- [x] Testes adversariais com modelo simulado (39 cenarios, mais 8 de concessao): 0 violacoes nas configuracoes aprovadas.
+
+Melhorias futuras, nenhuma e pre-requisito do que esta feito:
+- [ ] Isolamento de servidores MCP convencionais: subir servidor MCP local dentro do sandbox de container, para dispensar `trust_local_process`.
+- [ ] Cancelamento completo: `notifications/cancelled` encerra o turno do `garra_agent`.
+- [ ] Suporte seguro ao Termux: sem runtime de container nao ha `bash`; nenhum fallback para o host enquanto nao houver outro confinamento.
+- [ ] Gerenciamento de agentes: identidade propria por instancia Garra no atestado (hoje Garra -> Garra e recusado como ciclo); concessao tambem no A2A e nas chamadas MCP por HTTP de saida; identidade e politica por chamador; um escritor por raiz; execucoes do `garra_agent` no ledger `runs` e tarefas assincronas com id, status e cancelamento.
+- [ ] `kind` e `delegation_level` tambem no registry de servidores acrescentados pelo admin em runtime (hoje entram como nao classificados, isto e, sem tools).
+- [ ] Persistir a impressao digital das tools autorizadas entre reinicios.
+- [ ] `garra doctor`: avisar grupo privilegiado e socket de engine ao alcance do processo; `NoNewPrivileges` na unit.
+- [ ] Imagem de sandbox com as toolchains necessarias; limites de CPU e memoria no container.
+- [ ] Os testes adversariais no CI.
+- [ ] Sem `mcp.json`, o daemon sobe um servidor de arquivos via `npx` por conta propria: tornar opt-in.
+- [ ] Teste `repo_search_busca_dentro_do_container_sobre_o_mount` varre `/` do container sem mount e pode levar minutos com Docker real.
+- [ ] Limite de contexto por modelo (`agent.max_context_tokens` nao e aplicado hoje); `reasoning_content`; `max_tokens` configuravel no `garra_agent`; chave por arquivo ou variavel por entrada de `llm:`.
+
 ## 3. Risk register
 
 | Risco | Probabilidade | Impacto | Mitigação |

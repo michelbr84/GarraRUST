@@ -157,6 +157,37 @@ impl Tool for McpTool {
         if let Some(a) = argumentos {
             params = params.with_arguments(a);
         }
+        // Autorizacao transitiva: a concessao desta chamada vai no `_meta`,
+        // posta pela infraestrutura — o modelo nao a ve nem a escolhe. Se ela
+        // nao pode ser emitida (servidor sem prova, sem chave, pedido acima do
+        // que a sessao tem), a chamada NAO sai.
+        match self
+            .manager
+            .concessao_para_chamada(
+                &self.nome_servidor,
+                &context.session_id,
+                context.working_dir.as_deref(),
+                self.timeout,
+            )
+            .await
+        {
+            Ok(Some(selada)) => {
+                let mut meta = rmcp::model::RequestMetaObject::new();
+                meta.0.0.insert(
+                    crate::delegacao::META_DA_CONCESSAO.to_string(),
+                    Value::String(selada),
+                );
+                params.meta = Some(meta);
+            }
+            Ok(None) => {}
+            Err(motivo) => {
+                warn!(tool = %self.nome_completo, %motivo, "mcp: chamada recusada pela autorizacao transitiva");
+                return Ok(ToolOutput::error(
+                    "chamada recusada: este servidor nao pode receber delegacao desta sessao"
+                        .to_string(),
+                ));
+            }
+        }
 
         // Resolve o peer ATUAL a cada chamada (sobrevive a reconexões) e solta
         // o lock de conexões antes de aguardar a resposta.

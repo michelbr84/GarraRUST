@@ -657,6 +657,9 @@ impl ManipuladorMcpHttp {
             // UNICA raiz efetiva das file tools (via `confine`). `None` =>
             // fail-closed, acima.
             working_dir: dir.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            nivel: politica.nivel_do_agente(),
+            concessao: args.delegation.clone(),
+            concessao_de_uso_unico: true,
         };
         // #1626 item 1: sem raiz fixa de operador — a raiz da chamada e so o
         // dir do orquestrador (`working_dir`). `agent.file_roots` NAO alcanca o

@@ -177,6 +177,49 @@ The `provider` enum advertised in the JSON schema
 provider alias configured under `llm:` in `config.yml`. The active
 policy is logged to stderr at startup.
 
+## Access levels (`GARRAIA_MCP_ACCESS_LEVEL`)
+
+Default deny. The level is chosen by the operator of the server process, never
+by the caller or the model.
+
+| Level | Tools the caller sees | What a run can do |
+|---|---|---|
+| `consultation` (default) | `garra_ask` | LLM only: no files, no terminal, no network tool |
+| `read_only` | `garra_ask`, `garra_agent` | `file_read` inside the declared roots; nothing else is registered |
+| `restricted_execution` | `garra_ask`, `garra_agent` | file tools inside the declared roots, web fetch; `bash` only inside a verified container sandbox (rules below), otherwise it does not exist |
+
+- An unknown value means `consultation`. When the variable is present it wins
+  over `GARRAIA_MCP_ENABLE_TOOLS`; when it is absent the old switch keeps its
+  meaning (`1` = the full agent tool, with the old root rules).
+- With a level set, `GARRAIA_MCP_ALLOWED_DIRS` is mandatory and is the only
+  source of roots: no implicit working directory, no `agent.file_roots`. A root
+  is refused when it is `/`, a top-level directory (`/tmp`, `/home`, `/mnt`), a
+  whole volume or home (`/mnt/x`, `/home/x`), anything containing the home, or
+  a dot-directory of the home. Give one workspace per task.
+- `read_only` is an allow-list of tools: a tool added to the agent later stays
+  out until it is listed.
+- `restricted_execution` never means a host shell. `bash` is registered only
+  when the isolation of `agent.sandbox` passes a check by effect (rootless
+  runtime, local image, probe container with no host file, no extra mount, no
+  engine socket, no network). `agent.bash_allowlist` does not open the host.
+  See [mcp-authorization.md](mcp-authorization.md).
+- The same levels apply to the gateway's HTTP MCP bridge through
+  `gateway.mcp_http.agent_access_level` (default `consultation`).
+- A caller that is another agent presents a delegation grant: in the call's
+  `_meta` (`garraia/delegation`, single use), or process-wide in
+  `GARRAIA_DELEGATION`. It can only reduce the level and the directory; a
+  grant that does not verify, has expired or was already used refuses the run.
+- When `<config_dir>/delegation.key` exists the server also lists
+  `garraia_delegation_attest`, an infrastructure tool with which it proves to a
+  Garra client that it enforces grants. It is not meant for models.
+
+Consultation-only entry for an MCP client:
+
+```json
+{ "command": "garra", "args": ["mcp-server"],
+  "env": { "GARRAIA_MCP_ACCESS_LEVEL": "consultation", "GARRAIA_MCP_MAX_TIMEOUT_SECS": "300" } }
+```
+
 ## Full agent tool (`garra_agent`) — operator opt-in
 
 `garra_agent` runs the GarraIA assistant as a **complete agent** — the
@@ -294,9 +337,9 @@ call from `execution.profile` and `agent.sandbox`:
 
 | Profile | `agent.sandbox` | Bash |
 |---|---|---|
-| `standard` (default) | `mode: off` (default), `backend: ssh`, `bash` in `elevated`, `allowlist` without `bash`, no backend, or `docker`/`podman` binary missing | **not registered** |
-| `standard` | `mode: all` (or `allowlist` with `bash`) + `backend: docker` or `podman`, binary present | registered; every command runs in the container (`--cap-drop ALL`, `--pids-limit`, `--user <uid>:<gid>` / `--userns=keep-id`, `--network none`, only the call's `working_dir` mounted — never `/`, `$HOME` or the server's cwd; without `working_dir` the command is refused). No host fallback: a stopped daemon is a refused command |
-| `isolated-pod` (explicit, file or `GARRAIA_EXECUTION_PROFILE`) | `mode: off`, or `bash` not required to be sandboxed (`elevated`, `allowlist` without it) | registered; runs on the pod host. Denylist and risky tier still apply |
+| `standard` (default) | `mode: off` (default), `backend: ssh`, `bash` in `elevated`, `allowlist` without `bash`, no backend, `docker`/`podman` missing or rootful, image absent, probe failed, `agent.bash_allowlist` alone | **not registered** |
+| `standard` | `mode: all` (or `allowlist` with `bash`) + `backend: docker` or `podman`, rootless, image present, probe container passed | registered; every command runs in the container (`--cap-drop ALL`, `--pids-limit`, `--user <uid>:<gid>` / `--userns=keep-id`, `--network none`, only the call's `working_dir` mounted — never `/`, `$HOME` or the server's cwd; without `working_dir` the command is refused). No host fallback: a stopped daemon is a refused command |
+| `isolated-pod` (explicit, file or `GARRAIA_EXECUTION_PROFILE`) | `mode: off`, or `bash` not required to be sandboxed (`elevated`, `allowlist` without it) | registered only if the process holds no privileged group and no writable engine socket; runs on the pod host. Denylist and risky tier still apply |
 | `isolated-pod` | `mode: all` (or `allowlist` with `bash`) + usable `docker`/`podman` | registered; runs in the sandbox |
 | `isolated-pod` | sandbox required for `bash` but unusable (`ssh`, no backend, binary missing) | **not registered** (every command would be refused or sent to another machine) |
 
