@@ -23,6 +23,13 @@ Bem-vindo à wiki pública do **GarraIA** — framework de agentes de IA em Rust
 
 ## Novidades
 
+- **[v0.5.5 — Novidades](Novidades-v0.5.5)** · **[What's New in v0.5.5 (English)](Whats-New-v0.5.5)**
+  — versão de segurança sobre a v0.5.4: `bash` e `run_tests` só com isolamento
+  verificado por efeito, sem fallback para o host (#2140); servidores MCP
+  classificados pelo operador e autorização transitiva entre agentes (#2141);
+  níveis de acesso no MCP com consulta por padrão (#2139); `garra_agent` não
+  trava em resposta longa nem perde tool calls no streaming (#2138). **Pede
+  migração** — veja a página.
 - **[v0.5.4 — Novidades](Novidades-v0.5.4)** · **[What's New in v0.5.4 (English)](Whats-New-v0.5.4)**
   — manutenção sobre a v0.5.3: **wasmtime 51.0.1** encerra 13 advisories
   (#2068) e o site sai do `websocket-driver` 0.8.1 para 0.8.3 (#82/#83/#84);

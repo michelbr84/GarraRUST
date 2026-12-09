@@ -780,6 +780,22 @@ anyone paired over IRC up to v0.5.2 needs a new `/pair` code, and an owner
 paired over IRC edits `allowlist.json` once.
 See [What's New in v0.5.3](https://github.com/michelbr84/GarraRUST/wiki/Whats-New-v0.5.3).
 
+**v0.5.5** (Dec 2026) is a security release. Tools that execute code (`bash`,
+`run_tests`) now exist only behind an isolation that is verified by effect — a
+rootless container runtime, a local image and a probe container — on every
+surface, with no fallback to the host. MCP servers are classified by the
+operator: conventional servers keep working over plain MCP with per-tool
+authorization, while bridges to other agents must prove they enforce
+delegation grants, so a delegated request never holds more than the request
+it came from. The MCP server gains access levels with consultation as the
+default, and `garra_agent` no longer hangs on long answers or drops streamed
+tool calls. **This release changes behaviour and needs a short migration**:
+read [Agent tools: mandatory isolation and MCP authorization](docs/mcp-authorization.md),
+section 4, before upgrading. Installations on v0.5.4 or earlier that enabled a
+host shell through `agent.bash_allowlist` or bridge to other agents over MCP
+should upgrade.
+See [What's New in v0.5.5](https://github.com/michelbr84/GarraRUST/wiki/Whats-New-v0.5.5).
+
 **v0.5.4** (Dec 2026) is a maintenance release. It closes the two advisory
 batches published in early December — thirteen for `wasmtime` 51.0.0,
 including two 9.8 in Cranelift, and three memory-exhaustion entries in the
