@@ -1272,6 +1272,16 @@ Related: GAR-333 (provisionar `api.garraia.org` com gateway cloud — em aberto 
 
 - GitHub Actions (`ci.yml` + irmãos): `fmt`, `clippy -D warnings`, `test`, `coverage` (cargo-llvm-cov), `audit`, `deny`, `gitleaks`, `auth-integration` (matriz RLS), `msrv`, `e2e`, `playwright`, CodeQL, `quality-ratchet` (report-only), `mutants` (semanal). Sem fuzz smoke ainda.
 - Release pipeline: tag → build → checksum (`SHA256SUMS` + `.sha256` por asset) → publish (GitHub Releases: binários, archives, `.deb`/`.rpm`/AppImage, MSI/NSIS, desktop Linux; imagem no GHCR via `deploy.yml`). Assinatura, crates.io e Docker Hub pendentes.
+- **Cadeia de distribuicao (#2146).** Feito: tag `v*` so por admin; trava `verify-release-commit` (commit de PR mesclado em `main`/`maint/*`, aprovacoes e checks obrigatorios no proprio commit); environment `release` com o dono como revisor, so tags `v*` e sem bypass de admin; chave do updater e keystore Android so nos steps que assinam, no environment, com actions fixadas por SHA e sem cache; CI de PR assina com chave descartavel; `verify_updater_sig.py` e a checagem do certificado do APK recusam assinatura de outra chave; `check_signing_secrets.py` no CI. Melhorias registradas, nenhuma bloqueia release:
+  - [ ] Separar build e assinatura: jobs de build sem chave produzem os artefatos e um job de assinatura curto, sem compilar nada, baixa, confere o checksum e assina (hoje o `cargo tauri build` roda os build scripts das dependencias com a chave no ambiente do step).
+  - [ ] Identidade propria para os agentes (GitHub App sem *Administration*, *Environments*, *Secrets* nem *Workflows*) e usuario de sistema separado do dono; depois, aprovacao obrigatoria de nao-autor com *code owner* em `.github/workflows/`, `scripts/release/` e `SECURITY.md`, e *prevent self-review* no environment `release`.
+  - [ ] Conferir a attestation de proveniencia de cada artefato (`gh attestation verify`) antes de publicar, e publicar o `latest.json` so com artefatos atestados.
+  - [ ] Fixar a toolchain Rust dos jobs de release (hoje `stable` do dia, pela action fixada por SHA).
+  - [ ] Confirmar que o Dependabot (`github-actions`) atualiza os pins por SHA com o comentario de versao.
+  - [ ] Tornar *Changelog fragments* (onde roda `check_signing_secrets.py`) check obrigatorio da `main` e de `maint/**`.
+  - [ ] Procedimento de rotacao pronto antes de precisar: release de transicao com a pubkey nova para o updater; linhagem APK Signature Scheme v3 para o Android; copia offline das chaves atuais com o dono.
+  - [ ] Assinatura de plataforma: Authenticode (Windows) e notarizacao (macOS).
+  - [ ] Entender a vazao baixa do GitHub Actions no repositorio (1 a 4 jobs simultaneos contra 20 do plano) e reduzir jobs por push nos PRs.
 
 ### T4 — Community
 
