@@ -13,9 +13,9 @@ name: CodeQL
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'maint/**']
   pull_request:
-    branches: [main]
+    branches: [main, 'maint/**']
   schedule:
     # Monday 09:00 UTC — keeps the dependency-bump cycle aligned with
     # cargo-audit.yml (also weekly) so RUSTSEC + CodeQL alerts come
