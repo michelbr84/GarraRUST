@@ -253,6 +253,15 @@ jobs:
       - name: Todo asset da release esta na lista de upload
         run: python3 scripts/release/check_files.py
 
+      # A chave do updater e a keystore Android so existem no environment
+      # `release` (docs/releasing.md, secao 0.5). Um PR que leve um secret de
+      # assinatura a job sem esse environment, sem a trava de release, com
+      # action nao fixada por SHA ou com cache cai aqui. Quem barra um PR
+      # mal-intencionado e o environment, que o GitHub aplica: este passo
+      # pega o descuido, como o da #1568.
+      - name: Chaves de assinatura so em job de release protegido
+        run: python3 scripts/release/check_signing_secrets.py
+
       - name: Testes do check_files.py
         run: python3 -m pytest scripts/release/tests -q
 

@@ -85,6 +85,17 @@ agents) that work on this repository:
   published commit is re-checked against the one the gate approved, and every
   asset is verified against its checksum before upload.
 - **GitHub Actions cannot approve pull requests** in this repository.
+- **Signing keys live only in the `release` environment.** The desktop
+  updater key and the Android keystore are environment secrets: only `v*` tag
+  runs that passed the release gate and the owner's approval receive them, and
+  only in the step that signs. Pull requests, branches and development CI never
+  do: desktop pull request builds sign with a throwaway key generated on the
+  runner, and Android CI builds use the debug keystore. Jobs that sign use
+  actions pinned by commit SHA and no caches, and the release refuses updater
+  signatures that do not verify against the public key the installed apps
+  trust. `scripts/release/check_signing_secrets.py` fails a pull request that
+  would hand a signing secret to any other job. Details:
+  [docs/releasing.md](docs/releasing.md#chaves-de-assinatura-e-credenciais-de-publicacao).
 - **Agents work with their own, non-administrative identity.** Development
   agents may read the repository, push development branches, open and update
   issues and pull requests, read CI results and answer reviews. They must not

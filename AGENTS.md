@@ -47,6 +47,11 @@ packages".
   `deploy.yml`. Prepare the release pull request; the owner tags and approves.
 - Changes to `.github/workflows/`, `scripts/release/` and `SECURITY.md` change
   how releases are protected: say so in the pull request description.
+- Never reference a signing or publishing secret (`TAURI_SIGNING_*`,
+  `ANDROID_KEY*`, registry tokens) outside a job of `release.yml`/`deploy.yml`
+  that runs in the `release` environment after `verify-release-commit`. CI for
+  pull requests signs with a throwaway key (`scripts/ci/ephemeral-updater-key.sh`)
+  or the debug keystore. `scripts/release/check_signing_secrets.py` enforces this.
 - Never print, log or commit a credential. Use fictitious data in tests.
 - The access model and its current limits are described in
   [docs/releasing.md](docs/releasing.md#agentes-e-credenciais).
