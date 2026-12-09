@@ -399,6 +399,8 @@ mod artefato_tests;
 #[cfg(test)]
 mod atalhos_tests;
 #[cfg(test)]
+mod atualizacao_tests;
+#[cfg(test)]
 mod download_tests;
 #[cfg(test)]
 mod execucao_tests;
@@ -419,6 +421,7 @@ mod trava_tests;
 
 pub mod artefato;
 pub mod atalhos;
+pub mod atualizacao;
 pub mod download;
 pub mod execucao;
 pub mod plano;
