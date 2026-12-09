@@ -241,6 +241,14 @@ fn por_usuario_e_recusado_em_toda_grafia_de_diretorio_do_sistema() {
         // O Windows ignora ponto e espaco no fim do nome.
         r"C:\Program Files.\Garraia",
         r"C:\Program Files \Garraia",
+        // Compartilhamento administrativo e o mesmo disco por outro nome.
+        r"\\localhost\C$\Program Files\Garraia",
+        r"\\?\UNC\localhost\C$\Program Files\Garraia",
+        r"\\127.0.0.1\d$\ProgramData\Garraia",
+        // Juncao NT para %ProgramData%.
+        r"C:\Users\All Users\Garraia",
+        // Letra que o NTFS sobe para ASCII.
+        "C:\\Program F\u{131}les\\Garraia",
     ] {
         assert_eq!(
             decidir(&por_usuario(caminho), None),
@@ -261,6 +269,9 @@ fn vizinho_de_nome_parecido_nao_e_diretorio_do_sistema() {
         r"\\?\C:\Users\Maria\AppData\Local\Garraia",
         r"\\servidor\share\Garraia",
         r"\\?\UNC\servidor\share\Garraia",
+        // Nome que so comeca como o 8.3, sem digito depois do til.
+        r"C:\Progra~dores\Garraia",
+        r"\\servidor\c$x\Garraia",
     ] {
         assert_eq!(
             decidir(&por_usuario(caminho), None),
@@ -352,6 +363,43 @@ fn por_maquina_em_diretorio_do_sistema_segue_pela_elevacao() {
         decidir(&i, None),
         Ok(Decisao::RequerElevacao {
             motivo: MotivoElevacao::PorMaquina
+        })
+    );
+}
+
+fn por_maquina_elevada(d: &str) -> Instalacao {
+    Instalacao {
+        formato: Formato::Msi,
+        escopo: Escopo::PorMaquina,
+        elevado: true,
+        ..por_usuario(d)
+    }
+}
+
+#[test]
+fn por_maquina_e_recusado_em_destino_gravavel_pelo_usuario() {
+    for caminho in [
+        r"C:\Users\Maria\AppData\Local\Garraia",
+        r"C:\Users\Public\Garraia",
+        r"\\servidor\share\Garraia",
+        r"\\?\UNC\servidor\share\Garraia",
+        r"\\outro-host\C$\Program Files\Garraia",
+    ] {
+        assert_eq!(
+            decidir(&por_maquina_elevada(caminho), None),
+            Err(ErroInstalacao::DestinoGravavelPeloUsuario),
+            "{caminho} e gravavel sem elevacao"
+        );
+    }
+}
+
+#[test]
+fn por_maquina_na_juncao_de_programdata_prossegue() {
+    assert_eq!(
+        decidir(&por_maquina_elevada(r"C:\Users\All Users\Garraia"), None),
+        Ok(Decisao::Instalar {
+            escopo: Escopo::PorMaquina,
+            requer_reboot: false
         })
     );
 }

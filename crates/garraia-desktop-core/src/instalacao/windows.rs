@@ -119,6 +119,11 @@ pub enum ErroInstalacao {
         /// Escopo que o diretório exigiria.
         motivo: MotivoElevacao,
     },
+    /// Escopo por máquina apontando para destino que um usuário comum grava
+    /// (perfil de usuário ou compartilhamento de rede): o binário instalado
+    /// com elevação poderia ser trocado sem elevação.
+    #[error("escopo por maquina nao pode gravar em perfil de usuario ou na rede")]
+    DestinoGravavelPeloUsuario,
     /// Já existe instalação com outro escopo.
     #[error("instalacao existente tem escopo diferente; remover antes de trocar")]
     EscopoDiferente {
@@ -165,6 +170,9 @@ const NOMES_SISTEMA: [&str; 5] = [
 /// como diretório do sistema.
 const PREFIXO_CURTO_SISTEMA: &str = "progra~";
 
+/// Junção NT que resolve para `%ProgramData%` em todo Windows moderno.
+const JUNCAO_PROGRAMDATA: [&str; 2] = ["users", "all users"];
+
 /// Raiz de um caminho absoluto do Windows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Raiz {
@@ -179,6 +187,9 @@ enum Raiz {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Partes {
     raiz: Raiz,
+    /// Veio pela rede (UNC). Compartilhamento administrativo
+    /// (`\\host\C$\...`) vira `Raiz::Unidade`, mas continua marcado aqui.
+    via_rede: bool,
     /// Componentes em minúscula, sem vazio, sem ponto ou espaço final.
     componentes: Vec<String>,
 }
@@ -231,12 +242,34 @@ fn partes(caminho: &str) -> Result<Partes, ErroInstalacao> {
         if nome.is_empty() {
             return Err(ErroInstalacao::NaoNormalizado);
         }
-        componentes.push(nome.to_lowercase());
+        // Maiúscula antes de minúscula: `ı` e `ſ` sobem para `I` e `S` (como
+        // na tabela de maiúsculas do NTFS) e só então são comparados.
+        componentes.push(nome.to_uppercase().to_lowercase());
     }
     if raiz == Raiz::Unc && componentes.len() < 2 {
         return Err(ErroInstalacao::NaoAbsoluto);
     }
-    Ok(Partes { raiz, componentes })
+    let via_rede = raiz == Raiz::Unc;
+    // `\\host\C$\Program Files` é o `C:\Program Files` daquele host.
+    let unidade_admin = (raiz == Raiz::Unc)
+        .then(|| componentes.get(1))
+        .flatten()
+        .and_then(|share| match share.as_bytes() {
+            [letra, b'$'] if letra.is_ascii_alphabetic() => Some(char::from(*letra)),
+            _ => None,
+        });
+    if let Some(unidade) = unidade_admin {
+        return Ok(Partes {
+            raiz: Raiz::Unidade(unidade),
+            via_rede,
+            componentes: componentes.split_off(2),
+        });
+    }
+    Ok(Partes {
+        raiz,
+        via_rede,
+        componentes,
+    })
 }
 
 /// O destino fica em diretório que só o escopo por máquina grava?
@@ -245,14 +278,18 @@ fn partes(caminho: &str) -> Result<Partes, ErroInstalacao> {
 /// 8.3 e os diretórios que a casca observou em `%ProgramFiles%`,
 /// `%ProgramFiles(x86)%` e `%ProgramData%` (que podem ter sido movidos).
 /// A comparação é por componente: `C:\ProgramData2` não é `C:\ProgramData`.
-/// Compartilhamento administrativo (`\\host\C$\Program Files`) não é
-/// reconhecido aqui.
+/// Compartilhamento administrativo (`\\host\C$\Program Files`) é
+/// comparado como a unidade que ele expõe.
 fn em_diretorio_sistema(destino: &Partes, observados: &[PathBuf]) -> bool {
     let por_nome = matches!(destino.raiz, Raiz::Unidade(_))
-        && destino.componentes.first().is_some_and(|primeiro| {
+        && (destino.componentes.first().is_some_and(|primeiro| {
             NOMES_SISTEMA.contains(&primeiro.as_str())
-                || primeiro.starts_with(PREFIXO_CURTO_SISTEMA)
-        });
+                || primeiro
+                    .strip_prefix(PREFIXO_CURTO_SISTEMA)
+                    .is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()))
+        }) || destino
+            .componentes
+            .starts_with(&JUNCAO_PROGRAMDATA.map(String::from)));
     por_nome
         || observados.iter().any(|dir| {
             partes(&dir.to_string_lossy()).is_ok_and(|sistema| {
@@ -275,6 +312,13 @@ pub fn decidir(
         return Err(ErroInstalacao::DestinoDoSistema {
             motivo: MotivoElevacao::PorMaquina,
         });
+    }
+    if pedido.escopo == Escopo::PorMaquina
+        && (destino.via_rede
+            || (destino.componentes.first().is_some_and(|c| c == "users")
+                && !em_diretorio_sistema(&destino, &pedido.diretorios_sistema)))
+    {
+        return Err(ErroInstalacao::DestinoGravavelPeloUsuario);
     }
     if let Some(existente) = existente
         && existente.escopo != pedido.escopo
