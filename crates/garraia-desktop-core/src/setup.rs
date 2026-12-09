@@ -338,6 +338,36 @@ pub enum Divergencia {
     ProcessoEmExecucao,
 }
 
+/// Por que a heranca da instalacao anterior foi recusada (#2085, S02).
+///
+/// Atualizar nao repete o onboarding: o que o arquivo de escolhas e o disco
+/// provam e herdado. Nada e herdado quando a jornada nao e uma atualizacao de
+/// instalacao existente — rebaixar uma instalacao nova a "validada" seria
+/// declarar sucesso pelo que se pretendia.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ErroHeranca {
+    /// A jornada e uma instalacao nova: nao ha o que herdar.
+    #[error("a jornada e '{intencao:?}', nao uma atualizacao de instalacao existente")]
+    NaoEhAtualizacao {
+        /// Intencao do Setup.
+        intencao: Intencao,
+    },
+    /// O destino ou a configuracao efetiva nao existem no disco.
+    #[error("a instalacao anterior nao foi encontrada no destino")]
+    SemInstalacao,
+    /// O arquivo de escolhas foi gravado para outra intencao.
+    #[error("as escolhas sao de '{escolhas:?}' e o Setup e '{setup:?}'")]
+    EscolhasDeOutraIntencao {
+        /// Intencao gravada nas escolhas.
+        escolhas: Intencao,
+        /// Intencao do Setup.
+        setup: Intencao,
+    },
+    /// As escolhas persistidas nao passam na validacao do contrato.
+    #[error("as escolhas persistidas nao passam na validacao: {0}")]
+    EscolhasInvalidas(#[from] ErroEscolha),
+}
+
 /// A maquina de estados do Setup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Setup {
@@ -432,6 +462,51 @@ impl Setup {
             divergencias.push(Divergencia::ProcessoEmExecucao);
         }
         divergencias
+    }
+
+    /// Semeia o Setup de uma atualizacao com o que a instalacao anterior ja
+    /// prova, para nao repetir o onboarding inteiro (#2085, S02).
+    ///
+    /// So herda as etapas cuja evidencia e **declaracao persistida** mais
+    /// presenca no disco: idioma (trocar a lingua nunca invalida nada),
+    /// destino (os tres diretorios existem) e identidade (nome e prompt
+    /// validos no arquivo de escolhas). Preparacao, Inteligencia, Canal e
+    /// TesteConversa continuam nao iniciadas: o binario novo exige pre-voo
+    /// proprio, o modelo exige requisicao de prova e a conversa e o aceite —
+    /// nada disso se herda de uma versao anterior. O checkpoint continua
+    /// sendo a fonte das etapas que ja tinham evidencia de execucao
+    /// ([`Setup::retomar`]).
+    ///
+    /// Idempotente: etapa que ja nao esta [`EstadoEtapa::NaoIniciado`] fica
+    /// como esta e nao aparece no retorno. Em caso de recusa, nada muda.
+    pub fn herdar_atualizacao(
+        &mut self,
+        escolhas: &Escolhas,
+        obs: &Observacao,
+    ) -> Result<Vec<Etapa>, ErroHeranca> {
+        if !matches!(self.intencao, Intencao::Atualizar | Intencao::Reparar) {
+            return Err(ErroHeranca::NaoEhAtualizacao {
+                intencao: self.intencao,
+            });
+        }
+        if escolhas.intencao != self.intencao {
+            return Err(ErroHeranca::EscolhasDeOutraIntencao {
+                escolhas: escolhas.intencao,
+                setup: self.intencao,
+            });
+        }
+        escolhas.validar()?;
+        if !obs.destino_presente || !obs.config_presente {
+            return Err(ErroHeranca::SemInstalacao);
+        }
+        let mut herdadas = Vec::new();
+        for etapa in [Etapa::Idioma, Etapa::Destino, Etapa::Identidade] {
+            if self.estado(etapa) == EstadoEtapa::NaoIniciado {
+                self.definir(etapa, EstadoEtapa::Validado);
+                herdadas.push(etapa);
+            }
+        }
+        Ok(herdadas)
     }
 
     /// Dependencias de `etapa` ainda nao satisfeitas.

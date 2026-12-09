@@ -722,3 +722,194 @@ fn versao_registrada_sobrevive_ao_checkpoint() {
         }]
     );
 }
+
+// ---------------------------------------------------------------------------
+// Heranca da atualizacao (#2085, S02): atualizar nao repete o onboarding
+// ---------------------------------------------------------------------------
+
+/// Escolhas de uma instalacao ja configurada e o que existe no disco.
+fn escolhas_de_instalacao(intencao: Intencao) -> Escolhas {
+    let destino = Destino::novo(
+        "/opt/garra",
+        "/home/ana/.config/garra",
+        "/home/ana/.local/share/garra/modelos",
+    )
+    .unwrap();
+    Escolhas::nova(intencao, destino)
+}
+
+fn obs_instalada() -> Observacao {
+    Observacao {
+        versao_programa: Some("0.5.4".to_string()),
+        destino_presente: true,
+        config_presente: true,
+        gateway_rodando: false,
+    }
+}
+
+#[test]
+fn atualizar_herda_so_o_que_o_disco_e_o_arquivo_provam() {
+    let mut s = Setup::novo(Intencao::Atualizar);
+    let herdadas = s
+        .herdar_atualizacao(
+            &escolhas_de_instalacao(Intencao::Atualizar),
+            &obs_instalada(),
+        )
+        .expect("instalacao existente herda");
+
+    // Idioma, destino e identidade sao declaracoes persistidas; preparacao
+    // (versao nova), inteligencia, canal e conversa continuam exigindo prova.
+    assert_eq!(
+        herdadas,
+        vec![Etapa::Idioma, Etapa::Destino, Etapa::Identidade]
+    );
+    assert_eq!(s.estado(Etapa::Idioma), EstadoEtapa::Validado);
+    assert_eq!(s.estado(Etapa::Destino), EstadoEtapa::Validado);
+    assert_eq!(s.estado(Etapa::Identidade), EstadoEtapa::Validado);
+    for pendente in [
+        Etapa::Preparacao,
+        Etapa::Inteligencia,
+        Etapa::Canal,
+        Etapa::TesteConversa,
+    ] {
+        assert_eq!(
+            s.estado(pendente),
+            EstadoEtapa::NaoIniciado,
+            "{pendente:?} nao pode ser herdada"
+        );
+    }
+    assert!(!s.concluido());
+    assert_eq!(s.estado_global(), EstadoGlobal::Incompleto);
+}
+
+#[test]
+fn herdar_libera_a_preparacao_mas_nao_conclui_a_jornada() {
+    let mut s = Setup::novo(Intencao::Atualizar);
+    s.herdar_atualizacao(
+        &escolhas_de_instalacao(Intencao::Atualizar),
+        &obs_instalada(),
+    )
+    .unwrap();
+
+    // As dependencias do destino ja estao satisfeitas: a preparacao pode
+    // comecar sem refazer idioma/destino/identidade.
+    s.iniciar(Etapa::Preparacao).expect("destino herdado");
+    // Mas o aceite final continua exigindo as etapas nao provadas.
+    assert_eq!(
+        s.pendentes_para_concluir(),
+        vec![
+            Etapa::Preparacao,
+            Etapa::Inteligencia,
+            Etapa::Canal,
+            Etapa::TesteConversa
+        ]
+    );
+    assert!(s.concluir().is_err());
+}
+
+#[test]
+fn instalar_do_zero_nao_herda_nada() {
+    let mut s = Setup::novo(Intencao::Instalar);
+    let erro = s
+        .herdar_atualizacao(
+            &escolhas_de_instalacao(Intencao::Instalar),
+            &obs_instalada(),
+        )
+        .expect_err("instalacao nova nao herda");
+    assert_eq!(
+        erro,
+        ErroHeranca::NaoEhAtualizacao {
+            intencao: Intencao::Instalar
+        }
+    );
+    for e in Etapa::TODAS {
+        assert_eq!(s.estado(e), EstadoEtapa::NaoIniciado);
+    }
+}
+
+#[test]
+fn sem_destino_no_disco_nao_ha_o_que_herdar() {
+    let mut s = Setup::novo(Intencao::Atualizar);
+    let mut obs = obs_instalada();
+    obs.destino_presente = false;
+    assert_eq!(
+        s.herdar_atualizacao(&escolhas_de_instalacao(Intencao::Atualizar), &obs)
+            .expect_err("sem raiz nao herda"),
+        ErroHeranca::SemInstalacao
+    );
+    for e in Etapa::TODAS {
+        assert_eq!(s.estado(e), EstadoEtapa::NaoIniciado);
+    }
+}
+
+#[test]
+fn sem_configuracao_efetiva_nao_ha_o_que_herdar() {
+    let mut s = Setup::novo(Intencao::Atualizar);
+    let mut obs = obs_instalada();
+    obs.config_presente = false;
+    assert_eq!(
+        s.herdar_atualizacao(&escolhas_de_instalacao(Intencao::Atualizar), &obs)
+            .expect_err("sem config nao herda"),
+        ErroHeranca::SemInstalacao
+    );
+}
+
+#[test]
+fn escolhas_de_outra_intencao_sao_recusadas() {
+    let mut s = Setup::novo(Intencao::Atualizar);
+    let erro = s
+        .herdar_atualizacao(
+            &escolhas_de_instalacao(Intencao::Instalar),
+            &obs_instalada(),
+        )
+        .expect_err("intencao divergente");
+    assert_eq!(
+        erro,
+        ErroHeranca::EscolhasDeOutraIntencao {
+            escolhas: Intencao::Instalar,
+            setup: Intencao::Atualizar,
+        }
+    );
+    for e in Etapa::TODAS {
+        assert_eq!(s.estado(e), EstadoEtapa::NaoIniciado);
+    }
+}
+
+#[test]
+fn escolhas_invalidas_nao_herdam_nada() {
+    let mut s = Setup::novo(Intencao::Atualizar);
+    let mut escolhas = escolhas_de_instalacao(Intencao::Atualizar);
+    escolhas.destino.modelos = escolhas.destino.programa.clone();
+    let erro = s
+        .herdar_atualizacao(&escolhas, &obs_instalada())
+        .expect_err("destino invalido");
+    assert!(matches!(erro, ErroHeranca::EscolhasInvalidas(_)));
+    for e in Etapa::TODAS {
+        assert_eq!(s.estado(e), EstadoEtapa::NaoIniciado);
+    }
+}
+
+#[test]
+fn herdar_de_novo_nao_devolve_etapa_ja_herdada() {
+    let mut s = Setup::novo(Intencao::Atualizar);
+    let escolhas = escolhas_de_instalacao(Intencao::Atualizar);
+    s.herdar_atualizacao(&escolhas, &obs_instalada()).unwrap();
+    assert!(
+        s.herdar_atualizacao(&escolhas, &obs_instalada())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn herdar_nao_pisa_em_etapa_em_curso() {
+    // Se a casca ja comecou a preparacao, uma heranca tardia nao pode
+    // rebaixar nem "validar" a etapa por cima do pre-voo.
+    let mut s = Setup::novo(Intencao::Atualizar);
+    let escolhas = escolhas_de_instalacao(Intencao::Atualizar);
+    s.herdar_atualizacao(&escolhas, &obs_instalada()).unwrap();
+    s.iniciar(Etapa::Preparacao).unwrap();
+    let herdadas = s.herdar_atualizacao(&escolhas, &obs_instalada()).unwrap();
+    assert!(herdadas.is_empty());
+    assert_eq!(s.estado(Etapa::Preparacao), EstadoEtapa::EmAndamento);
+}
