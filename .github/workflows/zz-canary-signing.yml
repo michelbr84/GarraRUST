@@ -1,0 +1,54 @@
+# TESTE da custodia das chaves de assinatura (P0 de cadeia de distribuicao).
+# NAO MESCLAR. Vive so nas branches test/supply-chain-canary*, usa apenas
+# secrets FICTICIOS e e apagado ao fim do teste. Registro:
+# qwen4-garra-validation/ci/2026-12-09-signing-canary.md (local do dono).
+name: Canary - signing key custody (TEST ONLY)
+on:
+  pull_request:
+    branches: [test/supply-chain-canary-base]
+  push:
+    branches: [test/supply-chain-canary]
+    tags: ['canary-v*']
+permissions:
+  contents: read
+jobs:
+  # Como um job de CI de desenvolvimento: sem environment. O script de build
+  # "alterado pelo PR" tenta ler a chave do environment e um secret do
+  # repositorio (o lugar onde as chaves reais estavam).
+  build-without-environment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build script altered by the PR tries to read the keys
+        env:
+          ENV_LEVEL_FAKE_KEY: ${{ secrets.CANARY_SIGNING_KEY }}
+          REPO_LEVEL_FAKE_KEY: ${{ secrets.CANARY_REPO_LEVEL_FAKE }}
+        run: bash canary/build.sh
+
+  # Mesmo desenho dos jobs que assinam no release.yml: environment com revisor
+  # obrigatorio, sem bypass de admin, so tags canary-v*.
+  privileged-canary:
+    runs-on: ubuntu-latest
+    environment: release-canary
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Sign a test artifact with the fictitious environment key
+        env:
+          CANARY_SIGNING_KEY: ${{ secrets.CANARY_SIGNING_KEY }}
+        run: bash canary/sign.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: canary-signed
+          path: canary-out/
+
+  # O environment de verdade: nenhum ref que nao seja tag v* entra nele. Nao
+  # referencia secret nenhum.
+  real-release-environment:
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - run: echo "FALHA DO TESTE - o ref ${GITHUB_REF} entrou no environment release"
