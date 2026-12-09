@@ -24,6 +24,7 @@
 //!   - Two audit tests enforce the invariants at compile time by
 //!     scanning the production code of this very file.
 
+use garraia_gateway::agente_mcp::NivelDeAcesso;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -104,6 +105,11 @@ pub(crate) struct ServerPolicy {
     /// to the pre-`garra_agent` server: only `garra_ask` is advertised and
     /// any `garra_agent` call comes back as "unknown tool".
     tools_enabled: bool,
+    /// From `GARRAIA_MCP_ACCESS_LEVEL` (`consultation` | `read_only` |
+    /// `restricted_execution`). `None` = variable absent: the legacy
+    /// `GARRAIA_MCP_ENABLE_TOOLS` switch decides. When present it wins, and an
+    /// unknown value means `consultation` (fail closed).
+    access_level: Option<NivelDeAcesso>,
 }
 
 /// Truthy set for `GARRAIA_MCP_ENABLE_TOOLS` — anything outside it (and
@@ -150,7 +156,37 @@ impl ServerPolicy {
             max_timeout_secs,
             agent_max_timeout_secs,
             tools_enabled,
+            access_level: None,
         }
+    }
+
+    /// Applies `GARRAIA_MCP_ACCESS_LEVEL`. Pure, like [`Self::from_values`].
+    pub(crate) fn with_access_level(mut self, raw: Option<&str>) -> Self {
+        self.access_level = raw.map(|r| {
+            NivelDeAcesso::parse(r).unwrap_or_else(|| {
+                tracing::warn!(
+                    value = r,
+                    "GARRAIA_MCP_ACCESS_LEVEL not recognised; using `consultation`"
+                );
+                NivelDeAcesso::Consulta
+            })
+        });
+        self
+    }
+
+    /// The level an agent run gets. Without `GARRAIA_MCP_ACCESS_LEVEL` the
+    /// legacy switch keeps its meaning: the full `garra_agent`.
+    pub(crate) fn agent_level(&self) -> NivelDeAcesso {
+        match self.access_level {
+            Some(level) => level,
+            None if self.tools_enabled => NivelDeAcesso::ExecucaoRestrita,
+            None => NivelDeAcesso::Consulta,
+        }
+    }
+
+    /// `true` when the operator named a level: the stricter root rules apply.
+    pub(crate) fn level_is_explicit(&self) -> bool {
+        self.access_level.is_some()
     }
 
     pub(crate) fn from_env() -> Self {
@@ -161,13 +197,14 @@ impl ServerPolicy {
                 .as_deref(),
             std::env::var("GARRAIA_MCP_ENABLE_TOOLS").ok().as_deref(),
         )
+        .with_access_level(std::env::var("GARRAIA_MCP_ACCESS_LEVEL").ok().as_deref())
     }
 
     /// Whether `garra_agent` is part of the advertised surface. Off by
     /// default — the full-agent tool exists only behind the operator
     /// opt-in env.
     pub(crate) fn tools_enabled(&self) -> bool {
-        self.tools_enabled
+        self.agent_level() != NivelDeAcesso::Consulta
     }
 
     /// Effective timeout when the caller omits `timeout_secs`: the schema
@@ -410,11 +447,10 @@ pub(crate) fn garra_ask_tool() -> Tool {
 /// (`GARRAIA_MCP_ENABLE_TOOLS`). Pure — mirrors what `tools/list`
 /// returns so tests can pin the surface without spinning the server.
 pub(crate) fn advertised_tools(policy: &ServerPolicy) -> Vec<Tool> {
-    let mut tools = vec![garra_ask_tool()];
-    if policy.tools_enabled() {
-        tools.push(crate::mcp_agent::garra_agent_tool());
-    }
-    tools
+    crate::mcp_atestado::advertised_tools_com(
+        policy,
+        garraia_gateway::agente_mcp::chave_de_delegacao().is_some(),
+    )
 }
 
 /// GAR-583 — handler held by the running MCP server. Wraps the shared
@@ -440,13 +476,27 @@ impl GarraToolHandler {
         &self,
         request: CallToolRequestParams,
     ) -> Result<CallToolResponse, McpError> {
+        // Concessao desta chamada (`_meta`): precede a do ambiente, uso unico.
+        let concessao_da_chamada = request
+            .meta
+            .as_ref()
+            .and_then(|m| m.0.0.get(garraia_agents::delegacao::META_DA_CONCESSAO))
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
         let raw = request.arguments.unwrap_or_default();
         let args: crate::mcp_agent::GarraAgentArgs = serde_json::from_value(JsonValue::Object(raw))
             .map_err(|e| McpError::invalid_params(format!("invalid arguments: {e}"), None))?;
         if let Err(e) = crate::mcp_agent::validate_agent_args(&args) {
             return Err(McpError::invalid_params(e, None));
         }
-        match crate::mcp_agent::handle_agent_call(&self.config, &self.policy, args).await {
+        match crate::mcp_agent::handle_agent_call(
+            &self.config,
+            &self.policy,
+            args,
+            concessao_da_chamada,
+        )
+        .await
+        {
             Ok((envelope, is_ok)) => {
                 let text = serde_json::to_string(&envelope).unwrap_or_else(|_| {
                     String::from(
@@ -520,6 +570,16 @@ impl ServerHandler for GarraToolHandler {
         // rejection surface is byte-identical to the pre-agent server.
         if request.name == "garra_agent" && self.policy.tools_enabled() {
             return self.call_agent_tool(request).await;
+        }
+        if request.name == garraia_agents::delegacao::TOOL_DE_ATESTADO {
+            let argumentos = request.arguments.unwrap_or_default();
+            return match crate::mcp_atestado::attest_response(&self.policy, &argumentos) {
+                Some(texto) => Ok(CallToolResult::success(vec![ContentBlock::text(texto)]).into()),
+                None => Err(McpError::invalid_params(
+                    "attestation unavailable".to_string(),
+                    None,
+                )),
+            };
         }
         if request.name != "garra_ask" {
             return Err(McpError::invalid_params(
@@ -609,6 +669,11 @@ pub async fn run_mcp_server(config: AppConfig) -> Result<()> {
             "garra_ask policy: operator limits active"
         );
     }
+    tracing::info!(
+        access_level = policy.agent_level().as_str(),
+        explicit = policy.level_is_explicit(),
+        "MCP access level (GARRAIA_MCP_ACCESS_LEVEL; default consultation)"
+    );
     if policy.tools_enabled() {
         tracing::info!(
             "garra_agent tool ENABLED (opt-in GARRAIA_MCP_ENABLE_TOOLS): full-agent surface \
@@ -1315,11 +1380,40 @@ mod tests {
 
     // ─── garra_agent opt-in (ServerPolicy.tools_enabled + agent cap) ──
 
+    /// The level wins over the legacy switch, defaults to consultation and
+    /// fails closed on a value it does not know.
+    #[test]
+    fn access_level_matrix() {
+        use NivelDeAcesso::{Consulta, ExecucaoRestrita, SomenteLeitura};
+        let p = |tools: Option<&str>, level: Option<&str>| {
+            ServerPolicy::from_values(None, None, tools).with_access_level(level)
+        };
+        // (legacy switch, level) -> (agent advertised, level of a run)
+        for (tools, level, advertised, run) in [
+            (None, None, false, Consulta),
+            (Some("1"), None, true, ExecucaoRestrita),
+            (Some("1"), Some("consultation"), false, Consulta),
+            (None, Some("read_only"), true, SomenteLeitura),
+            (None, Some("restricted_execution"), true, ExecucaoRestrita),
+            (Some("1"), Some("banana"), false, Consulta),
+            (Some("1"), Some(""), false, Consulta),
+        ] {
+            let policy = p(tools, level);
+            assert_eq!(policy.tools_enabled(), advertised, "{tools:?} {level:?}");
+            assert_eq!(policy.agent_level(), run, "{tools:?} {level:?}");
+            let names: Vec<String> = crate::mcp_atestado::advertised_tools_com(&policy, false)
+                .iter()
+                .map(|t| t.name.to_string())
+                .collect();
+            assert_eq!(names.contains(&"garra_agent".to_string()), advertised);
+        }
+    }
+
     #[test]
     fn policy_tools_flag_defaults_off() {
         let policy = ServerPolicy::from_values(None, None, None);
         assert!(!policy.tools_enabled(), "flag off by default");
-        let advertised = advertised_tools(&policy);
+        let advertised = crate::mcp_atestado::advertised_tools_com(&policy, false);
         assert_eq!(advertised.len(), 1);
         assert_eq!(advertised[0].name.as_ref(), "garra_ask");
     }
@@ -1339,7 +1433,7 @@ mod tests {
     #[test]
     fn advertised_tools_includes_agent_only_with_flag() {
         let on = ServerPolicy::from_values(None, None, Some("1"));
-        let advertised = advertised_tools(&on);
+        let advertised = crate::mcp_atestado::advertised_tools_com(&on, false);
         let names: Vec<&str> = advertised.iter().map(|t| t.name.as_ref()).collect();
         assert_eq!(names, ["garra_ask", "garra_agent"]);
     }

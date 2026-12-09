@@ -65,7 +65,7 @@ use std::path::Path;
 /// comando nunca entrava no container: rodava no host, contornando
 /// `--network none` e `--security-opt no-new-privileges`. Fail-closed no
 /// backend ausente, fail-open no conteúdo — o pior dos dois.
-fn sh_quote(s: &str) -> String {
+pub(crate) fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
@@ -518,7 +518,7 @@ impl SandboxPolicy {
 
     /// O nucleo de [`Self::wrap_command_nomeado`], com plataforma e sonda
     /// injetadas.
-    fn wrap_command_nomeado_com(
+    pub(crate) fn wrap_command_nomeado_com(
         &self,
         alvo_unix: bool,
         disponivel: impl Fn(&SandboxBackend) -> bool,

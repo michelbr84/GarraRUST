@@ -1168,24 +1168,18 @@ pub fn build_agent_runtime(config: &AppConfig) -> AgentRuntime {
     let politica_do_bash = sandbox_policy_from(&config.agent.sandbox);
     // #1272: o gateway atende canais remotos (identidade nao verificada,
     // threat-model §5.9) e um `/mode code` basta para pedir `bash`. Em
-    // `standard` ele so existe dentro de um sandbox docker/podman valido; em
-    // `isolated-pod` explicito roda no host do pod; com `agent.bash_allowlist`
-    // declarada (e sem sandbox utilizavel) roda no host em modo
-    // allowlist-only — so padrao declarado executa. Senao, nao e registrado.
+    // `standard` ele so existe dentro de um sandbox cujo isolamento foi
+    // verificado por efeito; em `isolated-pod` explicito (e sem privilegio de
+    // host) roda no host do pod. Senao, nao e registrado —
+    // `agent.bash_allowlist` nao abre o host.
     let allowlist_ativa = !config.agent.bash_allowlist.is_empty();
     let exposicao = exposicao_do_bash(
         config.execution.perfil(),
         &politica_do_bash,
         allowlist_ativa,
     );
-    // A policy segue aplicada sempre (#1225). `HostComAllowlist` so e
-    // escolhida quando a policy NAO exige sandbox para o `bash`, entao o wrap
-    // devolve `None` e o comando roda no host — mas so se casar com a
-    // allowlist (`with_allowlist_only`).
+    // A policy segue aplicada sempre (#1225).
     bash_tool.set_sandbox_policy(politica_do_bash);
-    if let ExposicaoDoBash::HostComAllowlist = &exposicao {
-        bash_tool = bash_tool.with_allowlist_only();
-    }
     // #1225 S2: uma vez por processo — `build_agent_runtime` roda uma vez na
     // subida do gateway (`server.rs`). Fora de `sandbox_policy_from` porque no
     // MCP a policy e reconstruida por chamada.
@@ -2345,6 +2339,43 @@ fn sobe_automacoes(config: &AppConfig, bus: Arc<HardwareEventBus>, registry: Arc
     );
 }
 
+/// O nivel de acesso que um turno do gateway (canal, API, A2A) tem de
+/// verdade: `restricted_execution` so quando o `bash` e registrado (sandbox
+/// verificado ou pod coerente); senao `read_only`. E o teto do que ele pode
+/// delegar a um servidor MCP — outro agente incluso.
+pub fn nivel_de_acesso_do_gateway(config: &AppConfig) -> garraia_agents::NivelDeAcesso {
+    let policy = sandbox_policy_from(&config.agent.sandbox);
+    if exposicao_do_bash(config.execution.perfil(), &policy, false).registra_bash() {
+        garraia_agents::NivelDeAcesso::ExecucaoRestrita
+    } else {
+        garraia_agents::NivelDeAcesso::SomenteLeitura
+    }
+}
+
+/// O `McpManager` do gateway, SEMPRE com a politica de autorizacao transitiva
+/// definida — inclusive quando nao ha servidor configurado, porque o admin
+/// pode acrescentar um depois, e ele entra como nao declarado.
+fn manager_do_gateway(
+    config: &AppConfig,
+    declarados: std::collections::HashMap<String, garraia_agents::delegacao::DeclaracaoDoServidor>,
+) -> Arc<McpManager> {
+    let manager = McpManager::new();
+    let superficie = nivel_de_acesso_do_gateway(config);
+    info!(
+        nivel = superficie.as_str(),
+        "autorizacao transitiva: servidor MCP so entra com delegation_level ate este nivel"
+    );
+    // A chave sela as concessoes de saida e confere o atestado dos destinos.
+    // Sem ela (diretorio de config nao gravavel) nenhum servidor comprova nada
+    // e nenhum recebe delegacao.
+    let chave = crate::agente_mcp::garantir_chave_de_delegacao();
+    if chave.is_none() {
+        warn!("chave de delegacao indisponivel: nenhum servidor MCP recebera delegacao");
+    }
+    manager.definir_politica_de_delegacao(superficie, declarados, chave);
+    Arc::new(manager)
+}
+
 /// Build MCP tools from merged config (config.yml + mcp.json).
 ///
 /// Returns the manager, a flat list of bridged tools ready for registration,
@@ -2358,7 +2389,11 @@ pub async fn build_mcp_tools(
         Ok(l) => l,
         Err(e) => {
             warn!("failed to create config loader for MCP: {e}");
-            return (Arc::new(McpManager::new()), Vec::new(), Vec::new());
+            return (
+                manager_do_gateway(config, std::collections::HashMap::new()),
+                Vec::new(),
+                Vec::new(),
+            );
         }
     };
 
@@ -2371,10 +2406,31 @@ pub async fn build_mcp_tools(
             config_yml_mcp = config.mcp.len(),
             "no MCP servers configured (checked mcp.json and the 'mcp:' section of config.yml in this directory)"
         );
-        return (Arc::new(McpManager::new()), Vec::new(), Vec::new());
+        return (
+            manager_do_gateway(config, std::collections::HashMap::new()),
+            Vec::new(),
+            Vec::new(),
+        );
     }
 
-    let manager = Arc::new(McpManager::new());
+    let manager = manager_do_gateway(
+        config,
+        mcp_configs
+            .iter()
+            .map(|(nome, c)| {
+                (
+                    nome.clone(),
+                    garraia_agents::delegacao::DeclaracaoDoServidor {
+                        categoria: c.kind.clone(),
+                        nivel: c.delegation_level.clone(),
+                        tools_de_escrita: c.write_tools.clone(),
+                        processo_local_confiado: c.trust_local_process,
+                        agente: c.agent_id.clone(),
+                    },
+                )
+            })
+            .collect(),
+    );
     // #1482: o MESMO jail das file tools nativas, entregue ao manager antes
     // de qualquer servidor subir. Em `standard` a raiz do servidor
     // `filesystem` e `<data_dir>/workspace`, o PAI de todo diretorio de
@@ -3138,8 +3194,15 @@ mod tests {
         };
         assert_eq!(
             tem(&config),
-            cfg!(unix) && SandboxBackend::Docker.is_available(),
-            "run_tests em standard so com docker de verdade"
+            // Nao basta o binario existir: o isolamento tem de passar na
+            // verificacao por efeito (runtime rootless, imagem local, sonda).
+            cfg!(unix)
+                && garraia_agents::isolamento::verificar_isolamento(
+                    &sandbox_policy_from(&config.agent.sandbox),
+                    "run_tests",
+                )
+                .is_ok(),
+            "run_tests em standard so com isolamento verificado"
         );
         config.agent.sandbox.elevated = vec!["run_tests".into()];
         assert!(!tem(&config), "run_tests elevado roda no host: fora");
@@ -3157,7 +3220,18 @@ mod tests {
             ..config_de_teste()
         };
         let names = build_agent_runtime(&config).tool_names();
-        assert!(names.iter().any(|n| n == "run_tests"), "{names:?}");
+        // O perfil declarado so vale num processo sem privilegio de host.
+        if !garraia_agents::isolamento::privilegios_de_host().is_empty() {
+            assert!(
+                !names.iter().any(|n| n == "run_tests"),
+                "isolated-pod com privilegio de host nao pode registrar run_tests: {names:?}"
+            );
+            return;
+        }
+        assert!(
+            names.iter().any(|n| n == "run_tests"),
+            "isolated-pod explicito tem de registrar run_tests: {names:?}"
+        );
     }
 
     /// #1272, gemeo positivo: `execution.profile = isolated-pod` explicito
@@ -3172,6 +3246,14 @@ mod tests {
             ..config_de_teste()
         };
         let names = build_agent_runtime(&config).tool_names();
+        // O perfil declarado so vale num processo sem privilegio de host.
+        if !garraia_agents::isolamento::privilegios_de_host().is_empty() {
+            assert!(
+                !names.iter().any(|n| n == "bash"),
+                "isolated-pod com privilegio de host nao pode registrar bash: {names:?}"
+            );
+            return;
+        }
         assert!(
             names.iter().any(|n| n == "bash"),
             "isolated-pod explicito tem de registrar bash: {names:?}"
@@ -3192,8 +3274,15 @@ mod tests {
             .any(|n| n == "bash");
         assert_eq!(
             tem_bash,
-            cfg!(unix) && SandboxBackend::Docker.is_available(),
-            "bash em standard so com docker de verdade"
+            // Nao basta o binario existir: o isolamento tem de passar na
+            // verificacao por efeito (runtime rootless, imagem local, sonda).
+            cfg!(unix)
+                && garraia_agents::isolamento::verificar_isolamento(
+                    &sandbox_policy_from(&config.agent.sandbox),
+                    "bash",
+                )
+                .is_ok(),
+            "bash em standard so com isolamento verificado"
         );
 
         config.agent.sandbox.backend = Some(garraia_config::SandboxBackendKind::Ssh);

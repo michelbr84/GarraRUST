@@ -180,6 +180,8 @@ pub struct PoliticaMcpHttp {
     orquestradores: Vec<Concessao>,
     /// `gateway.mcp_http.allow_agent` (#1615).
     agente_liberado: bool,
+    /// `gateway.mcp_http.agent_access_level`; desconhecido = consulta.
+    nivel_do_agente: garraia_agents::NivelDeAcesso,
     /// `gateway.mcp_http.agent_max_seconds`, ja aparado na faixa da config.
     teto_do_agente_secs: u64,
 }
@@ -351,6 +353,10 @@ impl PoliticaMcpHttp {
             ask_liberado: config.gateway.mcp_http.allow_ask,
             modelos_de_ask: config.gateway.mcp_http.ask_allowed_models.clone(),
             agente_liberado: config.gateway.mcp_http.allow_agent,
+            nivel_do_agente: garraia_agents::NivelDeAcesso::parse(
+                &config.gateway.mcp_http.agent_access_level,
+            )
+            .unwrap_or(garraia_agents::NivelDeAcesso::Consulta),
             teto_do_agente_secs: config.gateway.mcp_http.agent_max_seconds.clamp(
                 garraia_config::MCP_HTTP_AGENT_MAX_SECONDS_MIN,
                 garraia_config::MCP_HTTP_AGENT_MAX_SECONDS_MAX,
@@ -385,6 +391,7 @@ impl PoliticaMcpHttp {
             modelos_de_ask: Vec::new(),
             orquestradores: Vec::new(),
             agente_liberado: false,
+            nivel_do_agente: garraia_agents::NivelDeAcesso::Consulta,
             teto_do_agente_secs: 300,
         }
     }
@@ -607,6 +614,11 @@ impl PoliticaMcpHttp {
     /// orquestrador em [`Self::anuncia`].
     pub fn anuncia_agent(&self) -> bool {
         self.agente_liberado
+    }
+
+    /// O nivel de acesso de uma execucao de `garra_agent` nesta ponte.
+    pub fn nivel_do_agente(&self) -> garraia_agents::NivelDeAcesso {
+        self.nivel_do_agente
     }
 
     /// O teto de segundos de uma execucao de `garra_agent`, ja na faixa da config.

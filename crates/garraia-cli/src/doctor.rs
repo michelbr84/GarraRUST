@@ -158,12 +158,11 @@ pub(crate) struct TermuxEnv<'a> {
 
 /// Passo do item `Tool bash` no Termux (#1560). Android nao tem kernel com
 /// suporte a container, entao docker/podman nunca existem ali: a unica casa
-/// do `bash` num Termux em `standard` e o modo allowlist-only. Sem valor de
-/// config do operador — os padroes sao exemplo fixo.
-pub(crate) const COMO_LIGAR_O_BASH_NO_TERMUX: &str = "no Termux nao existe docker/podman; \
-     declare agent.bash_allowlist com os comandos confiaveis (ex.: [\"git status\", \
-     \"pkg list-installed\", \"ls *\"]) para um bash minimo no host em que SO a allowlist \
-     executa — veja docs/installation.md#android-termux (#1272, #1560)";
+/// do `bash` num Termux seria o host — e o host sem isolamento nao e mais
+/// aceito: `agent.bash_allowlist` nao liga a tool. Sem valor de config.
+pub(crate) const COMO_LIGAR_O_BASH_NO_TERMUX: &str = "no Termux nao existe docker/podman, entao \
+     o agente nao tem bash: agent.bash_allowlist nao e isolamento e nao liga a tool no host. \
+     As ferramentas de arquivo, busca e web continuam disponiveis (#1272, #1560)";
 
 /// Caminho do shim termux-exec, relativo a `$PREFIX`.
 const TERMUX_EXEC_LIB: &str = "lib/libtermux-exec.so";
@@ -1229,22 +1228,6 @@ mod tests {
         assert!(step.contains("docker/podman"), "{step}");
     }
 
-    /// Com a allowlist declarada o `bash` existe no host, e o item diz que e
-    /// SEM sandbox — o operador ve o modo degradado que escolheu.
-    #[test]
-    fn termux_check_reports_bash_on_host_allowlist_as_ok_without_sandbox() {
-        let env = TermuxEnv {
-            bash: Some(&ExposicaoDoBash::HostComAllowlist),
-            ..termux_env()
-        };
-        let check = collect_termux_check(&env, |_| true);
-        let bash = item(&check, "Tool bash");
-        assert!(bash.ok);
-        assert!(bash.next_step.is_none());
-        assert!(bash.detail.contains("SEM sandbox"), "{}", bash.detail);
-        assert!(bash.detail.contains("allowlist-only"), "{}", bash.detail);
-    }
-
     /// Config que nao carregou: o item nao aparece (o `[2/4]` ja e o erro).
     #[test]
     fn termux_check_omits_bash_without_a_loaded_config() {
@@ -1252,11 +1235,10 @@ mod tests {
         assert!(check.items.iter().all(|i| i.label != "Tool bash"));
     }
 
-    /// A decisao do doctor e a do runtime: Termux tipico (`standard`,
-    /// sandbox `off`) com allowlist declarada vira `HostComAllowlist`; sem
-    /// ela, `Desligado`.
+    /// A decisao do doctor e a do runtime: em `standard` com sandbox `off`
+    /// o `bash` fica `Desligado`, com ou sem allowlist declarada.
     #[test]
-    fn doctor_bash_decision_follows_the_allowlist_on_a_default_config() {
+    fn doctor_bash_decision_never_opens_the_host_by_allowlist() {
         let mut config = AppConfig::default();
         let decide = |c: &AppConfig| {
             exposicao_do_bash(
@@ -1267,7 +1249,7 @@ mod tests {
         };
         assert!(!decide(&config).registra_bash());
         config.agent.bash_allowlist = vec!["git status".to_string()];
-        assert_eq!(decide(&config), ExposicaoDoBash::HostComAllowlist);
+        assert!(!decide(&config).registra_bash());
     }
 
     // ─── detect_termux ─────────────────────────────────────────────────────

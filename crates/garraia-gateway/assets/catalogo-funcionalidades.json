@@ -1,6 +1,6 @@
 {
   "schema": "garra.funcionalidades/v1",
-  "catalog_version": "0.5.4",
+  "catalog_version": "0.5.5",
   "language": "pt-BR",
   "notes": "Catálogo versionado de funcionalidades (#1670). Chaves estáveis em inglês (machine-readable), valores em pt-BR. availability: 'disponivel' = funciona numa instalação limpa; 'configuravel' = existe nesta versão mas exige configuração (prerequisites); 'opcional' = só existe atrás de feature de compilação ou interruptor de config (campo gate). Nada aqui descreve funcionalidade futura: só o que ESTA versão entrega. O estado da instalação (ativo/offline/agora) vem do runtime — garra_status — nunca deste arquivo.",
   "categories": [
@@ -200,14 +200,16 @@
       "id": "bash",
       "name": "Execução de comandos",
       "category": "execution",
-      "summary": "Executa comandos no host (modo allowlist) ou no sandbox.",
+      "summary": "Executa comandos dentro de um sandbox de container verificado; nunca no host.",
       "prerequisites": [
-        "config agent.bash_allowlist (execução no host, só comandos da lista) ou agent.sandbox.mode ligado"
+        "config agent.sandbox.mode ligado com backend podman (ou docker) rootless, imagem já presente e container de sonda aprovado na subida",
+        "ou execution.profile = isolated-pod num processo sem grupo privilegiado nem socket de engine gravável"
       ],
       "limitations": [
-        "fora da allowlist o comando é negado",
-        "comandos perigosos são negados pela denylist mesmo liberados",
-        "curinga em ferramenta que re-executa código é proibido (git, cargo, interpretadores)"
+        "agent.bash_allowlist sozinha não liga o bash: ela só dispensa confirmação dentro do sandbox",
+        "sem sandbox verificado o bash não é registrado, e o log da subida diz o motivo",
+        "comandos perigosos são negados pela denylist mesmo dentro do sandbox",
+        "no Termux não há runtime de container, então não há bash"
       ],
       "availability": "configuravel",
       "tool": "bash"
@@ -228,14 +230,17 @@
       "id": "sandbox",
       "name": "Sandbox de execução",
       "category": "execution",
-      "summary": "Confinamento opcional de ferramentas de execução em container.",
+      "summary": "Confinamento obrigatório das ferramentas que executam código (bash, run_tests).",
       "prerequisites": [
-        "config agent.sandbox.mode diferente de off (o padrão é off)",
-        "backend de container disponível — sem backend o sandbox falha fechado, sem fallback para o host"
+        "config agent.sandbox.mode diferente de off com backend podman ou docker rootless (o padrão é off)",
+        "imagem já presente na máquina: a verificação nunca baixa",
+        "container de sonda aprovado: sem arquivo do host, sem mount extra, sem socket de engine, sem rede e sem capabilities"
       ],
       "limitations": [
+        "Docker rootful e ssh não valem como sandbox",
+        "qualquer falha da verificação deixa bash e run_tests fora, sem fallback para o host",
         "é camada ADICIONAL: a denylist de segurança vence o sandbox (comando perigoso não chega ao container)",
-        "tools em elevated escapam do container mas continuam passando pelo safety gate"
+        "tools em elevated rodam fora do container; bash e run_tests em elevated não são registrados"
       ],
       "availability": "opcional",
       "gate": "config:agent.sandbox.mode (default off)"
@@ -549,12 +554,17 @@
       "category": "mcp",
       "summary": "Ferramentas de servidores MCP externos disponíveis na conversa (mcp.json).",
       "prerequisites": [
-        "mcp.json com servidores declarados (o primeiro boot provisiona o filesystem MCP sozinho; opt-out GARRAIA_DISABLE_MCP_AUTOPROVISION=1)"
+        "mcp.json com servidores declarados (o primeiro boot provisiona o filesystem MCP sozinho; opt-out GARRAIA_DISABLE_MCP_AUTOPROVISION=1)",
+        "cada entrada com kind: standard (allowed_tools, write_tools para as de escrita, trust_local_process para programa local), agent ou execution (delegation_level e atestado com a chave da instalação)"
       ],
       "limitations": [
         "tool MCP sem anotação não tem classe e é negada em modo restrito por classe (fail-closed)",
         "o canal whatsapp_linked recusa subir com tool MCP fora do piso somente leitura",
-        "o servidor filesystem provisionado fica fixado em @modelcontextprotocol/server-filesystem 2.0.0, e uma tool de filesystem que o jail da sessão não reconhece é negada (fail-closed)"
+        "o servidor filesystem provisionado fica fixado em @modelcontextprotocol/server-filesystem 2.0.0, e uma tool de filesystem que o jail da sessão não reconhece é negada (fail-closed)",
+        "entrada sem kind não entrega tools ao gateway (o filesystem provisionado dispensa)",
+        "trust_local_process vem desligado: ligar é confiar num programa local que roda com os privilégios do usuário",
+        "tool cuja descrição ou schema muda depois de autorizada sai até o gateway reiniciar",
+        "servidor agent ou execution recebe em cada chamada uma concessão de uso único que só reduz permissões"
       ],
       "availability": "configuravel"
     },
