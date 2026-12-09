@@ -87,7 +87,8 @@ devem atualizar; ate la, esvaziem a allowlist e removam essas pontes.
   builds de PR do desktop assinam com uma chave descartavel gerada no runner e o CI do
   mobile usa a keystore de debug. Os jobs que assinam usam actions fixadas por SHA, nenhum
   cache e `tauri-cli` 2.13.0 fixo; a release recusa assinatura de updater que nao confere
-  com a chave publica dos apps instalados. `scripts/release/check_signing_secrets.py`
+  com a chave publica dos apps instalados e o APK que nao vier assinado pelo
+  certificado da v0.5.4. `scripts/release/check_signing_secrets.py`
   reprova no CI o workflow que levar um secret de assinatura a outro job.
 - **`serde_json` 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659).**
   Atualiza a dependencia que a v0.5.4 trazia na 1.0.154, a mesma versao que a `main` ja usa;
