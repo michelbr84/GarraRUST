@@ -23,6 +23,11 @@ servidores no `mcp.json` e quem liga `allow_agent` no MCP HTTP deve ler
 ou anterior que usam a allowlist de shell ou pontes MCP para outros agentes
 devem atualizar; ate la, esvaziem a allowlist e removam essas pontes.
 
+**macOS:** macOS runtime validation is pending due to GitHub Actions runner availability. The
+security fixes are included in this release. Additional validation on physical Mac hardware will
+follow. (Os artefatos macOS saem do mesmo commit aprovado e passam pelas mesmas verificacoes de
+integridade da release; o teste de execucao em um Mac fisico vem depois desta publicacao.)
+
 ### Added
 - **O servidor MCP ganha niveis de acesso, com consulta como padrao (#2139).**
   `GARRAIA_MCP_ACCESS_LEVEL` = `consultation` | `read_only` | `restricted_execution`.
