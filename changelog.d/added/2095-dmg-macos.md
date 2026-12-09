@@ -9,3 +9,7 @@
   `com.apple.quarantine` e recusada com motivo quando falta qualquer um dos tres, e textos
   que ensinam `spctl --master-disable`, `xattr` da quarentena ou `csrutil disable` sao
   reprovados antes de publicar. Ausencia de alvo obrigatorio bloqueia a entrega S13.
+  A identidade classificada entra no artefato: assinado sem Developer ID Application sai como
+  `IdentidadeNaoDistribuivel` e bloqueia entrega e instalacao. A busca por instrucao proibida
+  ignora caixa e espaco repetido e cobre `xattr -c`/`-cr`, `spctl --global-disable` e as
+  frases que mandam desativar, desabilitar ou contornar o Gatekeeper.

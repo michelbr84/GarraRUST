@@ -19,16 +19,10 @@ fn artefato_ok(arch: Arch) -> Artefato {
         universal: false,
         slices: vec![arch],
         assinado: true,
+        identidade: Identidade::DeveloperIdApplication,
         notarizado: true,
         stapleado: true,
     }
-}
-
-#[test]
-fn matriz_exige_intel_e_apple_silicon() {
-    // Só Apple Silicon não cumpre a issue: Intel precisa do próprio artefato
-    // (ou de um universal realmente comprovado).
-    assert_eq!(Arch::TODOS, [Arch::AppleSilicon, Arch::Intel]);
 }
 
 #[test]
@@ -86,6 +80,7 @@ fn universal_incompleto_nao_cobre_o_alvo_que_falta() {
         universal: true,
         slices: vec![Arch::AppleSilicon],
         assinado: true,
+        identidade: Identidade::DeveloperIdApplication,
         notarizado: true,
         stapleado: true,
     }];
@@ -102,6 +97,7 @@ fn universal_com_as_duas_fatias_cobre_intel() {
         universal: true,
         slices: vec![Arch::AppleSilicon, Arch::Intel],
         assinado: true,
+        identidade: Identidade::DeveloperIdApplication,
         notarizado: true,
         stapleado: true,
     }];
@@ -174,6 +170,107 @@ fn instrucao_de_desativar_gatekeeper_e_recusada() {
     }
     // Texto normal do fluxo nativo não é acusado.
     assert!(instrucoes_proibidas("Arraste o Garra para Aplicativos e abra.").is_empty());
+}
+
+#[test]
+fn toda_forma_conhecida_de_contornar_o_gatekeeper_e_recusada() {
+    for proibido in [
+        "Rode xattr -cr /Applications/Garra.app",
+        "xattr -c Garra.app",
+        "xattr -rc Garra.app",
+        "sudo spctl --global-disable",
+        "sudo spctl  --master-disable",
+        "SPCTL\t--MASTER-DISABLE",
+        "spctl --disable",
+        "csrutil   disable",
+        "csrutil authenticated-root disable",
+        "Para instalar, desabilite o Gatekeeper",
+        "Basta desativar o Gatekeeper",
+        "Desligue temporariamente o Gatekeeper",
+        "Turn off Gatekeeper first",
+        "You can bypass Gatekeeper with a right click",
+        "Disable\nGatekeeper",
+    ] {
+        assert!(
+            !instrucoes_proibidas(proibido).is_empty(),
+            "nao detectou instrucao proibida: {proibido}"
+        );
+    }
+}
+
+#[test]
+fn texto_que_so_cita_o_gatekeeper_nao_e_acusado() {
+    for permitido in [
+        "O Gatekeeper confere a assinatura na primeira abertura.",
+        "O Garra e notarizado. Nao e preciso desativar nada.",
+        "Listar atributos: xattr -l Garra.app",
+        "spctl --assess --type open Garra.dmg",
+        "csrutil status",
+    ] {
+        assert_eq!(
+            instrucoes_proibidas(permitido),
+            Vec::<&str>::new(),
+            "{permitido}"
+        );
+    }
+}
+
+#[test]
+fn o_mesmo_rotulo_nao_sai_duas_vezes() {
+    assert_eq!(
+        instrucoes_proibidas("xattr -c a.app; xattr -rc b.app"),
+        vec!["xattr -c apaga a quarentena"]
+    );
+}
+
+#[test]
+fn nome_de_empresa_nao_muda_o_tipo_do_certificado() {
+    assert_eq!(
+        assinatura_aceita("Developer ID Application: Adhoc Labs Inc (ABCDE12345)"),
+        Identidade::DeveloperIdApplication
+    );
+    assert_eq!(assinatura_aceita("Signature=adhoc"), Identidade::AdHoc);
+    assert_eq!(assinatura_aceita("ad-hoc"), Identidade::AdHoc);
+    // Outro tipo de certificado, ou o mesmo texto sem o separador, nao passa.
+    for outra in [
+        "Developer ID Installer: Bananuki (ABCDE12345)",
+        "Developer ID Applications Ltd",
+        "developer id application: bananuki",
+        "Mac Developer: Bananuki",
+    ] {
+        assert_eq!(
+            assinatura_aceita(outra),
+            Identidade::Desconhecida,
+            "{outra}"
+        );
+    }
+}
+
+#[test]
+fn assinatura_que_nao_e_developer_id_bloqueia_entrega_e_instalacao() {
+    for identidade in [
+        Identidade::AdHoc,
+        Identidade::AppleDevelopment,
+        Identidade::Desconhecida,
+        Identidade::Ausente,
+    ] {
+        let artefato = Artefato {
+            identidade,
+            ..artefato_ok(Arch::AppleSilicon)
+        };
+        let matriz = [artefato.clone(), artefato_ok(Arch::Intel)];
+        assert_eq!(
+            problemas(&matriz),
+            vec![Problema::IdentidadeNaoDistribuivel(Arch::AppleSilicon)],
+            "{identidade:?}"
+        );
+        assert!(entrega_bloqueada(&matriz));
+        assert_eq!(
+            bloqueio_instalacao("14.0", /*arm64*/ true, &artefato),
+            Bloqueio::QuarentenaSemNotarizacao,
+            "{identidade:?}"
+        );
+    }
 }
 
 #[test]

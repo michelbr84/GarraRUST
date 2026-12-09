@@ -103,6 +103,9 @@ pub struct Artefato {
     /// Fatias realmente contidas no binário.
     pub slices: Vec<Arch>,
     pub assinado: bool,
+    /// Quem assinou, classificado por [`assinatura_aceita`]. Assinatura que
+    /// não é Developer ID Application existe, mas não é entrega.
+    pub identidade: Identidade,
     pub notarizado: bool,
     pub stapleado: bool,
 }
@@ -123,6 +126,8 @@ pub enum Problema {
     AlvoAusente(Arch),
     UniversalIncompleto(Arch),
     NaoAssinado(Arch),
+    /// Assinado, mas não com Developer ID Application.
+    IdentidadeNaoDistribuivel(Arch),
     NaoNotarizado(Arch),
     SemStaple(Arch),
 }
@@ -143,6 +148,8 @@ pub fn problemas(artefatos: &[Artefato]) -> Vec<Problema> {
         }
         if !artefato.assinado {
             achados.push(Problema::NaoAssinado(artefato.arch));
+        } else if !artefato.identidade.distribuivel() {
+            achados.push(Problema::IdentidadeNaoDistribuivel(artefato.arch));
         }
         if !artefato.notarizado {
             achados.push(Problema::NaoNotarizado(artefato.arch));
@@ -183,50 +190,84 @@ pub fn assinatura_aceita(identidade: &str) -> Identidade {
     if t.is_empty() {
         return Identidade::Ausente;
     }
-    if t == "-"
-        || t.to_ascii_lowercase().contains("ad-hoc")
-        || t.to_ascii_lowercase().contains("adhoc")
-    {
-        return Identidade::AdHoc;
-    }
-    if t.starts_with("Developer ID Application") {
+    // O tipo do certificado vem antes do teste de ad-hoc: o nome da empresa
+    // faz parte do texto, e "Developer ID Application: Adhoc Labs" é legítimo.
+    if t.starts_with("Developer ID Application:") {
         return Identidade::DeveloperIdApplication;
     }
-    if t.starts_with("Apple Development") {
+    if t.starts_with("Apple Development:") {
         return Identidade::AppleDevelopment;
+    }
+    let minusculo = t.to_ascii_lowercase();
+    if t == "-" || minusculo.contains("ad-hoc") || minusculo.contains("adhoc") {
+        return Identidade::AdHoc;
     }
     Identidade::Desconhecida
 }
 
-/// Instruções que ensinam a contornar o Gatekeeper em vez de assinar.
-const PROIBIDAS: [(&str, &str); 4] = [
+/// Comandos que contornam o Gatekeeper em vez de assinar. A busca é feita
+/// no texto em minúscula e com o espaço em branco colapsado.
+const PROIBIDAS: [(&str, &str); 8] = [
     ("spctl --master-disable", "spctl --master-disable"),
+    ("spctl --global-disable", "spctl --global-disable"),
+    ("spctl --disable", "spctl --disable"),
     (
         "com.apple.quarantine",
         "remocao manual do atributo com.apple.quarantine",
     ),
+    // `xattr -c` e `xattr -cr` apagam todos os atributos, quarentena inclusa,
+    // sem citar o nome dela.
+    ("xattr -c", "xattr -c apaga a quarentena"),
+    ("xattr -rc", "xattr -c apaga a quarentena"),
     ("csrutil disable", "csrutil disable"),
     (
-        "desative o gatekeeper",
-        "instrucao para desativar o Gatekeeper",
+        "csrutil authenticated-root disable",
+        "csrutil authenticated-root disable",
     ),
 ];
+
+/// Verbos que, na mesma frase que "gatekeeper", ensinam a desligá-lo.
+const VERBOS_DESLIGAR: [&str; 9] = [
+    "desativ",
+    "desabilit",
+    "deslig",
+    "contorn",
+    "burl",
+    "disabl",
+    "turn off",
+    "turning off",
+    "bypass",
+];
+
+const ROTULO_GATEKEEPER: &str = "instrucao para desativar o Gatekeeper";
 
 /// Instruções proibidas presentes num texto do fluxo de instalação.
 ///
 /// O aceite proíbe tratar "desligue a proteção" como solução; a lista devolve
 /// os rótulos encontrados para a UI recusar o texto antes de publicá-lo.
+///
+/// É uma lista de formas conhecidas, não uma prova: texto aprovado aqui
+/// ainda passa por revisão humana antes de publicar.
 pub fn instrucoes_proibidas(texto: &str) -> Vec<&'static str> {
-    let minusculo = texto.to_ascii_lowercase();
-    let alternativa = minusculo
-        .replace("desligue o gatekeeper", "desative o gatekeeper")
-        .replace("disable gatekeeper", "desative o gatekeeper");
+    let normalizado = texto
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
 
-    PROIBIDAS
-        .iter()
-        .filter(|(agulha, _)| alternativa.contains(agulha))
-        .map(|(_, rotulo)| *rotulo)
-        .collect()
+    let mut achados: Vec<&'static str> = Vec::new();
+    for (agulha, rotulo) in PROIBIDAS {
+        if normalizado.contains(agulha) && !achados.contains(&rotulo) {
+            achados.push(rotulo);
+        }
+    }
+    let ensina_a_desligar = normalizado.split(['.', '!', '?', ';', '\n']).any(|frase| {
+        frase.contains("gatekeeper") && VERBOS_DESLIGAR.iter().any(|v| frase.contains(v))
+    });
+    if ensina_a_desligar {
+        achados.push(ROTULO_GATEKEEPER);
+    }
+    achados
 }
 
 /// Motivo pelo qual este DMG não instala nesta máquina.
@@ -244,6 +285,10 @@ pub enum Bloqueio {
 /// A ordem importa para a mensagem que o usuário lê: arquitetura errada é o
 /// erro mais provável de quem baixou o DMG do vizinho; sistema antigo vem
 /// antes de assinatura porque não há o que assinar resolva.
+///
+/// DMG Intel em Apple Silicon é recusado de propósito. Ele abriria pelo
+/// Rosetta 2, mas o Rosetta não vem instalado e o Setup promete o artefato
+/// nativo de cada arquitetura; oferecer o da outra seria degradação calada.
 pub fn bloqueio_instalacao(versao_maquina: &str, arm64: bool, artefato: &Artefato) -> Bloqueio {
     let alvo = if arm64 {
         Arch::AppleSilicon
@@ -259,7 +304,11 @@ pub fn bloqueio_instalacao(versao_maquina: &str, arm64: bool, artefato: &Artefat
     }
     // Download real chega com quarentena: sem assinatura, notarização e
     // staple o sistema recusa a primeira abertura.
-    if !(artefato.assinado && artefato.notarizado && artefato.stapleado) {
+    if !(artefato.assinado
+        && artefato.identidade.distribuivel()
+        && artefato.notarizado
+        && artefato.stapleado)
+    {
         return Bloqueio::QuarentenaSemNotarizacao;
     }
     Bloqueio::Nenhum
