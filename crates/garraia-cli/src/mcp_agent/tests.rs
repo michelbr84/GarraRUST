@@ -7,10 +7,21 @@ use super::*;
 
 // ─── Tool descriptor ──────────────────────────────────────────────
 
+/// Caminho absoluto na plataforma do teste: no Windows `/x` nao e absoluto
+/// (falta a unidade) e seria recusado por isso, escondendo a regra testada;
+/// la o mesmo caso vira `C:/x`.
+fn abs(p: &str) -> std::path::PathBuf {
+    if cfg!(windows) && p.starts_with('/') {
+        format!("C:{p}").into()
+    } else {
+        p.into()
+    }
+}
+
 #[test]
 fn raizes_amplas_sao_recusadas_e_um_workspace_passa() {
-    use std::path::Path;
-    let home = Path::new("/home/ana");
+    let home = abs("/home/ana");
+    let home = home.as_path();
     for ampla in [
         "/",
         "/tmp",
@@ -30,7 +41,7 @@ fn raizes_amplas_sao_recusadas_e_um_workspace_passa() {
         "/home/bob/.config/tool",
     ] {
         assert!(
-            raiz_ampla_demais(Path::new(ampla), Some(home)).is_some(),
+            raiz_ampla_demais(&abs(ampla), Some(home)).is_some(),
             "{ampla} tinha de ser recusada"
         );
     }
@@ -40,7 +51,7 @@ fn raizes_amplas_sao_recusadas_e_um_workspace_passa() {
         "/tmp/tarefa-8f2c",
         "/home/ana/projetos",
     ] {
-        assert_eq!(raiz_ampla_demais(Path::new(ok), Some(home)), None, "{ok}");
+        assert_eq!(raiz_ampla_demais(&abs(ok), Some(home)), None, "{ok}");
     }
 }
 

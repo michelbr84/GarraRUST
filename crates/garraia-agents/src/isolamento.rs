@@ -360,8 +360,18 @@ pub fn verificar_isolamento_com(
     std::fs::write(&canario, &id).map_err(|_| F::PolicyNaoAplicavel)?;
 
     let script = script_da_sonda(&id, &canario, &fuga, policy.mount_workdir);
+    // A mesma checagem de runtime das sondas: em producao `SondasDoHost`
+    // responde com `is_available()`, a mesma do wrap dos comandos de verdade;
+    // nos testes, a sonda simulada decide, e o resultado nao depende de o
+    // runner ter podman instalado.
     let linha = policy
-        .wrap_command_nomeado(tool, &script, &trabalho.to_string_lossy())
+        .wrap_command_nomeado_com(
+            alvo_unix,
+            |b| sondas.runtime_existe(b),
+            tool,
+            &script,
+            &trabalho.to_string_lossy(),
+        )
         .map_err(|_| F::PolicyNaoAplicavel)?
         .ok_or(F::SandboxNaoExigido)?;
     let saida = sondas
