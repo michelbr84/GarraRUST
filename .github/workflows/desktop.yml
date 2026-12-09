@@ -229,14 +229,6 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
-    env:
-      # #1568: createUpdaterArtifacts + pubkey no tauri.conf.json fazem o
-      # bundler exigir a chave privada para assinar os artefactos de updater;
-      # sem ela o `cargo tauri build` falha. O secret vai nos jobs que
-      # constroem o desktop, nao so no `release`. PR de fork nao recebe
-      # secret (regra do GitHub) e falha com o erro claro — aceitavel num
-      # repo pessoal que so recebe PR do proprio account.
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -245,7 +237,15 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        run: cargo install tauri-cli --version "=2.13.0" --locked
+
+      # A chave de release do updater nao vem para PR: mora so no environment
+      # `release` (docs/releasing.md, secao 0.5). O bundler exige uma chave para
+      # os artefatos de updater (#1568), entao o job gera uma descartavel, que
+      # nenhum app instalado aceita e que morre com o runner.
+      - name: Ephemeral updater signing key (never the release key)
+        shell: bash
+        run: bash scripts/ci/ephemeral-updater-key.sh
 
       - name: Build MSI + NSIS
         shell: pwsh
@@ -300,14 +300,6 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
-    env:
-      # #1568: createUpdaterArtifacts + pubkey no tauri.conf.json fazem o
-      # bundler exigir a chave privada para assinar os artefactos de updater;
-      # sem ela o `cargo tauri build` falha. O secret vai nos jobs que
-      # constroem o desktop, nao so no `release`. PR de fork nao recebe
-      # secret (regra do GitHub) e falha com o erro claro — aceitavel num
-      # repo pessoal que so recebe PR do proprio account.
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -324,7 +316,15 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        run: cargo install tauri-cli --version "=2.13.0" --locked
+
+      # A chave de release do updater nao vem para PR: mora so no environment
+      # `release` (docs/releasing.md, secao 0.5). O bundler exige uma chave para
+      # os artefatos de updater (#1568), entao o job gera uma descartavel, que
+      # nenhum app instalado aceita e que morre com o runner.
+      - name: Ephemeral updater signing key (never the release key)
+        shell: bash
+        run: bash scripts/ci/ephemeral-updater-key.sh
 
       - name: Build .deb + AppImage
         run: STAGE_DIR="${RUNNER_TEMP}/bundles" ./scripts/build-desktop-linux.sh
@@ -357,14 +357,6 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
-    env:
-      # #1568: createUpdaterArtifacts + pubkey no tauri.conf.json fazem o
-      # bundler exigir a chave privada para assinar os artefactos de updater;
-      # sem ela o `cargo tauri build` falha. O secret vai nos jobs que
-      # constroem o desktop, nao so no `release`. PR de fork nao recebe
-      # secret (regra do GitHub) e falha com o erro claro — aceitavel num
-      # repo pessoal que so recebe PR do proprio account.
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -373,7 +365,15 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        run: cargo install tauri-cli --version "=2.13.0" --locked
+
+      # A chave de release do updater nao vem para PR: mora so no environment
+      # `release` (docs/releasing.md, secao 0.5). O bundler exige uma chave para
+      # os artefatos de updater (#1568), entao o job gera uma descartavel, que
+      # nenhum app instalado aceita e que morre com o runner.
+      - name: Ephemeral updater signing key (never the release key)
+        shell: bash
+        run: bash scripts/ci/ephemeral-updater-key.sh
 
       - name: Build .dmg
         run: STAGE_DIR="${RUNNER_TEMP}/bundles" ./scripts/build-desktop-macos.sh
@@ -1039,8 +1039,6 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
-    env:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -1056,7 +1054,15 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        run: cargo install tauri-cli --version "=2.13.0" --locked
+
+      # A chave de release do updater nao vem para PR: mora so no environment
+      # `release` (docs/releasing.md, secao 0.5). O bundler exige uma chave para
+      # os artefatos de updater (#1568), entao o job gera uma descartavel, que
+      # nenhum app instalado aceita e que morre com o runner.
+      - name: Ephemeral updater signing key (never the release key)
+        shell: bash
+        run: bash scripts/ci/ephemeral-updater-key.sh
 
       - name: Build MSI 0.4.10
         shell: pwsh
