@@ -291,7 +291,14 @@ fn aplicar_reabre_so_as_etapas_afetadas() {
     let mut s = Setup::novo(Intencao::Instalar);
     for etapa in Etapa::TODAS {
         s.iniciar(etapa).unwrap();
-        s.validar(etapa).unwrap();
+        if etapa == Etapa::Preparacao {
+            // Preparacao so se valida com o pre-voo coletado.
+            let pre_voo =
+                crate::instalacao::PreVoo::new(vec![crate::instalacao::verificar_espaco(10, 10)]);
+            s.validar_preparacao(&pre_voo).unwrap();
+        } else {
+            s.validar(etapa).unwrap();
+        }
     }
     let mut e = anterior.clone();
     e.identidade = Identidade::nova("Nina", None).unwrap();
