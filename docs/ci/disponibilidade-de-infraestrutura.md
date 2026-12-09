@@ -43,6 +43,10 @@ workflow `CI` (`Unit tests`, `Test` e `Orphan-process guards`, todos `macos-late
 | sem runner, tentativa 1 ou 2 | em andamento; o gate pede nova tentativa |
 | sem runner depois da tentativa 3 | **`neutral`**: macOS **nao validado**; o PR recebe uma observacao |
 
+A avaliacao e uma varredura a cada 10 minutos: PRs abertos para `main`/`maint/**` e os commits
+recentes dessas branches (8 da `main`, 3 de cada `maint/*`) cujo gate ainda nao esta concluido. Depois
+que o CI termina, o check aparece em ate uns 10 minutos (o agendamento do GitHub pode atrasar).
+
 `neutral` satisfaz o check obrigatorio, mas nao e `success`: o titulo diz "macOS NAO validado" e
 o job cancelado continua `cancelled`. Os outros 15 checks obrigatorios continuam valendo.
 Os testes macOS seguem rodando sempre que houver capacidade: no proximo push do PR e no CI da
@@ -69,8 +73,9 @@ obrigatorios e continuam informativos.
 A App `garrarust-dev-agents` continua com Actions **somente leitura**: ela nao reexecuta jobs,
 nao desabilita workflows e nao apaga logs. Quem reexecuta e o `GITHUB_TOKEN` deste workflow, que:
 
-- roda sempre a versao da branch padrao (`workflow_run`, `schedule`, `workflow_dispatch`); um PR
-  nao muda este codigo antes do merge, e a App nao tem permissao `workflows`;
+- roda sempre a versao da branch padrao (`schedule` a cada 10 minutos e `workflow_dispatch`); um PR
+  nao muda este codigo antes do merge, e a App nao tem permissao `workflows`. Nao usa `workflow_run`
+  nem `pull_request_target`, que a politica dos secrets de assinatura proibe;
 - tem a logica inline no YAML, e nao em `scripts/`, para que nenhum PR de agente mude o que roda
   com estas permissoes;
 - nao faz checkout nem roda codigo de PR; dado do evento entra por `env:`;

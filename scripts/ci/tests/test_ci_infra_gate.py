@@ -54,6 +54,7 @@ class Fake:
         self.checks: list[dict] = []
         self.comments: dict[int, list] = {}
         self.open_prs: list[dict] = []
+        self.branch_heads: dict[str, list[str]] = {"main": []}
         self.writes: list[tuple[str, str, object]] = []
         self.rerun_status = 201
         self.next_id = 1000
@@ -109,6 +110,10 @@ class Fake:
             return 201, {}
         if method == "GET" and p == pre + "/pulls":
             return 200, self.open_prs
+        if method == "GET" and p == pre + "/branches":
+            return 200, [{"name": b} for b in self.branch_heads]
+        if method == "GET" and p == pre + "/commits":
+            return 200, [{"sha": c} for c in self.branch_heads.get(q["sha"][0], [])][: int(q["per_page"][0])]
         return 404, {"message": f"rota nao simulada: {method} {p}"}
 
     # atalhos para as asserts
@@ -148,10 +153,12 @@ def fake():
     srv.shutdown()
 
 
-def run_gate(fake, tmp_path, event="workflow_run", run_id="", sha=""):
+def run_gate(fake, tmp_path, sha=SHA):
+    """sha mode (workflow_dispatch) by default; sha="" is the scheduled sweep. The gate always
+    evaluates the latest CI run of the commit."""
     summary = tmp_path / "summary.md"
     env = {"GITHUB_API_URL": fake.url, "GITHUB_REPOSITORY": REPO, "GITHUB_TOKEN": "t0k3n",
-           "GATE_EVENT": event, "GATE_RUN_ID": str(run_id), "GATE_SHA": sha,
+           "GATE_SHA": sha,
            "GITHUB_STEP_SUMMARY": str(summary), "PATH": "/usr/bin:/bin"}
     r = subprocess.run([sys.executable, "-I", "-"], input=gate_script(), text=True,
                        capture_output=True, env=env, timeout=60)
@@ -167,7 +174,7 @@ def ci_jobs(*mac):
 
 def test_macos_aprovado_vira_success(fake, tmp_path):
     fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)"), job(4, "Test (macos-latest)")))
-    r = run_gate(fake, tmp_path, run_id=10)
+    r = run_gate(fake, tmp_path)
     assert r.returncode == 0, r.stderr
     g = fake.gate()
     assert (g["status"], g["conclusion"]) == ("completed", "success")
@@ -176,7 +183,7 @@ def test_macos_aprovado_vira_success(fake, tmp_path):
 
 def test_falha_real_no_macos_bloqueia_e_nao_e_reexecutada(fake, tmp_path):
     fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)", conclusion="failure")))
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     g = fake.gate()
     assert g["conclusion"] == "failure" and g["output"]["title"].startswith("CODE_FAILURE")
     assert fake.reruns() == []
@@ -184,13 +191,13 @@ def test_falha_real_no_macos_bloqueia_e_nao_e_reexecutada(fake, tmp_path):
 
 def test_timeout_no_macos_tambem_bloqueia(fake, tmp_path):
     fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)", conclusion="timed_out")))
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     assert fake.gate()["conclusion"] == "failure"
 
 
 def test_falta_de_runner_comprovada_pede_nova_tentativa(fake, tmp_path):
     fake.run(10, ci_jobs(infra_job(3, "Unit tests (macos-latest)")), attempt=1)
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     g = fake.gate()
     assert g["status"] == "in_progress" and "nova tentativa 1 de 2" in g["output"]["title"]
     assert fake.reruns() == [f"/repos/{REPO}/actions/runs/10/rerun-failed-jobs"]
@@ -198,28 +205,28 @@ def test_falta_de_runner_comprovada_pede_nova_tentativa(fake, tmp_path):
 
 def test_esgotadas_as_tentativas_vira_neutral_com_observacao_unica(fake, tmp_path):
     fake.run(10, ci_jobs(infra_job(3, "Unit tests (macos-latest)"), job(4, "Test (macos-latest)")), attempt=3)
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     g = fake.gate()
     # neutral, nunca success: o teste nao rodou
     assert (g["status"], g["conclusion"]) == ("completed", "neutral")
     assert "NAO validado" in g["output"]["title"]
     assert fake.reruns() == []
     assert len(fake.comments[7]) == 1 and "INFRASTRUCTURE_UNAVAILABLE" in fake.comments[7][0]["body"]
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     assert len(fake.comments[7]) == 1, "a observacao nao se repete"
 
 
 def test_marcador_colado_por_outra_pessoa_nao_suprime_a_observacao(fake, tmp_path):
     fake.run(10, ci_jobs(infra_job(3, "Unit tests (macos-latest)")), attempt=3)
     fake.comments[7] = [{"body": f"<!-- ci-infra-gate:macos:{SHA} -->", "user": {"login": "alguem"}}]
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     assert len(fake.comments[7]) == 2
 
 
 def test_cancelado_sem_prova_de_falta_de_runner_bloqueia(fake, tmp_path):
     # cancelado depois de comecar (tinha runner): nao e indisponibilidade
     fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)", conclusion="cancelled")))
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     g = fake.gate()
     assert g["conclusion"] == "failure" and g["output"]["title"].startswith("NOT_TESTED")
     assert fake.reruns() == []
@@ -228,7 +235,7 @@ def test_cancelado_sem_prova_de_falta_de_runner_bloqueia(fake, tmp_path):
 def test_cancelado_sem_a_anotacao_nao_e_reexecutado(fake, tmp_path):
     fake.run(10, ci_jobs(infra_job(3, "Unit tests (macos-latest)")))
     fake.ann[3] = ["Canceling since a higher priority waiting request for 'CI-7' exists"]
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     assert fake.gate()["conclusion"] == "failure"
     assert fake.reruns() == []
 
@@ -237,7 +244,7 @@ def test_falha_real_em_outro_job_nao_e_reexecutada(fake, tmp_path):
     jobs = [job(1, "Format Check", macos=False, conclusion="failure"),
             infra_job(3, "Test (macos-latest)"), infra_job(4, "Unit tests (macos-latest)")]
     fake.run(10, jobs)
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     # so o job macOS obrigatorio volta para a fila; o rerun-failed-jobs repetiria a falha real
     assert fake.reruns() == [f"/repos/{REPO}/actions/jobs/4/rerun"]
 
@@ -246,7 +253,7 @@ def test_job_windows_sem_runner_tambem_ganha_nova_tentativa(fake, tmp_path):
     jobs = [job(1, "Format Check", macos=False), infra_job(2, "Test (windows-latest)", macos=False),
             job(3, "Unit tests (macos-latest)")]
     fake.run(10, jobs)
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     assert fake.gate()["conclusion"] == "success"  # o macOS rodou e passou
     assert fake.reruns() == [f"/repos/{REPO}/actions/runs/10/rerun-failed-jobs"]
 
@@ -256,27 +263,27 @@ def test_job_windows_cancelado_sem_prova_nao_e_reexecutado(fake, tmp_path):
             job(2, "Test (windows-latest)", macos=False, conclusion="cancelled"),
             job(3, "Unit tests (macos-latest)")]
     fake.run(10, jobs)
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     assert fake.reruns() == []
 
 
 def test_job_windows_sem_runner_respeita_o_limite_de_tentativas(fake, tmp_path):
     jobs = [infra_job(2, "Test (windows-latest)", macos=False), job(3, "Unit tests (macos-latest)")]
     fake.run(10, jobs, attempt=3)
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     assert fake.reruns() == []
 
 
 def test_job_esperado_ausente_e_configuration_failure(fake, tmp_path):
     fake.run(10, ci_jobs(job(4, "Test (macos-latest)")))
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     g = fake.gate()
     assert g["conclusion"] == "failure" and g["output"]["title"].startswith("CONFIGURATION_FAILURE")
 
 
 def test_run_em_andamento_fica_pendente(fake, tmp_path):
     fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)", status="queued", conclusion=None)), status="in_progress")
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     assert fake.gate()["status"] == "in_progress"
 
 
@@ -284,7 +291,7 @@ def test_falta_de_runner_com_run_em_andamento_espera_o_fim(fake, tmp_path):
     jobs = ci_jobs(infra_job(3, "Unit tests (macos-latest)"))
     jobs[1] = job(2, "Test (ubuntu-latest)", status="in_progress", conclusion=None, macos=False)
     fake.run(10, jobs, status="in_progress")
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     assert fake.gate()["status"] == "in_progress"
     assert fake.reruns() == []
 
@@ -292,7 +299,7 @@ def test_falta_de_runner_com_run_em_andamento_espera_o_fim(fake, tmp_path):
 def test_falha_no_pedido_de_rerun_aparece_e_nao_aprova(fake, tmp_path):
     fake.run(10, ci_jobs(infra_job(3, "Unit tests (macos-latest)")))
     fake.rerun_status = 403
-    r = run_gate(fake, tmp_path, run_id=10)
+    r = run_gate(fake, tmp_path)
     assert r.returncode == 1 and "::error::" in r.stdout
     assert fake.gate()["status"] == "in_progress"
 
@@ -301,30 +308,30 @@ def test_falha_no_pedido_de_rerun_aparece_e_nao_aprova(fake, tmp_path):
 
 def test_check_concluido_nao_volta_a_em_andamento_cria_outro(fake, tmp_path):
     fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)", conclusion="failure")))
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     first = fake.gate()["id"]
     # o dono reexecuta: tentativa 2 em andamento
     fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)", status="queued", conclusion=None)),
              attempt=2, status="in_progress")
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     g = fake.gate()
     assert g["id"] != first and g["status"] == "in_progress"
 
 
 def test_estado_igual_nao_reescreve_o_check(fake, tmp_path):
     fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)")))
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     n = len(fake.writes)
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     assert len(fake.writes) == n
 
 
 def test_em_andamento_e_atualizado_no_mesmo_check(fake, tmp_path):
     fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)", status="queued", conclusion=None)), status="in_progress")
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     first = fake.gate()["id"]
     fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)")))
-    run_gate(fake, tmp_path, run_id=10)
+    run_gate(fake, tmp_path)
     g = fake.gate()
     assert g["id"] == first and g["conclusion"] == "success"
 
@@ -340,7 +347,7 @@ def test_varredura_ignora_gate_concluido_e_base_nao_protegida(fake, tmp_path):
     fake.open_prs = [{"head": {"sha": SHA}, "base": {"ref": "main"}},
                      {"head": {"sha": b}, "base": {"ref": "maint/v0.5"}},
                      {"head": {"sha": c}, "base": {"ref": "feature/x"}}]
-    r = run_gate(fake, tmp_path, event="schedule")
+    r = run_gate(fake, tmp_path, sha="")
     assert r.returncode == 0, r.stderr
     assert fake.gate(b)["conclusion"] == "success"
     assert fake.gate(c) is None
@@ -348,16 +355,30 @@ def test_varredura_ignora_gate_concluido_e_base_nao_protegida(fake, tmp_path):
 
 
 def test_sha_invalido_no_dispatch_e_recusado(fake, tmp_path):
-    r = run_gate(fake, tmp_path, event="workflow_dispatch", sha="main; rm -rf /")
+    r = run_gate(fake, tmp_path, sha="main; rm -rf /")
     assert r.returncode != 0 and "sha invalido" in r.stderr
     assert fake.writes == []
 
 
-def test_run_de_outro_workflow_e_recusado(fake, tmp_path):
-    fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)")))
-    fake.runs[10]["path"] = ".github/workflows/release.yml"
-    r = run_gate(fake, tmp_path, run_id=10)
-    assert r.returncode != 0 and fake.writes == []
+def test_varredura_avalia_commits_recentes_de_main_e_maint(fake, tmp_path):
+    m1, m2, k1 = "1" * 40, "2" * 40, "3" * 40
+    fake.branch_heads = {"main": [m1, m2], "maint/v0.5": [k1], "feature/x": ["4" * 40]}
+    fake.run(20, ci_jobs(job(3, "Unit tests (macos-latest)")), sha=m1, pr=None)
+    fake.run(21, ci_jobs(job(4, "Unit tests (macos-latest)", conclusion="failure")), sha=m2, pr=None)
+    fake.run(22, ci_jobs(infra_job(5, "Unit tests (macos-latest)")), sha=k1, pr=None, attempt=3)
+    r = run_gate(fake, tmp_path, sha="")
+    assert r.returncode == 0, r.stderr
+    assert fake.gate(m1)["conclusion"] == "success"
+    assert fake.gate(m2)["conclusion"] == "failure"
+    assert fake.gate(k1)["conclusion"] == "neutral"
+    assert fake.gate("4" * 40) is None  # branch nao protegida
+
+
+def test_workflow_nao_usa_gatilho_privilegiado():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    on = text[text.index("\non:"):text.index("\nconcurrency:")]
+    assert "workflow_run" not in on and "pull_request_target" not in on
+    assert "schedule:" in on and "workflow_dispatch:" in on
 
 
 def test_script_so_escreve_nas_rotas_previstas():

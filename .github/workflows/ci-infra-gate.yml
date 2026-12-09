@@ -9,9 +9,11 @@ name: CI infra gate
 # "Unit tests (macos-latest)" nas rulesets de main e maint/**.
 #
 # Invariantes:
-#   - Roda sempre o arquivo da branch padrao (workflow_run / schedule /
-#     workflow_dispatch). Um PR nao muda este codigo antes do merge, e a App
-#     dos agentes nao tem permissao `workflows`.
+#   - Roda sempre o arquivo da branch padrao (schedule / workflow_dispatch).
+#     Um PR nao muda este codigo antes do merge, e a App dos agentes nao tem
+#     permissao `workflows`. Sem `workflow_run` nem `pull_request_target`: a
+#     politica dos secrets de assinatura proibe os dois (contexto privilegiado
+#     herdado), e o gate nao precisa deles.
 #   - A logica fica inline neste arquivo, e nao em scripts/: um script fora de
 #     .github/workflows/ poderia ser mudado por PR de agente e passaria a rodar
 #     com estas permissoes depois do merge.
@@ -28,14 +30,11 @@ name: CI infra gate
 #     gate (checks), comentario de observacao no PR (pull-requests).
 
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types: [requested, completed]
-  # Varredura: cobre eventos perdidos (por exemplo o fim de uma tentativa
-  # pedida com o GITHUB_TOKEN, que pode nao gerar workflow_run) e PRs abertos
-  # antes deste arquivo existir.
+  # Varredura a cada 10 minutos: PRs abertos para main/maint/** e os commits
+  # recentes dessas branches (o commit de uma tag de release e o que o vigia de
+  # regressao le). Cada commit e avaliado ate o gate ficar concluido.
   schedule:
-    - cron: "7,22,37,52 * * * *"
+    - cron: "*/10 * * * *"
   workflow_dispatch:
     inputs:
       sha:
@@ -44,7 +43,7 @@ on:
         default: ""
 
 concurrency:
-  group: ci-infra-gate-${{ github.event.workflow_run.head_sha || inputs.sha || 'varredura' }}
+  group: ci-infra-gate-${{ inputs.sha || 'varredura' }}
   cancel-in-progress: false
 
 permissions: {}
@@ -62,8 +61,6 @@ jobs:
       - name: Avaliar os jobs macOS e publicar o gate
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GATE_EVENT: ${{ github.event_name }}
-          GATE_RUN_ID: ${{ github.event.workflow_run.id }}
           GATE_SHA: ${{ inputs.sha }}
         run: |
           python3 -I - <<'PY'
@@ -79,8 +76,6 @@ jobs:
           API = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
           REPO = os.environ["GITHUB_REPOSITORY"]
           TOKEN = os.environ["GITHUB_TOKEN"]
-          EVENT = os.environ.get("GATE_EVENT", "")
-          RUN_ID = os.environ.get("GATE_RUN_ID", "").strip()
           SHA_IN = os.environ.get("GATE_SHA", "").strip()
           SUMMARY = os.environ.get("GITHUB_STEP_SUMMARY")
 
@@ -91,6 +86,8 @@ jobs:
           MAX_RERUNS = 5            # pedidos de rerun por execucao deste gate
           REQUIRED_MACOS_JOBS = ("Unit tests (macos-latest)",)
           PROTECTED_BASE = re.compile(r"^(main|maint/.+)$")
+          RECENT_COMMITS = {"main": 8, "maint": 3}   # commits por branch protegida avaliados
+          MAX_EVALUATIONS = 25                       # por execucao (orcamento da API do GITHUB_TOKEN)
           NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts"
           FAILED = ("failure", "timed_out", "startup_failure")
           POLICY = "docs/ci/disponibilidade-de-infraestrutura.md"
@@ -354,29 +351,35 @@ jobs:
 
 
           def targets():
-              if EVENT == "workflow_run":
-                  if not RUN_ID.isdigit():
-                      raise SystemExit("GATE_RUN_ID invalido")
-                  run = get(f"/repos/{REPO}/actions/runs/{RUN_ID}")
-                  if (run.get("path") or "").rsplit("/", 1)[-1].split("@")[0] != CI_WORKFLOW:
-                      raise SystemExit(f"run {RUN_ID} nao e do {CI_WORKFLOW}: {run.get('path')}")
-                  return [run["head_sha"]]
               if SHA_IN:
                   if not re.fullmatch(r"[0-9a-f]{40}", SHA_IN):
                       raise SystemExit("sha invalido: use os 40 caracteres hexadecimais")
                   return [SHA_IN]
-              shas = []
+              candidates = []
               for page in range(1, 4):
                   prs = get(f"/repos/{REPO}/pulls?state=open&per_page=100&page={page}")
-                  for p in prs:
-                      if not PROTECTED_BASE.match(p["base"]["ref"]):
-                          continue
-                      sha = p["head"]["sha"]
-                      g = latest_gate(sha)
-                      if g and g.get("status") == "completed":
-                          continue
-                      shas.append(sha)
+                  candidates += [p["head"]["sha"] for p in prs if PROTECTED_BASE.match(p["base"]["ref"])]
                   if len(prs) < 100:
+                      break
+              branches = ["main"]
+              for page in range(1, 4):
+                  bs = get(f"/repos/{REPO}/branches?per_page=100&page={page}")
+                  branches += [b["name"] for b in bs if b["name"].startswith("maint/")]
+                  if len(bs) < 100:
+                      break
+              for b in branches:
+                  n = RECENT_COMMITS["main" if b == "main" else "maint"]
+                  candidates += [c["sha"] for c in get(f"/repos/{REPO}/commits?sha={urllib.parse.quote(b, safe='')}&per_page={n}")]
+              shas, seen = [], set()
+              for sha in candidates:
+                  if sha in seen:
+                      continue
+                  seen.add(sha)
+                  g = latest_gate(sha)
+                  if g and g.get("status") == "completed":
+                      continue
+                  shas.append(sha)
+                  if len(shas) >= MAX_EVALUATIONS:
                       break
               return shas
 
