@@ -100,6 +100,12 @@ agents) that work on this repository:
   `main` and `maint/**` count only when produced by GitHub Actions, and the
   release gate ignores commit statuses and check runs from any other app, so a
   status posted with any write credential cannot replace a failed check.
+- **Merges are automated, releases are not.** By the owner's permanent decision,
+  pull requests need no human approval: they merge automatically once every
+  required check passes (CI, tests, Security Gate, CodeQL, gitleaks, cargo-deny,
+  cargo-audit, signing-secret policy), all pinned to GitHub Actions. Publishing a
+  signed release still needs an admin-created tag, the release gate and the
+  owner's approval of the `release` environment.
 - **Every tag is admin-only**, not only `v*`: no other identity can create,
   move or delete a tag, and therefore cannot publish a release on one.
 - **Signing keys have an offline, encrypted backup** held disconnected by the

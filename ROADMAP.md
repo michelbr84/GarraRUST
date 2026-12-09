@@ -1277,7 +1277,11 @@ Related: GAR-333 (provisionar `api.garraia.org` com gateway cloud — em aberto 
   - [x] Identidade propria para os agentes: GitHub App sem *Administration*, *Environments*, *Secrets*, *Workflows* nem escrita em *Actions*, com tokens de 1 h emitidos por um servico local em usuario de sistema proprio (a chave da App nao chega aos agentes). Ver `docs/security/credential-management.md` (2026-12-09).
   - [x] Fase 1 das protecoes: checks obrigatorios so do GitHub Actions; todas as tags so para admin; trava de release ignora commit status (2026-12-09).
   - [x] Chaves de assinatura no environment `release` e copia offline cifrada com o dono (2026-12-09).
-  - [ ] Fase 2: aprovacao obrigatoria de *code owner* em `main` e `maint/**`, depois que os PRs abertos com a conta do dono forem mesclados ou refeitos pela App.
+  - [x] ~~Fase 2: aprovacao humana obrigatoria~~ — **cancelada por decisao permanente do dono (2026-12-09)**: desenvolvimento autonomo, zero aprovacoes obrigatorias, auto-merge depois dos checks obrigatorios. Excecoes so por decisao do dono.
+  - [x] Checks de seguranca obrigatorios em `main` e `maint/**` (CodeQL, gitleaks, cargo-deny, cargo-audit, politica dos secrets de assinatura), todos fixados ao GitHub Actions; `main` em modo *loose* (sem fila de merge em repositorio de conta pessoal), `maint/**` *strict* (2026-12-09).
+  - [ ] Vazao do CI: concorrencia nos workflows de desktop, docs e node-runtime; caminho rapido para PR so de documentacao (push em `main` continua completo); macOS nos PRs so quando relevante; revisar duplicacao entre `Test`, `Unit tests` e `Coverage`.
+  - [ ] Vigia de regressao em `main` (issue, aviso ao PR responsavel, pausa do auto-merge ate a correcao por PR).
+  - [ ] *Dependency Review* como check obrigatorio: hoje roda so em PR e a trava de release le o commit do push; exige ensinar a trava a ler checks so-de-PR no head do PR mesclado.
   - [ ] Fase 3: releases imutaveis, depois de o `release.yml` publicar prerelease como rascunho antes de enviar os assets (a action fixada publica prerelease direto).
   - [ ] Remover as copias dos secrets de assinatura no nivel do repositorio, depois da primeira release assinada pelas copias do environment.
   - [ ] Separacao de usuarios Linux: runner self-hosted de outro projeto, sessoes dos agentes, Hera/Hermes, modelos locais e Hefesto em usuarios proprios; disco compartilhado com permissoes reais.

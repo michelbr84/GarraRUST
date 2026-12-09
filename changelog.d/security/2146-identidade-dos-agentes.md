@@ -4,3 +4,5 @@
   que guarda a chave da App; todas as tags passam a ser so de admin; as chaves de assinatura tem
   copia offline cifrada com o dono. Modelo, recuperacao e rollback em
   `docs/security/credential-management.md`.
+  Politica permanente do dono: PR e checks obrigatorios (agora tambem CodeQL, gitleaks,
+  cargo-deny, cargo-audit) com zero aprovacoes humanas e auto-merge.

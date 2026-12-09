@@ -37,7 +37,7 @@
     {
       "type": "required_status_checks",
       "parameters": {
-        "strict_required_status_checks_policy": true,
+        "strict_required_status_checks_policy": false,
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           {
@@ -74,6 +74,34 @@
           },
           {
             "context": "Unit tests (macos-latest)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Analyze (rust)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Analyze (actions)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Analyze (javascript-typescript)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Secret Scan (gitleaks)",
+            "integration_id": 15368
+          },
+          {
+            "context": "cargo-deny",
+            "integration_id": 15368
+          },
+          {
+            "context": "Security Audit",
+            "integration_id": 15368
+          },
+          {
+            "context": "Changelog fragments",
             "integration_id": 15368
           }
         ]

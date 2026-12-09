@@ -8,10 +8,10 @@ mudanca. Nenhum valor de credencial aparece aqui. Estado em 2026-12-09.
 
 | Identidade | Pode | Nao pode |
 |---|---|---|
-| Dono do repositorio (admin, 2FA) | tudo; e o unico *code owner* (`.github/CODEOWNERS`); cria tags; aprova o environment `release` | — |
-| GitHub App dos agentes (`garrarust-dev-agents`) | ler o repositorio; criar branches e commits; issues e pull requests; ler checks, statuses e runs do Actions | administracao, rulesets, secrets, environments, deployments, colaboradores; arquivos de workflow (sem a permissao *Workflows*); re-executar, cancelar ou desligar workflows (Actions so leitura); criar tags (ruleset); aprovar o proprio PR |
+| Dono do repositorio (admin, 2FA) | tudo; cria tags; aprova o environment `release` | — |
+| GitHub App dos agentes (`garrarust-dev-agents`) | ler o repositorio; criar branches e commits; issues e pull requests; ler checks, statuses e runs do Actions; atualizar a branch de um PR; habilitar auto-merge e mesclar quando os checks obrigatorios passam | administracao, rulesets, secrets, environments, deployments, colaboradores; arquivos de workflow (sem a permissao *Workflows*); re-executar, cancelar ou desligar workflows (Actions so leitura); criar tags (ruleset); aprovar o proprio PR |
 | `GITHUB_TOKEN` dos workflows | o que cada workflow declara; padrao somente leitura | aprovar pull requests; criar tags |
-| Conta de maquina com papel *write* (transitoria) | o papel *write* | criar tags; a aprovacao dela nao satisfaz a revisao de *code owner* |
+| Conta de maquina com papel *write* (transitoria) | o papel *write* | criar tags |
 
 **Emissor de tokens.** Os agentes nao recebem a chave privada da App. Um servico local
 (`garra-tokend`), rodando como usuario de sistema proprio, guarda a chave num diretorio
@@ -21,19 +21,34 @@ pelo uid que o kernel informa (`SO_PEERCRED`), recusa uid, repositorio ou permis
 politica e registra cada pedido num log de auditoria sem tokens. Fora do ar, os agentes
 ficam sem acesso de escrita: nada volta para a credencial do dono.
 
-## 2. Protecoes do repositorio
+## 2. Politica de merge e protecoes do repositorio
 
-| Fase | O que | Estado |
+**Politica permanente do dono (decisao explicita, 2026-12-09), para todos os repositorios:**
+desenvolvimento autonomo. PR obrigatorio, **zero aprovacoes humanas obrigatorias**, auto-merge
+ligado, checks obrigatorios de CI, seguranca e testes, sem push direto, sem force push, sem exclusao
+e sem bypass para os agentes. Todo PR autorizado recebe auto-merge e entra quando os checks
+obrigatorios passam. Excecoes (aprovacao humana em um projeto, branch, arquivo ou operacao) so o
+dono define. A ausencia de revisao humana obrigatoria e uma decisao consciente, nao um defeito.
+**Merge nao e release:** chaves de assinatura, environment `release`, tags protegidas e publicacao
+de instaladores mantem controles proprios.
+
+| Item | `main` | `maint/**` |
 |---|---|---|
-| 1 | Checks obrigatorios de `main` e `maint/**` so contam se produzidos pelo GitHub Actions (`integration_id` 15368); **todas** as tags (nao so `v*`) so podem ser criadas, movidas ou apagadas pelo papel de admin; nenhum bypass nos rulesets de branch | aplicada em 2026-12-09 |
-| 2 | Uma aprovacao de *code owner* (o dono) em `main` e `maint/**`; aprovacao descartada a cada push; o ultimo push aprovado por quem nao o fez | depois da transicao dos PRs abertos (secao 6) |
-| 3 | Releases imutaveis | depois da v0.5.5 e da mudanca que publica prereleases como rascunho antes de enviar os assets |
+| PR obrigatorio, sem push direto, force push ou exclusao, sem bypass | sim | sim |
+| Aprovacoes humanas obrigatorias | 0 | 0 |
+| Checks obrigatorios (todos so do GitHub Actions, `integration_id` 15368) | 16: formatacao, Clippy, testes (Linux, Windows, macOS), integracoes de auth e gateway, Security Gate, CodeQL (rust, actions, js/ts), gitleaks, cargo-deny, cargo-audit, fragmentos de changelog + politica dos secrets de assinatura | os mesmos 16 |
+| Branch atualizada antes do merge | nao (modo *loose*; a fila de merge do GitHub exige organizacao) | sim (*strict*) |
+| Auto-merge | ligado | ligado |
+| Tags | todas so para admin | — |
 
-**O que a fase 1 nao resolve.** Num PR, os checks rodam a versao do workflow que o proprio PR
-traz: um PR que altere `ci.yml` produz checks "verdes" vindos do GitHub Actions. Quem impede
-que isso chegue a `main` e a revisao obrigatoria do dono (fase 2), que ve o diff do workflow. A
-regra de ruleset *required workflows* (rodar o workflow de uma ref fixa) nao esta disponivel
-para repositorios de conta pessoal (a API recusa).
+Depois de cada merge, o push em `main` roda o CI completo; a trava de release le esse resultado, entao
+nenhuma release sai de commit cujos checks nao passaram. Uma regressao em `main` vira issue, o PR
+responsavel e avisado e a correcao ou reversao entra por PR, nunca por push direto.
+
+**Protecao contra manipulacao de checks.** Num PR, os checks rodam a versao do workflow que o PR traz.
+Por isso a App dos agentes **nao** tem a permissao *Workflows*: nenhum agente altera arquivo de
+workflow; essas mudancas vem do lado do dono. A regra de ruleset *required workflows* (rodar o
+workflow de uma ref fixa) exige organizacao.
 
 **A trava de release** (`verify-release-commit`) so aceita, para cada check obrigatorio, o
 check run do app fixado na regra; commit status e check run de outro app nao contam nem
@@ -85,20 +100,17 @@ memoria e cada chave restaurada e identica a original.
 - Android: linhagem do APK Signature Scheme v3 (`apksigner rotate`, depois assinar com
   `--lineage`), feita com a keystore atual.
 
-## 6. Transicao dos pull requests abertos (antes da fase 2)
+## 6. Pull requests abertos com a conta do dono
 
-PRs abertos com a conta do dono nao podem ser aprovados pelo dono depois da fase 2. Nenhum e
-"aprovado" por atalho: o dono mescla os PRs de seguranca depois de revisa-los, com as regras
-atuais; os demais sao refeitos pela App na proxima atualizacao de cada um (fecha o PR antigo,
-atualiza a branch com um commit normal, abre um PR novo da mesma branch com "Substitui #N";
-commits, comentarios e o PR antigo continuam no historico). A fase 2 so e aplicada quando nao
-restar PR aberto da conta do dono.
+Com zero aprovacoes obrigatorias, eles mesclam normalmente quando os checks passam. A migracao dos
+agentes para a App continua gradual (nova escrita no GitHub com a App), sem refazer PRs so por
+causa de autoria.
 
 ## 7. Rollback
 
 | Mudanca | Como desfazer |
 |---|---|
-| Fases das protecoes | cada aplicacao grava o estado anterior dos rulesets; reaplicar esse estado |
+| Regras do repositorio | cada aplicacao grava o estado anterior dos rulesets; reaplicar esse estado |
 | Emissor de tokens | `uninstall-tokend.sh` (mantem a chave da App, a menos de `--purge`); suspender ou excluir a instalacao da App em Settings -> GitHub Apps |
 | Secrets no environment | recadastrar a partir do backup (secao 5) |
 | Separacao de usuarios Linux | cada fase reativa o servico anterior do usuario do dono |
@@ -118,8 +130,9 @@ componente por vez, com rollback.
 1. Instalar a mesma App no repositorio ("Only select repositories") e acrescenta-lo a politica
    do emissor.
 2. `CODEOWNERS` com o dono como dono padrao.
-3. Rulesets: PR e checks obrigatorios fixados ao GitHub Actions nas branches de release; todas
-   as tags so para admin; fase 2 depois da transicao dos PRs daquele repositorio.
+3. Rulesets da politica: PR obrigatorio com zero aprovacoes, checks obrigatorios detectados (os que
+   rodam em PR e em push) fixados ao GitHub Actions, sem force push, exclusao ou bypass; auto-merge
+   ligado. Repositorio privado no plano Free nao tem rulesets.
 4. Se publica algo assinado: chaves so em environment `release` (dono revisor, sem bypass de
    admin, so tags `v*`), trava de release e `check_signing_secrets.py` copiados deste repositorio,
    actions fixadas por SHA, backup offline cifrado.

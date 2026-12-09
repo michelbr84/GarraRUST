@@ -57,8 +57,12 @@ packages".
   personal token. The App cannot edit workflow files: a change under
   `.github/workflows/` is proposed in the pull request description and applied
   by the owner.
-- Do not approve a pull request as a substitute for the owner's review: only the
-  owner, as code owner, can make a pull request mergeable.
+- Merge policy (owner's permanent decision): zero required human approvals.
+  Enable auto-merge on your authorised pull request with the App; it lands when
+  every required check passes. Never disable, skip, forge or work around a
+  required check to get a merge. Keep `main` green: a regression gets an issue
+  and a fix or revert pull request, never a direct push. Merge is not release:
+  tags, the `release` environment and signing stay with the owner.
 - Never print, log or commit a credential. Use fictitious data in tests.
 - The access model and its current limits are described in
   [docs/releasing.md](docs/releasing.md#agentes-e-credenciais).

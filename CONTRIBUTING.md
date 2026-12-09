@@ -208,6 +208,12 @@ git push origin feat/nome-da-feature
 
 Abra o PR no GitHub apontando para `main`. Preencha o template completamente.
 
+**Politica de merge.** `main` e `maint/**` exigem PR e checks obrigatorios (CI, testes, Security
+Gate, CodeQL, gitleaks, cargo-deny, cargo-audit), mas nenhuma aprovacao humana: com o auto-merge
+ligado, o PR entra assim que os checks obrigatorios passam (`gh pr merge N --auto --squash`). Em
+`main` a branch nao precisa estar atualizada (modo *loose*); em `maint/**` precisa. Agentes de IA
+seguem as regras do `AGENTS.md`. Ver `docs/security/credential-management.md`.
+
 ---
 
 ## Convenções de código
