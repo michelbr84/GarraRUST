@@ -1,0 +1,371 @@
+"""Testes do gate de disponibilidade de infraestrutura (macOS gate).
+
+A logica do gate vive inline em .github/workflows/ci-infra-gate.yml (fora do
+alcance de um PR de agente). Estes testes extraem o script do workflow e o
+rodam contra uma API do GitHub falsa, local, cobrindo as classes da politica
+(docs/ci/disponibilidade-de-infraestrutura.md).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+import textwrap
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+
+WORKFLOW = Path(__file__).resolve().parents[3] / ".github" / "workflows" / "ci-infra-gate.yml"
+REPO = "dono/repo"
+NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts"
+SHA = "a" * 40
+
+
+def gate_script() -> str:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    m = re.search(r"python3 -I - <<'PY'\n(.*?)\n\s*PY\n", text, re.S)
+    assert m, "script inline do gate nao encontrado no workflow"
+    return textwrap.dedent(m.group(1))
+
+
+def job(id_, name, conclusion="success", status="completed", macos=True, ran=True):
+    return {
+        "id": id_, "name": name, "status": status, "conclusion": conclusion,
+        "labels": ["macos-latest"] if macos else ["ubuntu-latest"],
+        "runner_id": 7 if ran else 0, "runner_name": "GitHub Actions 7" if ran else "",
+        "steps": [{"name": "x"}] if ran else [], "html_url": f"https://x/job/{id_}",
+    }
+
+
+def infra_job(id_, name, macos=True):
+    return job(id_, name, conclusion="cancelled", macos=macos, ran=False)
+
+
+class Fake:
+    def __init__(self):
+        self.runs: dict[int, dict] = {}
+        self.jobs: dict[int, list] = {}
+        self.ann: dict[int, list] = {}
+        self.checks: list[dict] = []
+        self.comments: dict[int, list] = {}
+        self.open_prs: list[dict] = []
+        self.writes: list[tuple[str, str, object]] = []
+        self.rerun_status = 201
+        self.next_id = 1000
+
+    def run(self, id_, jobs, attempt=1, status="completed", sha=SHA, pr=7):
+        self.runs[id_] = {"id": id_, "head_sha": sha, "status": status, "run_attempt": attempt,
+                          "path": ".github/workflows/ci.yml", "created_at": f"2026-12-09T00:00:{id_ % 60:02d}Z",
+                          "html_url": f"https://x/run/{id_}",
+                          "pull_requests": [{"number": pr}] if pr else []}
+        self.jobs[id_] = jobs
+        for j in jobs:
+            if j["conclusion"] == "cancelled" and not j["runner_id"]:
+                self.ann.setdefault(j["id"], [NOT_ACQUIRED])
+
+    def handle(self, method, url, body):
+        u = urlparse(url)
+        p, q = u.path, parse_qs(u.query)
+        pre = f"/repos/{REPO}"
+        if method != "GET":
+            self.writes.append((method, p, body))
+        if method == "GET" and (m := re.fullmatch(pre + r"/actions/runs/(\d+)", p)):
+            return 200, self.runs[int(m[1])]
+        if method == "GET" and (m := re.fullmatch(pre + r"/actions/runs/(\d+)/jobs", p)):
+            return 200, {"jobs": self.jobs[int(m[1])]}
+        if method == "GET" and (m := re.fullmatch(pre + r"/check-runs/(\d+)/annotations", p)):
+            return 200, [{"message": a} for a in self.ann.get(int(m[1]), [])]
+        if method == "GET" and p == pre + "/actions/workflows/ci.yml/runs":
+            sha = q["head_sha"][0]
+            return 200, {"workflow_runs": [r for r in self.runs.values() if r["head_sha"] == sha]}
+        if method == "GET" and (m := re.fullmatch(pre + r"/commits/(\w+)/check-runs", p)):
+            assert q["check_name"] == ["macOS gate"] and q["app_id"] == ["15368"]
+            return 200, {"check_runs": [c for c in self.checks if c["head_sha"] == m[1]]}
+        if method == "POST" and p == pre + "/check-runs":
+            self.next_id += 1
+            c = dict(body, id=self.next_id, app={"id": 15368}, conclusion=body.get("conclusion"))
+            self.checks.append(c)
+            return 201, c
+        if method == "PATCH" and (m := re.fullmatch(pre + r"/check-runs/(\d+)", p)):
+            c = next(c for c in self.checks if c["id"] == int(m[1]))
+            c.update(body)
+            if body.get("status") != "completed":
+                c["conclusion"] = None
+            return 200, c
+        if method == "POST" and re.fullmatch(pre + r"/actions/(runs/\d+/rerun-failed-jobs|jobs/\d+/rerun)", p):
+            return self.rerun_status, None
+        if method == "GET" and (m := re.fullmatch(pre + r"/commits/(\w+)/pulls", p)):
+            return 200, []
+        if method == "GET" and (m := re.fullmatch(pre + r"/issues/(\d+)/comments", p)):
+            return 200, self.comments.get(int(m[1]), [])
+        if method == "POST" and (m := re.fullmatch(pre + r"/issues/(\d+)/comments", p)):
+            self.comments.setdefault(int(m[1]), []).append(
+                {"body": body["body"], "user": {"login": "github-actions[bot]"}})
+            return 201, {}
+        if method == "GET" and p == pre + "/pulls":
+            return 200, self.open_prs
+        return 404, {"message": f"rota nao simulada: {method} {p}"}
+
+    # atalhos para as asserts
+    def gate(self, sha=SHA):
+        cs = [c for c in self.checks if c["head_sha"] == sha]
+        return max(cs, key=lambda c: c["id"]) if cs else None
+
+    def reruns(self):
+        return [p for m, p, _ in self.writes if "rerun" in p]
+
+
+@pytest.fixture()
+def fake():
+    f = Fake()
+
+    class H(BaseHTTPRequestHandler):
+        def _do(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(n)) if n else None
+            assert self.headers["Authorization"] == "Bearer t0k3n"
+            code, payload = f.handle(self.command, self.path, body)
+            raw = b"" if payload is None else json.dumps(payload).encode()
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        do_GET = do_POST = do_PATCH = _do
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    f.url = f"http://127.0.0.1:{srv.server_address[1]}"
+    yield f
+    srv.shutdown()
+
+
+def run_gate(fake, tmp_path, event="workflow_run", run_id="", sha=""):
+    summary = tmp_path / "summary.md"
+    env = {"GITHUB_API_URL": fake.url, "GITHUB_REPOSITORY": REPO, "GITHUB_TOKEN": "t0k3n",
+           "GATE_EVENT": event, "GATE_RUN_ID": str(run_id), "GATE_SHA": sha,
+           "GITHUB_STEP_SUMMARY": str(summary), "PATH": "/usr/bin:/bin"}
+    r = subprocess.run([sys.executable, "-I", "-"], input=gate_script(), text=True,
+                       capture_output=True, env=env, timeout=60)
+    return r
+
+
+def ci_jobs(*mac):
+    base = [job(1, "Format Check", macos=False), job(2, "Test (ubuntu-latest)", macos=False)]
+    return base + list(mac)
+
+
+# --- classes da politica ----------------------------------------------------
+
+def test_macos_aprovado_vira_success(fake, tmp_path):
+    fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)"), job(4, "Test (macos-latest)")))
+    r = run_gate(fake, tmp_path, run_id=10)
+    assert r.returncode == 0, r.stderr
+    g = fake.gate()
+    assert (g["status"], g["conclusion"]) == ("completed", "success")
+    assert fake.reruns() == []
+
+
+def test_falha_real_no_macos_bloqueia_e_nao_e_reexecutada(fake, tmp_path):
+    fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)", conclusion="failure")))
+    run_gate(fake, tmp_path, run_id=10)
+    g = fake.gate()
+    assert g["conclusion"] == "failure" and g["output"]["title"].startswith("CODE_FAILURE")
+    assert fake.reruns() == []
+
+
+def test_timeout_no_macos_tambem_bloqueia(fake, tmp_path):
+    fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)", conclusion="timed_out")))
+    run_gate(fake, tmp_path, run_id=10)
+    assert fake.gate()["conclusion"] == "failure"
+
+
+def test_falta_de_runner_comprovada_pede_nova_tentativa(fake, tmp_path):
+    fake.run(10, ci_jobs(infra_job(3, "Unit tests (macos-latest)")), attempt=1)
+    run_gate(fake, tmp_path, run_id=10)
+    g = fake.gate()
+    assert g["status"] == "in_progress" and "nova tentativa 1 de 2" in g["output"]["title"]
+    assert fake.reruns() == [f"/repos/{REPO}/actions/runs/10/rerun-failed-jobs"]
+
+
+def test_esgotadas_as_tentativas_vira_neutral_com_observacao_unica(fake, tmp_path):
+    fake.run(10, ci_jobs(infra_job(3, "Unit tests (macos-latest)"), job(4, "Test (macos-latest)")), attempt=3)
+    run_gate(fake, tmp_path, run_id=10)
+    g = fake.gate()
+    # neutral, nunca success: o teste nao rodou
+    assert (g["status"], g["conclusion"]) == ("completed", "neutral")
+    assert "NAO validado" in g["output"]["title"]
+    assert fake.reruns() == []
+    assert len(fake.comments[7]) == 1 and "INFRASTRUCTURE_UNAVAILABLE" in fake.comments[7][0]["body"]
+    run_gate(fake, tmp_path, run_id=10)
+    assert len(fake.comments[7]) == 1, "a observacao nao se repete"
+
+
+def test_marcador_colado_por_outra_pessoa_nao_suprime_a_observacao(fake, tmp_path):
+    fake.run(10, ci_jobs(infra_job(3, "Unit tests (macos-latest)")), attempt=3)
+    fake.comments[7] = [{"body": f"<!-- ci-infra-gate:macos:{SHA} -->", "user": {"login": "alguem"}}]
+    run_gate(fake, tmp_path, run_id=10)
+    assert len(fake.comments[7]) == 2
+
+
+def test_cancelado_sem_prova_de_falta_de_runner_bloqueia(fake, tmp_path):
+    # cancelado depois de comecar (tinha runner): nao e indisponibilidade
+    fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)", conclusion="cancelled")))
+    run_gate(fake, tmp_path, run_id=10)
+    g = fake.gate()
+    assert g["conclusion"] == "failure" and g["output"]["title"].startswith("NOT_TESTED")
+    assert fake.reruns() == []
+
+
+def test_cancelado_sem_a_anotacao_nao_e_reexecutado(fake, tmp_path):
+    fake.run(10, ci_jobs(infra_job(3, "Unit tests (macos-latest)")))
+    fake.ann[3] = ["Canceling since a higher priority waiting request for 'CI-7' exists"]
+    run_gate(fake, tmp_path, run_id=10)
+    assert fake.gate()["conclusion"] == "failure"
+    assert fake.reruns() == []
+
+
+def test_falha_real_em_outro_job_nao_e_reexecutada(fake, tmp_path):
+    jobs = [job(1, "Format Check", macos=False, conclusion="failure"),
+            infra_job(3, "Test (macos-latest)"), infra_job(4, "Unit tests (macos-latest)")]
+    fake.run(10, jobs)
+    run_gate(fake, tmp_path, run_id=10)
+    # so o job macOS obrigatorio volta para a fila; o rerun-failed-jobs repetiria a falha real
+    assert fake.reruns() == [f"/repos/{REPO}/actions/jobs/4/rerun"]
+
+
+def test_job_windows_sem_runner_tambem_ganha_nova_tentativa(fake, tmp_path):
+    jobs = [job(1, "Format Check", macos=False), infra_job(2, "Test (windows-latest)", macos=False),
+            job(3, "Unit tests (macos-latest)")]
+    fake.run(10, jobs)
+    run_gate(fake, tmp_path, run_id=10)
+    assert fake.gate()["conclusion"] == "success"  # o macOS rodou e passou
+    assert fake.reruns() == [f"/repos/{REPO}/actions/runs/10/rerun-failed-jobs"]
+
+
+def test_job_windows_cancelado_sem_prova_nao_e_reexecutado(fake, tmp_path):
+    jobs = [job(1, "Format Check", macos=False),
+            job(2, "Test (windows-latest)", macos=False, conclusion="cancelled"),
+            job(3, "Unit tests (macos-latest)")]
+    fake.run(10, jobs)
+    run_gate(fake, tmp_path, run_id=10)
+    assert fake.reruns() == []
+
+
+def test_job_windows_sem_runner_respeita_o_limite_de_tentativas(fake, tmp_path):
+    jobs = [infra_job(2, "Test (windows-latest)", macos=False), job(3, "Unit tests (macos-latest)")]
+    fake.run(10, jobs, attempt=3)
+    run_gate(fake, tmp_path, run_id=10)
+    assert fake.reruns() == []
+
+
+def test_job_esperado_ausente_e_configuration_failure(fake, tmp_path):
+    fake.run(10, ci_jobs(job(4, "Test (macos-latest)")))
+    run_gate(fake, tmp_path, run_id=10)
+    g = fake.gate()
+    assert g["conclusion"] == "failure" and g["output"]["title"].startswith("CONFIGURATION_FAILURE")
+
+
+def test_run_em_andamento_fica_pendente(fake, tmp_path):
+    fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)", status="queued", conclusion=None)), status="in_progress")
+    run_gate(fake, tmp_path, run_id=10)
+    assert fake.gate()["status"] == "in_progress"
+
+
+def test_falta_de_runner_com_run_em_andamento_espera_o_fim(fake, tmp_path):
+    jobs = ci_jobs(infra_job(3, "Unit tests (macos-latest)"))
+    jobs[1] = job(2, "Test (ubuntu-latest)", status="in_progress", conclusion=None, macos=False)
+    fake.run(10, jobs, status="in_progress")
+    run_gate(fake, tmp_path, run_id=10)
+    assert fake.gate()["status"] == "in_progress"
+    assert fake.reruns() == []
+
+
+def test_falha_no_pedido_de_rerun_aparece_e_nao_aprova(fake, tmp_path):
+    fake.run(10, ci_jobs(infra_job(3, "Unit tests (macos-latest)")))
+    fake.rerun_status = 403
+    r = run_gate(fake, tmp_path, run_id=10)
+    assert r.returncode == 1 and "::error::" in r.stdout
+    assert fake.gate()["status"] == "in_progress"
+
+
+# --- publicacao do check ----------------------------------------------------
+
+def test_check_concluido_nao_volta_a_em_andamento_cria_outro(fake, tmp_path):
+    fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)", conclusion="failure")))
+    run_gate(fake, tmp_path, run_id=10)
+    first = fake.gate()["id"]
+    # o dono reexecuta: tentativa 2 em andamento
+    fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)", status="queued", conclusion=None)),
+             attempt=2, status="in_progress")
+    run_gate(fake, tmp_path, run_id=10)
+    g = fake.gate()
+    assert g["id"] != first and g["status"] == "in_progress"
+
+
+def test_estado_igual_nao_reescreve_o_check(fake, tmp_path):
+    fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)")))
+    run_gate(fake, tmp_path, run_id=10)
+    n = len(fake.writes)
+    run_gate(fake, tmp_path, run_id=10)
+    assert len(fake.writes) == n
+
+
+def test_em_andamento_e_atualizado_no_mesmo_check(fake, tmp_path):
+    fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)", status="queued", conclusion=None)), status="in_progress")
+    run_gate(fake, tmp_path, run_id=10)
+    first = fake.gate()["id"]
+    fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)")))
+    run_gate(fake, tmp_path, run_id=10)
+    g = fake.gate()
+    assert g["id"] == first and g["conclusion"] == "success"
+
+
+# --- entradas ---------------------------------------------------------------
+
+def test_varredura_ignora_gate_concluido_e_base_nao_protegida(fake, tmp_path):
+    b, c = "b" * 40, "c" * 40
+    fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)")), sha=SHA)
+    fake.run(11, ci_jobs(job(5, "Unit tests (macos-latest)")), sha=b)
+    fake.checks.append({"id": 1, "head_sha": SHA, "status": "completed", "conclusion": "success",
+                        "app": {"id": 15368}, "output": {"title": "x"}})
+    fake.open_prs = [{"head": {"sha": SHA}, "base": {"ref": "main"}},
+                     {"head": {"sha": b}, "base": {"ref": "maint/v0.5"}},
+                     {"head": {"sha": c}, "base": {"ref": "feature/x"}}]
+    r = run_gate(fake, tmp_path, event="schedule")
+    assert r.returncode == 0, r.stderr
+    assert fake.gate(b)["conclusion"] == "success"
+    assert fake.gate(c) is None
+    assert [c_ for c_ in fake.checks if c_["head_sha"] == SHA] == [fake.checks[0]]
+
+
+def test_sha_invalido_no_dispatch_e_recusado(fake, tmp_path):
+    r = run_gate(fake, tmp_path, event="workflow_dispatch", sha="main; rm -rf /")
+    assert r.returncode != 0 and "sha invalido" in r.stderr
+    assert fake.writes == []
+
+
+def test_run_de_outro_workflow_e_recusado(fake, tmp_path):
+    fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)")))
+    fake.runs[10]["path"] = ".github/workflows/release.yml"
+    r = run_gate(fake, tmp_path, run_id=10)
+    assert r.returncode != 0 and fake.writes == []
+
+
+def test_script_so_escreve_nas_rotas_previstas():
+    """As unicas escritas do gate: check run, rerun, comentario."""
+    code = gate_script()
+    writes = re.findall(r'(?:write|api)\("(POST|PATCH|PUT|DELETE)", f"([^"]+)"', code)
+    allowed = {"/repos/{REPO}/check-runs", "/repos/{REPO}/check-runs/{prev['id']}",
+               "/repos/{REPO}/actions/runs/{run['id']}/rerun-failed-jobs",
+               "/repos/{REPO}/actions/jobs/{target['id']}/rerun", "/repos/{REPO}/issues/{n}/comments"}
+    assert writes and {p for _, p in writes} <= allowed
+    assert "${{" not in code

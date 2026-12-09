@@ -1,0 +1,399 @@
+name: CI infra gate
+
+# Gate de disponibilidade de infraestrutura para os jobs macOS do CI.
+# Politica: docs/ci/disponibilidade-de-infraestrutura.md (decisao permanente do
+# proprietario, 2026-12-09). Falta de runner macOS nao bloqueia o merge por
+# tempo indefinido; falha real de codigo ou de seguranca no macOS bloqueia.
+#
+# O check publicado aqui, "macOS gate", e o check obrigatorio que substitui
+# "Unit tests (macos-latest)" nas rulesets de main e maint/**.
+#
+# Invariantes:
+#   - Roda sempre o arquivo da branch padrao (workflow_run / schedule /
+#     workflow_dispatch). Um PR nao muda este codigo antes do merge, e a App
+#     dos agentes nao tem permissao `workflows`.
+#   - A logica fica inline neste arquivo, e nao em scripts/: um script fora de
+#     .github/workflows/ poderia ser mudado por PR de agente e passaria a rodar
+#     com estas permissoes depois do merge.
+#   - Sem checkout e sem codigo de PR: o job so le a API e escreve o check.
+#   - So reexecuta job cancelado com prova de falta de runner: nunca rodou
+#     (sem runner, sem steps) E tem a anotacao "not acquired by Runner".
+#     No maximo 2 novas tentativas por run (run_attempt <= 3) e 5 pedidos por
+#     execucao deste gate. Falha real nunca e reexecutada.
+#   - Nunca apresenta teste nao executado como aprovado: sem validacao macOS o
+#     check do gate fica `neutral` (nao `success`), o job cancelado continua
+#     `cancelled` e o PR recebe uma observacao.
+#   - Dado do evento chega ao script por `env:`, nunca interpolado no codigo.
+#   - Escritas possiveis, e so estas: rerun de job (actions), check run do
+#     gate (checks), comentario de observacao no PR (pull-requests).
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [requested, completed]
+  # Varredura: cobre eventos perdidos (por exemplo o fim de uma tentativa
+  # pedida com o GITHUB_TOKEN, que pode nao gerar workflow_run) e PRs abertos
+  # antes deste arquivo existir.
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "SHA de 40 caracteres a avaliar (vazio = varredura dos PRs abertos)"
+        required: false
+        default: ""
+
+concurrency:
+  group: ci-infra-gate-${{ github.event.workflow_run.head_sha || inputs.sha || 'varredura' }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  gate:
+    name: macOS gate (avaliacao)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write        # so o rerun de job cancelado por falta de runner
+      checks: write         # o check "macOS gate"
+      pull-requests: write  # a observacao quando o macOS nao foi validado
+    steps:
+      - name: Avaliar os jobs macOS e publicar o gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GATE_EVENT: ${{ github.event_name }}
+          GATE_RUN_ID: ${{ github.event.workflow_run.id }}
+          GATE_SHA: ${{ inputs.sha }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          from datetime import datetime, timezone
+
+          API = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+          REPO = os.environ["GITHUB_REPOSITORY"]
+          TOKEN = os.environ["GITHUB_TOKEN"]
+          EVENT = os.environ.get("GATE_EVENT", "")
+          RUN_ID = os.environ.get("GATE_RUN_ID", "").strip()
+          SHA_IN = os.environ.get("GATE_SHA", "").strip()
+          SUMMARY = os.environ.get("GITHUB_STEP_SUMMARY")
+
+          GATE = "macOS gate"
+          ACTIONS_APP = 15368
+          CI_WORKFLOW = "ci.yml"
+          MAX_ATTEMPTS = 3          # a primeira + 2 novas tentativas
+          MAX_RERUNS = 5            # pedidos de rerun por execucao deste gate
+          REQUIRED_MACOS_JOBS = ("Unit tests (macos-latest)",)
+          PROTECTED_BASE = re.compile(r"^(main|maint/.+)$")
+          NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts"
+          FAILED = ("failure", "timed_out", "startup_failure")
+          POLICY = "docs/ci/disponibilidade-de-infraestrutura.md"
+
+          reruns = 0
+          write_errors = []
+          _ann = {}
+
+
+          def now():
+              return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+          def api(method, path, body=None):
+              data = None if body is None else json.dumps(body).encode()
+              req = urllib.request.Request(API + path, data=data, method=method)
+              req.add_header("Authorization", "Bearer " + TOKEN)
+              req.add_header("Accept", "application/vnd.github+json")
+              req.add_header("X-GitHub-Api-Version", "2022-11-28")
+              req.add_header("User-Agent", "ci-infra-gate")
+              if data is not None:
+                  req.add_header("Content-Type", "application/json")
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      raw = r.read()
+                      return r.status, (json.loads(raw) if raw else None)
+              except urllib.error.HTTPError as e:
+                  raw = e.read()
+                  try:
+                      return e.code, (json.loads(raw) if raw else None)
+                  except ValueError:
+                      return e.code, None
+
+
+          def get(path):
+              s, d = api("GET", path)
+              if s != 200:
+                  raise SystemExit(f"GET {path} -> HTTP {s}: {d}")
+              return d
+
+
+          def write(method, path, body, ok):
+              s, d = api(method, path, body)
+              if s not in ok:
+                  write_errors.append(f"{method} {path} -> HTTP {s}: {d}")
+              return s, d
+
+
+          def annotations(job_id):
+              if job_id not in _ann:
+                  d = get(f"/repos/{REPO}/check-runs/{job_id}/annotations?per_page=100")
+                  _ann[job_id] = [a.get("message") or "" for a in (d or [])]
+              return _ann[job_id]
+
+
+          def is_macos(job):
+              return any("macos" in str(label).lower() for label in job.get("labels") or [])
+
+
+          def classify(job):
+              """(classe, evidencia) de um job, pelas classes da politica."""
+              status, c = job.get("status"), job.get("conclusion")
+              if status != "completed":
+                  return "PENDING", status or "?"
+              if c == "success":
+                  return "PASS", "executado e aprovado"
+              if c == "skipped":
+                  return "SKIPPED", "pulado pelas condicoes do proprio workflow"
+              if c == "cancelled":
+                  never_ran = not job.get("runner_id") and not job.get("runner_name") and not job.get("steps")
+                  if never_ran and any(NOT_ACQUIRED in m for m in annotations(job["id"])):
+                      return "INFRASTRUCTURE_UNAVAILABLE", 'nenhum runner aceitou o job ("not acquired by Runner")'
+                  return "NOT_TESTED", "cancelado sem falta de runner comprovada"
+              if c in FAILED:
+                  return "CODE_FAILURE", f"conclusao {c}"
+              return "NOT_TESTED", f"conclusao {c}"
+
+
+          def jobs_of(run_id):
+              out = []
+              for page in range(1, 11):
+                  d = get(f"/repos/{REPO}/actions/runs/{run_id}/jobs?filter=latest&per_page=100&page={page}")
+                  jobs = d.get("jobs") or []
+                  out += jobs
+                  if len(jobs) < 100:
+                      break
+              return out
+
+
+          def latest_ci_run(sha):
+              d = get(f"/repos/{REPO}/actions/workflows/{CI_WORKFLOW}/runs?head_sha={sha}&per_page=20")
+              runs = d.get("workflow_runs") or []
+              return max(runs, key=lambda r: (r.get("created_at") or "", r["id"])) if runs else None
+
+
+          def latest_gate(sha):
+              name = urllib.parse.quote(GATE, safe="")
+              d = get(f"/repos/{REPO}/commits/{sha}/check-runs?check_name={name}&app_id={ACTIONS_APP}&per_page=100")
+              runs = [r for r in d.get("check_runs") or [] if (r.get("app") or {}).get("id") == ACTIONS_APP]
+              return max(runs, key=lambda r: r["id"]) if runs else None
+
+
+          def publish(sha, status, conclusion, title, text):
+              prev = latest_gate(sha)
+              out = {"title": title[:250], "summary": text[:60000]}
+              if (prev and prev.get("status") == status
+                      and prev.get("conclusion") == (conclusion if status == "completed" else None)
+                      and (prev.get("output") or {}).get("title") == out["title"]):
+                  return f"inalterado ({prev['id']})"
+              body = {"status": status, "output": out}
+              if status == "completed":
+                  body["conclusion"] = conclusion
+                  body["completed_at"] = now()
+              # Um check concluido nao volta a "em andamento": nesse caso cria-se outro.
+              if prev and not (prev.get("status") == "completed" and status != "completed"):
+                  s, _ = api("PATCH", f"/repos/{REPO}/check-runs/{prev['id']}", body)
+                  if s == 200:
+                      return f"atualizado ({prev['id']})"
+              body.update(name=GATE, head_sha=sha)
+              if status != "completed":
+                  body["started_at"] = now()
+              s, d = write("POST", f"/repos/{REPO}/check-runs", body, (201,))
+              return f"criado ({d['id']})" if s == 201 else f"erro HTTP {s}"
+
+
+          def note(sha, run, text):
+              marker = f"<!-- ci-infra-gate:macos:{sha} -->"
+              nums = [p["number"] for p in run.get("pull_requests") or [] if p.get("number")]
+              if not nums:
+                  s, d = api("GET", f"/repos/{REPO}/commits/{sha}/pulls?per_page=10")
+                  nums = [p["number"] for p in (d or []) if s == 200 and p.get("state") == "open"]
+              done = []
+              for n in nums[:5]:
+                  seen = False
+                  for page in range(1, 6):
+                      cs = get(f"/repos/{REPO}/issues/{n}/comments?per_page=100&page={page}")
+                      # So conta a observacao do proprio bot: um marcador colado por
+                      # outra pessoa nao suprime o aviso.
+                      if any(marker in (c.get("body") or "")
+                             and (c.get("user") or {}).get("login") == "github-actions[bot]" for c in cs):
+                          seen = True
+                          break
+                      if len(cs) < 100:
+                          break
+                  if seen:
+                      done.append(f"#{n}: observacao ja existe")
+                  else:
+                      s, _ = write("POST", f"/repos/{REPO}/issues/{n}/comments",
+                                   {"body": marker + "\n" + text}, (201,))
+                      done.append(f"#{n}: observacao HTTP {s}")
+              return done
+
+
+          def retry(run, jobs, candidates):
+              global reruns
+              if reruns >= MAX_RERUNS:
+                  return "limite de pedidos desta execucao atingido; a proxima varredura continua"
+              fresh = get(f"/repos/{REPO}/actions/runs/{run['id']}")
+              if fresh.get("status") != "completed" or fresh.get("run_attempt") != run.get("run_attempt"):
+                  return "o run mudou durante a avaliacao; nada reexecutado"
+              bad = [j for j in jobs if j.get("status") == "completed"
+                     and j.get("conclusion") not in ("success", "skipped")]
+              reruns += 1
+              if all(classify(j)[0] == "INFRASTRUCTURE_UNAVAILABLE" for j in bad):
+                  s, _ = write("POST", f"/repos/{REPO}/actions/runs/{run['id']}/rerun-failed-jobs", {}, (201, 204))
+                  what = f"rerun-failed-jobs: {len(bad)} job(s), todos sem runner comprovadamente"
+              else:
+                  # O run tambem tem falha que nao e de infraestrutura: essa nao e
+                  # reexecutada; so um job sem runner comprovado volta para a fila.
+                  target = sorted(candidates, key=lambda j: (j["name"] not in REQUIRED_MACOS_JOBS, j["name"]))[0]
+                  s, _ = write("POST", f"/repos/{REPO}/actions/jobs/{target['id']}/rerun", {}, (201, 204))
+                  what = f"rerun do job {target['name']} (as falhas reais do run nao sao reexecutadas)"
+              return f"{what}: HTTP {s}"
+
+
+          def cell(text):
+              return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+          def table(rows, run):
+              lines = [f"Run do CI: {run.get('html_url', '')} (tentativa {run.get('run_attempt')})", "",
+                       "| Job macOS | Classe | Evidencia |", "|---|---|---|"]
+              for job, kind, why in rows:
+                  lines.append(f"| [{cell(job.get('name'))}]({job.get('html_url', '')}) | {kind} | {cell(why)} |")
+              if not rows:
+                  lines.append("| (nenhum job macOS no run) | - | - |")
+              return "\n".join(lines)
+
+
+          def evaluate(sha):
+              run = latest_ci_run(sha)
+              if run is None:
+                  return {"sha": sha, "gate": publish(sha, "in_progress", None, "Aguardando o CI deste commit",
+                                                      "Nenhum run do CI encontrado ainda para este commit."),
+                          "title": "Aguardando o CI deste commit"}
+              jobs = jobs_of(run["id"])
+              rows = [(j,) + classify(j) for j in jobs if is_macos(j)]
+              kinds = {kind for _, kind, _ in rows}
+              names = {j.get("name") for j, _, _ in rows}
+              attempt = int(run.get("run_attempt") or 1)
+              done = run.get("status") == "completed"
+              missing = [n for n in REQUIRED_MACOS_JOBS if n not in names]
+
+              def of(kind):
+                  return ", ".join(sorted(j.get("name") for j, k, _ in rows if k == kind))
+
+              action, notes = "", []
+              if done and missing:
+                  status, concl, title = "completed", "failure", "CONFIGURATION_FAILURE: job macOS esperado ausente do CI: " + ", ".join(missing)
+              elif "CODE_FAILURE" in kinds:
+                  status, concl, title = "completed", "failure", "CODE_FAILURE no macOS: " + of("CODE_FAILURE")
+              elif "NOT_TESTED" in kinds:
+                  status, concl, title = "completed", "failure", "NOT_TESTED no macOS sem falta de runner comprovada: " + of("NOT_TESTED")
+              elif "PENDING" in kinds or not done:
+                  status, concl, title = "in_progress", None, "Aguardando os jobs macOS do CI"
+              elif "INFRASTRUCTURE_UNAVAILABLE" in kinds:
+                  infra = [j for j, k, _ in rows if k == "INFRASTRUCTURE_UNAVAILABLE"]
+                  if attempt < MAX_ATTEMPTS:
+                      action = retry(run, jobs, infra)
+                      status, concl = "in_progress", None
+                      title = f"INFRASTRUCTURE_UNAVAILABLE: nova tentativa {attempt} de {MAX_ATTEMPTS - 1} pedida"
+                  else:
+                      status, concl = "completed", "neutral"
+                      title = f"macOS NAO validado: INFRASTRUCTURE_UNAVAILABLE apos {attempt} tentativas"
+              elif "PASS" in kinds:
+                  status, concl, title = "completed", "success", "macOS validado: " + of("PASS")
+              else:
+                  status, concl, title = "completed", "neutral", "macOS NOT_TESTED: jobs pulados pelas condicoes do workflow"
+
+              # Jobs fora do macOS (Windows, Linux) cancelados por falta de runner tambem
+              # ganham as novas tentativas: continuam obrigatorios, mas o PR nao fica
+              # parado esperando alguem reexecutar.
+              if not action and done and attempt < MAX_ATTEMPTS and concl in ("success", "neutral", None):
+                  other = [j for j in jobs if not is_macos(j) and j.get("status") == "completed"
+                           and j.get("conclusion") == "cancelled"
+                           and classify(j)[0] == "INFRASTRUCTURE_UNAVAILABLE"]
+                  if other:
+                      action = retry(run, jobs, other)
+
+              body = "\n".join([
+                  table(rows, run), "",
+                  f"Acao: {action}" if action else "",
+                  "`neutral` neste check NAO e aprovacao: significa que o macOS nao foi validado por falta "
+                  "de runner do GitHub Actions apos as novas tentativas permitidas. Falha real de codigo ou de "
+                  f"seguranca no macOS deixa este check `failure` e bloqueia o merge. Politica: `{POLICY}`.",
+              ])
+              gate = publish(sha, status, concl, title, body)
+              if concl == "neutral" and "INFRASTRUCTURE_UNAVAILABLE" in kinds:
+                  notes = note(sha, run, "\n".join([
+                      f"**macOS nao validado neste commit** (`{sha[:12]}`): INFRASTRUCTURE_UNAVAILABLE.", "",
+                      f"Os jobs macOS do CI nao conseguiram runner do GitHub Actions em {attempt} tentativas. "
+                      "Pela politica de disponibilidade de infraestrutura isso nao bloqueia o merge: os demais "
+                      "checks obrigatorios continuam valendo, e o check `macOS gate` fica `neutral` (nao "
+                      "validado), nunca `success`. Os testes macOS rodam de novo no proximo push e no CI da "
+                      "branch depois do merge.", "",
+                      table(rows, run), "",
+                      f"Politica: `{POLICY}`.",
+                  ]))
+              return {"sha": sha, "run": run["id"], "attempt": attempt, "title": title,
+                      "conclusion": concl or status, "action": action, "gate": gate, "notes": notes}
+
+
+          def targets():
+              if EVENT == "workflow_run":
+                  if not RUN_ID.isdigit():
+                      raise SystemExit("GATE_RUN_ID invalido")
+                  run = get(f"/repos/{REPO}/actions/runs/{RUN_ID}")
+                  if (run.get("path") or "").rsplit("/", 1)[-1].split("@")[0] != CI_WORKFLOW:
+                      raise SystemExit(f"run {RUN_ID} nao e do {CI_WORKFLOW}: {run.get('path')}")
+                  return [run["head_sha"]]
+              if SHA_IN:
+                  if not re.fullmatch(r"[0-9a-f]{40}", SHA_IN):
+                      raise SystemExit("sha invalido: use os 40 caracteres hexadecimais")
+                  return [SHA_IN]
+              shas = []
+              for page in range(1, 4):
+                  prs = get(f"/repos/{REPO}/pulls?state=open&per_page=100&page={page}")
+                  for p in prs:
+                      if not PROTECTED_BASE.match(p["base"]["ref"]):
+                          continue
+                      sha = p["head"]["sha"]
+                      g = latest_gate(sha)
+                      if g and g.get("status") == "completed":
+                          continue
+                      shas.append(sha)
+                  if len(prs) < 100:
+                      break
+              return shas
+
+
+          results = [evaluate(sha) for sha in targets()]
+          lines = ["## macOS gate", "", "| Commit | Run | Tentativa | Gate | Acao |", "|---|---|---|---|---|"]
+          for r in results:
+              print(json.dumps(r, ensure_ascii=False))
+              lines.append(f"| `{r['sha'][:12]}` | {r.get('run', '-')} | {r.get('attempt', '-')} | "
+                           f"{cell(r['title'])} | {cell(r.get('action') or '-')} |")
+          if not results:
+              lines.append("| - | - | - | nada a avaliar | - |")
+          for e in write_errors:
+              print(f"::error::{e}")
+              lines.append(f"\nErro de escrita: {cell(e)}")
+          if SUMMARY:
+              with open(SUMMARY, "a", encoding="utf-8") as fh:
+                  fh.write("\n".join(lines) + "\n")
+          sys.exit(1 if write_errors else 0)
+          PY
