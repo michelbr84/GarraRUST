@@ -81,6 +81,9 @@ devem atualizar; ate la, esvaziem a allowlist e removam essas pontes.
   0.5.4); `execution.profile = isolated-pod` e recusado em processo com grupo privilegiado
   (`docker`, `lxd`...) ou socket de engine gravavel; o `garra chat` sem sandbox nao tem shell;
   Docker rootful nao e aceito como sandbox.
+- **`serde_json` 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659).**
+  Atualiza a dependencia que a v0.5.4 trazia na 1.0.154, a mesma versao que a `main` ja usa;
+  nenhuma outra dependencia muda.
 
 ## [0.5.4] - 2026-12-05
 
