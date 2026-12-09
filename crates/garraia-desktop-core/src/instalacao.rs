@@ -397,6 +397,8 @@ impl PreVoo {
 #[cfg(test)]
 mod artefato_tests;
 #[cfg(test)]
+mod assinatura_tests;
+#[cfg(test)]
 mod atalhos_tests;
 #[cfg(test)]
 mod atualizacao_tests;
@@ -422,6 +424,7 @@ mod tests;
 mod trava_tests;
 
 pub mod artefato;
+pub mod assinatura;
 pub mod atalhos;
 pub mod atualizacao;
 pub mod download;
