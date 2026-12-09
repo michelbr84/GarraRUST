@@ -84,7 +84,11 @@ de registry (crates.io, npm, Docker Hub): a imagem vai para o GHCR com o
   `scripts/release/verify_updater_sig.py` confere cada `.sig` contra a pubkey
   do `tauri.conf.json` (Ed25519 do RFC 8032) antes do `latest.json`: o bundler
   so avisa quando a chave nao e o par da pubkey, e uma chave recadastrada
-  errada publicaria atualizacoes que nenhum app aceita.
+  errada publicaria atualizacoes que nenhum app aceita. No `build-android-apk`,
+  o APK so sai assinado pelo certificado SHA-256
+  `4fdb7d4b7dbef2323d866bb925861ad0d476bae34536ee082fb103fca02fa56a` (CN=GarraIA,
+  o da v0.5.4); sem a keystore no environment o job falha em vez de publicar um
+  APK com a keystore de debug, que nao atualiza o app instalado.
 - **Limite atual.** Os agentes ainda usam a credencial de administrador do
   dono: com ela daria para aprovar a implantacao pela API ou mudar o
   environment. Ate a separacao de identidade (abaixo), isso e regra de
