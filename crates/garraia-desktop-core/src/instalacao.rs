@@ -403,6 +403,8 @@ mod download_tests;
 #[cfg(test)]
 mod execucao_tests;
 #[cfg(test)]
+mod hardware_tests;
+#[cfg(test)]
 mod plano_tests;
 #[cfg(test)]
 mod preservacao_tests;
@@ -421,6 +423,7 @@ pub mod artefato;
 pub mod atualizacao;
 pub mod download;
 pub mod execucao;
+pub mod hardware;
 pub mod plano;
 pub mod preservacao;
 pub mod provedor_online;
