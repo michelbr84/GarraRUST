@@ -5,7 +5,7 @@
 
 use serde_json::json;
 
-use super::{Canal, ConfigCanal, Limite, VERSAO_RELATORIO};
+use super::{Aceite, Canal, ConfigCanal, EscolhaCanal, Limite, VERSAO_RELATORIO, Vinculo};
 
 /// Componente verificado antes do teste de conversa.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -224,6 +224,9 @@ impl EstadoTeste {
 
 /// Relatório exportável. Não carrega identificador, chat, conta, token nem
 /// conteúdo da mensagem.
+///
+/// O estado do teste é **derivado da evidência**, nunca informado pela casca:
+/// sem [`Aceite`] não há como exportar `aprovado_*`.
 #[derive(Debug, Clone)]
 pub struct Relatorio {
     pre_voo: PreVoo,
@@ -234,21 +237,51 @@ pub struct Relatorio {
 }
 
 impl Relatorio {
-    /// Monta o relatório a partir do pré-voo e do resultado do teste.
+    /// Monta o relatório a partir do pré-voo, do canal escolhido e, quando
+    /// houve teste, do aceite junto com o vínculo atual da instalação.
+    ///
+    /// - sem teste: `NaoFeito`;
+    /// - evidência que não descreve mais `atual`: `Expirado`;
+    /// - aceite recusado ou de outro canal: `Falhou`;
+    /// - aceite válido: `AprovadoTecnico`, ou `AprovadoPeloUsuario` com o
+    ///   limite [`Limite::SemReciboDeVisualizacao`] quando não houve recibo.
     pub fn novo(
         pre_voo: PreVoo,
-        canal: Canal,
-        canal_config: ConfigCanal,
-        teste: EstadoTeste,
-        limite: Option<Limite>,
+        escolha: EscolhaCanal,
+        teste: Option<(&Aceite, &Vinculo)>,
     ) -> Self {
+        let (teste, limite) = match teste {
+            None => (EstadoTeste::NaoFeito, None),
+            Some((aceite, atual)) => {
+                if aceite.revalidar(atual).is_err() {
+                    (EstadoTeste::Expirado, None)
+                } else if aceite.canal() != escolha.canal || aceite.avaliar().is_err() {
+                    (EstadoTeste::Falhou, None)
+                } else {
+                    match aceite.limite() {
+                        Some(l) => (EstadoTeste::AprovadoPeloUsuario, Some(l)),
+                        None => (EstadoTeste::AprovadoTecnico, None),
+                    }
+                }
+            }
+        };
         Self {
             pre_voo,
-            canal,
-            canal_config,
+            canal: escolha.canal,
+            canal_config: escolha.configuracao,
             teste,
             limite,
         }
+    }
+
+    /// Estado do teste derivado da evidência.
+    pub fn teste(&self) -> EstadoTeste {
+        self.teste
+    }
+
+    /// Limite declarado junto com a aprovação, se houver.
+    pub fn limite(&self) -> Option<Limite> {
+        self.limite
     }
 
     /// JSON determinístico com códigos de estado e ação. Serve para suporte

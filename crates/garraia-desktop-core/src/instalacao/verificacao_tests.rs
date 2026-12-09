@@ -519,36 +519,113 @@ fn pre_voo_com_falha_bloqueia_com_acao() {
     assert_eq!(b[0].acao(), Acao::LiberarCofre);
 }
 
-#[test]
-fn relatorio_exporta_sem_dados_privados() {
+fn pre_voo_ok() -> PreVoo {
     let mut pre = PreVoo::novo();
     for c in Componente::TODOS {
         pre.registrar(c, EstadoComponente::Ok, Motivo::Nenhum);
     }
-    let rel = Relatorio::novo(
-        pre,
-        Canal::Telegram,
-        ConfigCanal::Configurado,
-        EstadoTeste::AprovadoPeloUsuario,
-        Some(Limite::SemReciboDeVisualizacao),
-    );
+    pre
+}
+
+fn escolha_telegram() -> EscolhaCanal {
+    EscolhaCanal {
+        canal: Canal::Telegram,
+        configuracao: ConfigCanal::Configurado,
+    }
+}
+
+#[test]
+fn relatorio_exporta_sem_dados_privados() {
+    // A prova carrega identificador, chat, conta e instalacao; o relatorio
+    // derivado dela nao pode carregar nenhum.
+    let aceite = Aceite::novo(prova_completa(), Entrega::ConfirmadaPeloUsuario);
+    let atual = vinculo();
+    let rel = Relatorio::novo(pre_voo_ok(), escolha_telegram(), Some((&aceite, &atual)));
     let texto = rel.exportar();
     assert!(texto.contains("aprovado_pelo_usuario"));
     assert!(texto.contains("sem_recibo_de_visualizacao"));
-    assert!(!texto.contains("setup-abc123"));
-    assert!(!texto.contains("chat-42"));
-    assert!(!texto.contains("conta-a"));
-    assert!(!texto.contains("instalacao-1"));
+    for privado in [
+        "setup-abc123",
+        "corr-1",
+        "chat-42",
+        "conta-a",
+        "instalacao-1",
+        "modelo-a",
+        &"ab".repeat(32),
+    ] {
+        assert!(!texto.contains(privado), "relatorio vazou {privado}");
+    }
 }
 
 #[test]
 fn relatorio_marca_teste_nao_feito() {
     let rel = Relatorio::novo(
         PreVoo::novo(),
-        Canal::App,
-        ConfigCanal::Configurado,
-        EstadoTeste::NaoFeito,
+        EscolhaCanal {
+            canal: Canal::App,
+            configuracao: ConfigCanal::Configurado,
+        },
         None,
     );
+    assert_eq!(rel.teste(), EstadoTeste::NaoFeito);
     assert!(rel.exportar().contains("nao_feito"));
+}
+
+#[test]
+fn relatorio_aprovado_tecnico_exige_recibo() {
+    let aceite = Aceite::novo(prova_completa(), Entrega::Recibo("msg-1".into()));
+    let atual = vinculo();
+    let rel = Relatorio::novo(pre_voo_ok(), escolha_telegram(), Some((&aceite, &atual)));
+    assert_eq!(rel.teste(), EstadoTeste::AprovadoTecnico);
+    assert_eq!(rel.limite(), None);
+}
+
+#[test]
+fn relatorio_nao_aprova_prova_incompleta() {
+    let v = vinculo();
+    let mut p = Prova::nova(identificador(), v.clone(), 1_000);
+    p.registrar(evento(Fase::Recebimento, &v, 1_100)).unwrap();
+    let aceite = Aceite::novo(p, Entrega::Recibo("msg-1".into()));
+    let rel = Relatorio::novo(pre_voo_ok(), escolha_telegram(), Some((&aceite, &v)));
+    assert_eq!(rel.teste(), EstadoTeste::Falhou);
+    assert!(rel.exportar().contains("\"teste\":\"falhou\""));
+}
+
+#[test]
+fn relatorio_nao_aprova_entrega_ausente() {
+    let aceite = Aceite::novo(prova_completa(), Entrega::Ausente);
+    let atual = vinculo();
+    let rel = Relatorio::novo(pre_voo_ok(), escolha_telegram(), Some((&aceite, &atual)));
+    assert_eq!(rel.teste(), EstadoTeste::Falhou);
+}
+
+#[test]
+fn relatorio_nao_aprova_aceite_de_outro_canal() {
+    let aceite = Aceite::novo(prova_completa(), Entrega::Recibo("msg-1".into()));
+    let atual = vinculo();
+    let escolha = EscolhaCanal {
+        canal: Canal::App,
+        configuracao: ConfigCanal::Configurado,
+    };
+    let rel = Relatorio::novo(pre_voo_ok(), escolha, Some((&aceite, &atual)));
+    assert_eq!(rel.teste(), EstadoTeste::Falhou);
+}
+
+#[test]
+fn relatorio_marca_evidencia_expirada() {
+    let aceite = Aceite::novo(prova_completa(), Entrega::Recibo("msg-1".into()));
+    let mudou = Vinculo::novo(
+        "0.6.0",
+        "instalacao-1",
+        8,
+        "modelo-a",
+        "conta-a",
+        Canal::Telegram,
+        "chat-42",
+        &"ab".repeat(32),
+    )
+    .expect("vinculo valido");
+    let rel = Relatorio::novo(pre_voo_ok(), escolha_telegram(), Some((&aceite, &mudou)));
+    assert_eq!(rel.teste(), EstadoTeste::Expirado);
+    assert_eq!(rel.limite(), None);
 }
