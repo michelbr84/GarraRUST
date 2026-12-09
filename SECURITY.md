@@ -106,6 +106,12 @@ agents) that work on this repository:
   cargo-audit, signing-secret policy), all pinned to GitHub Actions. Publishing a
   signed release still needs an admin-created tag, the release gate and the
   owner's approval of the `release` environment.
+- **A missing runner is never a pass, and never a permanent block.** A job that
+  GitHub could not place on a runner (for example macOS) gets up to two
+  automatic retries; after that the required `macOS gate` check is `neutral`
+  (not validated) and the pull request gets a note. A real failure, on macOS
+  or anywhere else, keeps blocking. See
+  `docs/ci/disponibilidade-de-infraestrutura.md`.
 - **Every tag is admin-only**, not only `v*`: no other identity can create,
   move or delete a tag, and therefore cannot publish a release on one.
 - **Signing keys have an offline, encrypted backup** held disconnected by the

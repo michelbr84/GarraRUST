@@ -1283,7 +1283,9 @@ Related: GAR-333 (provisionar `api.garraia.org` com gateway cloud — em aberto 
   - [ ] Vigia de regressao em `main` (issue, aviso ao PR responsavel, pausa do auto-merge ate a correcao por PR).
   - [ ] *Dependency Review* como check obrigatorio: hoje roda so em PR e a trava de release le o commit do push; exige ensinar a trava a ler checks so-de-PR no head do PR mesclado.
   - [ ] Fase 3: releases imutaveis, depois de o `release.yml` publicar prerelease como rascunho antes de enviar os assets (a action fixada publica prerelease direto).
-  - [ ] Remover as copias dos secrets de assinatura no nivel do repositorio, depois da primeira release assinada pelas copias do environment.
+  - [x] Remover as copias dos secrets de assinatura no nivel do repositorio: removidas em 2026-12-09, por autorizacao do dono, depois de conferir que so jobs com `environment: release` em `main` e `maint/v0.5` usam os cinco nomes; o environment guarda os cinco.
+  - [x] Disponibilidade de infraestrutura no CI (#2158, decisao permanente do dono, 2026-12-09): o check obrigatorio `macOS gate` substitui `Unit tests (macos-latest)`; falta de runner comprovada ganha 2 novas tentativas e depois vira observacao (`neutral`, nao validado), falha real bloqueia. Ver `docs/ci/disponibilidade-de-infraestrutura.md`.
+  - [ ] `Create Release` ainda exige o build macOS x86_64 (runner `macos-15-intel`): tornar a CLI Intel opcional como os demais artefatos macOS, sem afrouxar trava, environment, assinatura, checksums nem tags.
   - [ ] Separacao de usuarios Linux: runner self-hosted de outro projeto, sessoes dos agentes, Hera/Hermes, modelos locais e Hefesto em usuarios proprios; disco compartilhado com permissoes reais.
   - [ ] Publicar as ferramentas (emissor de tokens, protecoes por fase, backup offline, migracao de secrets) de forma generica, sem padroes da maquina do mantenedor.
   - [ ] *Required workflows* (rodar o gate de uma ref fixa) exige organizacao; avaliar mover o repositorio para uma organizacao.

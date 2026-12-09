@@ -63,6 +63,13 @@ packages".
   required check to get a merge. Keep `main` green: a regression gets an issue
   and a fix or revert pull request, never a direct push. Merge is not release:
   tags, the `release` environment and signing stay with the owner.
+- CI infrastructure availability (owner's permanent decision, 2026-12-09): a
+  job GitHub could not give a runner (for example macOS, "not acquired by
+  Runner") gets up to 2 automatic retries and then a note on the pull request;
+  it never blocks a merge forever and is never reported as passed. A real code
+  or security failure, on any platform, blocks and must be fixed. Say
+  "not tested" when a test did not run. Policy and the `macOS gate` check:
+  [docs/ci/disponibilidade-de-infraestrutura.md](docs/ci/disponibilidade-de-infraestrutura.md).
 - Never print, log or commit a credential. Use fictitious data in tests.
 - The access model and its current limits are described in
   [docs/releasing.md](docs/releasing.md#agentes-e-credenciais).

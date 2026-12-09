@@ -36,7 +36,7 @@ de instaladores mantem controles proprios.
 |---|---|---|
 | PR obrigatorio, sem push direto, force push ou exclusao, sem bypass | sim | sim |
 | Aprovacoes humanas obrigatorias | 0 | 0 |
-| Checks obrigatorios (todos so do GitHub Actions, `integration_id` 15368) | 16: formatacao, Clippy, testes (Linux, Windows, macOS), integracoes de auth e gateway, Security Gate, CodeQL (rust, actions, js/ts), gitleaks, cargo-deny, cargo-audit, fragmentos de changelog + politica dos secrets de assinatura | os mesmos 16 |
+| Checks obrigatorios (todos so do GitHub Actions, `integration_id` 15368) | 16: formatacao, Clippy, testes (Linux, Windows; macOS pelo `macOS gate`), integracoes de auth e gateway, Security Gate, CodeQL (rust, actions, js/ts), gitleaks, cargo-deny, cargo-audit, fragmentos de changelog + politica dos secrets de assinatura | os mesmos 16 |
 | Branch atualizada antes do merge | nao (modo *loose*; a fila de merge do GitHub exige organizacao) | sim (*strict*) |
 | Auto-merge | ligado | ligado |
 | Tags | todas so para admin | — |
@@ -44,6 +44,15 @@ de instaladores mantem controles proprios.
 Depois de cada merge, o push em `main` roda o CI completo; a trava de release le esse resultado, entao
 nenhuma release sai de commit cujos checks nao passaram. Uma regressao em `main` vira issue, o PR
 responsavel e avisado e a correcao ou reversao entra por PR, nunca por push direto.
+
+**Disponibilidade de infraestrutura (decisao permanente do dono, 2026-12-09).** Falha real de codigo ou
+de seguranca bloqueia; falta **comprovada** de runner do GitHub Actions (job cancelado que nunca rodou,
+com a anotacao "not acquired by Runner") ganha ate 2 novas tentativas e depois vira observacao no PR, sem
+bloquear indefinidamente. Resultado nao executado nunca aparece como aprovado. No macOS isso e o check
+obrigatorio `macOS gate`, publicado por `.github/workflows/ci-infra-gate.yml` (codigo da branch padrao,
+sem codigo de PR): `success`, `failure` ou `neutral` (nao validado). As novas tentativas usam o
+`GITHUB_TOKEN` desse workflow; a App dos agentes continua sem escrita em Actions. Detalhes em
+`docs/ci/disponibilidade-de-infraestrutura.md`.
 
 **Protecao contra manipulacao de checks.** Num PR, os checks rodam a versao do workflow que o PR traz.
 Por isso a App dos agentes **nao** tem a permissao *Workflows*: nenhum agente altera arquivo de
