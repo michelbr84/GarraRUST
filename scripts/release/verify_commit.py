@@ -66,6 +66,23 @@ def rules_problem(rules: list[dict]) -> str | None:
     return None
 
 
+GITHUB_ACTIONS_APP_ID = 15368
+
+
+def required_sources(rules: list[dict]) -> dict[str, int]:
+    """Por check obrigatorio, o app que pode produzi-lo: o `integration_id` fixado na regra
+    ou, sem ele, o GitHub Actions. Resultado de qualquer outra origem nao conta."""
+    fontes: dict[str, int] = {}
+    for r in rules:
+        if r.get("type") != "required_status_checks":
+            continue
+        for c in (r.get("parameters") or {}).get("required_status_checks") or []:
+            ctx = c.get("context")
+            if ctx:
+                fontes[ctx] = int(c.get("integration_id") or GITHUB_ACTIONS_APP_ID)
+    return fontes
+
+
 def required_contexts(rules: list[dict]) -> list[str]:
     nomes: list[str] = []
     for r in rules:
@@ -114,29 +131,26 @@ def merged_pr_for(pulls: list[dict], sha: str, branch: str) -> dict | None:
     return None
 
 
-def latest_results(check_runs: list[dict], statuses: list[dict]) -> dict[str, tuple[str, str | None]]:
-    """Por nome de check: (estado, conclusao) do resultado mais recente.
+def latest_results(check_runs: list[dict], statuses: list[dict] | None = None,
+                   sources: dict[str, int] | None = None) -> dict[str, tuple[str, str | None]]:
+    """Por nome de check: (estado, conclusao) do check run mais recente do app esperado.
 
-    Check runs: estado `queued|in_progress|completed`, conclusao quando
-    completo. Commit statuses (API antiga): `pending` vira em andamento,
-    `success` passa, `failure`/`error` reprovam."""
+    So contam check runs do app que a regra exige (`sources`; sem entrada, o GitHub Actions).
+    Commit statuses (API antiga) e check runs de outros apps sao ignorados: qualquer
+    identidade com escrita no repositorio pode cria-los com o nome de um check obrigatorio
+    e, se contassem, um "success" posterior apagaria uma reprovacao real. O parametro
+    `statuses` fica so por compatibilidade e nao e lido."""
     por_nome: dict[str, tuple[str, tuple[str, str | None]]] = {}
     for run in check_runs:
         nome = run.get("name")
         if not nome:
             continue
+        esperado = (sources or {}).get(nome, GITHUB_ACTIONS_APP_ID)
+        if ((run.get("app") or {}).get("id")) != esperado:
+            continue
         quando = run.get("completed_at") or run.get("started_at") or ""
         valor = (run.get("status") or "queued", run.get("conclusion"))
         if nome not in por_nome or quando >= por_nome[nome][0]:
-            por_nome[nome] = (quando, valor)
-    for st in statuses:
-        nome = st.get("context")
-        if not nome:
-            continue
-        quando = st.get("updated_at") or st.get("created_at") or ""
-        estado = st.get("state")
-        valor = ("in_progress", None) if estado == "pending" else ("completed", estado)
-        if nome not in por_nome or quando > por_nome[nome][0]:
             por_nome[nome] = (quando, valor)
     return {nome: valor for nome, (_, valor) in por_nome.items()}
 
@@ -243,6 +257,7 @@ def main(argv: list[str] | None = None) -> int:
         return recusa(origem)
     branch, regras = origem
     obrigatorios = required_contexts(regras)
+    fontes = required_sources(regras)
     pr = merged_pr_for(api.paged(f"/repos/{a.repo}/commits/{a.sha}/pulls"), a.sha, branch)
     if not pr:
         return recusa(f"o commit nao e o merge de um PR mesclado em {branch}")
@@ -256,8 +271,7 @@ def main(argv: list[str] | None = None) -> int:
     prazo = time.monotonic() + a.wait_minutes * 60
     while True:
         runs = api.paged(f"/repos/{a.repo}/commits/{a.sha}/check-runs", "check_runs")
-        statuses = api.paged(f"/repos/{a.repo}/commits/{a.sha}/statuses")
-        veredito, itens = evaluate(obrigatorios, latest_results(runs, statuses))
+        veredito, itens = evaluate(obrigatorios, latest_results(runs, sources=fontes))
         if veredito == "ok":
             print("todos os checks obrigatorios passaram neste commit")
             saida = os.environ.get("GITHUB_OUTPUT")

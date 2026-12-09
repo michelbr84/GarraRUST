@@ -52,8 +52,9 @@ def test_checks_obrigatorios_vem_das_regras_sem_repeticao():
     assert vc.required_contexts(regras) == ["Format Check", "Test (ubuntu-latest)", "Analyze (rust)"]
 
 
-def run(nome, status="completed", conclusion="success", quando="2026-12-09T01:00:00Z"):
-    return {"name": nome, "status": status, "conclusion": conclusion, "completed_at": quando, "started_at": quando}
+def run(nome, status="completed", conclusion="success", quando="2026-12-09T01:00:00Z", app=15368):
+    return {"name": nome, "status": status, "conclusion": conclusion, "completed_at": quando, "started_at": quando,
+            "app": {"id": app}}
 
 
 def test_vale_o_resultado_mais_recente_de_cada_check():
@@ -68,11 +69,31 @@ def test_vale_o_resultado_mais_recente_de_cada_check():
     assert r["Test (ubuntu-latest)"] == ("in_progress", None)
 
 
-def test_status_antigo_tambem_conta():
-    r = vc.latest_results([], [{"context": "legacy", "state": "pending", "updated_at": "1"}])
-    assert r["legacy"] == ("in_progress", None)
-    r = vc.latest_results([], [{"context": "legacy", "state": "failure", "updated_at": "1"}])
-    assert vc.evaluate(["legacy"], r)[0] == "fail"
+def test_commit_status_nao_conta_nem_apaga_reprovacao():
+    # Qualquer identidade com escrita cria um status com o nome de um check obrigatorio.
+    forjado = [{"context": "Format Check", "state": "success", "updated_at": "2026-12-09T09:00:00Z"}]
+    r = vc.latest_results([run("Format Check", conclusion="failure")], forjado)
+    assert vc.evaluate(["Format Check"], r)[0] == "fail"
+    r = vc.latest_results([], forjado)
+    assert vc.evaluate(["Format Check"], r) == ("wait", ["Format Check: missing"])
+
+
+def test_check_run_de_outro_app_nao_conta():
+    runs = [run("Format Check", conclusion="failure"),
+            run("Format Check", conclusion="success", quando="2026-12-09T09:00:00Z", app=999999)]
+    assert vc.evaluate(["Format Check"], vc.latest_results(runs))[0] == "fail"
+    assert vc.evaluate(["Format Check"], vc.latest_results([run("Format Check", app=999999)]))[0] == "wait"
+
+
+def test_origem_fixada_na_regra_e_respeitada():
+    regras = [{"type": "required_status_checks", "parameters": {"required_status_checks": [
+        {"context": "Format Check", "integration_id": 15368}, {"context": "Externo", "integration_id": 4242},
+        {"context": "Sem fixacao"}]}}]
+    fontes = vc.required_sources(regras)
+    assert fontes == {"Format Check": 15368, "Externo": 4242, "Sem fixacao": 15368}
+    r = vc.latest_results([run("Externo", app=4242), run("Externo", conclusion="failure", app=15368,
+                                                          quando="2026-12-09T09:00:00Z")], sources=fontes)
+    assert r["Externo"] == ("completed", "success")
 
 
 def test_veredito():
