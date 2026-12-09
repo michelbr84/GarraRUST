@@ -308,7 +308,7 @@ fn totais_absurdos_nao_estouram_a_soma() {
     pull.alimentar(&linha("sha256:aa")).expect("a");
     pull.alimentar(&linha("sha256:bb")).expect("b");
     let p = pull.percentual().expect("ha total");
-    assert!(p <= 100, "percentual {p}");
+    assert_eq!(p, 100);
 }
 
 #[test]
@@ -363,5 +363,35 @@ fn erro_no_corpo_e_classificado_mesmo_com_status_200() {
     assert_eq!(
         verificar_resposta("llama3.2:3b", 200, corpo),
         Err(FalhaInferencia::Memoria)
+    );
+}
+
+#[test]
+fn linha_em_branco_do_stream_e_ignorada() {
+    let mut pull = Pull::novo();
+    let corpo = "{\"status\":\"pulling\",\"digest\":\"sha256:aa\",\"total\":10,\"completed\":5}\n\n  \n{\"status\":\"success\"}\n";
+    for linha in corpo.split('\n') {
+        pull.alimentar(linha).expect("linha em branco nao e erro");
+    }
+    assert!(pull.concluido());
+}
+
+#[test]
+fn linha_tardia_depois_de_success_nao_desfaz_o_pull() {
+    let mut pull = Pull::novo();
+    pull.alimentar(r#"{"status":"success"}"#).expect("success");
+    pull.alimentar(r#"{"error":"connection reset"}"#)
+        .expect("linha tardia e ignorada");
+    pull.finalizar();
+    assert!(pull.concluido());
+    assert!(!pull.retomavel());
+}
+
+#[test]
+fn resposta_em_stream_nao_e_envelope_valido() {
+    let corpo = "{\"model\":\"llama3\",\"message\":{\"content\":\"oi\"},\"done\":false}\n{\"model\":\"llama3\",\"done\":true}\n";
+    assert_eq!(
+        verificar_resposta("llama3", 200, corpo),
+        Err(FalhaInferencia::Servidor)
     );
 }

@@ -201,8 +201,19 @@ impl Pull {
     }
 
     /// Consome uma linha NDJSON do stream do pull.
+    ///
+    /// Linha em branco é ignorada: quem divide o corpo por `\n` sempre
+    /// recebe um último pedaço vazio. Depois de `success` o pull está
+    /// concluído e nenhuma linha tardia muda isso.
     pub fn alimentar(&mut self, linha: &str) -> Result<(), ErroOllama> {
+        if linha.trim().is_empty() {
+            return Ok(());
+        }
         let l: LinhaPull = serde_json::from_str(linha).map_err(|_| ErroOllama::LinhaInvalida)?;
+
+        if self.estado == EstadoPull::Completo {
+            return Ok(());
+        }
 
         if let Some(motivo) = l.error {
             self.estado = EstadoPull::Falhou;
@@ -315,6 +326,10 @@ struct MensagemChat {
 
 /// Valida `POST /api/chat` contra o modelo pedido.
 ///
+/// A requisição precisa ir com `"stream": false`: o padrão do Ollama é
+/// responder em NDJSON de várias linhas, que aqui não é um envelope e sai
+/// como [`FalhaInferencia::Servidor`].
+///
 /// Status diferente de 200 continua sendo lido: o corpo do Ollama traz o
 /// motivo (`memory`, `not found`), que vira uma falha classificada.
 pub fn verificar_resposta(
@@ -328,7 +343,7 @@ pub fn verificar_resposta(
     // O campo `error` é lido mesmo com 200: o motivo vale mais que o status.
     if status != 200 || envelope.error.is_some() {
         let texto = envelope.error.unwrap_or_default().to_ascii_lowercase();
-        if texto.contains("memory") || texto.contains("out of memory") {
+        if texto.contains("memory") {
             return Err(FalhaInferencia::Memoria);
         }
         if texto.contains("not found") || texto.contains("does not exist") {
