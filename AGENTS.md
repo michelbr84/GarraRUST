@@ -32,3 +32,22 @@ packages".
 - The gateway integration tests start their own ephemeral HTTP/WS servers on random ports — no manual server startup is needed.
 - The `garraia-gateway` crate depends on many workspace crates; initial compilation can take ~45 s.
 - Changelog fragments live in `changelog.d/<section>/<issue>-<slug>.md`. Never invent the number: open the GitHub issue first and use its real number. A fragment once shipped as `1748-...` while #1748 was an unrelated, already-merged PR (#1750).
+
+## Rules for AI agents working on this repository
+
+- Work through pull requests. Never push to `main` or `maint/**` directly, never
+  force push a branch that others use, and never edit history to hide what was
+  published.
+- Do not change rulesets, branch protection, environments, Actions settings,
+  secrets, collaborators or other repository settings, even if your credential
+  allows it. Ask the owner.
+- Do not approve your own pull request, a pull request opened by another agent
+  for the same task, or a pending deployment of the `release` environment.
+- Do not create, move or delete `v*` tags, and do not dispatch `release.yml` or
+  `deploy.yml`. Prepare the release pull request; the owner tags and approves.
+- Changes to `.github/workflows/`, `scripts/release/` and `SECURITY.md` change
+  how releases are protected: say so in the pull request description.
+- Never print, log or commit a credential. Use fictitious data in tests.
+- The access model and its current limits are described in
+  [docs/releasing.md](docs/releasing.md#agentes-e-credenciais).
+

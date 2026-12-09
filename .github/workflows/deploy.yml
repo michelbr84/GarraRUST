@@ -30,11 +30,40 @@ permissions:
   packages: write
 
 jobs:
+  # A imagem so sai de tag `v*` que passou pela trava de release (ver
+  # release.yml e scripts/release/verify_commit.py) e com a aprovacao do
+  # environment `release`. `workflow_dispatch` e recusado pela trava.
+  verify-release-commit:
+    name: Verify release commit (protected branch, approvals, required checks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Tagged commit came through the gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          REF: ${{ github.ref }}
+          EVENT: ${{ github.event_name }}
+        run: python3 scripts/release/verify_commit.py --repo "$REPO" --sha "$SHA" --ref "$REF" --event "$EVENT" --wait-minutes 90
+
   # --------------------------------------------------------------------------
   # Build & push multi-arch Docker image
   # --------------------------------------------------------------------------
   docker:
     name: Build & Push Docker Image
+    needs: [verify-release-commit]
+    environment: release
     runs-on: ubuntu-latest
     outputs:
       image_tag: ${{ steps.meta.outputs.version }}

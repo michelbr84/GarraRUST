@@ -60,6 +60,39 @@ it does not isolate a mounted host filesystem, the Docker socket or host
 secrets. Details and the list of what is **not** isolated:
 [`docs/execution-profiles.md`](docs/execution-profiles.md).
 
+## Release integrity and agent access
+
+How a release is protected, including against automated contributors (AI
+agents) that work on this repository:
+
+- **Protected branches.** `main` and the maintenance lines `maint/**` accept
+  changes only through pull requests, with the required status checks green,
+  no force push, no deletion and no bypass for anyone. `maint/**` additionally
+  requires the CodeQL analyses.
+- **Protected release tags.** Only repository administrators can create, move
+  or delete `v*` tags.
+- **Release gate.** The first job of `release.yml` and `deploy.yml`
+  (`scripts/release/verify_commit.py`) publishes nothing unless: the run comes
+  from a pushed `v*` tag that points at the run's commit; that commit is the
+  merge of a merged pull request into `main` or `maint/*`; the branch's
+  effective rules require pull requests and status checks; the pull request
+  has the approvals those rules require from someone other than its author;
+  and every required check passed on that exact commit. Missing evidence fails
+  the release.
+- **Approval before publication.** Jobs that publish (GitHub Release, container
+  image) run in the `release` environment, which waits for a required
+  reviewer. Builds run first and stay as workflow artifacts until then. The
+  published commit is re-checked against the one the gate approved, and every
+  asset is verified against its checksum before upload.
+- **GitHub Actions cannot approve pull requests** in this repository.
+- **Agents work with their own, non-administrative identity.** Development
+  agents may read the repository, push development branches, open and update
+  issues and pull requests, read CI results and answer reviews. They must not
+  hold credentials that can change rulesets, environments, secrets or
+  repository settings, approve their own work, approve a release deployment,
+  or create release tags. The strategy and its current status are in
+  [docs/releasing.md](docs/releasing.md#agentes-e-credenciais).
+
 ## Scope
 
 **In scope:**

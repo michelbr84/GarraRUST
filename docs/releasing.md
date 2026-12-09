@@ -25,6 +25,57 @@ e nenhuma depende de alguem lembrar:
   ate 90 minutos pelos checks em andamento; um check reprovado reprova na hora.
   `scripts/release/verify_commit.py`, testes em `scripts/release/tests/`.
 
+- **Evidencias exigidas pela trava** (qualquer uma ausente reprova): run
+  disparado por **push de tag `v*`** (o `workflow_dispatch` e recusado); a tag
+  aponta exatamente para o commit do run; o commit e o **merge de um PR
+  mesclado** em `main` ou `maint/*`; o PR tem as **aprovacoes** que as regras
+  da branch exigem, de alguem que nao e o autor; os checks obrigatorios
+  passaram no proprio commit. O `deploy.yml` (imagem Docker) passa pela mesma
+  trava.
+- **Aprovacao antes de publicar.** O job `release` (GitHub Release) e o job
+  `docker` do `deploy.yml` rodam no environment **`release`**: revisor
+  obrigatorio (o dono) e so tags `v*` podem implantar nele. Os builds rodam
+  antes e ficam como artifacts do run; nada e publicado antes da aprovacao no
+  GitHub (Actions → o run → *Review deployments*). O job `release` confere que
+  o checkout e a tag sao o commit que a trava aprovou e verifica cada asset
+  contra o seu `.sha256` antes de subir.
+- **GitHub Actions nao aprova PR** neste repositorio
+  (`can_approve_pull_request_reviews: false`).
+
+### Agentes e credenciais
+
+Objetivo: agentes trabalham sozinhos no GitHub, mas sem autoridade para
+desligar as proprias barreiras nem publicar release nao autorizada.
+
+| Pode | Nao pode |
+|---|---|
+| ler o repositorio; criar e atualizar branches de desenvolvimento; abrir e atualizar issues e PRs; ler resultados de CI; reexecutar jobs; responder a revisoes | alterar rulesets, protecoes, environments, secrets, colaboradores ou configuracoes; aprovar o proprio trabalho; aprovar implantacao do environment `release`; criar, mover ou apagar tags `v*`; disparar `release.yml`/`deploy.yml` |
+
+Modelo de identidades:
+
+- **Uma identidade por agente, sem papel de administrador.** Preferencia: uma
+  GitHub App instalada so nos repositorios autorizados, com permissoes
+  *Contents: read & write*, *Pull requests: read & write*, *Issues: read &
+  write*, *Checks: read*, *Actions: read* (ou *write* so para reexecutar jobs),
+  *Metadata: read*, e **sem** *Administration*, *Environments*, *Secrets*,
+  *Workflows* nem *Members*. Tokens de instalacao duram uma hora. Alternativa:
+  token *fine-grained* por agente, com as mesmas permissoes e validade curta.
+  Sem a permissao *Workflows*, o agente nao consegue nem empurrar mudanca em
+  `.github/workflows/`: quem muda o mecanismo de release e o dono.
+- **A credencial de administrador nao fica ao alcance dos agentes.** Uma
+  credencial restrita nao adianta se o agente consegue ler a do dono. Ela nao
+  pode estar no `gh` nem no *credential helper* do Git do usuario em que os
+  agentes rodam, nem em variavel de ambiente, arquivo de configuracao,
+  servidor MCP ou perfil de navegador acessivel a eles. Na pratica: os agentes
+  rodam num usuario do sistema (ou container) proprio, e a sessao de
+  administrador do dono fica no usuario dele.
+- **Quando a identidade dos agentes estiver separada**, o ruleset da `main` e
+  o de `maint/**` passam a exigir uma aprovacao de alguem que nao e o autor
+  do ultimo push, com revisao de *code owner* nos caminhos do mecanismo de
+  release (`.github/workflows/`, `scripts/release/`, `SECURITY.md`), e o
+  environment `release` liga *prevent self-review*. Antes disso essas opcoes
+  travariam o fluxo: o autor e o aprovador seriam a mesma conta.
+
 **Release de manutencao** (ex.: `v0.5.5` a partir da `v0.5.4`): crie
 `maint/vX.Y` a partir da tag estavel, abra o PR do backport e do bump contra
 ela, e corte a tag no commit do merge, como na `main`. Depois, leve para a

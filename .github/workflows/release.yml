@@ -27,13 +27,16 @@ jobs:
   # os que usam `always()` exigem o sucesso dele explicitamente. Ver
   # scripts/release/verify_commit.py.
   verify-release-commit:
-    name: Verify release commit (protected branch, required checks)
+    name: Verify release commit (protected branch, approvals, required checks)
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    outputs:
+      sha: ${{ steps.trava.outputs.sha }}
     permissions:
       contents: read
       checks: read
       statuses: read
+      pull-requests: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -41,11 +44,14 @@ jobs:
           persist-credentials: false
 
       - name: Tagged commit came through the gates
+        id: trava
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-        run: python3 scripts/release/verify_commit.py --repo "$REPO" --sha "$SHA" --wait-minutes 90
+          REF: ${{ github.ref }}
+          EVENT: ${{ github.event_name }}
+        run: python3 scripts/release/verify_commit.py --repo "$REPO" --sha "$SHA" --ref "$REF" --event "$EVENT" --wait-minutes 90
 
   # Build for Linux x86_64
   build-linux-x86_64:
@@ -980,6 +986,10 @@ jobs:
       needs.build-linux-x86_64.result == 'success' &&
       needs.build-windows-x86_64.result == 'success' &&
       needs.build-macos-x86_64.result == 'success'
+    # Publicar exige a aprovacao do environment `release` (revisor
+    # obrigatorio, configurado no repositorio). Os builds acima rodam antes
+    # e ficam como artifacts do run; nada e publicado sem a aprovacao.
+    environment: release
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -993,6 +1003,21 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Publish only the commit the gate approved
+        env:
+          APPROVED_SHA: ${{ needs.verify-release-commit.outputs.sha }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          test -n "$APPROVED_SHA" || { echo "::error::sem commit aprovado pela trava"; exit 1; }
+          head=$(git rev-parse HEAD)
+          tag=$(git rev-parse "${REF}^{commit}")
+          if [ "$head" != "$APPROVED_SHA" ] || [ "$tag" != "$APPROVED_SHA" ]; then
+            echo "::error::checkout $head / tag $tag diferem do commit aprovado $APPROVED_SHA"
+            exit 1
+          fi
+          echo "publicando $APPROVED_SHA"
 
       - name: Download all artifacts
         uses: actions/download-artifact@v8
@@ -1243,6 +1268,19 @@ jobs:
           cat SHA256SUMS
           echo "--- per-asset .sha256 files ---"
           ls -1 *.sha256
+
+      - name: Verify checksums
+        working-directory: release
+        run: |
+          set -euo pipefail
+          # Fail-closed: sem SHA256SUMS ou com um asset sem o seu .sha256, nao publica.
+          test -s SHA256SUMS
+          sha256sum -c SHA256SUMS
+          for f in *; do
+            case "$f" in SHA256SUMS|*.sha256) continue ;; esac
+            test -f "$f.sha256" || { echo "::error::$f sem $f.sha256"; exit 1; }
+            sha256sum -c "$f.sha256"
+          done
 
       - name: Generate latest.json for the Tauri updater
         # #1568: o `tauri-plugin-updater` do app ja consultava
