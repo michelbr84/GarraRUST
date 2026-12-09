@@ -229,14 +229,20 @@ impl Validacao {
 
     /// Registra acesso ao modelo **escolhido**; outro modelo não conta.
     pub fn registrar_acesso(&mut self, provedor: Provedor, modelo: &str) {
-        if self.credencial && provedor == self.escolha.provedor && modelo == self.escolha.modelo {
+        if self.credencial
+            && provedor == self.escolha.provedor
+            && modelo.trim() == self.escolha.modelo.trim()
+        {
             self.acesso = true;
         }
     }
 
     /// Registra a inferência completa; exige acesso prévio ao mesmo modelo.
     pub fn registrar_inferencia(&mut self, provedor: Provedor, modelo: &str) {
-        if self.acesso && provedor == self.escolha.provedor && modelo == self.escolha.modelo {
+        if self.acesso
+            && provedor == self.escolha.provedor
+            && modelo.trim() == self.escolha.modelo.trim()
+        {
             self.inferencia = true;
         }
     }

@@ -47,6 +47,10 @@ pub enum ErroProva {
     /// A resposta chegou e não prova o modelo escolhido.
     #[error(transparent)]
     Falha(#[from] FalhaProvedor),
+    /// A resposta passou na verificação mas não fechou as três etapas do
+    /// provedor/modelo escolhidos.
+    #[error("resposta nao fechou credencial, acesso e inferencia do modelo escolhido")]
+    EtapasIncompletas,
 }
 
 /// Executa a prova completa do modelo escolhido e, **só no sucesso**, avança a
@@ -84,9 +88,16 @@ pub fn executar_prova<T: TransporteHttp>(
 
     // As três etapas na ordem que a issue exige; `Validacao` recusa qualquer
     // marcação fora do provedor/modelo escolhidos.
-    validacao.registrar_credencial(resposta.provedor);
-    validacao.registrar_acesso(resposta.provedor, &resposta.modelo);
-    validacao.registrar_inferencia(resposta.provedor, &resposta.modelo);
+    // Marca numa cópia e só publica se as três fecharam: resposta aceita que
+    // não conclui a validação é erro explícito, nunca sucesso silencioso.
+    let mut proxima = validacao.clone();
+    proxima.registrar_credencial(resposta.provedor);
+    proxima.registrar_acesso(resposta.provedor, &resposta.modelo);
+    proxima.registrar_inferencia(resposta.provedor, &resposta.modelo);
+    if !proxima.pode_concluir() {
+        return Err(ErroProva::EtapasIncompletas);
+    }
+    *validacao = proxima;
 
     Ok(resposta)
 }

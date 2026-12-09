@@ -334,3 +334,34 @@ fn relatorio_de_falha_de_rede_nao_prova_e_nomeia_a_rede() {
         "motivo distingue rede de provedor: {motivo}"
     );
 }
+
+#[test]
+fn modelo_escolhido_com_espaco_conclui_como_o_mesmo_modelo() {
+    // A requisição e a verificação já aparavam o nome; a validação também
+    // precisa, senão a prova voltava `Ok` sem concluir e sem motivo.
+    let transporte = TransporteFalso::com(200, &corpo_openai("gpt-4.1-mini", "pong", "stop"));
+    let relatorio = prova_e_relatorio(
+        &escolha(Provedor::OpenAi, " gpt-4.1-mini "),
+        "sk-teste",
+        &transporte,
+    );
+    assert!(relatorio.proved, "{relatorio:?}");
+    assert!(relatorio.inferencia);
+    assert_eq!(relatorio.motivo, None);
+}
+
+#[test]
+fn resposta_aceita_que_nao_conclui_e_erro_explicito() {
+    // Validação montada para outro modelo: a resposta é do modelo pedido na
+    // requisição, mas não fecha as etapas da validação recebida.
+    let transporte = TransporteFalso::com(200, &corpo_openai("gpt-4.1-mini", "pong", "stop"));
+    let pedida = escolha(Provedor::OpenAi, "gpt-4.1-mini");
+    let mut validacao = Validacao::para(escolha(Provedor::OpenAi, "outro-modelo"));
+    let antes = validacao.clone();
+
+    let erro = executar_prova(&pedida, "sk-teste", &transporte, &mut validacao)
+        .expect_err("sem as tres etapas nao ha sucesso");
+
+    assert_eq!(erro, ErroProva::EtapasIncompletas);
+    assert_eq!(validacao, antes, "validacao nao avanca em caminho de erro");
+}

@@ -89,7 +89,7 @@ pub fn requisicao_de_teste(escolha: &Escolha, chave: &str) -> Result<Requisicao,
             "messages": [{ "role": "user", "content": PERGUNTA_DE_TESTE }],
         })
         .to_string(),
-        Provedor::ChatGpt => unreachable!("tratado acima"),
+        Provedor::ChatGpt => return Err(ErroRequisicao::ExigeLoginNoNavegador),
     };
 
     let (url, cabecalhos) = match escolha.provedor {
@@ -130,7 +130,7 @@ pub fn requisicao_de_teste(escolha: &Escolha, chave: &str) -> Result<Requisicao,
                 ),
             ],
         ),
-        Provedor::ChatGpt => unreachable!("tratado acima"),
+        Provedor::ChatGpt => return Err(ErroRequisicao::ExigeLoginNoNavegador),
     };
 
     Ok(Requisicao {
