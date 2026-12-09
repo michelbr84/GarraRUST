@@ -514,5 +514,8 @@ fn socket_gravavel(_: &str) -> bool {
     false
 }
 
-#[cfg(test)]
+// Os testes dirigem o wrap de docker/podman, que `plataforma_permite_wrap`
+// recusa fora de unix (#1697): la a resposta certa e o fail-closed, provado em
+// `sandbox.rs`.
+#[cfg(all(test, unix))]
 mod tests;

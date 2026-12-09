@@ -407,13 +407,22 @@ pub fn agora() -> u64 {
 
 /// `dentro` e o proprio `raiz` ou esta abaixo dele? Comparacao por
 /// componente, sem tocar no disco: `..` e caminho relativo nunca estao dentro.
+///
+/// "Com raiz" (`has_root`), e nao `is_absolute`: a concessao e texto que
+/// cruza processos, e no Windows um caminho com raiz e sem letra de unidade
+/// (`/ws/x`) nao e "absoluto" para a `std`. O prefixo de unidade, quando ha,
+/// entra na comparacao como qualquer componente.
 fn caminho_dentro(dentro: &str, raiz: &str) -> bool {
     use std::path::{Component, Path};
     fn limpo(p: &str) -> Option<Vec<Component<'_>>> {
         let p = Path::new(p);
-        (p.is_absolute()
-            && p.components()
-                .all(|c| matches!(c, Component::RootDir | Component::Normal(_))))
+        (p.has_root()
+            && p.components().all(|c| {
+                matches!(
+                    c,
+                    Component::Prefix(_) | Component::RootDir | Component::Normal(_)
+                )
+            }))
         .then(|| p.components().collect())
     }
     match (limpo(dentro), limpo(raiz)) {
