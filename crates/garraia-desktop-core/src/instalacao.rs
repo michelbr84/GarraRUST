@@ -397,9 +397,13 @@ impl PreVoo {
 #[cfg(test)]
 mod artefato_tests;
 #[cfg(test)]
+mod atualizacao_tests;
+#[cfg(test)]
 mod download_tests;
 #[cfg(test)]
 mod execucao_tests;
+#[cfg(test)]
+mod hardware_tests;
 #[cfg(test)]
 mod macos_dmg_tests;
 #[cfg(test)]
@@ -418,8 +422,10 @@ mod tests;
 mod trava_tests;
 
 pub mod artefato;
+pub mod atualizacao;
 pub mod download;
 pub mod execucao;
+pub mod hardware;
 pub mod macos_dmg;
 pub mod plano;
 pub mod preservacao;
