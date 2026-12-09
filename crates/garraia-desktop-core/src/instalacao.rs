@@ -409,6 +409,8 @@ mod macos_dmg_tests;
 #[cfg(test)]
 mod nuvem_tests;
 #[cfg(test)]
+mod ollama_tests;
+#[cfg(test)]
 mod pacotes_linux_tests;
 #[cfg(test)]
 mod plano_tests;
@@ -434,6 +436,7 @@ pub mod execucao;
 pub mod hardware;
 pub mod macos_dmg;
 pub mod nuvem;
+pub mod ollama;
 pub mod pacotes_linux;
 pub mod plano;
 pub mod preservacao;
