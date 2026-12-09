@@ -189,7 +189,7 @@ fn toda_forma_conhecida_de_contornar_o_gatekeeper_e_recusada() {
         "Desligue temporariamente o Gatekeeper",
         "Turn off Gatekeeper first",
         "You can bypass Gatekeeper with a right click",
-        "Disable\nGatekeeper",
+        "Nao abriu? Desative o Gatekeeper.",
     ] {
         assert!(
             !instrucoes_proibidas(proibido).is_empty(),
@@ -206,6 +206,14 @@ fn texto_que_so_cita_o_gatekeeper_nao_e_acusado() {
         "Listar atributos: xattr -l Garra.app",
         "spctl --assess --type open Garra.dmg",
         "csrutil status",
+        // Aviso, nao instrucao.
+        "Nunca desative o Gatekeeper: o Garra e notarizado",
+        "Nao e preciso desabilitar o Gatekeeper",
+        "Do not disable Gatekeeper",
+        "Gatekeeper, que nao desativamos, confere a assinatura",
+        // A quebra de linha separa frases.
+        "O Gatekeeper confere a assinatura\nSe algo falhar, desligue a VPN e tente de novo",
+        "Gatekeeper: ativo por padrao\n- O firewall pode ser desabilitado depois",
     ] {
         assert_eq!(
             instrucoes_proibidas(permitido),

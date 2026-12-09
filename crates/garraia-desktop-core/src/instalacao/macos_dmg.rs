@@ -239,31 +239,55 @@ const VERBOS_DESLIGAR: [&str; 9] = [
     "bypass",
 ];
 
+/// Negações que, antes do verbo, fazem da frase um aviso e não uma
+/// instrução ("nunca desative o Gatekeeper").
+const NEGACOES: [&str; 9] = [
+    "nao ", "não ", "nunca ", "jamais ", "sem ", "never ", "not ", "don't ", "dont ",
+];
+
 const ROTULO_GATEKEEPER: &str = "instrucao para desativar o Gatekeeper";
+
+/// A frase manda desligar o Gatekeeper? Verbo de desligar e "gatekeeper" na
+/// mesma frase, sem negação antes do verbo.
+fn manda_desligar_gatekeeper(frase: &str) -> bool {
+    if !frase.contains("gatekeeper") {
+        return false;
+    }
+    VERBOS_DESLIGAR.iter().any(|verbo| {
+        frase.match_indices(verbo).any(|(posicao, _)| {
+            let antes = frase.get(..posicao).unwrap_or_default();
+            !NEGACOES.iter().any(|negacao| antes.contains(negacao))
+        })
+    })
+}
 
 /// Instruções proibidas presentes num texto do fluxo de instalação.
 ///
 /// O aceite proíbe tratar "desligue a proteção" como solução; a lista devolve
 /// os rótulos encontrados para a UI recusar o texto antes de publicá-lo.
 ///
-/// É uma lista de formas conhecidas, não uma prova: texto aprovado aqui
-/// ainda passa por revisão humana antes de publicar.
+/// Os comandos valem em qualquer contexto. A regra de frase é uma lista de
+/// formas conhecidas, não uma prova: texto aprovado aqui ainda passa por
+/// revisão humana antes de publicar.
 pub fn instrucoes_proibidas(texto: &str) -> Vec<&'static str> {
-    let normalizado = texto
+    // Espaço repetido é colapsado dentro de cada linha; a quebra de linha
+    // continua separando frases (itens de lista não viram uma frase só).
+    let linhas: Vec<String> = texto
         .to_lowercase()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+        .lines()
+        .map(|linha| linha.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
 
     let mut achados: Vec<&'static str> = Vec::new();
     for (agulha, rotulo) in PROIBIDAS {
-        if normalizado.contains(agulha) && !achados.contains(&rotulo) {
+        if linhas.iter().any(|linha| linha.contains(agulha)) && !achados.contains(&rotulo) {
             achados.push(rotulo);
         }
     }
-    let ensina_a_desligar = normalizado.split(['.', '!', '?', ';', '\n']).any(|frase| {
-        frase.contains("gatekeeper") && VERBOS_DESLIGAR.iter().any(|v| frase.contains(v))
-    });
+    let ensina_a_desligar = linhas
+        .iter()
+        .flat_map(|linha| linha.split(['.', '!', '?', ';']))
+        .any(manda_desligar_gatekeeper);
     if ensina_a_desligar {
         achados.push(ROTULO_GATEKEEPER);
     }
