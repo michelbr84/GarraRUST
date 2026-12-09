@@ -732,12 +732,33 @@ fn versao_registrada_sobrevive_ao_checkpoint() {
 /// Escolhas de uma instalacao ja configurada e o que existe no disco.
 fn escolhas_de_instalacao(intencao: Intencao) -> Escolhas {
     let destino = Destino::novo(
-        "/opt/garra",
-        "/home/ana/.config/garra",
-        "/home/ana/.local/share/garra/modelos",
+        caminho_absoluto("/opt/garra"),
+        caminho_absoluto("/home/ana/.config/garra"),
+        caminho_absoluto("/home/ana/.local/share/garra/modelos"),
     )
-    .unwrap();
+    .expect("destino de teste valido no SO corrente");
     Escolhas::nova(intencao, destino)
+}
+
+/// Caminho absoluto valido no SO do teste: as regras de caminho sao do SO e a
+/// suite roda tambem no Windows, onde `/opt/garra` nao e absoluto (falta o
+/// volume). Sem isso a fixture de heranca reprovava so no Windows.
+fn caminho_absoluto(caminho: &str) -> String {
+    if cfg!(windows) {
+        format!("C:\\{}", caminho.trim_start_matches('/').replace('/', "\\"))
+    } else {
+        caminho.to_string()
+    }
+}
+
+#[test]
+fn fixture_de_instalacao_usa_caminhos_absolutos_no_so_corrente() {
+    // Guarda contra regressao: literal POSIX volta a quebrar a suite no
+    // Windows com CaminhoRelativo { campo: Programa }.
+    let e = escolhas_de_instalacao(Intencao::Atualizar);
+    assert!(e.destino.programa.is_absolute(), "{:?}", e.destino.programa);
+    assert!(e.destino.dados.is_absolute(), "{:?}", e.destino.dados);
+    assert!(e.destino.modelos.is_absolute(), "{:?}", e.destino.modelos);
 }
 
 fn obs_instalada() -> Observacao {
