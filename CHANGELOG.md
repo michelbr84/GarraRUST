@@ -90,6 +90,10 @@ devem atualizar; ate la, esvaziem a allowlist e removam essas pontes.
   com a chave publica dos apps instalados e o APK que nao vier assinado pelo
   certificado da v0.5.4. `scripts/release/check_signing_secrets.py`
   reprova no CI o workflow que levar um secret de assinatura a outro job.
+- **A trava de release so aceita resultado de check vindo do GitHub Actions.** Um commit
+  status ou um check run de outro app com o nome de um check obrigatorio nao conta mais, nem
+  substitui uma reprovacao real; os checks obrigatorios de `main` e `maint/**` tambem passam a
+  exigir essa origem no proprio ruleset.
 - **`serde_json` 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659).**
   Atualiza a dependencia que a v0.5.4 trazia na 1.0.154, a mesma versao que a `main` ja usa;
   nenhuma outra dependencia muda.

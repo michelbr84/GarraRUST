@@ -21,7 +21,10 @@ e nenhuma depende de alguem lembrar:
   dependem dele. Ele aprova so se o commit da tag esta contido em `main` ou
   `maint/*`, se as regras efetivas dessa branch (lidas da API) exigem PR,
   bloqueiam force push e exclusao e listam checks obrigatorios, e se cada um
-  desses checks passou **no proprio commit** (o run do push na branch). Espera
+  desses checks passou **no proprio commit** (o run do push na branch). So vale o
+  check run do app que a regra fixa (`integration_id`; sem fixacao, o GitHub
+  Actions): commit status e check run de outro app sao ignorados, porque qualquer
+  identidade com escrita pode cria-los com o nome de um check obrigatorio. Espera
   ate 90 minutos pelos checks em andamento; um check reprovado reprova na hora.
   `scripts/release/verify_commit.py`, testes em `scripts/release/tests/`.
 
