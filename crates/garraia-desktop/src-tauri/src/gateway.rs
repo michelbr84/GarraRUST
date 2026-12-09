@@ -102,6 +102,15 @@ pub fn externo_efetivo(config_dir: &std::path::Path) -> Option<String> {
     )
 }
 
+/// Ha um gateway **desta instalacao** de pe — o filho deste app ou um de fora
+/// com a mesma pasta de configuracao (#2085, S02)?
+///
+/// O Setup usa isto como fato da [`garraia_desktop_core::setup::Observacao`]:
+/// com um gateway rodando, a casca nao pode subir um segundo supervisor.
+pub fn algum_rodando(config_dir: &std::path::Path) -> bool {
+    FILHO_VIVO.load(std::sync::atomic::Ordering::SeqCst) || externo_efetivo(config_dir).is_some()
+}
+
 /// A porta em que o sidecar subiria (`PORT`, default 3888) — a mesma
 /// resolucao do `garraia start`.
 fn porta() -> u16 {
