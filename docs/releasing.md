@@ -42,6 +42,60 @@ e nenhuma depende de alguem lembrar:
 - **GitHub Actions nao aprova PR** neste repositorio
   (`can_approve_pull_request_reviews: false`).
 
+### Chaves de assinatura e credenciais de publicacao
+
+Quem tem a chave do updater assina uma atualizacao que todo app desktop
+instalado aceita; quem tem a keystore Android assina um APK que atualiza o app
+instalado. Por isso elas so existem para o job de release que passou pela
+trava e pela aprovacao do dono, nunca para PR, branch ou CI de desenvolvimento.
+
+| Credencial | Onde fica | Quem recebe |
+|---|---|---|
+| `TAURI_SIGNING_PRIVATE_KEY` (updater do desktop, chave `7D6D5962482883E7`; sem senha, nao ha `..._PASSWORD`) | secret do environment `release` | so o step de build de `build-windows-installer`, `build-linux-desktop` e `build-macos-desktop` do `release.yml` |
+| `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | secrets do environment `release` | so o step que grava a keystore em `build-android-apk` do `release.yml` |
+| `GITHUB_TOKEN` com escrita (`contents`, `packages`, `attestations`, `id-token`) | gerado por execucao | so os jobs `release` (GitHub Release) e `docker` (GHCR), ambos no environment `release` |
+
+Nao ha certificado Authenticode (Windows), conta de notarizacao Apple nem token
+de registry (crates.io, npm, Docker Hub): a imagem vai para o GHCR com o
+`GITHUB_TOKEN`.
+
+- **Environment `release`.** So tags `v*` implantam nele, com o dono como
+  revisor obrigatorio e sem bypass de administrador. Um job de branch ou de PR
+  que declare o environment e recusado pelo GitHub antes de receber qualquer
+  secret; um job de tag espera a aprovacao. Uma tag sozinha nao publica: a
+  trava (`verify-release-commit`) roda antes e a aprovacao vem depois dela.
+- **Duas aprovacoes por release.** Os quatro builds que assinam ficam
+  pendentes juntos assim que a trava passa (*Review deployments* aprova os
+  quatro de uma vez); o job `release` pede a segunda aprovacao com os
+  artefatos ja prontos, checksums e assinaturas conferidos.
+- **CI de desenvolvimento sem chave.** O `desktop.yml` assina os artefatos de
+  updater dos PRs com uma chave descartavel gerada no runner
+  (`scripts/ci/ephemeral-updater-key.sh`); o `mobile.yml` usa a keystore de
+  debug. Nenhum dos dois referencia secret de assinatura.
+- **O que roda ao lado da chave.** Nos jobs que assinam: actions fixadas por
+  SHA (o comentario diz a versao), nenhum cache restaurado, `tauri-cli`
+  `=2.13.0` com `--locked`, e o secret so no `env` do step que assina, nao no
+  do job. O codigo e o do commit que a trava aprovou.
+- **Checagens.** `scripts/release/check_signing_secrets.py` (job *Changelog
+  fragments* do CI) recusa workflow que leve um secret de assinatura a job sem
+  o environment, sem a trava, com action nao fixada, com cache, com o secret no
+  `env` do job ou interpolado no `run:`, e recusa `pull_request_target`,
+  `workflow_run`, `secrets: inherit` e `toJSON(secrets)`. No job `release`,
+  `scripts/release/verify_updater_sig.py` confere cada `.sig` contra a pubkey
+  do `tauri.conf.json` (Ed25519 do RFC 8032) antes do `latest.json`: o bundler
+  so avisa quando a chave nao e o par da pubkey, e uma chave recadastrada
+  errada publicaria atualizacoes que nenhum app aceita.
+- **Limite atual.** Os agentes ainda usam a credencial de administrador do
+  dono: com ela daria para aprovar a implantacao pela API ou mudar o
+  environment. Ate a separacao de identidade (abaixo), isso e regra de
+  conduta, nao controle; o ganho imediato e que nenhum PR, branch ou workflow
+  de desenvolvimento recebe a chave.
+- **Rotacao** (nao feita; so com evidencia de comprometimento ou decisao do
+  dono). Updater: publicar antes uma versao assinada pela chave atual que ja
+  traga a pubkey nova no `tauri.conf.json`, e so depois trocar o secret; sem
+  esse passo os apps instalados param de atualizar. Android: rotacao com
+  linhagem do APK Signature Scheme v3 (`apksigner rotate`) ou reinstalacao.
+
 ### Agentes e credenciais
 
 Objetivo: agentes trabalham sozinhos no GitHub, mas sem autoridade para
