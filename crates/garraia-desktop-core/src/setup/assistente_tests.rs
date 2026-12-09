@@ -31,7 +31,14 @@ fn setup_instalar() -> Setup {
 
 fn validar(s: &mut Setup, e: Etapa) {
     s.iniciar(e).unwrap();
-    s.validar(e).unwrap();
+    if e == Etapa::Preparacao {
+        // Preparacao so se valida com o pre-voo coletado.
+        let pre_voo =
+            crate::instalacao::PreVoo::new(vec![crate::instalacao::verificar_espaco(10, 10)]);
+        s.validar_preparacao(&pre_voo).unwrap();
+    } else {
+        s.validar(e).unwrap();
+    }
 }
 
 #[test]
