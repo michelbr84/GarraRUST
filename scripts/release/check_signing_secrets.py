@@ -45,7 +45,10 @@ RELEASE_WORKFLOWS = {"release.yml", "deploy.yml"}
 FREE_SECRETS = {"GITHUB_TOKEN"}
 PUBLISH_PERMISSIONS = ("packages", "attestations", "id-token")
 SHA_PIN = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
-SECRET_REF = re.compile(r"secrets\.([A-Za-z_][A-Za-z0-9_]*)")
+# So dentro de expressoes `${{ ... }}`: `secrets.X` solto no texto e prosa ou
+# nome de arquivo (ex.: check_signing_secrets.py), nao um secret.
+EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+SECRET_REF = re.compile(r"(?<![\w.])secrets\.([A-Za-z_][A-Za-z0-9_]*)")
 FORBIDDEN_TEXT = (
     (re.compile(r"secrets\s*:\s*inherit"), "`secrets: inherit` entrega todos os secrets"),
     (re.compile(r"toJSON\(\s*secrets\s*\)", re.I), "`toJSON(secrets)` serializa todos os secrets"),
@@ -69,7 +72,13 @@ def _triggers(wf: dict) -> dict:
 
 
 def _secrets_in(value) -> set[str]:
-    return set(SECRET_REF.findall(yaml.safe_dump(value))) - FREE_SECRETS if value else set()
+    if not value:
+        return set()
+    text = value if isinstance(value, str) else yaml.safe_dump(value)
+    found = set()
+    for expr in EXPRESSION.findall(text):
+        found |= set(SECRET_REF.findall(expr))
+    return found - FREE_SECRETS
 
 
 def _environment(job: dict) -> str | None:

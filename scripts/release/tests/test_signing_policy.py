@@ -126,6 +126,15 @@ def test_publish_permissions_need_an_environment():
     assert any("`packages: write` sem environment" in p for p in _problems(text, "x.yml"))
 
 
+def test_file_names_and_prose_are_not_secret_references():
+    text = (
+        "on: pull_request\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - name: checa secrets.TAURI em texto\n"
+        "        run: python3 scripts/release/check_signing_secrets.py\n"
+    )
+    assert _problems(text, "x.yml") == []
+
+
 def test_github_token_is_not_a_signing_secret():
     text = "on: pull_request\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n        run: gh pr view\n"
     assert _problems(text, "x.yml") == []
