@@ -72,6 +72,67 @@ fn caminho_livre_permite_instalar() {
 }
 
 #[test]
+fn vizinho_de_nome_mais_longo_nao_e_caminho_da_cli() {
+    for caminho in [
+        "/usr/bin/garraia-setup",
+        "/usr/bin/garraia-desktop",
+        "/usr/bin/garra-setup",
+        "/usr/lib/garraia-setup/app",
+        "/etc/garraia-setup/config.yml",
+        "/opt/usr/bin/garraia",
+    ] {
+        assert_eq!(
+            conflitos(Alvo::Deb, &[caminho]),
+            Conflito::Nenhum,
+            "{caminho}"
+        );
+    }
+}
+
+#[test]
+fn todo_caminho_da_cli_e_recusado_em_qualquer_grafia() {
+    for caminho in [
+        "/usr/bin/garraia",
+        // Alias instalado ao lado do binario da CLI.
+        "/usr/bin/garra",
+        "/usr/lib/garraia",
+        "/usr/lib/garraia/",
+        "/usr/lib/garraia/app",
+        "/usr/lib//garraia/app",
+        "//usr/bin/garraia",
+        "/etc/garraia",
+        "/etc/garraia/config.yml",
+    ] {
+        assert_eq!(
+            conflitos(Alvo::Rpm, &[caminho]),
+            Conflito::CaminhoDaCli {
+                caminho: caminho.into()
+            },
+            "{caminho}"
+        );
+    }
+}
+
+#[test]
+fn caminho_que_nao_da_para_julgar_e_recusado() {
+    for caminho in [
+        "/usr/lib/./garraia/app",
+        "/opt/../usr/bin/garraia",
+        "usr/bin/garraia",
+        "",
+    ] {
+        let conflito = conflitos(Alvo::Deb, &["/opt/garraia-setup/app", caminho]);
+        assert!(conflito.deve_recusar(), "{caminho:?}");
+        assert_eq!(
+            conflito,
+            Conflito::CaminhoNaoNormalizado {
+                caminho: caminho.into()
+            }
+        );
+    }
+}
+
+#[test]
 fn troca_de_formato_com_instalacao_anterior_exige_remocao() {
     // deb → AppImage (ou AppImage → rpm) deixa dois gateways se o anterior
     // ficar; a remoção é pré-requisito.

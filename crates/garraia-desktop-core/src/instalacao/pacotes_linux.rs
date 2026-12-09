@@ -78,38 +78,71 @@ pub enum Conflito {
     Nenhum,
     /// O caminho já é do pacote de CLI; instalar por cima é conflito.
     CaminhoDaCli { caminho: String },
+    /// Caminho relativo ou com `.`/`..`: não dá para saber a quem pertence,
+    /// então não dá para afirmar que está livre.
+    CaminhoNaoNormalizado { caminho: String },
 }
 
 impl Conflito {
     /// A instalação deve ser recusada?
     pub fn deve_recusar(&self) -> bool {
-        matches!(self, Conflito::CaminhoDaCli { .. })
+        !matches!(self, Conflito::Nenhum)
     }
 }
 
-/// Caminhos que pertencem ao pacote de CLI e não podem ser tomados pelo Setup.
+/// Caminhos que pertencem ao pacote de CLI e não podem ser tomados pelo
+/// Setup: o binário, o alias `garra` instalado ao lado dele, e os diretórios
+/// de biblioteca e de configuração.
+const DA_CLI: [&[&str]; 4] = [
+    &["usr", "bin", "garraia"],
+    &["usr", "bin", "garra"],
+    &["usr", "lib", "garraia"],
+    &["etc", "garraia"],
+];
+
+/// Componentes de um caminho absoluto, ou `None` quando ele é relativo ou
+/// contém `.`/`..`. Barra repetida não cria componente.
+fn componentes(caminho: &str) -> Option<Vec<&str>> {
+    let resto = caminho.strip_prefix('/')?;
+    let partes: Vec<&str> = resto.split('/').filter(|c| !c.is_empty()).collect();
+    if partes.iter().any(|c| *c == "." || *c == "..") {
+        return None;
+    }
+    Some(partes)
+}
+
+/// O caminho é um dos caminhos da CLI, ou está dentro de um deles?
 ///
-/// A comparação é exata ou por prefixo de diretório com `/` final: comparar
-/// só o começo do texto faria `/usr/lib/garraia-setup` casar com
-/// `/usr/lib/garraia`, recusando o caminho legítimo do produto novo.
-fn eh_da_cli(caminho: &str) -> bool {
-    const DA_CLI: [&str; 3] = ["/usr/bin/garraia", "/usr/lib/garraia/", "/etc/garraia/"];
-    DA_CLI
-        .iter()
-        .any(|dono| caminho == dono.trim_end_matches('/') || caminho.starts_with(dono))
+/// A comparação é por componente: comparar só o começo do texto faria
+/// `/usr/bin/garraia-setup` casar com `/usr/bin/garraia`, recusando o caminho
+/// legítimo do produto novo.
+fn eh_da_cli(partes: &[&str]) -> bool {
+    DA_CLI.iter().any(|dono| partes.starts_with(dono))
 }
 
 /// Confere os caminhos pretendidos contra a propriedade do pacote de CLI.
 ///
-/// O primeiro caminho em conflito é relatado (a lista completa, quando houver,
+/// O primeiro caminho recusado é relatado (a lista completa, quando houver,
 /// fica para a UI mostrar o que remover — aqui basta saber que é recusado).
+/// Os caminhos são os que o pacote declara, absolutos; um caminho que não dá
+/// para julgar é recusado, não liberado.
 pub fn conflitos(_alvo: Alvo, caminhos: &[&str]) -> Conflito {
-    match caminhos.iter().find(|c| eh_da_cli(c)) {
-        None => Conflito::Nenhum,
-        Some(c) => Conflito::CaminhoDaCli {
-            caminho: (*c).to_string(),
-        },
+    for caminho in caminhos {
+        match componentes(caminho) {
+            None => {
+                return Conflito::CaminhoNaoNormalizado {
+                    caminho: (*caminho).to_string(),
+                };
+            }
+            Some(partes) if eh_da_cli(&partes) => {
+                return Conflito::CaminhoDaCli {
+                    caminho: (*caminho).to_string(),
+                };
+            }
+            Some(_) => {}
+        }
     }
+    Conflito::Nenhum
 }
 
 /// Trocar de formato com instalação anterior exige remover a anterior.

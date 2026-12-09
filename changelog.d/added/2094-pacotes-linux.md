@@ -9,3 +9,6 @@
   deb e no rpm; FUSE e WebKitGTK no AppImage, com a limitação de integração explicada em
   vez de prometida como atalho automático). Arquitetura anunciada continua só x86_64:
   `aarch64` só entra depois de build e teste próprios.
+  Os caminhos da CLI sao comparados por componente e incluem o alias `/usr/bin/garra`:
+  `/usr/bin/garraia-setup` e livre, `/usr/lib//garraia/app` e da CLI, e caminho relativo ou
+  com `.`/`..` e recusado (`CaminhoNaoNormalizado`) em vez de dado como livre.
