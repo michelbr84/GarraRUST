@@ -1,0 +1,274 @@
+//! Testes da execução da prova do modelo escolhido (#2089, S06).
+//!
+//! O HTTP real é do transporte (casca); aqui prova-se o encadeamento que a
+//! issue exige: recusas acontecem **antes** de qualquer requisição, a resposta
+//! é classificada com o rigor do provedor certo e a validação só conclui
+//! depois de autenticação, acesso e inferência completas do modelo escolhido.
+//!
+//! Transporte falso, sem rede: nenhum teste aqui gasta chamada de provedor.
+
+use std::cell::RefCell;
+
+use super::provedor_online::{Escolha, Etapa, FalhaProvedor, Provedor, Validacao};
+use super::provedor_prova::*;
+use super::provedor_requisicao::{ErroRequisicao, Requisicao};
+
+fn escolha(provedor: Provedor, modelo: &str) -> Escolha {
+    Escolha {
+        provedor,
+        modelo: modelo.to_owned(),
+    }
+}
+
+/// Transporte falso: devolve a resposta programada e conta as chamadas.
+struct TransporteFalso {
+    resposta: Result<RespostaBruta, String>,
+    chamadas: RefCell<Vec<(String, Option<String>, String)>>,
+}
+
+impl TransporteFalso {
+    fn com(status: u16, corpo: &str) -> Self {
+        Self {
+            resposta: Ok(RespostaBruta {
+                status,
+                corpo: corpo.to_owned(),
+            }),
+            chamadas: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn sem_rede() -> Self {
+        Self {
+            resposta: Err("connection refused".to_owned()),
+            chamadas: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn chamou_algo(&self) -> bool {
+        !self.chamadas.borrow().is_empty()
+    }
+}
+
+impl TransporteHttp for TransporteFalso {
+    fn enviar(&self, requisicao: &Requisicao) -> Result<RespostaBruta, String> {
+        self.chamadas.borrow_mut().push((
+            requisicao.url.to_owned(),
+            requisicao.cabecalho("authorization").map(str::to_owned),
+            requisicao.corpo.clone(),
+        ));
+        self.resposta.clone()
+    }
+}
+
+fn corpo_openai(modelo: &str, conteudo: &str, finish: &str) -> String {
+    serde_json::json!({
+        "model": modelo,
+        "choices": [{
+            "message": { "role": "assistant", "content": conteudo },
+            "finish_reason": finish
+        }]
+    })
+    .to_string()
+}
+
+fn corpo_anthropic(modelo: &str, texto: &str, stop: &str) -> String {
+    serde_json::json!({
+        "model": modelo,
+        "content": [{ "type": "text", "text": texto }],
+        "stop_reason": stop
+    })
+    .to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Recusas antes de gastar requisição
+// ---------------------------------------------------------------------------
+
+#[test]
+fn chave_vazia_recusa_sem_chamar_o_transporte() {
+    let transporte = TransporteFalso::com(200, "{}");
+    let mut validacao = Validacao::para(escolha(Provedor::OpenAi, "gpt-4.1-mini"));
+
+    let erro = executar_prova(
+        &escolha(Provedor::OpenAi, "gpt-4.1-mini"),
+        "   ",
+        &transporte,
+        &mut validacao,
+    )
+    .expect_err("sem chave não há prova");
+
+    assert_eq!(
+        erro,
+        ErroProva::Requisicao(ErroRequisicao::SemChave),
+        "o erro preserva a recusa de contrato"
+    );
+    assert!(!transporte.chamou_algo(), "nada foi enviado");
+    assert_eq!(validacao.etapa(), Etapa::Vazia);
+}
+
+#[test]
+fn chatgpt_recusa_chave_de_api_sem_chamar_o_transporte() {
+    let transporte = TransporteFalso::com(200, "{}");
+    let mut validacao = Validacao::para(escolha(Provedor::ChatGpt, "gpt-5-codex"));
+
+    let erro = executar_prova(
+        &escolha(Provedor::ChatGpt, "gpt-5-codex"),
+        "sk-teste",
+        &transporte,
+        &mut validacao,
+    )
+    .expect_err("ChatGPT só pelo login oficial");
+
+    assert_eq!(
+        erro,
+        ErroProva::Requisicao(ErroRequisicao::ExigeLoginNoNavegador)
+    );
+    assert!(!transporte.chamou_algo());
+    assert_eq!(validacao.etapa(), Etapa::Vazia);
+}
+
+// ---------------------------------------------------------------------------
+// Caminho de sucesso: as três etapas para o mesmo provedor/modelo
+// ---------------------------------------------------------------------------
+
+#[test]
+fn openai_com_resposta_completa_conclui_a_validacao() {
+    let transporte = TransporteFalso::com(200, &corpo_openai("gpt-4.1-mini", "pong", "stop"));
+    let escolha = escolha(Provedor::OpenAi, "gpt-4.1-mini");
+    let mut validacao = Validacao::para(escolha.clone());
+
+    let resposta =
+        executar_prova(&escolha, "sk-teste", &transporte, &mut validacao).expect("prova válida");
+
+    assert_eq!(resposta.provedor, Provedor::OpenAi);
+    assert_eq!(resposta.modelo, "gpt-4.1-mini");
+    assert_eq!(resposta.conteudo, "pong");
+    assert!(validacao.pode_concluir(), "credencial, acesso e inferência");
+    assert_eq!(validacao.etapa(), Etapa::Inferencia);
+}
+
+#[test]
+fn anthropic_com_stop_end_turn_conclui_a_validacao() {
+    let transporte = TransporteFalso::com(
+        200,
+        &corpo_anthropic("claude-sonnet-4-5", "pong", "end_turn"),
+    );
+    let escolha = escolha(Provedor::Claude, "claude-sonnet-4-5");
+    let mut validacao = Validacao::para(escolha.clone());
+
+    let resposta = executar_prova(&escolha, "sk-ant-teste", &transporte, &mut validacao)
+        .expect("prova válida");
+
+    assert_eq!(resposta.provedor, Provedor::Claude);
+    assert_eq!(resposta.modelo, "claude-sonnet-4-5");
+    assert_eq!(resposta.conteudo, "pong");
+    assert!(validacao.pode_concluir());
+}
+
+#[test]
+fn openrouter_usa_o_envelope_da_openai_e_conclui() {
+    let transporte =
+        TransporteFalso::com(200, &corpo_openai("openai/gpt-4.1-mini", "pong", "stop"));
+    let escolha = escolha(Provedor::OpenRouter, "openai/gpt-4.1-mini");
+    let mut validacao = Validacao::para(escolha.clone());
+
+    let resposta =
+        executar_prova(&escolha, "sk-or-teste", &transporte, &mut validacao).expect("prova válida");
+
+    assert_eq!(resposta.provedor, Provedor::OpenRouter);
+    assert!(validacao.pode_concluir());
+}
+
+// ---------------------------------------------------------------------------
+// Falhas não concluem
+// ---------------------------------------------------------------------------
+
+#[test]
+fn credencial_invalida_nao_conclui() {
+    let transporte = TransporteFalso::com(401, "{}");
+    let escolha = escolha(Provedor::OpenAi, "gpt-4.1-mini");
+    let mut validacao = Validacao::para(escolha.clone());
+
+    let erro = executar_prova(&escolha, "sk-teste", &transporte, &mut validacao)
+        .expect_err("401 é autenticação");
+
+    assert_eq!(erro, ErroProva::Falha(FalhaProvedor::Autenticacao));
+    assert!(!validacao.pode_concluir());
+    assert_eq!(validacao.etapa(), Etapa::Vazia);
+}
+
+#[test]
+fn modelo_de_outro_provedor_na_resposta_e_fallback_oculto() {
+    let transporte = TransporteFalso::com(200, &corpo_openai("gpt-4o", "pong", "stop"));
+    let escolha = escolha(Provedor::OpenAi, "gpt-4.1-mini");
+    let mut validacao = Validacao::para(escolha.clone());
+
+    let erro = executar_prova(&escolha, "sk-teste", &transporte, &mut validacao)
+        .expect_err("modelo diferente é fallback");
+
+    assert_eq!(erro, ErroProva::Falha(FalhaProvedor::FallbackOculto));
+    assert!(!validacao.pode_concluir());
+}
+
+#[test]
+fn resposta_truncada_nao_conclui() {
+    let transporte = TransporteFalso::com(200, &corpo_openai("gpt-4.1-mini", "po", "length"));
+    let escolha = escolha(Provedor::OpenAi, "gpt-4.1-mini");
+    let mut validacao = Validacao::para(escolha.clone());
+
+    let erro = executar_prova(&escolha, "sk-teste", &transporte, &mut validacao)
+        .expect_err("length é stream interrompido");
+
+    assert_eq!(erro, ErroProva::Falha(FalhaProvedor::StreamInterrompido));
+    assert!(!validacao.pode_concluir());
+}
+
+#[test]
+fn anthropic_truncada_em_max_tokens_nao_conclui() {
+    let transporte = TransporteFalso::com(
+        200,
+        &corpo_anthropic("claude-sonnet-4-5", "po", "max_tokens"),
+    );
+    let escolha = escolha(Provedor::Claude, "claude-sonnet-4-5");
+    let mut validacao = Validacao::para(escolha.clone());
+
+    let erro = executar_prova(&escolha, "sk-ant-teste", &transporte, &mut validacao)
+        .expect_err("max_tokens não é resposta completa");
+
+    assert_eq!(erro, ErroProva::Falha(FalhaProvedor::StreamInterrompido));
+    assert!(!validacao.pode_concluir());
+}
+
+#[test]
+fn falha_de_rede_nao_conclui_e_nao_inventa_etapa() {
+    let transporte = TransporteFalso::sem_rede();
+    let escolha = escolha(Provedor::OpenAi, "gpt-4.1-mini");
+    let mut validacao = Validacao::para(escolha.clone());
+
+    let erro = executar_prova(&escolha, "sk-teste", &transporte, &mut validacao)
+        .expect_err("sem rede não há prova");
+
+    assert!(matches!(erro, ErroProva::Rede(_)), "erro de rede: {erro:?}");
+    assert_eq!(validacao.etapa(), Etapa::Vazia);
+}
+
+// ---------------------------------------------------------------------------
+// A chave não viaja no corpo
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_chave_nao_aparece_no_corpo_enviado() {
+    let transporte = TransporteFalso::com(200, &corpo_openai("gpt-4.1-mini", "pong", "stop"));
+    let escolha = escolha(Provedor::OpenAi, "gpt-4.1-mini");
+    let mut validacao = Validacao::para(escolha.clone());
+
+    executar_prova(&escolha, "sk-segredo-123", &transporte, &mut validacao).expect("prova válida");
+
+    let chamadas = transporte.chamadas.borrow();
+    let (_, authorization, corpo) = chamadas.first().expect("uma chamada");
+    assert_eq!(authorization.as_deref(), Some("Bearer sk-segredo-123"));
+    assert!(
+        !corpo.contains("sk-segredo-123"),
+        "a chave vai só no cabeçalho: {corpo}"
+    );
+}

@@ -409,6 +409,8 @@ mod preservacao_tests;
 #[cfg(test)]
 mod provedor_online_tests;
 #[cfg(test)]
+mod provedor_prova_tests;
+#[cfg(test)]
 mod provedor_requisicao_tests;
 #[cfg(test)]
 mod recuperacao_tests;
@@ -426,6 +428,7 @@ pub mod execucao;
 pub mod plano;
 pub mod preservacao;
 pub mod provedor_online;
+pub mod provedor_prova;
 pub mod provedor_requisicao;
 pub mod recuperacao;
 pub mod sonda;

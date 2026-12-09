@@ -1,0 +1,92 @@
+//! Execução da prova do modelo escolhido (#2089, S06).
+//!
+//! Encadeia os dois módulos anteriores sem reimplementar nenhuma regra: monta a
+//! chamada em [`requisicao_de_teste`], entrega ao transporte (HTTP da casca) e
+//! classifica a resposta pelo envelope do provedor efetivo. As decisões
+//! continuam onde já estavam; aqui só vive a ordem e o que **não** pode ser
+//! pulado.
+//!
+//! Regras travadas por teste:
+//!
+//! * recusa de contrato acontece antes de qualquer requisição (nada é gasto);
+//! * falha de rede, credencial inválida, modelo sem acesso, cota, fallback
+//!   oculto, resposta vazia ou truncada **não** marcam etapa nenhuma;
+//! * só a resposta completa do modelo escolhido fecha credencial, acesso e
+//!   inferência na [`Validacao`] — nunca um `200` de health nem o primeiro
+//!   token;
+//! * a chave viaja no cabeçalho, nunca no corpo.
+
+use super::provedor_online::{Escolha, FalhaProvedor, RespostaProvedor, Validacao};
+use super::provedor_online::{Provedor, verificar_resposta};
+use super::provedor_requisicao::{
+    ErroRequisicao, Requisicao, requisicao_de_teste, verificar_resposta_anthropic,
+};
+
+/// Status e corpo crus devolvidos pelo transporte, já sem segredo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RespostaBruta {
+    pub status: u16,
+    pub corpo: String,
+}
+
+/// HTTP de verdade é da casca (Tauri/sidecar). O core só pede o envio, o que
+/// deixa todos os caminhos testáveis sem rede e sem gastar chamada de provedor.
+pub trait TransporteHttp {
+    fn enviar(&self, requisicao: &Requisicao) -> Result<RespostaBruta, String>;
+}
+
+/// Por que a prova não validou.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ErroProva {
+    /// Recusa de contrato — nenhuma requisição foi enviada.
+    #[error(transparent)]
+    Requisicao(#[from] ErroRequisicao),
+    /// O transporte não completou (DNS, TLS, timeout, conexão recusada).
+    #[error("falha de rede: {0}")]
+    Rede(String),
+    /// A resposta chegou e não prova o modelo escolhido.
+    #[error(transparent)]
+    Falha(#[from] FalhaProvedor),
+}
+
+/// Executa a prova completa do modelo escolhido e, **só no sucesso**, avança a
+/// validação. Em qualquer falha a validação fica como estava: um passo que não
+/// provou nada não pode ser confundido com um passo provado.
+pub fn executar_prova<T: TransporteHttp>(
+    escolha: &Escolha,
+    chave: &str,
+    transporte: &T,
+    validacao: &mut Validacao,
+) -> Result<RespostaProvedor, ErroProva> {
+    let requisicao = requisicao_de_teste(escolha, chave)?;
+    let bruta = transporte.enviar(&requisicao).map_err(ErroProva::Rede)?;
+
+    let resposta = match escolha.provedor {
+        // O envelope da Anthropic não tem `choices`/`finish_reason`.
+        Provedor::Claude => verificar_resposta_anthropic(
+            escolha,
+            escolha.modelo.as_str(),
+            bruta.status,
+            &bruta.corpo,
+        )?,
+        // ChatGPT nunca chega aqui: `requisicao_de_teste` recusa acima.
+        Provedor::OpenAi | Provedor::OpenRouter => verificar_resposta(
+            escolha,
+            escolha.provedor,
+            escolha.modelo.as_str(),
+            bruta.status,
+            &bruta.corpo,
+        )?,
+        Provedor::ChatGpt => {
+            return Err(ErroProva::Requisicao(ErroRequisicao::ExigeLoginNoNavegador));
+        }
+    };
+
+    // As três etapas na ordem que a issue exige; `Validacao` recusa qualquer
+    // marcação fora do provedor/modelo escolhidos.
+    validacao.registrar_credencial(resposta.provedor);
+    validacao.registrar_acesso(resposta.provedor, &resposta.modelo);
+    validacao.registrar_inferencia(resposta.provedor, &resposta.modelo);
+
+    Ok(resposta)
+}
