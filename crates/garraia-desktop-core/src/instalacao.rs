@@ -405,6 +405,8 @@ mod execucao_tests;
 #[cfg(test)]
 mod hardware_tests;
 #[cfg(test)]
+mod nuvem_tests;
+#[cfg(test)]
 mod pacotes_linux_tests;
 #[cfg(test)]
 mod plano_tests;
@@ -426,6 +428,7 @@ pub mod atualizacao;
 pub mod download;
 pub mod execucao;
 pub mod hardware;
+pub mod nuvem;
 pub mod pacotes_linux;
 pub mod plano;
 pub mod preservacao;

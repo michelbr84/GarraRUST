@@ -1,0 +1,297 @@
+//! Contrato cliente/Cloud do Setup (#2090, S07).
+//!
+//! O navegador do sistema, o callback HTTP e o transporte são da casca. Este
+//! módulo decide **quando a conexão com o Garra Cloud pode ser considerada
+//! estabelecida**, e trava por teste as regras que a issue exige:
+//!
+//! * abrir a página ou concluir o login web não conecta — a sessão só vale com
+//!   prova de resposta na conta, instância e modelo vinculados;
+//! * o retorno carrega autorização de uso único com correlação (state) e
+//!   desafio (PKCE); state divergente, replay ou credential na URL são recusa;
+//! * estado errado, expirado, cancelado e serviço indisponível são distintos
+//!   para o usuário, não um único "falhou";
+//! * renovação mantém a conexão até novo prazo; logout limpa a vinculação e
+//!   não deixa a sessão antiga autorizar nada.
+//!
+//! # Sem rede e sem segredo
+//!
+//! Nada aqui executa requisição, lê arquivo ou guarda credencial permanente.
+//! Entrada é a URL de retorno (query string) e o resultado da prova de sessão
+//! que a casca obteve. Assim o contrato é testável em qualquer host e o mesmo
+//! código serve ao servidor de testes e ao serviço real.
+
+use std::fmt;
+
+use serde::Serialize;
+
+/// Prazo da autorização de uso único, em segundos.
+pub const VALIDADE_SEGUNDOS: u64 = 600;
+
+/// Falhas de contrato da conexão Cloud.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ErroNuvem {
+    #[error("url do servico nao e https com host simples")]
+    UrlInsegura,
+    #[error("state ou desafio PKCE vazio")]
+    MaterialVazio,
+    #[error("state ou desafio PKCE com caractere fora do alfabeto de url")]
+    MaterialInvalido,
+    #[error("state do retorno nao corresponde ao pedido")]
+    StateDivergente,
+    #[error("retorno sem codigo de autorizacao")]
+    CodigoAusente,
+    #[error("retorno traz credencial na url")]
+    CredencialNaUrl,
+    #[error("retorno traz parametro desconhecido")]
+    ParametroDesconhecido,
+    #[error("autorizacao expirada")]
+    Expirado,
+    #[error("retorno ja consumido (replay)")]
+    Replay,
+    #[error("conexao ainda nao aceita esta etapa")]
+    EtapaInvalida,
+}
+
+/// Estados visíveis da conexão. Distintos de propósito: a interface precisa
+/// dizer ao usuário qual aconteceu, e o teste fixa essa separação.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Estado {
+    /// Pedido criado, aguardando retorno do navegador.
+    Iniciada,
+    /// Autorização recebida; falta vincular conta/instância e provar sessão.
+    AguardandoConta,
+    /// Sessão provada na conta, instância e modelo vinculados.
+    Conectada,
+    /// Autorização venceu sem conclusão.
+    Expirada,
+    /// O usuário cancelou o fluxo.
+    Cancelada,
+    /// O serviço respondeu indisponível.
+    Indisponivel,
+    /// Sem conexão (inicial ou após logout).
+    Desconectado,
+}
+
+/// Conta, instância e modelos que o serviço autorizou.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Autorizacao {
+    pub conta: String,
+    pub instancia: String,
+    pub modelos: Vec<String>,
+}
+
+/// `conta` costuma ser e-mail: fica fora do `Debug`, que acaba em log.
+impl fmt::Debug for Autorizacao {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Autorizacao")
+            .field("conta", &"<redigido>")
+            .field("instancia", &self.instancia)
+            .field("modelos", &self.modelos)
+            .finish()
+    }
+}
+
+impl Autorizacao {
+    fn autoriza(&self, modelo: &str, instancia: &str) -> bool {
+        self.instancia == instancia && self.modelos.iter().any(|m| m == modelo)
+    }
+}
+
+/// Máquina de estados da conexão com o Garra Cloud.
+#[derive(Clone)]
+pub struct Conexao {
+    base: String,
+    state: String,
+    desafio: String,
+    expira_em: u64,
+    estado: Estado,
+    consumido: bool,
+    autorizacao: Option<Autorizacao>,
+}
+
+/// `state` e desafio correlacionam o pedido: ficam fora do `Debug`.
+impl fmt::Debug for Conexao {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Conexao")
+            .field("base", &self.base)
+            .field("state", &"<redigido>")
+            .field("desafio", &"<redigido>")
+            .field("expira_em", &self.expira_em)
+            .field("estado", &self.estado)
+            .field("consumido", &self.consumido)
+            .field("autorizacao", &self.autorizacao)
+            .finish()
+    }
+}
+
+/// Alfabeto "unreserved" da RFC 3986 — o mesmo do `code_challenge` (RFC 7636).
+/// `state` e desafio entram na URL sem encoding e voltam comparados byte a
+/// byte, então qualquer caractere fora daqui ou injeta parâmetro (`&`) ou
+/// nunca mais casa na volta (`%26`).
+fn material_de_url(valor: &str) -> bool {
+    valor
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'))
+}
+
+/// `https://host[:porta][/caminho]`, sem userinfo, consulta, fragmento, espaço
+/// ou caractere de controle. `https://garra.cloud@evil.example` levaria o
+/// navegador (e o `state`) para `evil.example`.
+fn base_segura(base: &str) -> bool {
+    let Some(resto) = base.strip_prefix("https://") else {
+        return false;
+    };
+    if base
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#' | '\\'))
+    {
+        return false;
+    }
+    let host = resto.split('/').next().unwrap_or("");
+    !host.is_empty() && !host.contains('@')
+}
+
+impl Conexao {
+    /// Cria o pedido de conexão. `base` deve ser https com host simples;
+    /// `state` e `desafio` vêm da casca (aleatoriedade é dela), não podem ser
+    /// vazios e ficam no alfabeto que não precisa de encoding em URL.
+    pub fn iniciar(base: &str, state: &str, desafio: &str, agora: u64) -> Result<Self, ErroNuvem> {
+        if !base_segura(base) {
+            return Err(ErroNuvem::UrlInsegura);
+        }
+        if state.is_empty() || desafio.is_empty() {
+            return Err(ErroNuvem::MaterialVazio);
+        }
+        if !material_de_url(state) || !material_de_url(desafio) {
+            return Err(ErroNuvem::MaterialInvalido);
+        }
+        Ok(Self {
+            base: base.trim_end_matches('/').to_string(),
+            state: state.to_string(),
+            desafio: desafio.to_string(),
+            expira_em: agora.saturating_add(VALIDADE_SEGUNDOS),
+            estado: Estado::Iniciada,
+            consumido: false,
+            autorizacao: None,
+        })
+    }
+
+    /// URL que a casca abre no navegador do sistema.
+    pub fn url_autorizacao(&self) -> String {
+        format!(
+            "{}/auth/autorizar?response_type=code&state={}&code_challenge={}&code_challenge_method=S256",
+            self.base, self.state, self.desafio
+        )
+    }
+
+    pub fn estado(&self) -> Estado {
+        self.estado
+    }
+
+    pub fn expira_em(&self) -> u64 {
+        self.expira_em
+    }
+
+    pub fn conta(&self) -> Option<&str> {
+        self.autorizacao.as_ref().map(|a| a.conta.as_str())
+    }
+
+    /// Processa a query string devolvida pelo navegador.
+    ///
+    /// A ordem importa: replay é recusado antes de qualquer avanço, prazo
+    /// antes de consumir, e a URL não pode carregar credencial permanente.
+    ///
+    /// Só um pedido em [`Estado::Iniciada`] aceita retorno. Cancelado,
+    /// indisponível e desconectado não voltam a andar com um callback
+    /// atrasado, e expiração é irreversível: o relógio recuando (NTP, volta
+    /// de suspensão) não reabre a janela.
+    pub fn retorno(&mut self, consulta: &str, agora: u64) -> Result<(), ErroNuvem> {
+        if self.consumido {
+            return Err(ErroNuvem::Replay);
+        }
+        match self.estado {
+            Estado::Iniciada => {}
+            Estado::Expirada => return Err(ErroNuvem::Expirado),
+            _ => return Err(ErroNuvem::EtapaInvalida),
+        }
+        if agora > self.expira_em {
+            self.estado = Estado::Expirada;
+            return Err(ErroNuvem::Expirado);
+        }
+
+        let mut codigo = None;
+        let mut state = None;
+        for par in consulta.split('&').filter(|p| !p.is_empty()) {
+            let (chave, valor) = par.split_once('=').unwrap_or((par, ""));
+            match chave {
+                "code" => codigo = Some(valor),
+                "state" => state = Some(valor),
+                "scope" | "iss" => {}
+                "access_token" | "refresh_token" | "id_token" | "token" | "api_key" | "secret"
+                | "password" => return Err(ErroNuvem::CredencialNaUrl),
+                _ => return Err(ErroNuvem::ParametroDesconhecido),
+            }
+        }
+
+        if state != Some(self.state.as_str()) {
+            return Err(ErroNuvem::StateDivergente);
+        }
+        if codigo.map(str::is_empty).unwrap_or(true) {
+            return Err(ErroNuvem::CodigoAusente);
+        }
+
+        self.consumido = true;
+        self.estado = Estado::AguardandoConta;
+        Ok(())
+    }
+
+    /// Vincula a conta/instância/modelos que o serviço autorizou. Não conecta.
+    pub fn vincular(&mut self, autorizacao: Autorizacao) {
+        if self.estado == Estado::AguardandoConta {
+            self.autorizacao = Some(autorizacao);
+        }
+    }
+
+    /// Registra a prova de sessão obtida pela casca. Só conecta quando a
+    /// resposta veio do modelo e da instância vinculados.
+    pub fn testar_sessao(&mut self, modelo: &str, instancia: &str) -> bool {
+        let ok = self.estado == Estado::AguardandoConta
+            && self
+                .autorizacao
+                .as_ref()
+                .map(|a| a.autoriza(modelo, instancia))
+                .unwrap_or(false);
+        if ok {
+            self.estado = Estado::Conectada;
+        }
+        ok
+    }
+
+    /// Renova o prazo mantendo a conexão enquanto ela vale.
+    pub fn renovar(&mut self, agora: u64) -> Result<(), ErroNuvem> {
+        if self.estado != Estado::Conectada {
+            return Err(ErroNuvem::EtapaInvalida);
+        }
+        if agora > self.expira_em {
+            self.estado = Estado::Expirada;
+            return Err(ErroNuvem::Expirado);
+        }
+        self.expira_em = agora.saturating_add(VALIDADE_SEGUNDOS);
+        Ok(())
+    }
+
+    /// Logout: some a conta e a sessão antiga deixa de autorizar.
+    pub fn desconectar(&mut self) {
+        self.autorizacao = None;
+        self.estado = Estado::Desconectado;
+    }
+
+    pub fn cancelar(&mut self) {
+        self.estado = Estado::Cancelada;
+    }
+
+    pub fn indisponivel(&mut self) {
+        self.estado = Estado::Indisponivel;
+    }
+}
