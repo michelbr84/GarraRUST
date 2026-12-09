@@ -6,6 +6,74 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-08
+
+A v0.5.5 e uma versao de seguranca construida sobre a v0.5.4, sem o trabalho
+ainda nao lancado da main: ela traz so as correcoes abaixo. As ferramentas que
+executam codigo (`bash`, `run_tests`) passam a existir somente com isolamento
+verificado por efeito, em todas as superficies, sem fallback para o host; os
+servidores MCP passam a ser classificados pelo operador (`standard`, `agent`,
+`execution`) e uma solicitacao delegada a outro agente nunca tem mais
+permissao do que a que a originou; o servidor MCP ganha niveis de acesso com
+consulta como padrao; e o `garra_agent` deixa de travar em resposta longa e de
+perder tool calls no streaming. **Ha mudancas de comportamento que pedem
+migracao**: quem usava `agent.bash_allowlist` para ter shell no host, quem tem
+servidores no `mcp.json` e quem liga `allow_agent` no MCP HTTP deve ler
+`docs/mcp-authorization.md`, secao 4, antes de atualizar. Instalacoes na v0.5.4
+ou anterior que usam a allowlist de shell ou pontes MCP para outros agentes
+devem atualizar; ate la, esvaziem a allowlist e removam essas pontes.
+
+### Added
+- **O servidor MCP ganha niveis de acesso, com consulta como padrao (#2139).**
+  `GARRAIA_MCP_ACCESS_LEVEL` = `consultation` | `read_only` | `restricted_execution`.
+  Em `read_only` o `garra_agent` so registra `file_read`; valor desconhecido cai em
+  `consultation`. Com o nivel declarado, `GARRAIA_MCP_ALLOWED_DIRS` e obrigatorio e
+  raiz ampla (`/`, `/tmp`, um volume, o home, diretorio-ponto do home) e recusada.
+  Sem a variavel, `GARRAIA_MCP_ENABLE_TOOLS` segue valendo como antes. O `.mcp.json`
+  do repositorio deixa de ligar o agente completo.
+- **Autorizacao por categoria de servidor MCP, com autorizacao transitiva para agentes (#2141).**
+  Cada entrada do `mcp.json` ganha `kind`: `standard` (servidor MCP convencional — nenhum
+  protocolo proprio da Garra e exigido; entram so as tools listadas em `allowed_tools`, as de
+  escrita so se tambem estiverem em `write_tools`, e um programa local so com
+  `trust_local_process: true`), `agent` (ponte para outro agente: `delegation_level` dentro do
+  nivel da superficie e prova, com a chave da instalacao, de que aplica concessoes; toda
+  chamada leva no `_meta` uma concessao selada e de uso unico) ou `execution` (como `agent`,
+  so em superficie com sandbox verificado). **Quebra de comportamento:** uma entrada sem
+  `kind` deixa de dar tools ao gateway (o `filesystem` de referencia dispensa); uma tool cuja
+  descricao ou schema muda depois de autorizada sai ate o gateway reiniciar. O `garra_agent`
+  aceita concessao (`_meta`, argumento `delegation` no MCP HTTP ou `GARRAIA_DELEGATION`) e o
+  MCP HTTP ganha `gateway.mcp_http.agent_access_level` (padrao `consultation`). A CLI do
+  operador (`garra mcp call`) nao muda.
+
+### Fixed
+- **O `garra_agent` nao trava mais em resposta longa (#2138).** Os eventos
+  do turno iam para um canal limitado (512) que so era drenado depois do turno; o
+  runtime espera cada envio, texto incluido, entao o 513o evento travava o
+  produtor com o modelo ja tendo respondido e a chamada morria no `timeout`. Com
+  um modelo local a ~150 tokens/s isso pegava quase toda resposta final. O turno e
+  o dreno agora rodam juntos (`agente_mcp.rs`).
+- **Argumentos de chamadas de tool intercaladas no streaming vao para a chamada certa; o prompt
+  do modo leitura so descreve o que o nivel tem (#2138).** As chamadas sao montadas por
+  `index` e id; um servidor que manda toda chamada com `index: 0` e ids diferentes tambem e
+  tratado como chamadas distintas.
+- **Duas chamadas de ferramenta no mesmo turno de streaming rodam as duas (#2138).**
+  Um stream OpenAI-compatible (llama-server, vLLM) entrega a chamada 0, depois a
+  chamada 1, e um unico fim no `finish_reason`. O inicio da segunda apagava a
+  primeira: so a ultima rodava e o modelo nunca recebia o outro resultado. A
+  chamada pendente agora e fechada quando a seguinte comeca (`runtime.rs`).
+
+### Security
+- **`bash` e `run_tests` so existem com isolamento verificado; a allowlist nao abre mais o host (#2140).**
+  Em todas as superficies (gateway e canais, `garra mcp-server`, MCP HTTP, `garra chat`) as
+  duas tools so sao registradas quando `agent.sandbox` passa numa verificacao por efeito:
+  runtime `docker`/`podman` rootless, imagem ja na maquina e um container de sonda sem arquivo
+  do host, sem mount alem do diretorio de trabalho, sem socket de engine e sem rede. Qualquer
+  falha deixa a tool fora, sem fallback para o host. **Quebra de comportamento:**
+  `agent.bash_allowlist` sozinha deixa de ligar o `bash` no host (o modo allowlist-only da
+  0.5.4); `execution.profile = isolated-pod` e recusado em processo com grupo privilegiado
+  (`docker`, `lxd`...) ou socket de engine gravavel; o `garra chat` sem sandbox nao tem shell;
+  Docker rootful nao e aceito como sandbox.
+
 ## [0.5.4] - 2026-12-05
 
 A v0.5.4 e uma versao de manutencao sobre a v0.5.3. Ela fecha as duas levas de
