@@ -444,14 +444,38 @@ jobs:
           # NOTA: o parametro NAO pode se chamar $args — e variavel automatica do
           # PowerShell; usa-la como parametro faz o -ArgumentList nao receber o
           # array (o /qn some e o msiexec abre em modo interativo, travando).
-          function Invoke-Bounded($file, $procArgs, $timeoutSec, $log) {
-            $p = Start-Process -FilePath $file -ArgumentList $procArgs -PassThru -NoNewWindow
-            if (-not $p.WaitForExit($timeoutSec * 1000)) {
-              try { $p.Kill($true) } catch {}
-              if ($log -and (Test-Path $log)) { Write-Host "---- log (tail) ----"; Get-Content $log -Tail 60 }
-              throw "TIMEOUT ($timeoutSec s) em: $file $($procArgs -join ' ')"
+          # Observa o processo por polling em vez de WaitForExit(ms): o overload
+          # com teto do .NET ja travou 30 min sem log no job 148641976435 (run
+          # 48389137548) — msiexec sobe o servico do Windows Installer e os
+          # netos herdam os handles da console, entao WaitForExit(timeout) pode
+          # nao retornar nunca. HasExited + Stopwatch e um prazo nosso de
+          # verdade: quem estoura primeiro e este teto, com heartbeat e log.
+          function Wait-Bounded($p, $timeoutSec, $what) {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $nextBeat = 30
+            while (-not $p.HasExited) {
+              if ($sw.Elapsed.TotalSeconds -ge $timeoutSec) {
+                try { $p.Kill($true) } catch {}
+                throw "TIMEOUT ($timeoutSec s) em: $what"
+              }
+              if ($sw.Elapsed.TotalSeconds -ge $nextBeat) {
+                $stamp = (Get-Date).ToUniversalTime().ToString('HH:mm:ss')
+                Write-Host "[${stamp}Z] ainda rodando: $what ($([int]$sw.Elapsed.TotalSeconds)s)"
+                $nextBeat += 30
+              }
+              Start-Sleep -Milliseconds 500
             }
             return $p.ExitCode
+          }
+
+          function Invoke-Bounded($file, $procArgs, $timeoutSec, $log) {
+            $p = Start-Process -FilePath $file -ArgumentList $procArgs -PassThru -NoNewWindow
+            try {
+              return (Wait-Bounded $p $timeoutSec "$file $($procArgs -join ' ')")
+            } catch {
+              if ($log -and (Test-Path $log)) { Write-Host "---- log (tail) ----"; Get-Content $log -Tail 60 }
+              throw
+            }
           }
 
           # Marcador de dado do usuario: tem de sobreviver a desinstalacao.
@@ -504,7 +528,8 @@ jobs:
           Fase "whatsapp self-test (teto 180 s)"
           $outFile = "selftest.json"
           $p = Start-Process -FilePath $exe.FullName -ArgumentList @('whatsapp','self-test','--json') -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError "selftest.err"
-          if (-not $p.WaitForExit(180000)) { try { $p.Kill($true) } catch {}; throw "TIMEOUT no self-test" }
+          try { Wait-Bounded $p 180 "whatsapp self-test" | Out-Null }
+          catch { if (Test-Path "selftest.err") { Get-Content "selftest.err" }; throw }
           if ($p.ExitCode -ne 0) { if (Test-Path "selftest.err") { Get-Content "selftest.err" }; throw "self-test saiu com codigo $($p.ExitCode)" }
           $json = (Get-Content $outFile -Raw)
           Write-Host "self-test: $json"
@@ -926,7 +951,16 @@ jobs:
           $ErrorActionPreference = "Stop"
           $msi = (Resolve-Path "bundles/garraia-desktop-windows-x86_64.msi").Path
           $p = Start-Process msiexec.exe -ArgumentList @('/i',$msi,'/qn','/norestart','/l*v','install.log') -PassThru -NoNewWindow
-          if (-not $p.WaitForExit(600000)) { try { $p.Kill($true) } catch {}; if (Test-Path install.log) { Get-Content install.log -Tail 60 }; throw "TIMEOUT instalando" }
+          # Mesmo motivo do smoke-windows: WaitForExit(ms) travou 30 min sem log.
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          while (-not $p.HasExited) {
+            if ($sw.Elapsed.TotalSeconds -ge 600) {
+              try { $p.Kill($true) } catch {}
+              if (Test-Path install.log) { Get-Content install.log -Tail 60 }
+              throw "TIMEOUT instalando (600 s)"
+            }
+            Start-Sleep -Milliseconds 500
+          }
           if ($p.ExitCode -ne 0) { if (Test-Path install.log) { Get-Content install.log -Tail 60 }; throw "msiexec /i falhou ($($p.ExitCode))" }
 
           $appExe = Get-ChildItem "C:\Program Files\garraia-desktop" -Recurse -Filter garraia-desktop.exe -ErrorAction SilentlyContinue | Select-Object -First 1
