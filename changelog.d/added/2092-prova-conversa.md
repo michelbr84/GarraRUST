@@ -10,3 +10,5 @@
   invalida. `Aceite::avaliar` devolve `TesteConcluido`, que só existe após prova
   completa e entrega aceita; o relatório exportável emite apenas códigos de estado,
   sem token, chat, conta ou conteúdo da mensagem.
+  A prova tambem recusa evento com instante anterior ao do evento ja aceito (`ForaDeOrdem`):
+  a ordem das fases sozinha deixava passar processamento datado antes do recebimento.

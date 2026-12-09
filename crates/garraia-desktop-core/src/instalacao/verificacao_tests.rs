@@ -296,6 +296,70 @@ fn prova_recusa_resposta_tardia() {
 }
 
 #[test]
+fn prova_aceita_evento_no_limite_do_prazo() {
+    let v = vinculo();
+    let mut p = Prova::nova(identificador(), v.clone(), 1_000);
+    assert_eq!(
+        p.registrar(evento(Fase::Recebimento, &v, 1_000 + 180_000)),
+        Ok(())
+    );
+}
+
+#[test]
+fn prova_recusa_evento_anterior_ao_inicio() {
+    let v = vinculo();
+    let mut p = Prova::nova(identificador(), v.clone(), 1_000);
+    assert_eq!(
+        p.registrar(evento(Fase::Recebimento, &v, 999)).unwrap_err(),
+        ErroTeste::Expirado
+    );
+}
+
+#[test]
+fn prova_recusa_instante_que_anda_para_tras() {
+    let v = vinculo();
+    let mut p = Prova::nova(identificador(), v.clone(), 1_000);
+    p.registrar(evento(Fase::Recebimento, &v, 5_000)).unwrap();
+    assert_eq!(
+        p.registrar(evento(Fase::Processamento, &v, 2_000))
+            .unwrap_err(),
+        ErroTeste::ForaDeOrdem
+    );
+    assert!(!p.concluida());
+    // O evento recusado nao avanca a prova: o mesmo instante segue valido.
+    p.registrar(evento(Fase::Processamento, &v, 5_000)).unwrap();
+    p.registrar(evento(Fase::Resposta, &v, 5_001)).unwrap();
+    assert!(p.concluida());
+}
+
+#[test]
+fn fase_ja_registrada_sai_como_duplicada() {
+    let v = vinculo();
+    let mut p = Prova::nova(identificador(), v.clone(), 1_000);
+    p.registrar(evento(Fase::Recebimento, &v, 1_100)).unwrap();
+    p.registrar(evento(Fase::Processamento, &v, 1_200)).unwrap();
+    assert_eq!(
+        p.registrar(evento(Fase::Recebimento, &v, 1_300))
+            .unwrap_err(),
+        ErroTeste::Duplicado
+    );
+}
+
+#[test]
+fn aceite_recusa_recibo_longo_ou_fora_do_alfabeto() {
+    for recibo in ["a".repeat(129), "rec 1".to_string(), "rec/1".to_string()] {
+        let aceite = Aceite::novo(prova_completa(), Entrega::Recibo(recibo.clone()));
+        assert_eq!(
+            aceite.avaliar().unwrap_err(),
+            ErroTeste::ReciboInvalido,
+            "{recibo}"
+        );
+    }
+    let no_limite = Aceite::novo(prova_completa(), Entrega::Recibo("a".repeat(128)));
+    assert!(no_limite.avaliar().is_ok());
+}
+
+#[test]
 fn aceite_exige_prova_completa() {
     let v = vinculo();
     let p = Prova::nova(identificador(), v, 1_000);
