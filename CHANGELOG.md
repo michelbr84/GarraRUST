@@ -46,6 +46,10 @@ devem atualizar; ate la, esvaziem a allowlist e removam essas pontes.
   operador (`garra mcp call`) nao muda.
 
 ### Fixed
+- **O instalador Windows volta a montar o runtime Node na imagem nova do GitHub Actions.**
+  A imagem `windows-2025-vs2026` de 2026-12-07 nao traz `unzip` no Git Bash e o build do
+  MSI parava ao extrair o Node. A extracao usa `unzip` quando existe e, senao, o `zipfile`
+  do Python; a integridade do arquivo continua provada antes, por GPG e SHA-256 (#2155).
 - **O `garra_agent` nao trava mais em resposta longa (#2138).** Os eventos
   do turno iam para um canal limitado (512) que so era drenado depois do turno; o
   runtime espera cada envio, texto incluido, entao o 513o evento travava o
