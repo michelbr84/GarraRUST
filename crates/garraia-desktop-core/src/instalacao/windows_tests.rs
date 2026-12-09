@@ -225,6 +225,7 @@ fn por_usuario_e_recusado_em_toda_grafia_de_diretorio_do_sistema() {
         r"C:\Program Files (x86)\Garraia",
         r"C:\ProgramData\Garraia",
         r"C:\Windows\Garraia",
+        r"C:\Program Files (Arm)\Garraia",
         // Windows fora de C:.
         r"D:\Program Files\Garraia",
         r"D:\ProgramData\Garraia",
@@ -256,6 +257,7 @@ fn vizinho_de_nome_parecido_nao_e_diretorio_do_sistema() {
         r"C:\Program Files Extra\Garraia",
         r"C:\Programas\Garraia",
         r"C:\Users\Maria\Program Files\Garraia",
+        r"C:\Users\j.silva\AppData\Local\Programs\Garraia\v1.0",
         r"\\?\C:\Users\Maria\AppData\Local\Garraia",
         r"\\servidor\share\Garraia",
         r"\\?\UNC\servidor\share\Garraia",
@@ -308,6 +310,8 @@ fn componente_ponto_e_recusado_como_nao_normalizado() {
         r"C:\Users\Maria\.\Garraia",
         r"C:\Users\..\Program Files\Garraia",
         r"C:\Users\ . \Garraia",
+        r"C:\Program Files::$INDEX_ALLOCATION\Garraia",
+        r"C:\Users\Maria\Garraia:fluxo",
     ] {
         assert_eq!(
             decidir(&por_usuario(caminho), None),

@@ -151,9 +151,10 @@ pub enum AvisoRemocao {
 
 /// Primeiro componente, em qualquer unidade, que só o escopo por máquina
 /// grava. A unidade não entra na comparação: o Windows pode estar em `D:`.
-const NOMES_SISTEMA: [&str; 4] = [
+const NOMES_SISTEMA: [&str; 5] = [
     "program files",
     "program files (x86)",
+    "program files (arm)",
     "programdata",
     "windows",
 ];
@@ -219,7 +220,9 @@ fn partes(caminho: &str) -> Result<Partes, ErroInstalacao> {
     };
     let mut componentes = Vec::new();
     for bruto in resto.split('\\').filter(|c| !c.is_empty()) {
-        if bruto == "." || bruto == ".." {
+        // `:` dentro de componente é fluxo NTFS (`Program Files::$INDEX_ALLOCATION`
+        // abre o próprio diretório); o `:` da unidade já saiu com a raiz.
+        if bruto == "." || bruto == ".." || bruto.contains(':') {
             return Err(ErroInstalacao::NaoNormalizado);
         }
         // O Windows ignora ponto e espaço no fim do nome: `Program Files.`
