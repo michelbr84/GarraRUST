@@ -565,13 +565,14 @@ fn reconciliar_versao_diferente_reabre_preparacao_e_dependentes() {
             encontrada: Some("0.6.1".to_string()),
         }]
     );
-    // Destino e Idioma continuam validos; da Preparacao para baixo, nao.
+    // Destino, Idioma e Identidade continuam validos (identidade e nome/prompt
+    // persistidos, independentes da versao); da Preparacao para baixo, nao.
     assert_eq!(s.estado(Etapa::Idioma), EstadoEtapa::Validado);
     assert_eq!(s.estado(Etapa::Destino), EstadoEtapa::Validado);
+    assert_eq!(s.estado(Etapa::Identidade), EstadoEtapa::Validado);
     for e in [
         Etapa::Preparacao,
         Etapa::Inteligencia,
-        Etapa::Identidade,
         Etapa::Canal,
         Etapa::TesteConversa,
     ] {
@@ -692,11 +693,12 @@ fn registrar_versao_nova_reabre_preparacao_uma_vez() {
         vec![
             Etapa::Preparacao,
             Etapa::Inteligencia,
-            Etapa::Identidade,
             Etapa::Canal,
             Etapa::TesteConversa,
         ]
     );
+    // Identidade e nome/prompt persistidos: a troca de versao nao a reabre.
+    assert_eq!(s.estado(Etapa::Identidade), EstadoEtapa::Validado);
     assert_eq!(s.estado(Etapa::Destino), EstadoEtapa::Validado);
     // Repetir a mesma versao nao reabre nada.
     validar(&mut s, Etapa::Preparacao);
@@ -912,4 +914,30 @@ fn herdar_nao_pisa_em_etapa_em_curso() {
     let herdadas = s.herdar_atualizacao(&escolhas, &obs_instalada()).unwrap();
     assert!(herdadas.is_empty());
     assert_eq!(s.estado(Etapa::Preparacao), EstadoEtapa::EmAndamento);
+}
+
+#[test]
+fn identidade_herdada_sobrevive_ao_retomar_do_checkpoint() {
+    // S02: o que a instalacao anterior prova e declaracao persistida mais
+    // presenca no disco — nao depende da preparacao DESTA versao. Um
+    // checkpoint salvo logo apos herdar nao pode reabrir idioma/destino/
+    // identidade ao retomar: se dependessem da preparacao (nao iniciada),
+    // `retomar` os consideraria corrompidos e a heranca seria perdida.
+    let mut s = Setup::novo(Intencao::Atualizar);
+    s.herdar_atualizacao(
+        &escolhas_de_instalacao(Intencao::Atualizar),
+        &obs_instalada(),
+    )
+    .unwrap();
+    let cp = s.checkpoint();
+    let r = Setup::retomar(cp).expect("checkpoint compativel");
+    for etapa in [Etapa::Idioma, Etapa::Destino, Etapa::Identidade] {
+        assert_eq!(
+            r.estado(etapa),
+            EstadoEtapa::Validado,
+            "{etapa:?} herdada nao pode ser reaberta por retomar"
+        );
+    }
+    // E a preparacao continua exigindo prova propria.
+    assert_eq!(r.estado(Etapa::Preparacao), EstadoEtapa::NaoIniciado);
 }
