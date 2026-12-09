@@ -405,6 +405,8 @@ mod execucao_tests;
 #[cfg(test)]
 mod hardware_tests;
 #[cfg(test)]
+mod macos_dmg_tests;
+#[cfg(test)]
 mod nuvem_tests;
 #[cfg(test)]
 mod ollama_tests;
@@ -422,12 +424,15 @@ mod sonda_tests;
 mod tests;
 #[cfg(test)]
 mod trava_tests;
+#[cfg(test)]
+mod windows_tests;
 
 pub mod artefato;
 pub mod atualizacao;
 pub mod download;
 pub mod execucao;
 pub mod hardware;
+pub mod macos_dmg;
 pub mod nuvem;
 pub mod ollama;
 pub mod plano;
@@ -436,3 +441,4 @@ pub mod provedor_online;
 pub mod recuperacao;
 pub mod sonda;
 pub mod trava;
+pub mod windows;
