@@ -26,7 +26,7 @@
 # A versao exata do Node vem de node-version.txt (fonte unica de verdade).
 #
 # Dependencias de runtime (presentes em Git Bash no Windows e nos runners
-# Linux/macOS): bash, curl, gpg, tar (e xz para .tar.xz no Linux), unzip (win),
+# Linux/macOS): bash, curl, gpg, tar (e xz para .tar.xz no Linux), unzip ou python (win),
 # sha256sum OU shasum. Node/npm vem do proprio tarball baixado — nenhum node
 # global e usado para montar a ponte.
 
@@ -256,11 +256,25 @@ ACTUAL_SHA="$(sha256_of "${DL_DIR}/${ARCHIVE_NAME}")"
 info "    sha256 ok: $ACTUAL_SHA"
 
 # --- (d) extracao do runtime ------------------------------------------------
+# .zip: unzip quando existe; senao o zipfile do Python (imagens Windows recentes do GitHub
+# Actions nao trazem unzip no Git Bash). A integridade ja foi provada acima por GPG + SHA-256.
+extract_zip() {
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$1" -d "$2"
+    return
+  fi
+  local py a="$1" d="$2"
+  py="$(command -v python3 || command -v python || true)"
+  [ -n "$py" ] || die "nem unzip nem python encontrados (necessario para .zip)"
+  if command -v cygpath >/dev/null 2>&1; then a="$(cygpath -w "$1")"; d="$(cygpath -w "$2")"; fi
+  info "    unzip ausente; extraindo com $(basename "$py") -m zipfile"
+  "$py" -m zipfile -e "$a" "$d" || die "falha ao extrair ${1##*/}"
+}
+
 info "(d) extraindo o runtime"
 case "$ARCHIVE_EXT" in
   zip)
-    command -v unzip >/dev/null 2>&1 || die "unzip nao encontrado (necessario para .zip)"
-    unzip -q "${DL_DIR}/${ARCHIVE_NAME}" -d "$TOOLCHAIN_DIR" ;;
+    extract_zip "${DL_DIR}/${ARCHIVE_NAME}" "$TOOLCHAIN_DIR" ;;
   tar.xz)
     command -v xz >/dev/null 2>&1 || die "xz nao encontrado (necessario para .tar.xz)"
     tar -xJf "${DL_DIR}/${ARCHIVE_NAME}" -C "$TOOLCHAIN_DIR" ;;
