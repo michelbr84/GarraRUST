@@ -403,6 +403,10 @@ mod atalhos_tests;
 #[cfg(test)]
 mod atualizacao_tests;
 #[cfg(test)]
+mod canais_prova_tests;
+#[cfg(test)]
+mod canais_tests;
+#[cfg(test)]
 mod download_tests;
 #[cfg(test)]
 mod execucao_tests;
@@ -437,6 +441,7 @@ pub mod artefato;
 pub mod assinatura;
 pub mod atalhos;
 pub mod atualizacao;
+pub mod canais;
 pub mod download;
 pub mod execucao;
 pub mod hardware;
