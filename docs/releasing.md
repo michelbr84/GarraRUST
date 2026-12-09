@@ -2,6 +2,35 @@
 
 Como cortar uma release `vX.Y.Z` do GarraIA. Tudo depois do tag é automático.
 
+## 0. Origem de uma release (trava permanente)
+
+Uma release so sai de commit que passou pelos gates. Tres pecas garantem isso,
+e nenhuma depende de alguem lembrar:
+
+- **Branches de release protegidas.** `main` (ruleset "Protect main") e as
+  linhas de manutencao `maint/**` (ruleset "Protect maintenance branches", com
+  as mesmas regras da `main` e os tres `Analyze (...)` do CodeQL) exigem PR,
+  bloqueiam force push e exclusao, exigem os checks obrigatorios e nao tem
+  bypass. `ci.yml`, `security-gate-bola.yml` e `codeql.yml` disparam para as
+  duas.
+- **Tags `v*` protegidas.** O ruleset "Protect release tags" so deixa
+  administrador do repositorio criar, mover ou apagar uma tag `v*`. Por isso o
+  caminho alternativo por `workflow_dispatch` do §2 (tag criada pelo
+  `GITHUB_TOKEN`) nao funciona mais: a tag e sempre empurrada por um admin.
+- **`verify-release-commit`.** Primeiro job do `release.yml`; todos os outros
+  dependem dele. Ele aprova so se o commit da tag esta contido em `main` ou
+  `maint/*`, se as regras efetivas dessa branch (lidas da API) exigem PR,
+  bloqueiam force push e exclusao e listam checks obrigatorios, e se cada um
+  desses checks passou **no proprio commit** (o run do push na branch). Espera
+  ate 90 minutos pelos checks em andamento; um check reprovado reprova na hora.
+  `scripts/release/verify_commit.py`, testes em `scripts/release/tests/`.
+
+**Release de manutencao** (ex.: `v0.5.5` a partir da `v0.5.4`): crie
+`maint/vX.Y` a partir da tag estavel, abra o PR do backport e do bump contra
+ela, e corte a tag no commit do merge, como na `main`. Depois, leve para a
+`main` a secao do `CHANGELOG.md` e as paginas da wiki, e apague os fragmentos
+de `changelog.d/` que a release de manutencao ja consumiu.
+
 ## 1. Preparar (via PR — o `main` é protegido)
 
 1. Bump da versão do workspace em `Cargo.toml` (`[workspace.package] version`).
@@ -223,7 +252,7 @@ git tag vX.Y.Z <sha-do-merge>   # ou no HEAD de origin/main
 git push origin vX.Y.Z
 ```
 
-**Caminho alternativo (usado nas v0.3.3/v0.3.4): `workflow_dispatch`.**
+**Caminho alternativo (usado nas v0.3.3/v0.3.4, bloqueado desde a v0.5.5 pelo ruleset de tags, ver §0): `workflow_dispatch`.**
 Actions → Release → Run workflow em `main` com `version=vX.Y.Z`. O
 `softprops/action-gh-release` cria o tag no commit do run. **Atenção:** um tag
 criado assim nasce do `GITHUB_TOKEN`, que **não dispara** workflows de

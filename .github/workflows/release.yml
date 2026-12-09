@@ -22,8 +22,34 @@ permissions:
   contents: read
 
 jobs:
+  # Trava de release: o commit da tag esta numa branch protegida (main ou
+  # maint/*) e passou nos checks obrigatorios dela. Todo job depende deste;
+  # os que usam `always()` exigem o sucesso dele explicitamente. Ver
+  # scripts/release/verify_commit.py.
+  verify-release-commit:
+    name: Verify release commit (protected branch, required checks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Tagged commit came through the gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: python3 scripts/release/verify_commit.py --repo "$REPO" --sha "$SHA" --wait-minutes 90
+
   # Build for Linux x86_64
   build-linux-x86_64:
+    needs: [verify-release-commit]
     name: Build Linux x86_64
     # Pinado em 22.04, NÃO ubuntu-latest: o binário linka a glibc do runner, e
     # ubuntu-latest (24.04, glibc 2.39) gerou o erro "version `GLIBC_2.39' not
@@ -64,6 +90,7 @@ jobs:
 
   # Build for Linux ARM64
   build-linux-arm64:
+    needs: [verify-release-commit]
     name: Build Linux ARM64
     runs-on: ubuntu-latest
     permissions:
@@ -110,6 +137,7 @@ jobs:
 
   # Build for Windows x86_64
   build-windows-x86_64:
+    needs: [verify-release-commit]
     name: Build Windows x86_64
     runs-on: windows-latest
     permissions:
@@ -145,6 +173,7 @@ jobs:
 
   # Build for macOS x86_64
   build-macos-x86_64:
+    needs: [verify-release-commit]
     name: Build macOS x86_64
     # macos-13 was retired by GitHub — jobs targeting it queue forever and
     # never get a runner, which silently blocks the release job's gate (the
@@ -184,6 +213,7 @@ jobs:
 
   # Build for macOS ARM64 (Apple Silicon)
   build-macos-arm64:
+    needs: [verify-release-commit]
     name: Build macOS ARM64
     runs-on: macos-latest
     permissions:
@@ -230,6 +260,7 @@ jobs:
   # então este é o build com mais chance de quebrar num bump de deps. O gating
   # acima absorve a falha; se ela persistir, o asset simplesmente não sai.
   build-windows-aarch64:
+    needs: [verify-release-commit]
     name: Build Windows ARM64
     runs-on: windows-latest
     permissions:
@@ -283,6 +314,7 @@ jobs:
   # perl+make — pré-instalados no runner. Termux executa ELF bionic
   # dinâmico nativamente em $PREFIX/bin (SDK 28, W^X não se aplica).
   build-android-arm64:
+    needs: [verify-release-commit]
     name: Build Android ARM64 (Termux)
     runs-on: ubuntu-latest
     permissions:
@@ -389,6 +421,7 @@ jobs:
   # otherwise the runner's debug keystore (installable; not upgradeable over a
   # differently-signed install). Same recipe as .github/workflows/mobile.yml.
   build-android-apk:
+    needs: [verify-release-commit]
     name: Build Android APK (Garra Mobile)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -481,6 +514,7 @@ jobs:
   # cannot express a semver prerelease, so an `-rc` tag fails this job. The
   # gating above absorbs it. See docs/releasing.md.
   build-windows-installer:
+    needs: [verify-release-commit]
     name: Build Windows Installer (MSI + NSIS)
     runs-on: windows-latest
     permissions:
@@ -554,6 +588,7 @@ jobs:
   # Provides/Conflicts/Replaces: garraia porque instala o sidecar em
   # /usr/bin/garraia — o mesmo path que o deb da CLI possui.
   build-linux-desktop:
+    needs: [verify-release-commit]
     name: Build Linux Desktop (.deb + AppImage)
     runs-on: ubuntu-22.04
     permissions:
@@ -623,6 +658,7 @@ jobs:
   # fonte unidade (scripts/build-desktop-macos.sh), mesmas regras dos irmaos:
   # best-effort no `needs:` do release, fora do `if:`, sem `continue-on-error`.
   build-macos-desktop:
+    needs: [verify-release-commit]
     name: Build macOS Desktop (.dmg)
     runs-on: macos-latest
     permissions:
@@ -680,11 +716,12 @@ jobs:
   package-linux:
     name: Package Linux (.deb/.rpm/AppImage)
     needs:
+      - verify-release-commit
       - build-linux-x86_64
       - build-linux-arm64
     # x86_64 é obrigatório (é o que o job empacota incondicionalmente);
     # aarch64 é best-effort — sem o binário, os pacotes arm64 só não saem.
-    if: always() && needs.build-linux-x86_64.result == 'success'
+    if: always() && needs.verify-release-commit.result == 'success' && needs.build-linux-x86_64.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -873,9 +910,10 @@ jobs:
   smoke-appimages-linux:
     name: Smoke real dos AppImages Linux
     needs:
+      - verify-release-commit
       - package-linux
       - build-linux-desktop
-    if: always() && needs.package-linux.result == 'success'
+    if: always() && needs.verify-release-commit.result == 'success' && needs.package-linux.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -921,6 +959,7 @@ jobs:
     # skip the release job entirely (which is what blocked v0.1.0-beta.1 and
     # v0.1.0-beta from ever shipping a Linux binary).
     needs:
+      - verify-release-commit
       - build-linux-x86_64
       - build-linux-arm64
       - build-windows-x86_64
@@ -936,6 +975,7 @@ jobs:
       - smoke-appimages-linux
     if: |
       always() &&
+      needs.verify-release-commit.result == 'success' &&
       needs.smoke-appimages-linux.result == 'success' &&
       needs.build-linux-x86_64.result == 'success' &&
       needs.build-windows-x86_64.result == 'success' &&
