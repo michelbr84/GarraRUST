@@ -5,8 +5,9 @@ name: CI infra gate
 # proprietario, 2026-12-09). Falta de runner macOS nao bloqueia o merge por
 # tempo indefinido; falha real de codigo ou de seguranca no macOS bloqueia.
 #
-# O check publicado aqui, "macOS gate", e o check obrigatorio que substitui
-# "Unit tests (macos-latest)" nas rulesets de main e maint/**.
+# O check publicado aqui, "macOS gate", e INFORMATIVO desde 2026-12-10: o macOS
+# nao bloqueia merges comuns (nenhum merge pode depender da maquina local que
+# dispara esta varredura). Ver secao 8 de docs/ci/disponibilidade-de-infraestrutura.md.
 #
 # Invariantes:
 #   - Roda sempre o arquivo da branch padrao (schedule / workflow_dispatch /

@@ -108,10 +108,13 @@ agents) that work on this repository:
   owner's approval of the `release` environment.
 - **A missing runner is never a pass, and never a permanent block.** A job that
   GitHub could not place on a runner (for example macOS) gets up to two
-  automatic retries; after that the required `macOS gate` check is `neutral`
-  (not validated) and the pull request gets a note. A real failure, on macOS
-  or anywhere else, keeps blocking. See
-  `docs/ci/disponibilidade-de-infraestrutura.md`.
+  automatic retries; after that the informational `macOS gate` check is
+  `neutral` (not validated) and the pull request gets a note. Since 2026-12-10
+  no macOS check is required, so that no merge depends on the owner's
+  computer: a real macOS failure is reported, not blocked, and on `main` the
+  `regression-watch` CI job opens a `regression` issue. A real failure in any
+  required check keeps blocking. See
+  `docs/ci/disponibilidade-de-infraestrutura.md`, section 8.
 - **Every tag is admin-only**, not only `v*`: no other identity can create,
   move or delete a tag, and therefore cannot publish a release on one.
 - **Signing keys have an offline, encrypted backup** held disconnected by the

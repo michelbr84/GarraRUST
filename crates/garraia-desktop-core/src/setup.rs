@@ -279,6 +279,13 @@ pub enum ErroTransicao {
         /// A etapa (sempre [`Etapa::Preparacao`]).
         etapa: Etapa,
     },
+    /// [`Setup::validar`] chamado para a [`Etapa::Preparacao`]: essa etapa so
+    /// se valida com o pre-voo coletado, via [`Setup::validar_preparacao`].
+    #[error("etapa {etapa:?} exige validar_preparacao: o caminho generico nao prova o pre-voo")]
+    PreparacaoExigePreVoo {
+        /// A etapa (sempre [`Etapa::Preparacao`]).
+        etapa: Etapa,
+    },
     /// [`Setup::concluir`] antes de tudo estar pronto.
     #[error("setup ainda nao esta pronto ({estado:?}); pendentes: {pendentes:?}")]
     NaoPronto {
@@ -585,7 +592,14 @@ impl Setup {
     }
 
     /// A etapa terminou com evidencia.
+    ///
+    /// A [`Etapa::Preparacao`] e recusada aqui: ela so se valida com o pre-voo
+    /// coletado, por [`Setup::validar_preparacao`]. As demais etapas seguem
+    /// validadas por este caminho.
     pub fn validar(&mut self, etapa: Etapa) -> Result<(), ErroTransicao> {
+        if etapa == Etapa::Preparacao {
+            return Err(ErroTransicao::PreparacaoExigePreVoo { etapa });
+        }
         self.exigir(
             etapa,
             &[EstadoEtapa::EmAndamento, EstadoEtapa::AguardandoAcao],

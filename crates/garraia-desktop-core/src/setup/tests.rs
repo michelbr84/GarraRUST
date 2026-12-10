@@ -2,10 +2,20 @@
 
 use super::*;
 
-/// Leva uma etapa de nao iniciada a validada.
+/// Pre-voo minimo sem bloqueio obrigatorio, para validar a Preparacao.
+fn pre_voo_ok() -> crate::instalacao::PreVoo {
+    crate::instalacao::PreVoo::new(vec![crate::instalacao::verificar_espaco(10, 10)])
+}
+
+/// Leva uma etapa de nao iniciada a validada. A Preparacao passa pelo caminho
+/// do pre-voo, que e o unico que a valida.
 fn validar(s: &mut Setup, e: Etapa) {
     s.iniciar(e).unwrap();
-    s.validar(e).unwrap();
+    if e == Etapa::Preparacao {
+        s.validar_preparacao(&pre_voo_ok()).unwrap();
+    } else {
+        s.validar(e).unwrap();
+    }
 }
 
 /// Jornada completa com canal externo validado.
@@ -1226,4 +1236,30 @@ fn preparo_e_idempotente_quando_a_jornada_ja_foi_preparada() {
     assert!(segundo.herdadas.is_empty());
     assert!(segundo.divergencias.is_empty());
     assert_eq!(segundo.setup, primeiro.setup);
+}
+
+#[test]
+fn validar_generico_nao_valida_preparacao() {
+    // O caminho generico nao aceita Preparacao: sem o pre-voo, `validar` nao
+    // tem como saber se o sistema foi realmente preparado. Quem valida essa
+    // etapa e `validar_preparacao`, com as verificacoes coletadas.
+    let mut s = em_preparacao();
+    let erro = s.validar(Etapa::Preparacao).unwrap_err();
+    assert!(
+        matches!(erro, ErroTransicao::PreparacaoExigePreVoo { .. }),
+        "caminho generico nao pode validar Preparacao, veio {erro:?}"
+    );
+    assert_eq!(s.estado(Etapa::Preparacao), EstadoEtapa::EmAndamento);
+}
+
+#[test]
+fn validar_generico_segue_valendo_nas_demais_etapas() {
+    // A recusa e so da Preparacao; as outras etapas continuam usando o caminho
+    // generico sem exigir pre-voo.
+    let mut s = Setup::novo(Intencao::Instalar);
+    validar(&mut s, Etapa::Destino);
+    validar(&mut s, Etapa::Preparacao);
+    s.iniciar(Etapa::Inteligencia).unwrap();
+    s.validar(Etapa::Inteligencia).unwrap();
+    assert_eq!(s.estado(Etapa::Inteligencia), EstadoEtapa::Validado);
 }

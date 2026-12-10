@@ -1,7 +1,13 @@
 # Disponibilidade de infraestrutura no CI (macOS gate)
 
-Decisao permanente do proprietario, 2026-12-09 (#2158). Vale para este repositorio e e o
-padrao dos demais projetos do proprietario. Excecoes so por decisao do proprietario.
+Decisao permanente do proprietario, 2026-12-09 (#2158), completada em 2026-12-10. Vale para este
+repositorio e e o padrao dos demais projetos do proprietario. Excecoes so por decisao do proprietario.
+
+> **Estado em 2026-12-10: o macOS nao bloqueia merges comuns.** O proprietario decidiu que nenhum
+> merge pode depender do computador local dele, e o gate obrigatorio nao tem gatilho nativo simples e
+> seguro (secao 8). Os jobs macOS continuam rodando em todo PR e push; nenhum check macOS e
+> obrigatorio em `main` ou `maint/**`; os demais 15 checks obrigatorios continuam. O `macOS gate`
+> passa a ser **informativo**: classifica e registra o que aconteceu, mas nao e exigido.
 
 ## 1. O principio
 
@@ -49,8 +55,9 @@ momento). O topo da branch nunca e `SUPERSEDED`: o CI dele continua monitorado n
 
 ## 3. O gate
 
-`.github/workflows/ci-infra-gate.yml` publica o check obrigatorio **`macOS gate`**, que substitui
-`Unit tests (macos-latest)` nas rulesets de `main` e `maint/**`. Ele avalia os jobs macOS do
+`.github/workflows/ci-infra-gate.yml` publica o check **`macOS gate`**, informativo desde
+2026-12-10 (nao obrigatorio; secao 8). Na tabela abaixo, "bloqueia" vale para o proprio check, nao
+para o merge. Ele avalia os jobs macOS do
 workflow `CI` (`Unit tests`, `Test` e `Orphan-process guards`, todos `macos-latest`):
 
 | Situacao dos jobs macOS | `macOS gate` |
@@ -170,3 +177,43 @@ gh run list -R michelbr84/GarraRUST --workflow ci-infra-gate.yml --limit 5
 
 `workflow_dispatch` com `sha` (40 caracteres) reavalia um commit especifico, por exemplo o
 commit de uma tag de release cujo CI terminou antes de o gate existir.
+
+## 8. macOS nao bloqueante e reacao nativa a regressao (2026-12-10)
+
+Decisao do proprietario: "Nao aceito que o auto-merge dos meus projetos dependa de meu computador
+pessoal permanecer ligado" e, sem solucao simples, segura e confiavel para o gate obrigatorio,
+"torne a validacao macOS nao bloqueante para merges comuns".
+
+**Alternativas nativas investigadas** para manter um gate macOS obrigatorio:
+
+| Opcao | Por que nao |
+|---|---|
+| `schedule` do proprio gate | o GitHub nao o executou nenhuma vez neste repositorio |
+| `workflow_run`, `pull_request_target` | proibidos pela politica dos secrets de assinatura (contexto privilegiado) |
+| job no `CI` que espera (`needs`) os jobs macOS | com o macOS na fila sem runner, ele espera junto: o PR fica bloqueado por horas |
+| job no `CI` que consulta os jobs macOS ate um prazo | prende um runner Ubuntu por ate ~2 h em cada run (pior justamente com o Actions ocupado), nao consegue reexecutar job do proprio run em andamento e precisa de `checks: write` em evento de PR |
+| timer local + `repository_dispatch` (secao 5.1) | funciona, mas depende da maquina local ligada: fica so como auxiliar |
+
+**O que vale agora:**
+
+- Rulesets de `main` e `maint/**`: `Unit tests (macos-latest)` saiu da lista obrigatoria (o `macOS
+  gate` nunca entrou). Os outros 15 checks obrigatorios, fixados no GitHub Actions, continuam; zero
+  aprovacoes humanas e auto-merge continuam.
+- Os jobs macOS continuam rodando em todo PR e push; o resultado de cada um fica registrado no
+  proprio run e, quando a varredura roda, no check `macOS gate` (classe, evidencia, observacao no PR
+  quando o macOS nao foi validado). Teste nao executado continua `neutral`/`cancelled`, nunca
+  `success`.
+- **Limitacao, dita com todas as letras:** uma falha real de macOS num PR nao e bloqueada
+  nativamente, porque um check opcional nao impede o merge. O PR mostra o check vermelho, mas o
+  auto-merge segue.
+- **Reacao nativa** (`regression-watch`, job do `CI`): roda so no push para `main`/`maint/**`, depois de
+  todos os jobs. Falha real em qualquer job, macOS incluido, abre uma issue `regression` (ou comenta
+  na aberta da branch, ou na do vigia local); o primeiro push com todos os jobs verdes a fecha.
+  `cancelled` (falta de runner, substituicao) nao e regressao. Nao depende da maquina local. A
+  correcao entra por PR, nunca por push direto.
+- **Auxiliares locais** (com a maquina ligada): o timer `garra-gate-dispatch` dispara a varredura
+  do gate a cada 10 minutos (reexecuta job sem runner ate 2 vezes, publica o `macOS gate` e as
+  observacoes), e o vigia `main_guard` pausa o auto-merge quando um check obrigatorio quebra a `main`.
+  Desligados, nada deixa de ser mesclado; so as observacoes e as novas tentativas esperam.
+- Releases nao mudam (secao 6): a publicacao continua exigindo o CI do SHA exato e as demais travas.
+

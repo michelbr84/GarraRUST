@@ -180,6 +180,64 @@ fn totais_somam_download_e_instalado() {
 // Diretórios
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Espaço em disco
+// ---------------------------------------------------------------------------
+
+#[test]
+fn instalacao_limpa_precisa_so_do_download_e_do_instalado() {
+    let plano = planejar(entrada(None, Origem::Deb)).expect("plano valido");
+
+    assert_eq!(plano.espaco_necessario(500_000_000), plano.disco_total());
+}
+
+#[test]
+fn atualizacao_soma_a_copia_de_backup_dos_dados_ao_pico() {
+    let plano = planejar(entrada(Some(Origem::Deb), Origem::Deb)).expect("plano valido");
+
+    assert_eq!(
+        plano.espaco_necessario(900_000_000),
+        plano.disco_total() + 900_000_000
+    );
+}
+
+#[test]
+fn atualizacao_sem_dados_nao_soma_backup() {
+    let plano = planejar(entrada(Some(Origem::Deb), Origem::Deb)).expect("plano valido");
+
+    assert_eq!(plano.espaco_necessario(0), plano.disco_total());
+}
+
+#[test]
+fn verificacao_de_espaco_do_plano_bloqueia_quando_falta_o_backup() {
+    let plano = planejar(entrada(Some(Origem::Deb), Origem::Deb)).expect("plano valido");
+    // Cabe o download+instalado, mas não a cópia dos 300 MB de dados antes da troca.
+    let disponivel = plano.disco_total() + 100_000_000;
+
+    let v = plano.verificar_espaco(disponivel, 300_000_000);
+
+    assert!(v.bloqueia(), "faltando o backup o pre-voo precisa bloquear");
+    match v.situacao {
+        crate::instalacao::Situacao::Falha(msg) => {
+            assert!(
+                msg.contains("backup"),
+                "a mensagem precisa citar o backup: {msg}"
+            );
+        }
+        outro => panic!("esperava Falha, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn verificacao_de_espaco_do_plano_aprova_quando_cabe_com_backup() {
+    let plano = planejar(entrada(Some(Origem::Deb), Origem::Deb)).expect("plano valido");
+
+    let v = plano.verificar_espaco(plano.espaco_necessario(300_000_000), 300_000_000);
+
+    assert!(!v.bloqueia());
+    assert_eq!(v.situacao, crate::instalacao::Situacao::Ok);
+}
+
 #[test]
 fn diretorios_disjuntos_sao_aceitos() {
     validar_diretorios(&dirs()).expect("diretorios separados");
