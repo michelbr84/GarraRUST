@@ -194,3 +194,186 @@ def test_deploy_yml_tambem_passa_pela_trava():
         needs = [needs] if isinstance(needs, str) else needs
         assert "verify-release-commit" in needs, nome
         assert job.get("environment") == "release", nome
+
+
+# --- criterios proprios da release (decisao do proprietario, 2026-12-10) -----------------------
+
+import io  # noqa: E402
+from contextlib import redirect_stderr, redirect_stdout  # noqa: E402
+
+import pytest  # noqa: E402
+
+MAC = "Unit tests (macos-latest)"
+
+
+def mac_run(conclusion="success", status="completed", id_=900):
+    r = run(MAC, status=status, conclusion=conclusion)
+    r["id"] = id_
+    return r
+
+
+@pytest.mark.parametrize("r,job,notas,esperado", [
+    (None, None, [], "CONFIGURATION_FAILURE"),
+    ({"status": "queued", "conclusion": None}, None, [], "PENDING"),
+    ({"status": "in_progress", "conclusion": None}, None, [], "PENDING"),
+    ({"status": "completed", "conclusion": "success"}, None, [], "PASS"),
+    ({"status": "completed", "conclusion": "failure"}, None, [], "CODE_FAILURE"),
+    ({"status": "completed", "conclusion": "timed_out"}, None, [], "CODE_FAILURE"),
+    ({"status": "completed", "conclusion": "cancelled"}, {"runner_name": "", "steps": []},
+     ["The job was not acquired by Runner of type hosted even after multiple attempts"], "INFRASTRUCTURE_UNAVAILABLE"),
+    ({"status": "completed", "conclusion": "cancelled"}, {"runner_name": "", "steps": []}, [], "NOT_TESTED"),
+    ({"status": "completed", "conclusion": "cancelled"}, {"runner_name": "GitHub Actions 7", "steps": [{"n": 1}]},
+     ["The job was not acquired by Runner of type hosted even after multiple attempts"], "NOT_TESTED"),
+    ({"status": "completed", "conclusion": "skipped"}, None, [], "CONFIGURATION_FAILURE"),
+    ({"status": "completed", "conclusion": "neutral"}, None, [], "CONFIGURATION_FAILURE"),
+])
+def test_classes_do_macos_na_release(r, job, notas, esperado):
+    assert vc.classify_macos(r, job, notas)[0] == esperado
+
+
+def test_release_exige_os_proprios_checks_mesmo_que_a_branch_os_remova():
+    exigidos = vc.release_required(["Format Check"])
+    assert set(vc.RELEASE_CHECKS) <= set(exigidos)
+    assert not set(vc.MACOS_CHECKS) & set(exigidos)  # macOS e classificado a parte, nunca so "passou"
+    assert vc.release_required(["Format Check", MAC]) == exigidos
+
+
+def test_veredito_da_release_por_classe_macos():
+    ok = ("ok", [])
+    todos = {n: ("PASS", "") for n in vc.MACOS_CHECKS}
+    assert vc.release_verdict(ok, todos) == ("ok", [], "")
+    sem_runner = {**todos, MAC: ("INFRASTRUCTURE_UNAVAILABLE", "x")}
+    v, _, nota = vc.release_verdict(ok, sem_runner)
+    assert v == "ok" and MAC in nota and "pending" in nota
+    for classe in ("CODE_FAILURE", "CONFIGURATION_FAILURE", "NOT_TESTED"):
+        v, itens, _ = vc.release_verdict(ok, {**todos, MAC: (classe, "x")})
+        assert v == "fail" and classe in itens[0]
+    assert vc.release_verdict(ok, {**todos, MAC: ("PENDING", "queued")})[0] == "wait"
+    v, itens, _ = vc.release_verdict(("fail", ["Secret Scan (gitleaks): failure"]), todos)
+    assert v == "fail" and itens[0].startswith("SECURITY_FAILURE")
+    v, itens, _ = vc.release_verdict(("fail", ["Test (ubuntu-latest): failure"]), todos)
+    assert itens[0].startswith("CODE_FAILURE")
+
+
+class FakeApi:
+    """API minima do GitHub para rodar o `main` da trava de ponta a ponta, sem rede."""
+
+    def __init__(self, sha, regras, check_runs, jobs=None, anotacoes=None):
+        self.sha, self.regras, self.check_runs = sha, regras, check_runs
+        self.jobs, self.anotacoes = jobs or {}, anotacoes or {}
+
+    def get(self, path):
+        if path.startswith("/repos/o/r/git/ref/tags/"):
+            return {"object": {"type": "commit", "sha": self.sha}}
+        if path.startswith("/repos/o/r/compare/"):
+            return {"status": "identical" if path.endswith("...main") else "diverged"}
+        if path.startswith("/repos/o/r/rules/branches/"):
+            return self.regras
+        if path.startswith("/repos/o/r/actions/jobs/"):
+            return self.jobs[int(path.rsplit("/", 1)[1])]
+        raise AssertionError(path)
+
+    def paged(self, path, chave=None):
+        if path == "/repos/o/r/branches":
+            return [{"name": "main"}]
+        if path.endswith("/pulls"):
+            return [{"number": 7, "merged_at": "x", "merge_commit_sha": self.sha, "base": {"ref": "main"},
+                     "user": {"login": "dev"}}]
+        if path.endswith("/reviews"):
+            return []
+        if path.endswith("/check-runs"):
+            return self.check_runs
+        if path.endswith("/annotations"):
+            return [{"message": m} for m in self.anotacoes.get(int(path.split("/")[-2]), [])]
+        raise AssertionError(path)
+
+
+def rodar_trava(monkeypatch, tmp_path, check_runs, jobs=None, anotacoes=None):
+    sha = "c" * 40
+    monkeypatch.setattr(vc, "Api", lambda token: FakeApi(sha, REGRAS, check_runs, jobs, anotacoes))
+    monkeypatch.setenv("GH_TOKEN", "fake")
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    err, sai = io.StringIO(), io.StringIO()
+    with redirect_stderr(err), redirect_stdout(sai):
+        rc = vc.main(["--repo", "o/r", "--sha", sha, "--ref", "refs/tags/v9.9.9", "--event", "push",
+                      "--wait-minutes", "0", "--poll-seconds", "0"])
+    return rc, err.getvalue(), out.read_text() if out.exists() else ""
+
+
+def gerais_verdes():
+    return [run(n) for n in dict.fromkeys(["Format Check", "Test (ubuntu-latest)", *vc.RELEASE_CHECKS])]
+
+
+def macs(**por_nome):
+    return [dict(run(n, conclusion=por_nome.get(n, "success")), id=900 + i) for i, n in enumerate(vc.MACOS_CHECKS)]
+
+
+def test_falha_real_de_macos_nao_vira_release_sem_macos_nos_obrigatorios_da_branch(monkeypatch, tmp_path):
+    """As regras da branch (REGRAS) NAO listam nenhum job macOS: mesmo assim a release recusa."""
+    assert not any("macos" in c for c in vc.required_contexts(REGRAS))
+    runs = gerais_verdes() + macs(**{MAC: "failure"})
+    rc, err, out = rodar_trava(monkeypatch, tmp_path, runs)
+    assert rc == 1 and "CODE_FAILURE" in err and MAC in err and "sha=" not in out
+
+
+def test_tudo_aprovado_publica_sem_observacao(monkeypatch, tmp_path):
+    rc, err, out = rodar_trava(monkeypatch, tmp_path, gerais_verdes() + macs())
+    assert rc == 0 and "macos=PASS" in out and "macos_note=\n" in out
+
+
+def test_falta_de_runner_comprovada_publica_com_observacao(monkeypatch, tmp_path):
+    runs = gerais_verdes() + macs(**{MAC: "cancelled"})
+    jid = next(r["id"] for r in runs if r["name"] == MAC)
+    rc, err, out = rodar_trava(monkeypatch, tmp_path, runs, jobs={jid: {"runner_name": "", "steps": []}},
+                               anotacoes={jid: ["The job was not acquired by Runner of type hosted"]})
+    assert rc == 0 and "macos=INFRASTRUCTURE_UNAVAILABLE" in out and "runtime validation is pending" in out
+
+
+def test_macos_cancelado_sem_prova_nao_publica(monkeypatch, tmp_path):
+    runs = gerais_verdes() + macs(**{MAC: "cancelled"})
+    jid = next(r["id"] for r in runs if r["name"] == MAC)
+    rc, err, _ = rodar_trava(monkeypatch, tmp_path, runs, jobs={jid: {"runner_name": "", "steps": []}})
+    assert rc == 1 and "NOT_TESTED" in err
+
+
+def test_macos_ausente_nao_publica(monkeypatch, tmp_path):
+    rc, err, _ = rodar_trava(monkeypatch, tmp_path, gerais_verdes())
+    assert rc == 1 and "CONFIGURATION_FAILURE" in err
+
+
+def test_macos_na_fila_espera_e_nao_publica_ao_fim_do_prazo(monkeypatch, tmp_path):
+    runs = gerais_verdes() + [dict(r, status="queued", conclusion=None) if r["name"] == MAC else r for r in macs()]
+    rc, err, _ = rodar_trava(monkeypatch, tmp_path, runs)
+    assert rc == 1 and "PENDING" in err and "prazo esgotado" in err
+
+
+def test_check_de_seguranca_reprovado_bloqueia_mesmo_fora_dos_obrigatorios_da_branch(monkeypatch, tmp_path):
+    runs = [dict(r, conclusion="failure") if r["name"] == "Secret Scan (gitleaks)" else r for r in gerais_verdes()]
+    rc, err, _ = rodar_trava(monkeypatch, tmp_path, runs + macs())
+    assert rc == 1 and "SECURITY_FAILURE" in err and "gitleaks" in err
+
+
+def test_reexecucao_aprovada_depois_da_falta_de_runner_vale_o_mais_recente(monkeypatch, tmp_path):
+    antigo = dict(run(MAC, conclusion="cancelled", quando="2026-12-09T01:00:00Z"), id=1)
+    novo = dict(run(MAC, conclusion="success", quando="2026-12-09T03:00:00Z"), id=2)
+    outros = [r for r in macs() if r["name"] != MAC]
+    rc, _, out = rodar_trava(monkeypatch, tmp_path, gerais_verdes() + outros + [antigo, novo])
+    assert rc == 0 and "macos=PASS" in out
+
+
+def test_release_yml_leva_a_observacao_macos_as_notas_e_nao_trava_por_build_macos():
+    import yaml
+
+    wf = yaml.safe_load((REPO / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
+    trava = wf["jobs"]["verify-release-commit"]
+    assert trava["permissions"].get("actions") == "read"  # runner e steps do job macOS cancelado
+    assert "macos_note" in trava["outputs"] and "macos" in trava["outputs"]
+    rel = wf["jobs"]["release"]
+    passos = " ".join(str(p) for p in rel["steps"])
+    assert "needs.verify-release-commit.outputs.macos_note" in passos
+    # sem artefato macOS as demais plataformas saem: nenhum build macOS no `if:` do release
+    assert "macos" not in str(rel["if"])
+    dep = yaml.safe_load((REPO / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8"))
+    assert dep["jobs"]["verify-release-commit"]["permissions"].get("actions") == "read"

@@ -141,23 +141,43 @@ nenhuma:
 
 ## 6. Releases multiplataforma
 
-- A `release.yml` mantem todas as travas: `verify-release-commit` (que aceita `success`,
-  `neutral` e `skipped` dos checks obrigatorios, entao um `macOS gate` `neutral` nao impede a
-  release), environment `release`, assinatura, checksums, protecao de tags, compatibilidade do
-  atualizador e rollback.
-- A release valida o SHA exato publicado. Um `macOS gate` `SUPERSEDED` e `cancelled` e o
-  `verify-release-commit` o recusa: um commit posterior aprovado nao substitui a validacao do
-  commit distribuido. Para publicar esse SHA, o CI dele roda de novo (rerun) e o gate o reavalia.
-- Limite atual, registrado em #2158: o job `Create Release` ainda exige `build-macos-x86_64`
-  (runner `macos-15-intel`) com sucesso. Os builds macOS ARM64 e o `.dmg` ja sao opcionais.
-  Uma falta prolongada de runner Intel atrasa a publicacao. A saida e uma mudanca na
-  `release.yml`, feita por PR pelo fluxo de workflows do proprietario, sem tocar nas travas
-  acima.
+**Merge e release tem criterios separados** (decisao do proprietario, 2026-12-10). A lista de checks
+obrigatorios da branch rege o merge; a trava de release (`scripts/release/verify_commit.py`, job
+`verify-release-commit` da `release.yml` e da `deploy.yml`) tem criterios proprios e confere o SHA
+exato da tag:
+
+- exige os checks obrigatorios da branch **e** a lista propria `RELEASE_CHECKS` (formato, clippy,
+  testes Linux e Windows, Security Gate, gitleaks, cargo-deny, auditoria). Tirar um check da regra da
+  branch nao o tira da release;
+- classifica os jobs macOS do CI no proprio commit (`Unit tests`, `Test` e `Orphan-process guards`):
+
+  | Classe | Release |
+  |---|---|
+  | `PASS` | publica |
+  | `INFRASTRUCTURE_UNAVAILABLE` (cancelado, nunca rodou, anotacao "not acquired by Runner") | publica, com a observacao "macOS runtime validation is pending..." nas notas e no resumo do job |
+  | `CODE_FAILURE` (`failure`, `timed_out`) | recusa: corrigir antes de publicar |
+  | `SECURITY_FAILURE` (check de seguranca reprovado) | recusa |
+  | `CONFIGURATION_FAILURE` (job ausente, conclusao inesperada) | recusa: investigar e corrigir |
+  | `NOT_TESTED` (cancelado sem prova de falta de runner) | recusa: reexecutar o CI do commit |
+  | `PENDING` (na fila ou rodando) | espera ate o prazo da trava; depois recusa |
+
+  Vale o resultado mais recente de cada job: uma reexecucao aprovada depois da falta de runner e
+  `PASS`. Teste nao executado nunca conta como aprovado;
+- testes em `scripts/release/tests/test_verify_commit.py` rodam a trava de ponta a ponta com regras de
+  branch **sem** nenhum job macOS e provam que uma falha macOS real, um cancelamento sem prova, um job
+  ausente ou pendente e um check de seguranca reprovado nao viram release.
+
+Demais travas, sem mudanca: environment `release`, assinatura, checksums, attestations, protecao de
+tags, compatibilidade do atualizador e rollback.
+
+- A release valida o SHA exato publicado. Um `macOS gate` `SUPERSEDED` e `cancelled` e a trava o
+  recusa: um commit posterior aprovado nao substitui a validacao do commit distribuido. Para publicar
+  esse SHA, o CI dele roda de novo (rerun).
+- Builds macOS (CLI Intel e ARM, `.dmg`) sao best-effort desde 2026-12-10: sem runner macOS, as demais
+  plataformas saem e o asset macOS falta (aviso no job), nunca um artefato antigo.
 - Um artefato macOS so e publicado se foi compilado a partir do commit aprovado e passou pelas
   verificacoes de assinatura e integridade aplicaveis. Nenhum artefato antigo e publicado como da
   versao nova.
-- Sem teste de execucao no macOS, as notas da release dizem isso com todas as letras; nunca que
-  os testes macOS passaram.
 
 ## 7. Como verificar
 

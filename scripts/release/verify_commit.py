@@ -18,11 +18,34 @@ existem — evidencia ausente reprova:
    disparado pelo push na branch). Enquanto algum estiver rodando, o script
    espera ate o prazo; um check que falhou reprova na hora.
 
-O commit aprovado sai em `sha` no `$GITHUB_OUTPUT`: os jobs de publicacao
-conferem que estao publicando exatamente ele.
+6. criterios PROPRIOS da release, independentes da lista de checks
+   obrigatorios da branch (decisao do proprietario, 2026-12-10: o merge e a
+   publicacao tem criterios separados). Alem dos obrigatorios da branch, a
+   release sempre exige `RELEASE_CHECKS` (testes Linux/Windows, formato,
+   clippy e os checks de seguranca) e classifica os jobs macOS do CI no
+   proprio commit:
+     PASS                        -> publica;
+     INFRASTRUCTURE_UNAVAILABLE  -> publica, com observacao (falta de runner
+                                    comprovada: cancelado, nunca rodou e a
+                                    anotacao "not acquired by Runner");
+     CODE_FAILURE                -> recusa: corrigir antes de publicar;
+     SECURITY_FAILURE            -> recusa (check de seguranca reprovado);
+     CONFIGURATION_FAILURE       -> recusa: job esperado ausente ou conclusao
+                                    inesperada, investigar e corrigir;
+     NOT_TESTED                  -> recusa: cancelado sem prova de falta de
+                                    runner; reexecute o CI deste commit;
+     PENDING                     -> espera ate o prazo; depois, recusa.
+   Teste nao executado nunca conta como aprovado. Assim, tirar o macOS dos
+   checks obrigatorios de merge nao deixa uma falha macOS conhecida virar
+   release assinada.
 
-`success`, `neutral` e `skipped` contam como sucesso, o mesmo criterio que o
-GitHub usa para liberar o merge com checks obrigatorios.
+O commit aprovado sai em `sha` no `$GITHUB_OUTPUT`: os jobs de publicacao
+conferem que estao publicando exatamente ele. `macos` traz a classe macOS e
+`macos_note`, quando nao vazio, a observacao que entra nas notas da release.
+
+`success`, `neutral` e `skipped` contam como sucesso nos checks gerais, o
+mesmo criterio que o GitHub usa para liberar o merge; nos jobs macOS so
+`success` e PASS.
 
 Uso (no runner, com o token do workflow):
 
@@ -48,6 +71,28 @@ RELEASE_BRANCH_PREFIXES = ("maint/",)
 RELEASE_BRANCHES = ("main",)
 REQUIRED_RULE_TYPES = ("pull_request", "non_fast_forward", "deletion", "required_status_checks")
 PASSING = {"success", "neutral", "skipped"}
+
+# Criterios proprios da release (item 6 acima). Checks que rodam em todo push
+# de main e maint/**; somam-se aos obrigatorios da branch.
+RELEASE_CHECKS = (
+    "Format Check",
+    "Clippy Linting",
+    "Test (ubuntu-latest)",
+    "Test (windows-latest)",
+    "Unit tests (windows-latest)",
+    "Security Gate (BOLA & Tenant Isolation)",
+    "Secret Scan (gitleaks)",
+    "cargo-deny",
+    "Security Audit",
+)
+SECURITY_CHECKS = frozenset({
+    "Security Gate (BOLA & Tenant Isolation)", "Secret Scan (gitleaks)", "cargo-deny", "Security Audit",
+    "Analyze (rust)", "Analyze (actions)", "Analyze (javascript-typescript)",
+})
+MACOS_CHECKS = ("Unit tests (macos-latest)", "Test (macos-latest)", "Orphan-process guards (macos-latest)")
+NOT_ACQUIRED = "not acquired by Runner"
+MACOS_NOTE = ("macOS runtime validation is pending due to GitHub Actions runner availability: "
+              "{jobs} could not get a runner for this commit. Additional validation on macOS will follow.")
 
 
 def is_release_branch(name: str) -> bool:
@@ -155,6 +200,20 @@ def latest_results(check_runs: list[dict], statuses: list[dict] | None = None,
     return {nome: valor for nome, (_, valor) in por_nome.items()}
 
 
+def latest_runs(check_runs: list[dict]) -> dict[str, dict]:
+    """Por nome: o check run mais recente do GitHub Actions (objeto inteiro)."""
+    por_nome: dict[str, dict] = {}
+    for run in check_runs:
+        nome = run.get("name")
+        if not nome or ((run.get("app") or {}).get("id")) != GITHUB_ACTIONS_APP_ID:
+            continue
+        quando = run.get("completed_at") or run.get("started_at") or ""
+        atual = por_nome.get(nome)
+        if atual is None or quando >= (atual.get("completed_at") or atual.get("started_at") or ""):
+            por_nome[nome] = run
+    return por_nome
+
+
 def evaluate(required: list[str], results: dict[str, tuple[str, str | None]]) -> tuple[str, list[str]]:
     """`ok`, `fail` ou `wait`, com a lista do que reprovou ou ainda falta."""
     falhou, falta = [], []
@@ -170,6 +229,57 @@ def evaluate(required: list[str], results: dict[str, tuple[str, str | None]]) ->
     if falta:
         return "wait", falta
     return "ok", []
+
+
+def release_required(branch_required: list[str]) -> list[str]:
+    """Checks gerais que a release exige: os obrigatorios da branch mais os proprios
+    da release, sem os jobs macOS (classificados a parte). Remover um check da
+    branch nao o remove da release."""
+    return [c for c in dict.fromkeys([*branch_required, *RELEASE_CHECKS]) if c not in MACOS_CHECKS]
+
+
+def classify_macos(run: dict | None, job: dict | None, annotations: list[str]) -> tuple[str, str]:
+    """Classe de um job macOS no commit da release: (classe, detalhe).
+
+    `run` e o check run mais recente com esse nome (do GitHub Actions), `job` o
+    job correspondente (API de Actions: runner e steps) e `annotations` as
+    mensagens do check run. Puro: sem rede."""
+    if run is None:
+        return "CONFIGURATION_FAILURE", "job ausente no CI deste commit"
+    status, conclusao = run.get("status") or "queued", run.get("conclusion")
+    if status != "completed":
+        return "PENDING", status
+    if conclusao == "success":
+        return "PASS", ""
+    if conclusao in ("failure", "timed_out"):
+        return "CODE_FAILURE", conclusao
+    if conclusao == "cancelled":
+        nunca_rodou = job is not None and not job.get("runner_name") and not job.get("steps")
+        if nunca_rodou and any(NOT_ACQUIRED in a for a in annotations):
+            return "INFRASTRUCTURE_UNAVAILABLE", "nenhum runner aceitou o job (anotacao do GitHub)"
+        return "NOT_TESTED", "cancelado sem prova de falta de runner; reexecute o CI deste commit"
+    return "CONFIGURATION_FAILURE", f"conclusao inesperada: {conclusao}"
+
+
+def release_verdict(general: tuple[str, list[str]], macos: dict[str, tuple[str, str]]) -> tuple[str, list[str], str]:
+    """Veredito final da release: (`ok`|`fail`|`wait`, itens, observacao macOS).
+
+    `general` e o resultado de `evaluate` nos checks gerais; `macos` a classe de
+    cada job macOS. Falha em qualquer lado reprova; pendencia espera; falta de
+    runner comprovada no macOS publica com observacao."""
+    veredito, itens = general
+    falhas = [f"{n}: {c} ({d})" for n, (c, d) in macos.items()
+              if c in ("CODE_FAILURE", "SECURITY_FAILURE", "CONFIGURATION_FAILURE", "NOT_TESTED")]
+    pendentes = [f"{n}: PENDING ({d})" for n, (c, d) in macos.items() if c == "PENDING"]
+    sem_runner = [n for n, (c, _) in macos.items() if c == "INFRASTRUCTURE_UNAVAILABLE"]
+    if veredito == "fail" or falhas:
+        rotulados = [(f"SECURITY_FAILURE: {i}" if i.split(":", 1)[0] in SECURITY_CHECKS else f"CODE_FAILURE: {i}")
+                     for i in (itens if veredito == "fail" else [])]
+        return "fail", rotulados + falhas, ""
+    if veredito == "wait" or pendentes:
+        return "wait", (itens if veredito == "wait" else []) + pendentes, ""
+    nota = MACOS_NOTE.format(jobs=", ".join(sem_runner)) if sem_runner else ""
+    return "ok", [], nota
 
 
 class Api:
@@ -256,8 +366,9 @@ def main(argv: list[str] | None = None) -> int:
     if isinstance(origem, str):
         return recusa(origem)
     branch, regras = origem
-    obrigatorios = required_contexts(regras)
+    da_branch = required_contexts(regras)
     fontes = required_sources(regras)
+    obrigatorios = release_required(da_branch)  # item 6: criterios proprios da release
     pr = merged_pr_for(api.paged(f"/repos/{a.repo}/commits/{a.sha}/pulls"), a.sha, branch)
     if not pr:
         return recusa(f"o commit nao e o merge de um PR mesclado em {branch}")
@@ -267,20 +378,40 @@ def main(argv: list[str] | None = None) -> int:
     if len(aprovaram) < exigidas:
         return recusa(f"PR #{pr['number']} tem {len(aprovaram)} aprovacao(oes); {branch} exige {exigidas}")
     print(f"tag {tag} -> {a.sha}, merge do PR #{pr['number']} em {branch}; "
-          f"aprovacoes: {len(aprovaram)} (exigidas {exigidas}); checks obrigatorios: {', '.join(obrigatorios)}")
+          f"aprovacoes: {len(aprovaram)} (exigidas {exigidas}); checks exigidos pela release: "
+          f"{', '.join(obrigatorios)}; macOS classificado: {', '.join(MACOS_CHECKS)}")
     prazo = time.monotonic() + a.wait_minutes * 60
     while True:
         runs = api.paged(f"/repos/{a.repo}/commits/{a.sha}/check-runs", "check_runs")
-        veredito, itens = evaluate(obrigatorios, latest_results(runs, sources=fontes))
+        geral = evaluate(obrigatorios, latest_results(runs, sources=fontes))
+        macos = {}
+        ultimos = latest_runs(runs)
+        for nome in MACOS_CHECKS:
+            run = ultimos.get(nome)
+            job, notas = None, []
+            if run is not None and run.get("status") == "completed" and run.get("conclusion") == "cancelled":
+                job = api.get(f"/repos/{a.repo}/actions/jobs/{run['id']}")
+                notas = [x.get("message") or "" for x in api.paged(f"/repos/{a.repo}/check-runs/{run['id']}/annotations")]
+            macos[nome] = classify_macos(run, job, notas)
+        veredito, itens, nota = release_verdict(geral, macos)
         if veredito == "ok":
-            print("todos os checks obrigatorios passaram neste commit")
+            classes = sorted({c for c, _ in macos.values()})
+            classe = "PASS" if classes == ["PASS"] else "INFRASTRUCTURE_UNAVAILABLE"
+            print(f"checks exigidos aprovados neste commit; macOS: {classe}")
+            if nota:
+                print(f"::warning::{nota}")
             saida = os.environ.get("GITHUB_OUTPUT")
             if saida:
                 with open(saida, "a", encoding="utf-8") as f:
-                    f.write(f"sha={a.sha}\n")
+                    f.write(f"sha={a.sha}\nmacos={classe}\nmacos_note={nota}\n")
+            resumo = os.environ.get("GITHUB_STEP_SUMMARY")
+            if resumo:
+                with open(resumo, "a", encoding="utf-8") as f:
+                    f.write("| job macOS | classe | detalhe |\n|---|---|---|\n")
+                    f.writelines(f"| {n} | {c} | {d or '-'} |\n" for n, (c, d) in macos.items())
             return 0
         if veredito == "fail":
-            print("::error::checks obrigatorios reprovados: " + "; ".join(itens), file=sys.stderr)
+            print("::error::release recusada: " + "; ".join(itens), file=sys.stderr)
             return 1
         if time.monotonic() >= prazo:
             print("::error::prazo esgotado esperando: " + "; ".join(itens), file=sys.stderr)
