@@ -257,6 +257,14 @@ impl Pull {
         Some((feito.saturating_mul(100) / total).min(100) as u8)
     }
 
+    /// Reabre um pull falho/interrompido mantendo as camadas já medidas.
+    pub fn retomar(&mut self) {
+        if self.estado == EstadoPull::Falhou || self.estado == EstadoPull::Interrompido {
+            self.estado = EstadoPull::Baixando;
+            self.erro = None;
+        }
+    }
+
     /// Estado atual.
     pub fn estado(&self) -> EstadoPull {
         self.estado
