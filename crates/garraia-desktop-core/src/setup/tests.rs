@@ -1039,6 +1039,205 @@ fn pre_voo_vazio_nao_e_evidencia_de_preparacao() {
     assert_eq!(s.estado(Etapa::Preparacao), EstadoEtapa::EmAndamento);
 }
 
+// ── Preparo da jornada de atualizacao (#2085, S02) ─────────────────────────
+
+/// Checkpoint de uma jornada de atualizacao que ja validou idioma, destino,
+/// preparacao, inteligencia e identidade com o binario 0.5.4 (a instalacao
+/// anterior).
+fn checkpoint_da_instalacao_anterior() -> CheckpointSetup {
+    let mut s = Setup::novo(Intencao::Atualizar);
+    s.registrar_versao("0.5.4");
+    for e in [
+        Etapa::Idioma,
+        Etapa::Destino,
+        Etapa::Preparacao,
+        Etapa::Inteligencia,
+        Etapa::Identidade,
+    ] {
+        validar(&mut s, e);
+    }
+    s.checkpoint()
+}
+
+#[test]
+fn preparo_de_atualizacao_herda_o_que_a_instalacao_anterior_prova() {
+    let escolhas = escolhas_de_instalacao(Intencao::Atualizar);
+    let preparo = preparar_atualizacao(&escolhas, None, &obs_instalada()).unwrap();
+
+    // Idioma, destino e identidade sao declaracoes persistidas (a identidade
+    // mora no arquivo de escolhas e depende so de Destino). Preparacao,
+    // Inteligencia, Canal e TesteConversa continuam exigindo prova do binario
+    // novo.
+    assert_eq!(
+        preparo.herdadas,
+        vec![Etapa::Idioma, Etapa::Destino, Etapa::Identidade]
+    );
+    assert_eq!(
+        preparo.setup.estado(Etapa::Identidade),
+        EstadoEtapa::Validado
+    );
+    assert!(preparo.divergencias.is_empty());
+    assert_eq!(preparo.setup.intencao(), Intencao::Atualizar);
+    for pendente in [
+        Etapa::Preparacao,
+        Etapa::Inteligencia,
+        Etapa::Canal,
+        Etapa::TesteConversa,
+    ] {
+        assert_eq!(preparo.setup.estado(pendente), EstadoEtapa::NaoIniciado);
+    }
+    // A versao observada ficou registrada para a proxima reconciliacao.
+    assert_eq!(preparo.setup.versao_programa(), Some("0.5.4"));
+    assert_eq!(
+        preparo.setup.checkpoint().versao_programa.as_deref(),
+        Some("0.5.4")
+    );
+}
+
+#[test]
+fn preparo_de_instalacao_nova_nao_herda_nem_exige_disco() {
+    let escolhas = escolhas_de_instalacao(Intencao::Instalar);
+    let obs = Observacao::default();
+    let preparo = preparar_atualizacao(&escolhas, None, &obs).unwrap();
+
+    assert!(preparo.herdadas.is_empty());
+    assert!(preparo.divergencias.is_empty());
+    for e in Etapa::TODAS {
+        assert_eq!(preparo.setup.estado(e), EstadoEtapa::NaoIniciado, "{e:?}");
+    }
+    assert_eq!(preparo.setup.versao_programa(), None);
+}
+
+#[test]
+fn preparo_sem_instalacao_recusa_sem_devolver_jornada() {
+    let escolhas = escolhas_de_instalacao(Intencao::Atualizar);
+    let mut obs = obs_instalada();
+    obs.destino_presente = false;
+    let erro = preparar_atualizacao(&escolhas, None, &obs).unwrap_err();
+    assert!(
+        matches!(erro, ErroPreparo::Heranca(ErroHeranca::SemInstalacao)),
+        "esperava SemInstalacao, veio {erro:?}"
+    );
+
+    // Configuracao ausente tambem e instalacao incompleta, nao "quase": nao
+    // herda destino sem o arquivo que prova a instalacao.
+    let mut obs = obs_instalada();
+    obs.config_presente = false;
+    let erro = preparar_atualizacao(&escolhas, None, &obs).unwrap_err();
+    assert!(matches!(
+        erro,
+        ErroPreparo::Heranca(ErroHeranca::SemInstalacao)
+    ));
+}
+
+#[test]
+fn preparo_recusa_checkpoint_de_outra_intencao() {
+    let escolhas = escolhas_de_instalacao(Intencao::Atualizar);
+    let outro = Setup::novo(Intencao::Instalar).checkpoint();
+    let erro = preparar_atualizacao(&escolhas, Some(outro), &obs_instalada()).unwrap_err();
+    match erro {
+        ErroPreparo::CheckpointDeOutraIntencao {
+            checkpoint,
+            escolhas: e,
+        } => {
+            assert_eq!(checkpoint, Intencao::Instalar);
+            assert_eq!(e, Intencao::Atualizar);
+        }
+        outro => panic!("esperava CheckpointDeOutraIntencao, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn preparo_recusa_escolhas_invalidas() {
+    let mut escolhas = escolhas_de_instalacao(Intencao::Atualizar);
+    escolhas.versao = 99;
+    let erro = preparar_atualizacao(&escolhas, None, &obs_instalada()).unwrap_err();
+    assert!(
+        matches!(erro, ErroPreparo::EscolhasInvalidas(_)),
+        "veio {erro:?}"
+    );
+}
+
+#[test]
+fn preparo_retoma_e_reconcilia_antes_de_registrar_a_versao_nova() {
+    // A instalacao anterior provou idioma/destino/preparacao/inteligencia com
+    // 0.5.4; o binario novo e 0.6.0. O preparo retoma, relata a divergencia de
+    // versao, reabre Preparacao (e dependentes) e so entao registra 0.6.0 — o
+    // checkpoint final descreve o binario que vai executar a jornada.
+    let escolhas = escolhas_de_instalacao(Intencao::Atualizar);
+    let mut obs = obs_instalada();
+    obs.versao_programa = Some("0.6.0".to_string());
+    let preparo =
+        preparar_atualizacao(&escolhas, Some(checkpoint_da_instalacao_anterior()), &obs).unwrap();
+
+    assert_eq!(
+        preparo.divergencias,
+        vec![Divergencia::VersaoDiferente {
+            registrada: Some("0.5.4".to_string()),
+            encontrada: Some("0.6.0".to_string()),
+        }]
+    );
+    assert_eq!(preparo.setup.versao_programa(), Some("0.6.0"));
+    // Destino, idioma e identidade nao dependem do binario: continuam valendo
+    // (identidade e nome/prompt persistidos).
+    assert_eq!(preparo.setup.estado(Etapa::Idioma), EstadoEtapa::Validado);
+    assert_eq!(preparo.setup.estado(Etapa::Destino), EstadoEtapa::Validado);
+    assert_eq!(
+        preparo.setup.estado(Etapa::Identidade),
+        EstadoEtapa::Validado
+    );
+    // Tudo o que foi provado com o binario anterior, abaixo de Preparacao,
+    // reabre: o 0.6.0 nao herdou a evidencia de execucao do 0.5.4.
+    for reaberta in [
+        Etapa::Preparacao,
+        Etapa::Inteligencia,
+        Etapa::Canal,
+        Etapa::TesteConversa,
+    ] {
+        assert_eq!(
+            preparo.setup.estado(reaberta),
+            EstadoEtapa::NaoIniciado,
+            "{reaberta:?}"
+        );
+    }
+    assert!(preparo.herdadas.is_empty(), "nada a herdar: ja constava");
+}
+
+#[test]
+fn preparo_sem_versao_observada_nao_inventa_registro() {
+    // Sem versao provada no disco, o registro da instalacao anterior fica
+    // como esta: a divergencia aparece e Preparacao reabre, mas o checkpoint
+    // nao passa a afirmar uma versao que nao foi lida.
+    let escolhas = escolhas_de_instalacao(Intencao::Atualizar);
+    let mut obs = obs_instalada();
+    obs.versao_programa = None;
+    let preparo =
+        preparar_atualizacao(&escolhas, Some(checkpoint_da_instalacao_anterior()), &obs).unwrap();
+    assert_eq!(
+        preparo.divergencias,
+        vec![Divergencia::VersaoDiferente {
+            registrada: Some("0.5.4".to_string()),
+            encontrada: None,
+        }]
+    );
+    assert_eq!(preparo.setup.versao_programa(), Some("0.5.4"));
+}
+
+#[test]
+fn preparo_e_idempotente_quando_a_jornada_ja_foi_preparada() {
+    let escolhas = escolhas_de_instalacao(Intencao::Atualizar);
+    let primeiro = preparar_atualizacao(&escolhas, None, &obs_instalada()).unwrap();
+    let segundo = preparar_atualizacao(
+        &escolhas,
+        Some(primeiro.setup.checkpoint()),
+        &obs_instalada(),
+    )
+    .unwrap();
+    assert!(segundo.herdadas.is_empty());
+    assert!(segundo.divergencias.is_empty());
+    assert_eq!(segundo.setup, primeiro.setup);
+}
+
 #[test]
 fn validar_generico_nao_valida_preparacao() {
     // O caminho generico nao aceita Preparacao: sem o pre-voo, `validar` nao

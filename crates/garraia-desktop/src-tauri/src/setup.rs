@@ -20,7 +20,9 @@
 use std::path::{Path, PathBuf};
 
 use garraia_config::ConfigLoader;
-use garraia_desktop_core::setup::{self, CheckpointSetup, Escolhas};
+use garraia_desktop_core::setup::{
+    self, CheckpointSetup, Divergencia, Escolhas, Etapa, Observacao,
+};
 
 /// Diretório de configuração/dados do produto, resolvido pelo mesmo loader do
 /// gateway e da CLI. Nunca uma cópia local da regra: as duas pontas têm de
@@ -73,4 +75,59 @@ pub fn setup_checkpoint_ler() -> Result<Option<CheckpointSetup>, String> {
 #[tauri::command]
 pub fn setup_checkpoint_gravar(checkpoint: CheckpointSetup) -> Result<(), String> {
     checkpoint_gravar_em(&dir_do_produto(), &checkpoint)
+}
+
+/// O que o preparo da atualizacao devolve para a interface (#2085, S02).
+#[derive(Debug, serde::Serialize)]
+pub struct PreparoAtualizacao {
+    /// Etapas herdadas da instalacao anterior nesta chamada.
+    pub herdadas: Vec<Etapa>,
+    /// Diferencas entre o checkpoint anterior e o que existe agora.
+    pub divergencias: Vec<Divergencia>,
+    /// Checkpoint ja gravado, para a interface continuar dali.
+    pub checkpoint: CheckpointSetup,
+}
+
+/// Fatos do disco e do processo que alimentam [`Observacao`].
+///
+/// So leitura: diretorio do programa, `config.yml` no diretorio de dados (o
+/// mesmo que o sidecar le) e gateway de pe. A versao vem do `/health` quando
+/// o gateway responde — sem resposta, fica `None`, e o core trata "versao
+/// desconhecida" como divergencia, nunca como "igual".
+pub fn observacao_do_disco(
+    escolhas: &Escolhas,
+    dir: &Path,
+    versao_gateway: Option<String>,
+) -> Observacao {
+    Observacao {
+        versao_programa: versao_gateway,
+        destino_presente: escolhas.destino.programa.is_dir(),
+        config_presente: escolhas.destino.dados.join("config.yml").is_file(),
+        gateway_rodando: crate::gateway::algum_rodando(dir),
+    }
+}
+
+/// Prepara a jornada de atualizacao: le escolhas e checkpoint, herda o que a
+/// instalacao anterior prova, reconcilia com o disco e grava o checkpoint
+/// resultante. Recusa sem gravar nada quando o core recusa.
+pub async fn preparar_atualizacao_em(dir: &Path) -> Result<PreparoAtualizacao, String> {
+    let escolhas = escolhas_ler_em(dir)?
+        .ok_or_else(|| "o Setup ainda nao tem escolhas gravadas".to_string())?;
+    let checkpoint = checkpoint_ler_em(dir)?;
+    let saude = crate::onboarding::gateway_saude().await;
+    let obs = observacao_do_disco(&escolhas, dir, saude.versao);
+    let preparo = setup::preparar_atualizacao(&escolhas, checkpoint, &obs)
+        .map_err(|e| format!("preparar a atualizacao: {e}"))?;
+    let novo = preparo.setup.checkpoint();
+    checkpoint_gravar_em(dir, &novo)?;
+    Ok(PreparoAtualizacao {
+        herdadas: preparo.herdadas,
+        divergencias: preparo.divergencias,
+        checkpoint: novo,
+    })
+}
+
+#[tauri::command]
+pub async fn setup_atualizacao_preparar() -> Result<PreparoAtualizacao, String> {
+    preparar_atualizacao_em(&dir_do_produto()).await
 }
