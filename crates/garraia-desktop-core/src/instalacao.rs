@@ -435,6 +435,8 @@ mod tests;
 #[cfg(test)]
 mod trava_tests;
 #[cfg(test)]
+mod verificacao_tests;
+#[cfg(test)]
 mod windows_tests;
 
 pub mod artefato;
@@ -455,4 +457,5 @@ pub mod provedor_online;
 pub mod recuperacao;
 pub mod sonda;
 pub mod trava;
+pub mod verificacao;
 pub mod windows;
