@@ -101,7 +101,8 @@ obrigatorios e continuam informativos.
 A App `garrarust-dev-agents` continua com Actions **somente leitura**: ela nao reexecuta jobs,
 nao desabilita workflows e nao apaga logs. Quem reexecuta e o `GITHUB_TOKEN` deste workflow, que:
 
-- roda sempre a versao da branch padrao (`schedule` a cada 10 minutos e `workflow_dispatch`); um PR
+- roda sempre a versao da branch padrao (`schedule` a cada 10 minutos, `workflow_dispatch` e
+  `repository_dispatch` do tipo `macos-gate`, secao 5.1); um PR
   nao muda este codigo antes do merge, e a App nao tem permissao `workflows`. Nao usa `workflow_run`
   nem `pull_request_target`, que a politica dos secrets de assinatura proibe;
 - tem a logica inline no YAML, e nao em `scripts/`, para que nenhum PR de agente mude o que roda
@@ -111,8 +112,32 @@ nao desabilita workflows e nao apaga logs. Quem reexecuta e o `GITHUB_TOKEN` des
 - so faz tres escritas: rerun de job, o check `macOS gate` e o comentario de observacao (um teste
   em `scripts/ci/tests/test_ci_infra_gate.py` garante que nao ha outra).
 
-Assim nao foi preciso dar escrita em Actions ao emissor de tokens (`garra-tokend`) nem a App, e o
-mecanismo nao depende da maquina local estar ligada.
+Assim nao foi preciso dar escrita em Actions ao emissor de tokens (`garra-tokend`) nem a App.
+
+### 5.1 Disparo local da varredura
+
+O GitHub nao executa o `schedule` deste repositorio (nenhuma execucao agendada do gate desde o
+merge, 2026-12-09). A varredura passa a ser disparada por um timer local, sem ampliar permissao
+nenhuma:
+
+- Evento `repository_dispatch` do tipo `macos-gate`. Ele exige `Contents: write`, que a App ja
+  tem; `workflow_dispatch` exigiria `Actions: write`, que a App nao tem e nao recebe (decisao do
+  proprietario, 2026-12-10). `Actions: write` alcancaria tambem cancelar execucoes, apagar logs e
+  desabilitar workflows; o `repository_dispatch` nao da nenhum desses poderes.
+- O GitHub roda sempre o arquivo da branch padrao; o workflow ignora o `client_payload`, entao o
+  evento nao leva parametro. Um teste garante que so o tipo `macos-gate` dispara o gate e que nada
+  do evento chega ao script.
+- Quem envia e o `garra-tokend`, numa operacao fixa (repositorio e tipo vem da politica do root;
+  o token de escrita nao sai do processo do emissor). O timer roda como usuario Linux proprio, com
+  teto de leitura; ele so pede a operacao, confere o run criado (workflow, branch `main`, SHA do
+  topo da `main`) e registra auditoria. Uma varredura ativa adia o proximo disparo.
+- Qualquer identidade com `Contents: write` tambem consegue enviar esse evento. Isso nao altera o
+  resultado: o gate le os registros do GitHub com o codigo da `main`, e o grupo de concorrencia
+  impede varreduras em paralelo.
+- Limite: com a maquina local desligada, nada dispara a varredura (o `schedule` continua no arquivo
+  para quando o GitHub voltar a executa-lo). O primeiro ciclo depois da volta varre todos os PRs
+  abertos. O check obrigatorio `Unit tests (macos-latest)` so e trocado pelo `macOS gate` depois
+  de varios ciclos automaticos reais comprovados.
 
 ## 6. Releases multiplataforma
 

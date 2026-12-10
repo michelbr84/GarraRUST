@@ -437,6 +437,19 @@ def test_workflow_nao_usa_gatilho_privilegiado():
     assert "schedule:" in on and "workflow_dispatch:" in on
 
 
+def test_disparo_externo_so_aceita_o_tipo_macos_gate_sem_parametro():
+    """O timer local dispara por repository_dispatch: um unico tipo, e nada do
+    evento (client_payload) chega ao script."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    on = text[text.index("\non:"):text.index("\nconcurrency:")]
+    linhas = [l.strip() for l in on.splitlines() if l.strip() and not l.strip().startswith("#")]
+    i = linhas.index("repository_dispatch:")
+    assert linhas[i + 1] == "types: [macos-gate]"
+    codigo = "\n".join(l for l in text.splitlines() if not l.strip().startswith("#"))
+    assert "client_payload" not in codigo
+    assert "github.event" not in codigo
+
+
 def test_script_so_escreve_nas_rotas_previstas():
     """As unicas escritas do gate: check run, rerun, comentario."""
     code = gate_script()
