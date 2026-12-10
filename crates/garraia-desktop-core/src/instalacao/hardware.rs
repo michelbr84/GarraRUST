@@ -569,6 +569,75 @@ pub fn avaliar(s: &SistemaObservado, catalogo: &CatalogoModelos) -> Diagnostico 
     }
 }
 
+// ── Sondagem do host (#2088, S05) ─────────────────────────────────────────
+//
+// A leitura de `/proc`, do sysfs e do alvo do build e I/O e mora na casca.
+// Aqui so entra a interpretacao: texto cru -> dado tipado, recusando o que
+// nao da para provar. Um numero inventado aqui viraria recomendacao de modelo
+// errada, que e pior do que "desconhecido".
+
+/// `MemTotal` de `/proc/meminfo`, em bytes. Outra unidade, linha ausente ou
+/// valor ilegivel devolvem `None` — converter as cegas erraria por 1024x.
+pub fn ram_de_meminfo(texto: &str) -> Option<u64> {
+    let linha = texto.lines().find(|l| l.starts_with("MemTotal:"))?;
+    let mut partes = linha["MemTotal:".len()..].split_whitespace();
+    let valor: u64 = partes.next()?.parse().ok()?;
+    if partes.next()? != "kB" || valor == 0 {
+        return None;
+    }
+    valor.checked_mul(1024)
+}
+
+/// VRAM reportada em `mem_info_vram_total`. `0` e "o driver nao reporta",
+/// nao "zero byte de VRAM".
+pub fn vram_de_sysfs(texto: &str) -> Option<u64> {
+    match texto.trim().parse::<u64>().ok()? {
+        0 => None,
+        bytes => Some(bytes),
+    }
+}
+
+/// Vendor PCI do sysfs -> familia da GPU. Desconhecido nao vira `SemGpu`:
+/// a placa integrada do host nao prova ausencia de GPU dedicada.
+pub fn gpu_de_vendor(vendor: &str, vram_bytes: Option<u64>) -> GpuInformado {
+    match vendor.trim() {
+        "0x10de" => GpuInformado::Nvidia { vram_bytes },
+        "0x1002" => GpuInformado::Amd { vram_bytes },
+        _ => GpuInformado::Desconhecido,
+    }
+}
+
+/// Tripla de alvo do build -> arquitetura do host.
+pub fn arquitetura_do_alvo(alvo: &str) -> Arquitetura {
+    let alvo = alvo.trim();
+    if alvo.starts_with("x86_64") {
+        Arquitetura::X86_64
+    } else if alvo.starts_with("aarch64") {
+        Arquitetura::Aarch64
+    } else {
+        Arquitetura::Outra
+    }
+}
+
+/// Monta o retrato do host a partir do que a casca conseguiu ler. O runtime
+/// entra como desconhecido: quem pergunta ao Ollama e a casca, nao o nucleo.
+pub fn compor(
+    arch: Arquitetura,
+    cpu_logical: Option<u32>,
+    ram_bytes: Option<u64>,
+    gpu: GpuInformado,
+    disco_livre_bytes: Option<u64>,
+) -> SistemaObservado {
+    SistemaObservado {
+        arch,
+        cpu_logical,
+        ram_bytes,
+        gpu,
+        disco_livre_bytes,
+        runtime: RuntimeLocal::Desconhecido,
+    }
+}
+
 impl ModeloLocal {
     fn requisito_ordem(&self) -> u64 {
         requisito(self)
