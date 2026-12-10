@@ -722,3 +722,69 @@ fn versao_registrada_sobrevive_ao_checkpoint() {
         }]
     );
 }
+
+/// Preparacao aberta (Destino validado, Preparacao em andamento).
+fn em_preparacao() -> Setup {
+    let mut s = Setup::novo(Intencao::Instalar);
+    validar(&mut s, Etapa::Destino);
+    s.iniciar(Etapa::Preparacao).unwrap();
+    s
+}
+
+#[test]
+fn preparacao_com_bloqueio_obrigatorio_nao_valida() {
+    use crate::instalacao::{PreVoo, verificar_espaco};
+    let mut s = em_preparacao();
+    let pre_voo = PreVoo::new(vec![verificar_espaco(10, 5)]);
+    let erro = s.validar_preparacao(&pre_voo).unwrap_err();
+    assert!(
+        matches!(erro, ErroTransicao::PreVooBloqueado { .. }),
+        "esperava PreVooBloqueado, veio {erro:?}"
+    );
+    // A etapa continua em andamento: recusar nao valida nem muda o estado.
+    assert_eq!(s.estado(Etapa::Preparacao), EstadoEtapa::EmAndamento);
+}
+
+#[test]
+fn preparacao_sem_bloqueio_valida_e_libera_dependentes() {
+    use crate::instalacao::{PreVoo, verificar_espaco, verificar_portas};
+    let mut s = em_preparacao();
+    // Espaco suficiente (obrigatorio ok) + porta ocupada (opcional, so alerta).
+    let pre_voo = PreVoo::new(vec![
+        verificar_espaco(10, 10),
+        verificar_portas(&[8080], &[8080]),
+    ]);
+    s.validar_preparacao(&pre_voo).unwrap();
+    assert_eq!(s.estado(Etapa::Preparacao), EstadoEtapa::Validado);
+    assert!(s.dependencias_pendentes(Etapa::Inteligencia).is_empty());
+}
+
+#[test]
+fn validar_preparacao_fora_da_etapa_e_recusada() {
+    use crate::instalacao::{PreVoo, verificar_espaco};
+    let mut s = em_preparacao();
+    let pre_voo = PreVoo::new(vec![verificar_espaco(10, 10)]);
+    // Preparacao ja validada nao aceita nova validacao.
+    s.validar_preparacao(&pre_voo).unwrap();
+    let erro = s.validar_preparacao(&pre_voo).unwrap_err();
+    assert_eq!(
+        erro,
+        ErroTransicao::EstadoInvalido {
+            etapa: Etapa::Preparacao,
+            estado: EstadoEtapa::Validado,
+        }
+    );
+    assert_eq!(s.estado(Etapa::Preparacao), EstadoEtapa::Validado);
+}
+
+#[test]
+fn pre_voo_vazio_nao_e_evidencia_de_preparacao() {
+    use crate::instalacao::PreVoo;
+    let mut s = em_preparacao();
+    let erro = s.validar_preparacao(&PreVoo::new(Vec::new())).unwrap_err();
+    assert!(
+        matches!(erro, ErroTransicao::PreVooIncompleto { .. }),
+        "pre-voo sem verificacao nao pode valer como evidencia, veio {erro:?}"
+    );
+    assert_eq!(s.estado(Etapa::Preparacao), EstadoEtapa::EmAndamento);
+}
