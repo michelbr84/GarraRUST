@@ -22,8 +22,40 @@ permissions:
   contents: read
 
 jobs:
+  # Trava de release: o commit da tag esta numa branch protegida (main ou
+  # maint/*) e passou nos checks obrigatorios dela. Todo job depende deste;
+  # os que usam `always()` exigem o sucesso dele explicitamente. Ver
+  # scripts/release/verify_commit.py.
+  verify-release-commit:
+    name: Verify release commit (protected branch, approvals, required checks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      sha: ${{ steps.trava.outputs.sha }}
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Tagged commit came through the gates
+        id: trava
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          REF: ${{ github.ref }}
+          EVENT: ${{ github.event_name }}
+        run: python3 scripts/release/verify_commit.py --repo "$REPO" --sha "$SHA" --ref "$REF" --event "$EVENT" --wait-minutes 90
+
   # Build for Linux x86_64
   build-linux-x86_64:
+    needs: [verify-release-commit]
     name: Build Linux x86_64
     # Pinado em 22.04, NÃO ubuntu-latest: o binário linka a glibc do runner, e
     # ubuntu-latest (24.04, glibc 2.39) gerou o erro "version `GLIBC_2.39' not
@@ -35,10 +67,10 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       # GAR-822 (vestigial since #1228): the gateway builds utoipa-swagger-ui with
       # `vendored`, so its build.rs reads the embedded zip and never this cache.
@@ -57,23 +89,24 @@ jobs:
           chmod +x release/garraia-linux-x86_64
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: garraia-linux-x86_64
           path: release/garraia-linux-x86_64
 
   # Build for Linux ARM64
   build-linux-arm64:
+    needs: [verify-release-commit]
     name: Build Linux ARM64
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       # GAR-822 for the cross build (vestigial since #1228, see the action):
       # the zip lives INSIDE the workspace (cross mounts it at the same
@@ -103,23 +136,24 @@ jobs:
           chmod +x release/garraia-linux-aarch64
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: garraia-linux-aarch64
           path: release/garraia-linux-aarch64
 
   # Build for Windows x86_64
   build-windows-x86_64:
+    needs: [verify-release-commit]
     name: Build Windows x86_64
     runs-on: windows-latest
     permissions:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       # GAR-822 (vestigial since #1228): the gateway builds utoipa-swagger-ui with
       # `vendored`, so its build.rs reads the embedded zip and never this cache.
@@ -138,13 +172,14 @@ jobs:
           cp target/release/garra.exe release/garraia-windows-x86_64.exe
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: garraia-windows-x86_64
           path: release/garraia-windows-x86_64.exe
 
   # Build for macOS x86_64
   build-macos-x86_64:
+    needs: [verify-release-commit]
     name: Build macOS x86_64
     # macos-13 was retired by GitHub — jobs targeting it queue forever and
     # never get a runner, which silently blocks the release job's gate (the
@@ -155,10 +190,10 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       # GAR-822 (vestigial since #1228): the gateway builds utoipa-swagger-ui with
       # `vendored`, so its build.rs reads the embedded zip and never this cache.
@@ -177,23 +212,24 @@ jobs:
           chmod +x release/garraia-macos-x86_64
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: garraia-macos-x86_64
           path: release/garraia-macos-x86_64
 
   # Build for macOS ARM64 (Apple Silicon)
   build-macos-arm64:
+    needs: [verify-release-commit]
     name: Build macOS ARM64
     runs-on: macos-latest
     permissions:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       # GAR-822 (vestigial since #1228): the gateway builds utoipa-swagger-ui with
       # `vendored`, so its build.rs reads the embedded zip and never this cache.
@@ -212,7 +248,7 @@ jobs:
           chmod +x release/garraia-macos-aarch64
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: garraia-macos-aarch64
           path: release/garraia-macos-aarch64
@@ -230,16 +266,17 @@ jobs:
   # então este é o build com mais chance de quebrar num bump de deps. O gating
   # acima absorve a falha; se ela persistir, o asset simplesmente não sai.
   build-windows-aarch64:
+    needs: [verify-release-commit]
     name: Build Windows ARM64
     runs-on: windows-latest
     permissions:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: aarch64-pc-windows-msvc
 
@@ -260,7 +297,7 @@ jobs:
           cp target/aarch64-pc-windows-msvc/release/garra.exe release/garraia-windows-aarch64.exe
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: garraia-windows-aarch64
           path: release/garraia-windows-aarch64.exe
@@ -283,6 +320,7 @@ jobs:
   # perl+make — pré-instalados no runner. Termux executa ELF bionic
   # dinâmico nativamente em $PREFIX/bin (SDK 28, W^X não se aplica).
   build-android-arm64:
+    needs: [verify-release-commit]
     name: Build Android ARM64 (Termux)
     runs-on: ubuntu-latest
     permissions:
@@ -294,10 +332,10 @@ jobs:
       ANDROID_NDK_VERSION: 27.3.13750724
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: aarch64-linux-android
 
@@ -377,7 +415,7 @@ jobs:
           exit "${rc}"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: garraia-android-aarch64
           path: release/garraia-android-aarch64
@@ -385,12 +423,15 @@ jobs:
   # Garra Mobile APK (v0.4.0, ADR 0016 amendment 2026-09-07). Best-effort like
   # the other non-x86_64 assets: in `needs:` of `release` but NOT in its `if:`,
   # so a Flutter/Gradle failure warns instead of blocking the CLI release.
-  # Signing: the ANDROID_KEYSTORE_* secrets when the owner created them,
-  # otherwise the runner's debug keystore (installable; not upgradeable over a
-  # differently-signed install). Same recipe as .github/workflows/mobile.yml.
+  # Signing: the ANDROID_KEYSTORE_* secrets of the `release` environment (tag
+  # v*, owner approval); without them the runner's debug keystore (installable;
+  # not upgradeable over a differently-signed install). mobile.yml never gets
+  # the release keystore.
   build-android-apk:
+    needs: [verify-release-commit]
     name: Build Android APK (Garra Mobile)
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 45
     permissions:
       contents: read
@@ -401,20 +442,21 @@ jobs:
         working-directory: apps/garraia-mobile
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Set up Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
-          cache: true
+          # Sem cache: num job com a keystore so roda o que veio deste commit.
+          cache: false
 
       - name: Resolve dependencies (lockfile enforced)
         run: flutter pub get --enforce-lockfile
@@ -423,6 +465,7 @@ jobs:
         run: dart run build_runner build --delete-conflicting-outputs
 
       - name: Write release keystore from secrets (when configured)
+        # Os secrets ANDROID_KEYSTORE_* moram so no environment `release`.
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -431,8 +474,10 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${ANDROID_KEYSTORE_BASE64}" ]; then
-            echo "::warning ::ANDROID_KEYSTORE_* secrets not set; the APK is signed with the runner's debug keystore (installable, but a later build cannot upgrade it in place)."
-            exit 0
+            # Sem a keystore de release o APK sairia com a de debug, que nao
+            # atualiza o app ja instalado: melhor nao publicar APK nenhum.
+            echo "::error ::ANDROID_KEYSTORE_* ausentes no environment release; o APK nao e publicado."
+            exit 1
           fi
           echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > android/app/upload-keystore.jks
           cat > android/key.properties <<EOF
@@ -446,6 +491,24 @@ jobs:
       - name: Build release APK
         run: flutter build apk --release
 
+      - name: APK signed by the certificate the installed apps trust
+        # A v0.5.4 saiu assinada por este certificado (CN=GarraIA). Um APK com
+        # outro (keystore recadastrada errada, ou a de debug) instala, mas nao
+        # atualiza o app de quem ja tem o Garra Mobile: o job falha e o APK nao
+        # e publicado. Trocar este valor so numa rotacao planejada da chave.
+        # O script le a saida do apksigner em todos os formatos conhecidos (o
+        # build-tools 37 mudou a linha do certificado e derrubou a checagem
+        # em shell na v0.5.5-rc1) e tem testes em scripts/release/tests.
+        env:
+          EXPECTED_CERT_SHA256: 4fdb7d4b7dbef2323d866bb925861ad0d476bae34536ee082fb103fca02fa56a
+        run: |
+          set -euo pipefail
+          apksigner="$(ls -d "${ANDROID_HOME}"/build-tools/*/ | sort -V | tail -1)apksigner"
+          python3 "${GITHUB_WORKSPACE}/scripts/release/verify_apk_cert.py" \
+            --apksigner "$apksigner" \
+            --apk build/app/outputs/flutter-apk/app-release.apk \
+            --expected "$EXPECTED_CERT_SHA256"
+
       - name: Package APK
         run: |
           set -euo pipefail
@@ -454,7 +517,7 @@ jobs:
           ls -la release
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: garraia-mobile-android
           path: apps/garraia-mobile/release/garraia-mobile-android.apk
@@ -481,36 +544,28 @@ jobs:
   # cannot express a semver prerelease, so an `-rc` tag fails this job. The
   # gating above absorbs it. See docs/releasing.md.
   build-windows-installer:
+    needs: [verify-release-commit]
     name: Build Windows Installer (MSI + NSIS)
     runs-on: windows-latest
+    environment: release
     permissions:
       contents: read
-    env:
-      # #1568: createUpdaterArtifacts + pubkey no tauri.conf.json fazem o
-      # bundler exigir a chave privada para assinar os artefactos de updater;
-      # sem ela o `cargo tauri build` falha. O secret vai nos jobs que
-      # constroem o desktop, nao so no `release`. PR de fork nao recebe
-      # secret (regra do GitHub) e falha com o erro claro — aceitavel num
-      # repo pessoal que so recebe PR do proprio account.
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      # GAR-822 (vestigial since #1228): the gateway builds utoipa-swagger-ui with
-      # `vendored`, so its build.rs reads the embedded zip and never this cache.
-      # Kept for one release; the step soft-fails and cannot abort the job.
-      - name: Cache Swagger UI zip
-        uses: ./.github/actions/swagger-ui-cache
-
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        run: cargo install tauri-cli --version "=2.13.0" --locked
 
       - name: Build MSI + NSIS
+        env:
+          # So este step ve a chave (environment `release`: tag v* + aprovacao
+          # do dono). #1568: com createUpdaterArtifacts o bundler assina os
+          # artefatos de updater com ela.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         shell: pwsh
         # Single source of truth: the same script a maintainer runs locally.
         # It throws when the bundler produces no MSI, so a green-but-empty run
@@ -536,7 +591,7 @@ jobs:
           ls -l release/
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: garraia-desktop-windows
           path: release/
@@ -554,21 +609,15 @@ jobs:
   # Provides/Conflicts/Replaces: garraia porque instala o sidecar em
   # /usr/bin/garraia — o mesmo path que o deb da CLI possui.
   build-linux-desktop:
+    needs: [verify-release-commit]
     name: Build Linux Desktop (.deb + AppImage)
     runs-on: ubuntu-22.04
+    environment: release
     permissions:
       contents: read
-    env:
-      # #1568: createUpdaterArtifacts + pubkey no tauri.conf.json fazem o
-      # bundler exigir a chave privada para assinar os artefactos de updater;
-      # sem ela o `cargo tauri build` falha. O secret vai nos jobs que
-      # constroem o desktop, nao so no `release`. PR de fork nao recebe
-      # secret (regra do GitHub) e falha com o erro claro — aceitavel num
-      # repo pessoal que so recebe PR do proprio account.
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Tauri v2 system deps
         run: |
@@ -579,19 +628,17 @@ jobs:
             patchelf libgtk-3-dev libfuse2
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      # GAR-822 (vestigial since #1228): the gateway builds utoipa-swagger-ui with
-      # `vendored`, so its build.rs reads the embedded zip and never this cache.
-      # Kept for one release; the step soft-fails and cannot abort the job.
-      - name: Cache Swagger UI zip
-        uses: ./.github/actions/swagger-ui-cache
-
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        run: cargo install tauri-cli --version "=2.13.0" --locked
 
       - name: Build .deb + AppImage
+        env:
+          # So este step ve a chave (environment `release`: tag v* + aprovacao
+          # do dono). #1568: com createUpdaterArtifacts o bundler assina os
+          # artefatos de updater com ela.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         # Fonte única de verdade, como o build-installer.ps1 no Windows: o
         # script falha alto quando o bundler não emite os pacotes.
         run: STAGE_DIR="${RUNNER_TEMP}/bundles" ./scripts/build-desktop-linux.sh
@@ -610,7 +657,7 @@ jobs:
           ls -l release/
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: garraia-desktop-linux
           path: release/
@@ -623,29 +670,28 @@ jobs:
   # fonte unidade (scripts/build-desktop-macos.sh), mesmas regras dos irmaos:
   # best-effort no `needs:` do release, fora do `if:`, sem `continue-on-error`.
   build-macos-desktop:
+    needs: [verify-release-commit]
     name: Build macOS Desktop (.dmg)
     runs-on: macos-latest
+    environment: release
     permissions:
       contents: read
-    env:
-      # #1568: createUpdaterArtifacts + pubkey no tauri.conf.json fazem o
-      # bundler exigir a chave privada para assinar os artefactos de updater;
-      # sem ela o `cargo tauri build` falha. O secret vai nos jobs que
-      # constroem o desktop, nao so no `release`. PR de fork nao recebe
-      # secret (regra do GitHub) e falha com o erro claro — aceitavel num
-      # repo pessoal que so recebe PR do proprio account.
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        run: cargo install tauri-cli --version "=2.13.0" --locked
 
       - name: Build .dmg
+        env:
+          # So este step ve a chave (environment `release`: tag v* + aprovacao
+          # do dono). #1568: com createUpdaterArtifacts o bundler assina os
+          # artefatos de updater com ela.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         # Fonte única de verdade, como os scripts irmaos: falha alto quando o
         # bundler não emite o DMG.
         run: STAGE_DIR="${RUNNER_TEMP}/bundles" ./scripts/build-desktop-macos.sh
@@ -662,7 +708,7 @@ jobs:
           ls -l "${RUNNER_TEMP}/bundles/"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: garraia-desktop-macos
           path: ${{ runner.temp }}/bundles/
@@ -680,11 +726,12 @@ jobs:
   package-linux:
     name: Package Linux (.deb/.rpm/AppImage)
     needs:
+      - verify-release-commit
       - build-linux-x86_64
       - build-linux-arm64
     # x86_64 é obrigatório (é o que o job empacota incondicionalmente);
     # aarch64 é best-effort — sem o binário, os pacotes arm64 só não saem.
-    if: always() && needs.build-linux-x86_64.result == 'success'
+    if: always() && needs.verify-release-commit.result == 'success' && needs.build-linux-x86_64.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -701,10 +748,10 @@ jobs:
       APPIMAGE_RUNTIME_AARCH64_SHA256: a9c09a26acb16590370e1ad0310c6f49b2677b0cecc9037fa74bdd53ec5e891f
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download binaries
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         # Sem `name:` de propósito — baixa o que existir e não falha quando o
         # artifact aarch64 (best-effort) não foi produzido.
         with:
@@ -853,7 +900,7 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN=1 stage/garraia-linux-x86_64.AppImage --version
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         # Só arquivos flat: o loop de checksums do job `release` roda
         # `sha256sum` sobre `release/*` e um diretório o faria falhar.
         with:
@@ -873,24 +920,25 @@ jobs:
   smoke-appimages-linux:
     name: Smoke real dos AppImages Linux
     needs:
+      - verify-release-commit
       - package-linux
       - build-linux-desktop
-    if: always() && needs.package-linux.result == 'success'
+    if: always() && needs.verify-release-commit.result == 'success' && needs.package-linux.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download Linux packages
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: garraia-linux-packages
           path: pkgs
 
       - name: Download Linux desktop (best-effort)
         if: needs.build-linux-desktop.result == 'success'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: garraia-desktop-linux
           path: desk
@@ -921,6 +969,7 @@ jobs:
     # skip the release job entirely (which is what blocked v0.1.0-beta.1 and
     # v0.1.0-beta from ever shipping a Linux binary).
     needs:
+      - verify-release-commit
       - build-linux-x86_64
       - build-linux-arm64
       - build-windows-x86_64
@@ -936,10 +985,15 @@ jobs:
       - smoke-appimages-linux
     if: |
       always() &&
+      needs.verify-release-commit.result == 'success' &&
       needs.smoke-appimages-linux.result == 'success' &&
       needs.build-linux-x86_64.result == 'success' &&
       needs.build-windows-x86_64.result == 'success' &&
       needs.build-macos-x86_64.result == 'success'
+    # Publicar exige a aprovacao do environment `release` (revisor
+    # obrigatorio, configurado no repositorio). Os builds acima rodam antes
+    # e ficam como artifacts do run; nada e publicado sem a aprovacao.
+    environment: release
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -950,12 +1004,27 @@ jobs:
       attestations: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
+      - name: Publish only the commit the gate approved
+        env:
+          APPROVED_SHA: ${{ needs.verify-release-commit.outputs.sha }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          test -n "$APPROVED_SHA" || { echo "::error::sem commit aprovado pela trava"; exit 1; }
+          head=$(git rev-parse HEAD)
+          tag=$(git rev-parse "${REF}^{commit}")
+          if [ "$head" != "$APPROVED_SHA" ] || [ "$tag" != "$APPROVED_SHA" ]; then
+            echo "::error::checkout $head / tag $tag diferem do commit aprovado $APPROVED_SHA"
+            exit 1
+          fi
+          echo "publicando $APPROVED_SHA"
+
       - name: Download all artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: artifacts
 
@@ -1225,6 +1294,27 @@ jobs:
           echo "--- corpo da release ($(wc -c < RELEASE_NOTES.md) caracteres) ---"
           cat RELEASE_NOTES.md
 
+      - name: Verify checksums
+        working-directory: release
+        run: |
+          set -euo pipefail
+          # Fail-closed: sem SHA256SUMS ou com um asset sem o seu .sha256, nao publica.
+          test -s SHA256SUMS
+          sha256sum -c SHA256SUMS
+          for f in *; do
+            case "$f" in SHA256SUMS|*.sha256) continue ;; esac
+            test -f "$f.sha256" || { echo "::error::$f sem $f.sha256"; exit 1; }
+            sha256sum -c "$f.sha256"
+          done
+
+      - name: Updater signatures match the key the installed apps trust
+        # O bundler so AVISA quando a chave do environment `release` nao e o par
+        # da pubkey do tauri.conf.json. Sem este passo, uma chave recadastrada
+        # errada publicaria um latest.json que todo app instalado recusa.
+        # Fail-closed: chave diferente, assinatura que nao confere ou nenhum
+        # .sig recusam a release.
+        run: python3 scripts/release/verify_updater_sig.py --config crates/garraia-desktop/src-tauri/tauri.conf.json --artifacts-dir artifacts
+
       - name: Generate latest.json for the Tauri updater
         # #1568: o `tauri-plugin-updater` do app ja consultava
         # `releases/latest/download/latest.json`, mas nenhum workflow publicava
@@ -1266,13 +1356,13 @@ jobs:
         # esta em release/, e uma attestacao de arquivo que nao subiu seria
         # papel molhado. Os `.sig` do updater sao material do sigstore proprio
         # do Tauri (#1568) — attestation e o canal do GitHub para o resto.
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |
             release/*
 
       - name: Create Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           # Sem tag_name explícito, o softprops usa github.ref — que num
           # workflow_dispatch a partir de main seria "main", criando release

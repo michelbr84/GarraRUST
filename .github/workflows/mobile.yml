@@ -100,30 +100,11 @@ jobs:
       - name: Generate Riverpod code
         run: dart run build_runner build --delete-conflicting-outputs
 
-      - name: Write release keystore from secrets (when configured)
-        # Secrets are created by the repository owner, never by an agent.
-        # Without them the Gradle script falls back to the debug keystore and
-        # the resulting APK cannot upgrade an install signed by another key.
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          if [ -z "${ANDROID_KEYSTORE_BASE64}" ]; then
-            echo "::warning ::ANDROID_KEYSTORE_* secrets not set; APK will be signed with the runner's debug keystore (installable, but not upgradeable over a differently-signed install)."
-            exit 0
-          fi
-          echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > android/app/upload-keystore.jks
-          cat > android/key.properties <<EOF
-          storeFile=upload-keystore.jks
-          storePassword=${ANDROID_KEYSTORE_PASSWORD}
-          keyAlias=${ANDROID_KEY_ALIAS}
-          keyPassword=${ANDROID_KEY_PASSWORD}
-          EOF
-          echo "release keystore configured"
-
+      # A keystore de release nao vem para PR nem para a main: mora so no
+      # environment `release` e so o job build-android-apk do release.yml a
+      # recebe, depois da trava e da aprovacao do dono (docs/releasing.md,
+      # secao 0.5). Aqui o Gradle cai na keystore de debug do runner: o APK
+      # instala, mas nao atualiza uma instalacao assinada pela de release.
       - name: Build release APK
         run: flutter build apk --release
 

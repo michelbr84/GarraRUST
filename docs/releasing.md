@@ -2,6 +2,147 @@
 
 Como cortar uma release `vX.Y.Z` do GarraIA. Tudo depois do tag é automático.
 
+## 0. Origem de uma release (trava permanente)
+
+Uma release so sai de commit que passou pelos gates. Tres pecas garantem isso,
+e nenhuma depende de alguem lembrar:
+
+- **Branches de release protegidas.** `main` (ruleset "Protect main") e as
+  linhas de manutencao `maint/**` (ruleset "Protect maintenance branches", com
+  as mesmas regras da `main` e os tres `Analyze (...)` do CodeQL) exigem PR,
+  bloqueiam force push e exclusao, exigem os checks obrigatorios e nao tem
+  bypass. `ci.yml`, `security-gate-bola.yml` e `codeql.yml` disparam para as
+  duas.
+- **Tags `v*` protegidas.** O ruleset "Protect release tags" so deixa
+  administrador do repositorio criar, mover ou apagar uma tag `v*`. Por isso o
+  caminho alternativo por `workflow_dispatch` do §2 (tag criada pelo
+  `GITHUB_TOKEN`) nao funciona mais: a tag e sempre empurrada por um admin.
+- **`verify-release-commit`.** Primeiro job do `release.yml`; todos os outros
+  dependem dele. Ele aprova so se o commit da tag esta contido em `main` ou
+  `maint/*`, se as regras efetivas dessa branch (lidas da API) exigem PR,
+  bloqueiam force push e exclusao e listam checks obrigatorios, e se cada um
+  desses checks passou **no proprio commit** (o run do push na branch). So vale o
+  check run do app que a regra fixa (`integration_id`; sem fixacao, o GitHub
+  Actions): commit status e check run de outro app sao ignorados, porque qualquer
+  identidade com escrita pode cria-los com o nome de um check obrigatorio. Espera
+  ate 90 minutos pelos checks em andamento; um check reprovado reprova na hora.
+  `scripts/release/verify_commit.py`, testes em `scripts/release/tests/`.
+
+- **Evidencias exigidas pela trava** (qualquer uma ausente reprova): run
+  disparado por **push de tag `v*`** (o `workflow_dispatch` e recusado); a tag
+  aponta exatamente para o commit do run; o commit e o **merge de um PR
+  mesclado** em `main` ou `maint/*`; o PR tem as **aprovacoes** que as regras
+  da branch exigem, de alguem que nao e o autor; os checks obrigatorios
+  passaram no proprio commit. O `deploy.yml` (imagem Docker) passa pela mesma
+  trava.
+- **Aprovacao antes de publicar.** O job `release` (GitHub Release) e o job
+  `docker` do `deploy.yml` rodam no environment **`release`**: revisor
+  obrigatorio (o dono) e so tags `v*` podem implantar nele. Os builds rodam
+  antes e ficam como artifacts do run; nada e publicado antes da aprovacao no
+  GitHub (Actions → o run → *Review deployments*). O job `release` confere que
+  o checkout e a tag sao o commit que a trava aprovou e verifica cada asset
+  contra o seu `.sha256` antes de subir.
+- **GitHub Actions nao aprova PR** neste repositorio
+  (`can_approve_pull_request_reviews: false`).
+
+### Chaves de assinatura e credenciais de publicacao
+
+Quem tem a chave do updater assina uma atualizacao que todo app desktop
+instalado aceita; quem tem a keystore Android assina um APK que atualiza o app
+instalado. Por isso elas so existem para o job de release que passou pela
+trava e pela aprovacao do dono, nunca para PR, branch ou CI de desenvolvimento.
+
+| Credencial | Onde fica | Quem recebe |
+|---|---|---|
+| `TAURI_SIGNING_PRIVATE_KEY` (updater do desktop, chave `7D6D5962482883E7`; sem senha, nao ha `..._PASSWORD`) | secret do environment `release` | so o step de build de `build-windows-installer`, `build-linux-desktop` e `build-macos-desktop` do `release.yml` |
+| `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | secrets do environment `release` | so o step que grava a keystore em `build-android-apk` do `release.yml` |
+| `GITHUB_TOKEN` com escrita (`contents`, `packages`, `attestations`, `id-token`) | gerado por execucao | so os jobs `release` (GitHub Release) e `docker` (GHCR), ambos no environment `release` |
+
+Nao ha certificado Authenticode (Windows), conta de notarizacao Apple nem token
+de registry (crates.io, npm, Docker Hub): a imagem vai para o GHCR com o
+`GITHUB_TOKEN`.
+
+- **Environment `release`.** So tags `v*` implantam nele, com o dono como
+  revisor obrigatorio e sem bypass de administrador. Um job de branch ou de PR
+  que declare o environment e recusado pelo GitHub antes de receber qualquer
+  secret; um job de tag espera a aprovacao. Uma tag sozinha nao publica: a
+  trava (`verify-release-commit`) roda antes e a aprovacao vem depois dela.
+- **Duas aprovacoes por release.** Os quatro builds que assinam ficam
+  pendentes juntos assim que a trava passa (*Review deployments* aprova os
+  quatro de uma vez); o job `release` pede a segunda aprovacao com os
+  artefatos ja prontos, checksums e assinaturas conferidos.
+- **CI de desenvolvimento sem chave.** O `desktop.yml` assina os artefatos de
+  updater dos PRs com uma chave descartavel gerada no runner
+  (`scripts/ci/ephemeral-updater-key.sh`); o `mobile.yml` usa a keystore de
+  debug. Nenhum dos dois referencia secret de assinatura.
+- **O que roda ao lado da chave.** Nos jobs que assinam: actions fixadas por
+  SHA (o comentario diz a versao), nenhum cache restaurado, `tauri-cli`
+  `=2.13.0` com `--locked`, e o secret so no `env` do step que assina, nao no
+  do job. O codigo e o do commit que a trava aprovou.
+- **Checagens.** `scripts/release/check_signing_secrets.py` (job *Changelog
+  fragments* do CI) recusa workflow que leve um secret de assinatura a job sem
+  o environment, sem a trava, com action nao fixada, com cache, com o secret no
+  `env` do job ou interpolado no `run:`, e recusa `pull_request_target`,
+  `workflow_run`, `secrets: inherit` e `toJSON(secrets)`. No job `release`,
+  `scripts/release/verify_updater_sig.py` confere cada `.sig` contra a pubkey
+  do `tauri.conf.json` (Ed25519 do RFC 8032) antes do `latest.json`: o bundler
+  so avisa quando a chave nao e o par da pubkey, e uma chave recadastrada
+  errada publicaria atualizacoes que nenhum app aceita. No `build-android-apk`,
+  o APK so sai assinado pelo certificado SHA-256
+  `4fdb7d4b7dbef2323d866bb925861ad0d476bae34536ee082fb103fca02fa56a` (CN=GarraIA,
+  o da v0.5.4); sem a keystore no environment o job falha em vez de publicar um
+  APK com a keystore de debug, que nao atualiza o app instalado.
+- **Limite atual.** Os agentes ainda usam a credencial de administrador do
+  dono: com ela daria para aprovar a implantacao pela API ou mudar o
+  environment. Ate a separacao de identidade (abaixo), isso e regra de
+  conduta, nao controle; o ganho imediato e que nenhum PR, branch ou workflow
+  de desenvolvimento recebe a chave.
+- **Rotacao** (nao feita; so com evidencia de comprometimento ou decisao do
+  dono). Updater: publicar antes uma versao assinada pela chave atual que ja
+  traga a pubkey nova no `tauri.conf.json`, e so depois trocar o secret; sem
+  esse passo os apps instalados param de atualizar. Android: rotacao com
+  linhagem do APK Signature Scheme v3 (`apksigner rotate`) ou reinstalacao.
+
+### Agentes e credenciais
+
+Objetivo: agentes trabalham sozinhos no GitHub, mas sem autoridade para
+desligar as proprias barreiras nem publicar release nao autorizada.
+
+| Pode | Nao pode |
+|---|---|
+| ler o repositorio; criar e atualizar branches de desenvolvimento; abrir e atualizar issues e PRs; ler resultados de CI; reexecutar jobs; responder a revisoes | alterar rulesets, protecoes, environments, secrets, colaboradores ou configuracoes; aprovar o proprio trabalho; aprovar implantacao do environment `release`; criar, mover ou apagar tags `v*`; disparar `release.yml`/`deploy.yml` |
+
+Modelo de identidades:
+
+- **Uma identidade por agente, sem papel de administrador.** Preferencia: uma
+  GitHub App instalada so nos repositorios autorizados, com permissoes
+  *Contents: read & write*, *Pull requests: read & write*, *Issues: read &
+  write*, *Checks: read*, *Actions: read* (ou *write* so para reexecutar jobs),
+  *Metadata: read*, e **sem** *Administration*, *Environments*, *Secrets*,
+  *Workflows* nem *Members*. Tokens de instalacao duram uma hora. Alternativa:
+  token *fine-grained* por agente, com as mesmas permissoes e validade curta.
+  Sem a permissao *Workflows*, o agente nao consegue nem empurrar mudanca em
+  `.github/workflows/`: quem muda o mecanismo de release e o dono.
+- **A credencial de administrador nao fica ao alcance dos agentes.** Uma
+  credencial restrita nao adianta se o agente consegue ler a do dono. Ela nao
+  pode estar no `gh` nem no *credential helper* do Git do usuario em que os
+  agentes rodam, nem em variavel de ambiente, arquivo de configuracao,
+  servidor MCP ou perfil de navegador acessivel a eles. Na pratica: os agentes
+  rodam num usuario do sistema (ou container) proprio, e a sessao de
+  administrador do dono fica no usuario dele.
+- **Quando a identidade dos agentes estiver separada**, o ruleset da `main` e
+  o de `maint/**` passam a exigir uma aprovacao de alguem que nao e o autor
+  do ultimo push, com revisao de *code owner* nos caminhos do mecanismo de
+  release (`.github/workflows/`, `scripts/release/`, `SECURITY.md`), e o
+  environment `release` liga *prevent self-review*. Antes disso essas opcoes
+  travariam o fluxo: o autor e o aprovador seriam a mesma conta.
+
+**Release de manutencao** (ex.: `v0.5.5` a partir da `v0.5.4`): crie
+`maint/vX.Y` a partir da tag estavel, abra o PR do backport e do bump contra
+ela, e corte a tag no commit do merge, como na `main`. Depois, leve para a
+`main` a secao do `CHANGELOG.md` e as paginas da wiki, e apague os fragmentos
+de `changelog.d/` que a release de manutencao ja consumiu.
+
 ## 1. Preparar (via PR — o `main` é protegido)
 
 1. Bump da versão do workspace em `Cargo.toml` (`[workspace.package] version`).
@@ -223,7 +364,7 @@ git tag vX.Y.Z <sha-do-merge>   # ou no HEAD de origin/main
 git push origin vX.Y.Z
 ```
 
-**Caminho alternativo (usado nas v0.3.3/v0.3.4): `workflow_dispatch`.**
+**Caminho alternativo (usado nas v0.3.3/v0.3.4, bloqueado desde a v0.5.5 pelo ruleset de tags, ver §0): `workflow_dispatch`.**
 Actions → Release → Run workflow em `main` com `version=vX.Y.Z`. O
 `softprops/action-gh-release` cria o tag no commit do run. **Atenção:** um tag
 criado assim nasce do `GITHUB_TOKEN`, que **não dispara** workflows de

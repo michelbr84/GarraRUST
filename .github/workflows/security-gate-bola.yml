@@ -11,9 +11,9 @@ name: Security Gate (BOLA)
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'maint/**']
   push:
-    branches: [main]
+    branches: [main, 'maint/**']
   # Este job e um dos checks obrigatorios da ruleset de `main`, entao a fila
   # de merge precisa ve-lo reportar no ref temporario que ela cria. Sem este
   # trigger a fila espera para sempre. Ver docs/security/protect-main-ruleset.md.

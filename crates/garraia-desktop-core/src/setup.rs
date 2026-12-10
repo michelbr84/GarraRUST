@@ -55,6 +55,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+use crate::instalacao::{PreVoo, Situacao};
+
 mod assistente;
 pub use assistente::{Assistente, Resumo, Textos};
 
@@ -261,6 +263,22 @@ pub enum ErroTransicao {
     /// So etapa opcional pode ser pulada.
     #[error("etapa {0:?} e obrigatoria e nao pode ser pulada")]
     NaoOpcional(Etapa),
+    /// O pre-voo da preparacao tem falha obrigatoria: a etapa nao pode ser
+    /// validada com o sistema ainda bloqueado.
+    #[error("etapa {etapa:?} nao valida: pre-voo bloqueado por {bloqueios:?}")]
+    PreVooBloqueado {
+        /// A etapa (sempre [`Etapa::Preparacao`]).
+        etapa: Etapa,
+        /// As verificacoes obrigatorias que falharam, com a mensagem.
+        bloqueios: Vec<String>,
+    },
+    /// Nenhuma verificacao foi coletada: ausencia de pre-voo nao e evidencia
+    /// de que o sistema esta preparado.
+    #[error("etapa {etapa:?} nao valida: pre-voo sem nenhuma verificacao")]
+    PreVooIncompleto {
+        /// A etapa (sempre [`Etapa::Preparacao`]).
+        etapa: Etapa,
+    },
     /// [`Setup::concluir`] antes de tudo estar pronto.
     #[error("setup ainda nao esta pronto ({estado:?}); pendentes: {pendentes:?}")]
     NaoPronto {
@@ -571,6 +589,37 @@ impl Setup {
             etapa,
             &[EstadoEtapa::EmAndamento, EstadoEtapa::AguardandoAcao],
         )?;
+        self.definir(etapa, EstadoEtapa::Validado);
+        Ok(())
+    }
+
+    /// Valida a [`Etapa::Preparacao`] contra o pre-voo realmente coletado.
+    ///
+    /// Diferente de [`Setup::validar`], exige o resultado das verificacoes do
+    /// sistema: falha obrigatoria recusa a transicao e pre-voo vazio nao conta
+    /// como evidencia. Verificacao opcional que so alerta nao bloqueia.
+    pub fn validar_preparacao(&mut self, pre_voo: &PreVoo) -> Result<(), ErroTransicao> {
+        let etapa = Etapa::Preparacao;
+        self.exigir(
+            etapa,
+            &[EstadoEtapa::EmAndamento, EstadoEtapa::AguardandoAcao],
+        )?;
+        if pre_voo.verificacoes().is_empty() {
+            return Err(ErroTransicao::PreVooIncompleto { etapa });
+        }
+        let bloqueios: Vec<String> = pre_voo
+            .bloqueios()
+            .into_iter()
+            .map(|v| match &v.situacao {
+                Situacao::Falha(motivo) => format!("{}: {motivo}", v.nome),
+                // `bloqueia()` exige `Situacao::Falha`; os demais casos nao
+                // chegam aqui, mas nao inventamos mensagem vazia.
+                outra => format!("{}: {outra:?}", v.nome),
+            })
+            .collect();
+        if !bloqueios.is_empty() {
+            return Err(ErroTransicao::PreVooBloqueado { etapa, bloqueios });
+        }
         self.definir(etapa, EstadoEtapa::Validado);
         Ok(())
     }

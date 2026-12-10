@@ -397,7 +397,15 @@ impl PreVoo {
 #[cfg(test)]
 mod artefato_tests;
 #[cfg(test)]
+mod assinatura_tests;
+#[cfg(test)]
+mod atalhos_tests;
+#[cfg(test)]
 mod atualizacao_tests;
+#[cfg(test)]
+mod canais_prova_tests;
+#[cfg(test)]
+mod canais_tests;
 #[cfg(test)]
 mod download_tests;
 #[cfg(test)]
@@ -408,6 +416,10 @@ mod hardware_tests;
 mod macos_dmg_tests;
 #[cfg(test)]
 mod nuvem_tests;
+#[cfg(test)]
+mod ollama_tests;
+#[cfg(test)]
+mod pacotes_linux_tests;
 #[cfg(test)]
 mod plano_tests;
 #[cfg(test)]
@@ -422,17 +434,28 @@ mod sonda_tests;
 mod tests;
 #[cfg(test)]
 mod trava_tests;
+#[cfg(test)]
+mod verificacao_tests;
+#[cfg(test)]
+mod windows_tests;
 
 pub mod artefato;
+pub mod assinatura;
+pub mod atalhos;
 pub mod atualizacao;
+pub mod canais;
 pub mod download;
 pub mod execucao;
 pub mod hardware;
 pub mod macos_dmg;
 pub mod nuvem;
+pub mod ollama;
+pub mod pacotes_linux;
 pub mod plano;
 pub mod preservacao;
 pub mod provedor_online;
 pub mod recuperacao;
 pub mod sonda;
 pub mod trava;
+pub mod verificacao;
+pub mod windows;
