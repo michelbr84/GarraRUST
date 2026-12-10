@@ -3353,6 +3353,7 @@ dependencies = [
 name = "garraia-desktop-core"
 version = "0.5.4"
 dependencies = [
+ "libc",
  "minisign-verify",
  "serde",
  "serde_json",

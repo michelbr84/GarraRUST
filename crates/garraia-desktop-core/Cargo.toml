@@ -26,6 +26,11 @@ minisign-verify = "0.3"
 thiserror = { workspace = true }
 tracing = { workspace = true }
 
+# #2088 (S05): espaco livre do disco via `statvfs`. Ja esta no Cargo.lock
+# (garraia-cli/gateway); e so o bind de libc, sem crate de sistema nova.
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
 # Job Object do processo supervisionado (`jobobject` + `supervise`):
 # KILL_ON_JOB_CLOSE mata a arvore do sidecar quando o desktop morre de forma
 # abrupta, onde nenhum `Drop` roda — o Windows nao tem PDEATHSIG. So no
