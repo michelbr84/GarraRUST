@@ -197,7 +197,11 @@ jobs:
   # automatizavel e esta no roteiro manual (docs/desktop.md).
   onboarding-ui:
     name: UI do Assistente de Primeiro Uso (Playwright, sem gateway)
-    runs-on: ubuntu-latest
+    # Fixado: em 2026-12-10 o `ubuntu-latest` passou a resolver para o 26.04,
+    # onde o repositorio da Microsoft nao tem os pacotes de fonte que o
+    # `playwright install --with-deps` exige (fonts-unifont, xfonts-*), e o
+    # passo morria com "Unable to locate package" antes de rodar o spec.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
