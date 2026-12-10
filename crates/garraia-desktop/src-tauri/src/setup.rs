@@ -19,6 +19,8 @@
 
 use std::path::{Path, PathBuf};
 
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+
 use garraia_config::ConfigLoader;
 use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
@@ -57,6 +59,34 @@ pub fn checkpoint_ler_em(dir: &Path) -> Result<Option<CheckpointSetup>, String> 
 /// Grava o checkpoint de execução de forma atômica.
 pub fn checkpoint_gravar_em(dir: &Path, cp: &CheckpointSetup) -> Result<(), String> {
     setup::gravar_checkpoint(dir, cp).map_err(|e| format!("gravar checkpoint do Setup: {e}"))
+}
+
+// ── Janela ──────────────────────────────────────────────────────────────────
+
+/// Rótulo da janela do Setup. Casa com `windows` em `capabilities/setup.json`
+/// — sem isso a webview não tem o `core:default` e o IPC morre em silêncio.
+pub const LABEL: &str = "setup";
+
+/// Abre (ou traz para a frente) a janela do Garra Setup.
+///
+/// A janela nasce só sob demanda — nunca no boot. A tela inicial é a de
+/// "Verificar meu computador" (#2088); o resto do fluxo entra nas fatias
+/// seguintes, sem mudar este ponto de entrada.
+pub fn abrir(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(win) = app.get_webview_window(LABEL) {
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("setup.html".into()))
+        .title("Garra Setup")
+        .inner_size(480.0, 760.0)
+        .min_inner_size(420.0, 620.0)
+        .resizable(true)
+        .center()
+        .focused(true)
+        .build()?;
+    Ok(())
 }
 
 // ── Comandos IPC ────────────────────────────────────────────────────────────
