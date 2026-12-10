@@ -83,6 +83,14 @@
     ul.motivos li { font-size: 13px; color: var(--garra-muted); padding-left: 14px; position: relative; }
     ul.motivos li::before { content: "–"; position: absolute; left: 0; }
     .status { font-size: 14px; color: var(--garra-cyan); }
+    h2 { font-size: 17px; margin-top: 6px; }
+    ul.herdadas, ul.divergencias { list-style: none; display: flex; flex-direction: column; gap: 4px; }
+    ul.herdadas li { font-size: 13px; color: var(--garra-ok); padding-left: 16px; position: relative; }
+    ul.herdadas li::before { content: "✓"; position: absolute; left: 0; }
+    ul.divergencias li { font-size: 13px; color: var(--garra-warn); padding-left: 14px; position: relative; }
+    ul.divergencias li::before { content: "!"; position: absolute; left: 0; }
+    .card.aviso { border-color: rgba(255, 176, 32, .35); }
+    .resumo { font-size: 13px; color: var(--garra-text); }
     .erro {
       font-size: 14px; color: var(--garra-danger);
       background: rgba(255, 107, 107, 0.08);
@@ -136,10 +144,39 @@
 
     <div class="erro hidden" id="verificar-erro" data-testid="verificar-erro" role="alert"></div>
 
-    <div class="spacer"></div>
     <button class="btn-primario" id="btn-verificar" data-testid="btn-verificar">
       Verificar meu computador
     </button>
+
+    <h2>Atualizar o Garra</h2>
+    <p>
+      Se o Garra já está instalado, esta etapa lê o que a instalação anterior
+      deixou pronto — sem repetir idioma, destino nem nome. Nada é trocado aqui.
+    </p>
+
+    <div class="status hidden" id="preparar-status" data-testid="preparar-status" role="status">
+      Lendo o que a instalação anterior deixou pronto…
+    </div>
+
+    <div class="cards hidden" id="preparo" data-testid="preparo" aria-live="polite">
+      <div class="card" id="card-herdadas" data-testid="card-herdadas">
+        <span class="rotulo">Já herdado da instalação anterior</span>
+        <ul class="herdadas" id="preparo-herdadas" data-testid="preparo-herdadas"></ul>
+      </div>
+      <div class="card aviso hidden" id="card-divergencias" data-testid="card-divergencias">
+        <span class="rotulo">Mudou desde a última vez</span>
+        <ul class="divergencias" id="preparo-divergencias" data-testid="preparo-divergencias"></ul>
+      </div>
+      <p class="resumo" id="preparo-resumo" data-testid="preparo-resumo"></p>
+    </div>
+
+    <div class="erro hidden" id="preparar-erro" data-testid="preparar-erro" role="alert"></div>
+
+    <button class="btn-primario" id="btn-preparar" data-testid="btn-preparar">
+      Preparar atualização
+    </button>
+
+    <div class="spacer"></div>
   </div>
 
   <script src="setup.js"></script>
