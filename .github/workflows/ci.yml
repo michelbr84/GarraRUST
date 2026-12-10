@@ -2081,3 +2081,104 @@ jobs:
         # advisory-db sozinho. Mesmo flag-for-flag que o nightly
         # cargo-audit.yml.
         run: cargo audit --deny unsound
+
+  # Vigia de regressao nativo (decisao do proprietario, 2026-12-10): o macOS
+  # deixou de ser check obrigatorio, e nenhum merge pode depender do
+  # computador local. Este job roda so no push para main/maint/** (codigo da
+  # propria branch protegida, nunca de PR), depois de todos os outros:
+  #   - falha real (conclusao `failure`) em qualquer job, macOS incluido ->
+  #     abre uma issue `regression` (ou comenta na aberta da mesma branch);
+  #   - todos `success`/`skipped` -> fecha a issue aberta desta branch;
+  #   - `cancelled` (falta de runner, substituicao por commit posterior) nao
+  #     e regressao: nada acontece.
+  # Sem checkout, sem secrets; dado do evento so por `env:`. Escritas: so
+  # issues e comentarios (`issues: write`). Testes:
+  # scripts/ci/tests/test_regression_watch.py.
+  regression-watch:
+    name: Regression watch (push)
+    if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/maint/'))
+    needs: [fmt, systemd-unit-verify, agent-frontmatter-lint, whatsapp-bridge, ledger-anchors, changelog,
+            matriz-setup, dogfood-reprova-falha, installer-shellcheck, installer-powershell, clippy, cargo-deny,
+            dependency-review, gitleaks, test, unit-tests, orphan-processes, auth-integration, coverage, build,
+            msrv, android, gateway-integration, e2e, playwright, security]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - name: Abrir ou fechar a issue de regressao
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          API = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+          REPO, RUN, SHA, BRANCH = os.environ["REPO"], os.environ["RUN_ID"], os.environ["SHA"], os.environ["BRANCH"]
+          MARK = f"<!-- ci-regression:{BRANCH} -->"
+          GUARD = "<!-- main-guard -->"
+
+          def api(method, path, body=None):
+              req = urllib.request.Request(API + path, method=method,
+                                           data=None if body is None else json.dumps(body).encode(),
+                                           headers={"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+                                                    "Accept": "application/vnd.github+json",
+                                                    "X-GitHub-Api-Version": "2022-11-28"})
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return r.status, json.loads(r.read() or b"{}")
+              except urllib.error.HTTPError as e:
+                  return e.code, {}
+
+          results = {k: (v or {}).get("result") for k, v in json.loads(os.environ["NEEDS_JSON"]).items()}
+          failed = sorted(k for k, r in results.items() if r == "failure")
+          green = all(r in ("success", "skipped") for r in results.values())
+          s, issues = api("GET", f"/repos/{REPO}/issues?state=open&labels=regression&per_page=50")
+          issues = issues if s == 200 and isinstance(issues, list) else []
+          mine = next((i for i in issues if MARK in (i.get("body") or "")), None)
+          guard = next((i for i in issues if GUARD in (i.get("body") or "")), None)
+          run_url = f"https://github.com/{REPO}/actions/runs/{RUN}"
+          if failed:
+              names = []
+              for page in range(1, 4):
+                  s, d = api("GET", f"/repos/{REPO}/actions/runs/{RUN}/jobs?filter=latest&per_page=100&page={page}")
+                  jobs = (d.get("jobs") or []) if s == 200 else []
+                  names += [j["name"] for j in jobs if j.get("conclusion") == "failure"]
+                  if len(jobs) < 100:
+                      break
+              names = sorted(set(names)) or failed
+              mac = [n for n in names if "macos" in n.lower()]
+              lines = "\n".join(f"- `{n}`" for n in names)
+              note = ("\n\nInclui job macOS: o macOS nao e check obrigatorio (decisao de 2026-12-10), entao "
+                      "esta falha real nao bloqueou o merge; corrigir por PR." if mac else "")
+              text = f"Falha real no push `{SHA[:8]}` em `{BRANCH}` ([run]({run_url})):\n\n{lines}{note}"
+              target = mine or guard
+              if target:
+                  api("POST", f"/repos/{REPO}/issues/{target['number']}/comments", {"body": text})
+                  print(f"comentado em #{target['number']}: {names}")
+              else:
+                  api("POST", f"/repos/{REPO}/labels", {"name": "regression", "color": "b60205",
+                                                       "description": "main broke after a merge"})
+                  s, new = api("POST", f"/repos/{REPO}/issues", {
+                      "title": f"Regressao em {BRANCH}: {len(names)} job(s) falharam em {SHA[:8]}",
+                      "body": f"{MARK}\n{text}\n\nCorrecao ou reversao por PR, nunca push direto. Esta issue "
+                              "fecha sozinha no primeiro push desta branch com todos os jobs verdes.",
+                      "labels": ["regression"]})
+                  print(f"issue aberta: #{new.get('number')} (HTTP {s}): {names}")
+          elif green and mine:
+              api("POST", f"/repos/{REPO}/issues/{mine['number']}/comments",
+                  {"body": f"`{BRANCH}` verde de novo em `{SHA[:8]}` ([run]({run_url})): todos os jobs passaram."})
+              api("PATCH", f"/repos/{REPO}/issues/{mine['number']}", {"state": "closed"})
+              print(f"issue #{mine['number']} fechada")
+          else:
+              print(f"nada a fazer: falhas={failed}, verde={green}, issue aberta={bool(mine)}")
+          PY
