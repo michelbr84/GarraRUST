@@ -5,7 +5,9 @@
 // escondido atras de "no meu host tem".
 
 use super::hardware::{Arquitetura, GpuInformado, RuntimeLocal, vram_de_informacao_nvidia};
-use super::sonda_host::{HostReal, LeitorHost, RaizesHost, gpu_do_host, sondar};
+#[cfg(unix)]
+use super::sonda_host::HostReal;
+use super::sonda_host::{LeitorHost, RaizesHost, gpu_do_host, sondar};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
