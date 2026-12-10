@@ -10,3 +10,7 @@
   estourar o prazo, a tela recebe tudo `desconhecido` em vez de travar. Doze testes
   novos com host falso (nenhum lê `/proc` da máquina) e dois de I/O real em árvore
   temporária.
+- **Garra Setup (#2088, S05):** no macOS a RAM total passa a vir de `sysctl -n hw.memsize`
+  (`ram_de_sysctl`, valor 0 ou fora de `u64` = desconhecido, nunca zero), em vez de sair
+  sempre `desconhecido` por falta de `/proc/meminfo`. É o que alimenta a memória unificada
+  do Apple Silicon na recomendação de modelo local.

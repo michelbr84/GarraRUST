@@ -21,6 +21,7 @@ struct Falso {
     threads: Option<u32>,
     disco: Option<u64>,
     ollama: Option<Vec<String>>,
+    ram: Option<u64>,
 }
 
 impl Default for Falso {
@@ -34,6 +35,7 @@ impl Default for Falso {
             threads: None,
             disco: None,
             ollama: None,
+            ram: None,
         }
     }
 }
@@ -71,6 +73,10 @@ impl LeitorHost for Falso {
 
     fn arquitetura(&self) -> Arquitetura {
         self.arch
+    }
+
+    fn ram_bytes(&self) -> Option<u64> {
+        self.ram
     }
 
     fn threads_logicas(&self) -> Option<u32> {
@@ -115,6 +121,19 @@ fn meminfo_do_host_vira_ram_e_threads() {
             modelos: vec!["qwen2.5:7b".into()]
         }
     );
+}
+
+#[test]
+fn ram_da_plataforma_vale_quando_nao_ha_meminfo() {
+    // macOS nao tem /proc: `sysctl hw.memsize` chega por `ram_bytes()`. O
+    // retrato tem de usar essa fonte, senao toda Mac cai em "desconhecida" e
+    // a recomendacao de modelo local perde a memoria unificada.
+    let f = Falso::linux()
+        .with_ram(64 * 1024 * 1024 * 1024)
+        .with_threads(10);
+    let s = sondar(&f, &raizes(), PRAZO);
+    assert_eq!(s.ram_bytes, Some(64 * 1024 * 1024 * 1024));
+    assert_eq!(s.cpu_logical, Some(10));
 }
 
 #[test]
@@ -295,6 +314,11 @@ fn disco_livre_real_e_positivo() {
 impl Falso {
     fn with_threads(mut self, n: u32) -> Self {
         self.threads = Some(n);
+        self
+    }
+
+    fn with_ram(mut self, bytes: u64) -> Self {
+        self.ram = Some(bytes);
         self
     }
 

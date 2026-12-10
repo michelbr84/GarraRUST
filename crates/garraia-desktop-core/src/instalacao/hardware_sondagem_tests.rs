@@ -6,7 +6,7 @@
 
 use super::hardware::{
     Arquitetura, GpuInformado, SistemaObservado, arquitetura_do_alvo, compor, gpu_de_vendor,
-    ram_de_meminfo, vram_de_sysfs,
+    ram_de_meminfo, ram_de_sysctl, vram_de_sysfs,
 };
 
 #[test]
@@ -24,6 +24,26 @@ fn meminfo_sem_unidade_ou_ausente_nao_vira_numero() {
     assert_eq!(ram_de_meminfo("MemTotal:    kB\n"), None);
     // Valor ilegível não pode virar zero silencioso.
     assert_eq!(ram_de_meminfo("MemTotal: muitas kB\n"), None);
+}
+
+#[test]
+fn sysctl_hw_memsize_em_bytes_vira_bytes() {
+    // `sysctl -n hw.memsize` imprime o inteiro em bytes, sem unidade.
+    assert_eq!(ram_de_sysctl("17179869184\n"), Some(17_179_869_184));
+    assert_eq!(ram_de_sysctl("34359738368"), Some(34_359_738_368));
+}
+
+#[test]
+fn sysctl_zero_ou_lixo_nao_vira_memoria() {
+    // 0 é "a sonda nao concluiu", nunca "maquina sem RAM"; e um valor maior
+    // que u64 nao pode saturar silenciosamente.
+    assert_eq!(ram_de_sysctl("0\n"), None);
+    assert_eq!(ram_de_sysctl(""), None);
+    assert_eq!(ram_de_sysctl("n/a\n"), None);
+    assert_eq!(ram_de_sysctl("99999999999999999999999\n"), None);
+    // Unidade no texto (ex.: saida de `sysctl hw.memsize` com nome) nao
+    // pode ser lida como bytes.
+    assert_eq!(ram_de_sysctl("hw.memsize: 17179869184"), None);
 }
 
 #[test]

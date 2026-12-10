@@ -588,6 +588,19 @@ pub fn ram_de_meminfo(texto: &str) -> Option<u64> {
     valor.checked_mul(1024)
 }
 
+/// RAM total reportada por `sysctl -n hw.memsize` no macOS, em **bytes**.
+///
+/// O comando imprime so o inteiro, sem unidade; qualquer outro formato
+/// (nome do MIB junto, unidade, texto) devolve `None` em vez de um numero
+/// que nao e byte. Zero tambem, pela mesma regra do `meminfo`: 0 significa
+/// "a sonda nao concluiu", nao "maquina sem RAM".
+pub fn ram_de_sysctl(saida: &str) -> Option<u64> {
+    match saida.trim().parse::<u64>().ok()? {
+        0 => None,
+        bytes => Some(bytes),
+    }
+}
+
 /// VRAM reportada em `mem_info_vram_total`. `0` e "o driver nao reporta",
 /// nao "zero byte de VRAM".
 pub fn vram_de_sysfs(texto: &str) -> Option<u64> {

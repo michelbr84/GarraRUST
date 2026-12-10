@@ -66,6 +66,12 @@ pub trait LeitorHost {
     fn subdiretorios(&self, dir: &Path) -> Vec<PathBuf>;
     /// Arquitetura do processo em execução.
     fn arquitetura(&self) -> Arquitetura;
+    /// RAM total em bytes, quando a plataforma não a expõe por arquivo (macOS
+    /// via `sysctl hw.memsize`). `None` = não perguntado; o `meminfo` ainda é
+    /// consultado como fonte primária no Linux.
+    fn ram_bytes(&self) -> Option<u64> {
+        None
+    }
     /// Número de threads lógicas (não núcleos físicos: é o que o runtime usa).
     fn threads_logicas(&self) -> Option<u32>;
     /// Espaço livre no sistema de arquivos que contém o caminho.
@@ -113,6 +119,29 @@ impl LeitorHost for HostReal {
 
     fn arquitetura(&self) -> Arquitetura {
         arquitetura_do_alvo(std::env::consts::ARCH)
+    }
+
+    fn ram_bytes(&self) -> Option<u64> {
+        #[cfg(target_os = "macos")]
+        {
+            // macOS nao publica /proc/meminfo; o total vem do sysctl. Saida
+            // ilegivel ou exit nao-zero vira None — nunca um numero inventado.
+            let saida = std::process::Command::new("sysctl")
+                .args(["-n", "hw.memsize"])
+                .output()
+                .ok()?;
+            if !saida.status.success() {
+                return None;
+            }
+            super::hardware::ram_de_sysctl(&String::from_utf8_lossy(&saida.stdout))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            // Linux: mesma fonte de `sondar` (parametrizada em RaizesHost);
+            // Windows: nao ha fonte por arquivo nesta fatia.
+            self.texto(&self.raizes.meminfo)
+                .and_then(|t| super::hardware::ram_de_meminfo(&t))
+        }
     }
 
     fn threads_logicas(&self) -> Option<u32> {
@@ -248,9 +277,13 @@ pub fn gpu_do_host(
 /// que pode demorar (o Ollama na porta 11434).
 pub fn sondar(leitor: &dyn LeitorHost, raizes: &RaizesHost, prazo: Duration) -> SistemaObservado {
     let arch = leitor.arquitetura();
-    let ram = leitor
-        .texto(&raizes.meminfo)
-        .and_then(|t| ram_de_meminfo(&t));
+    // Fonte primária da plataforma (macOS: `sysctl hw.memsize`); o `meminfo`
+    // continua valendo como fonte no Linux e nos dublês de teste.
+    let ram = leitor.ram_bytes().or_else(|| {
+        leitor
+            .texto(&raizes.meminfo)
+            .and_then(|t| ram_de_meminfo(&t))
+    });
     let gpu = gpu_do_host(leitor, raizes, std::env::consts::OS, ram);
     let runtime = match leitor.ollama(prazo) {
         Some(modelos) => RuntimeLocal::OllamaRodando { modelos },
