@@ -52,6 +52,24 @@ packages".
   that runs in the `release` environment after `verify-release-commit`. CI for
   pull requests signs with a throwaway key (`scripts/ci/ephemeral-updater-key.sh`)
   or the debug keystore. `scripts/release/check_signing_secrets.py` enforces this.
+- Write to GitHub only with the agents' GitHub App tokens (1 hour, one
+  repository) from the local token issuer, never with the owner's login or a
+  personal token. The App cannot edit workflow files: a change under
+  `.github/workflows/` is proposed in the pull request description and applied
+  by the owner.
+- Merge policy (owner's permanent decision): zero required human approvals.
+  Enable auto-merge on your authorised pull request with the App; it lands when
+  every required check passes. Never disable, skip, forge or work around a
+  required check to get a merge. Keep `main` green: a regression gets an issue
+  and a fix or revert pull request, never a direct push. Merge is not release:
+  tags, the `release` environment and signing stay with the owner.
+- CI infrastructure availability (owner's permanent decision, 2026-12-09): a
+  job GitHub could not give a runner (for example macOS, "not acquired by
+  Runner") gets up to 2 automatic retries and then a note on the pull request;
+  it never blocks a merge forever and is never reported as passed. A real code
+  or security failure, on any platform, blocks and must be fixed. Say
+  "not tested" when a test did not run. Policy and the `macOS gate` check:
+  [docs/ci/disponibilidade-de-infraestrutura.md](docs/ci/disponibilidade-de-infraestrutura.md).
 - Never print, log or commit a credential. Use fictitious data in tests.
 - The access model and its current limits are described in
   [docs/releasing.md](docs/releasing.md#agentes-e-credenciais).
