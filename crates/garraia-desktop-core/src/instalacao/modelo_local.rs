@@ -251,10 +251,15 @@ fn mesmo(a: &str, b: &str) -> bool {
 }
 
 /// Conveniência para a interface: o servidor observado vira plano.
+///
+/// O erro do adaptador **não** é engolido: um servidor incompatível precisa
+/// chegar à tela como erro, porque um plano vazio é indistinguível de "nada a
+/// fazer" e deixaria o Setup seguir para a prova contra um servidor que não
+/// fala o protocolo suportado.
 pub fn plano_para(
     sistema: super::ollama::Sistema,
     estado: &EstadoServidor,
     modelo: &str,
-) -> Vec<Passo> {
-    super::ollama::planejar(sistema, estado, modelo).unwrap_or_default()
+) -> Result<Vec<Passo>, super::ollama::ErroOllama> {
+    super::ollama::planejar(sistema, estado, modelo)
 }

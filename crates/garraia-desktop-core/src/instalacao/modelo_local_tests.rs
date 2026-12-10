@@ -46,7 +46,8 @@ fn download_interrompido_retoma_com_o_parcial() {
             modelos: vec![],
         },
         "qwen3:8b",
-    );
+    )
+    .expect("plano valido");
     assert_eq!(j.preparar_download(&plano), Etapa::Download);
     j.alimentar(r#"{"status":"pulling","digest":"sha256:a","total":100,"completed":40}"#)
         .unwrap();
@@ -67,7 +68,8 @@ fn download_concluido_nao_e_resposta() {
             modelos: vec![],
         },
         "qwen3:8b",
-    );
+    )
+    .expect("plano valido");
     j.preparar_download(&plano);
     j.alimentar(r#"{"status":"success"}"#).unwrap();
     assert_eq!(j.fechar_download(), Etapa::Prova);
@@ -84,7 +86,8 @@ fn modelo_ja_integro_nao_baixa_de_novo() {
             modelos: vec!["qwen3:8b".into()],
         },
         "qwen3:8b",
-    );
+    )
+    .expect("plano valido");
     assert_eq!(
         plano,
         vec![Passo::Verificar {
@@ -144,4 +147,25 @@ fn retomar_sem_interrupcao_e_erro_de_etapa() {
         j.retomar(),
         Err(ErroJornada::EtapaInvalida { .. })
     ));
+}
+
+#[test]
+fn servidor_incompativel_nao_vira_plano_vazio() {
+    // Um servidor fora do esquema suportado precisa chegar à tela como erro:
+    // plano vazio é indistinguível de "nada a fazer" e faria o Setup seguir
+    // para a prova contra um servidor que não fala o protocolo.
+    let erro = plano_para(
+        Sistema::Linux,
+        &EstadoServidor::Incompativel {
+            detalhe: "responde na porta mas nao e Ollama".into(),
+        },
+        "qwen3:8b",
+    )
+    .expect_err("servidor incompativel nao pode virar plano");
+    assert_eq!(
+        erro,
+        super::ollama::ErroOllama::ServidorIncompativel {
+            detalhe: "responde na porta mas nao e Ollama".into()
+        }
+    );
 }
