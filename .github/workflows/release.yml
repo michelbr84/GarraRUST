@@ -496,19 +496,18 @@ jobs:
         # outro (keystore recadastrada errada, ou a de debug) instala, mas nao
         # atualiza o app de quem ja tem o Garra Mobile: o job falha e o APK nao
         # e publicado. Trocar este valor so numa rotacao planejada da chave.
+        # O script le a saida do apksigner em todos os formatos conhecidos (o
+        # build-tools 37 mudou a linha do certificado e derrubou a checagem
+        # em shell na v0.5.5-rc1) e tem testes em scripts/release/tests.
         env:
           EXPECTED_CERT_SHA256: 4fdb7d4b7dbef2323d866bb925861ad0d476bae34536ee082fb103fca02fa56a
         run: |
           set -euo pipefail
           apksigner="$(ls -d "${ANDROID_HOME}"/build-tools/*/ | sort -V | tail -1)apksigner"
-          certs="$("$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk)"
-          signers="$(printf '%s\n' "$certs" | grep -c '^Signer #[0-9]* certificate SHA-256 digest: ' || true)"
-          got="$(printf '%s\n' "$certs" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
-          if [ "$signers" != 1 ] || [ "$got" != "$EXPECTED_CERT_SHA256" ]; then
-            echo "::error ::APK assinado por '${got}' (${signers} signatario(s)); os apps instalados confiam em ${EXPECTED_CERT_SHA256}"
-            exit 1
-          fi
-          echo "APK assinado pelo certificado de release (${got})"
+          python3 "${GITHUB_WORKSPACE}/scripts/release/verify_apk_cert.py" \
+            --apksigner "$apksigner" \
+            --apk build/app/outputs/flutter-apk/app-release.apk \
+            --expected "$EXPECTED_CERT_SHA256"
 
       - name: Package APK
         run: |
