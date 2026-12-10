@@ -25,6 +25,12 @@ name: CI infra gate
 #   - Nunca apresenta teste nao executado como aprovado: sem validacao macOS o
 #     check do gate fica `neutral` (nao `success`), o job cancelado continua
 #     `cancelled` e o PR recebe uma observacao.
+#   - Commit de main/maint cujo CI foi cancelado porque o de um commit posterior
+#     da mesma branch o substituiu (grupo de concorrencia) fica SUPERSEDED:
+#     check `cancelled`, nunca `success`/`neutral`, e so com todas as provas
+#     (commit posterior na branch, run dele no mesmo grupo criado ate 120 s
+#     antes do cancelamento, nenhuma falha real no run). O topo da branch e o
+#     head de PR nunca sao SUPERSEDED.
 #   - Dado do evento chega ao script por `env:`, nunca interpolado no codigo.
 #   - Escritas possiveis, e so estas: rerun de job (actions), check run do
 #     gate (checks), comentario de observacao no PR (pull-requests).
@@ -91,6 +97,13 @@ jobs:
           NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts"
           FAILED = ("failure", "timed_out", "startup_failure")
           POLICY = "docs/ci/disponibilidade-de-infraestrutura.md"
+          # SUPERSEDED: o GitHub cancela o run de push que espera no grupo de concorrencia
+          # (CI-refs/heads/<branch>) quando o de um commit posterior entra no grupo. O run
+          # cancelado na fila nao tem jobs nem anotacoes: a prova e o run do commit posterior
+          # criado, no mesmo grupo, ate SUPERSEDED_WINDOW segundos antes do cancelamento.
+          SUPERSEDED_WINDOW = 120
+          CLOCK_SKEW = 2
+          CONCURRENCY_CANCEL = "higher priority waiting request"
 
           reruns = 0
           write_errors = []
@@ -181,6 +194,75 @@ jobs:
               d = get(f"/repos/{REPO}/actions/workflows/{CI_WORKFLOW}/runs?head_sha={sha}&per_page=20")
               runs = d.get("workflow_runs") or []
               return max(runs, key=lambda r: (r.get("created_at") or "", r["id"])) if runs else None
+
+
+          def ts(value):
+              return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+          def descends(base, head):
+              """head e um commit posterior a base no mesmo historico (base e ancestral de head)."""
+              s, d = api("GET", f"/repos/{REPO}/compare/{base}...{head}")
+              return s == 200 and d.get("status") == "ahead" and d.get("behind_by") == 0
+
+
+          def superseded(sha, run):
+              """(evidencias, "") se o CI deste commit foi substituido pelo de um commit posterior
+              da mesma branch, com TODAS as provas; senao (None, motivo). Nunca vale para o topo
+              da branch nem para o head de um PR: esses continuam avaliados normalmente."""
+              branch = run.get("head_branch") or ""
+              if run.get("status") != "completed" or run.get("conclusion") != "cancelled":
+                  return None, "o run do CI nao foi cancelado"
+              if run.get("event") != "push" or not PROTECTED_BASE.match(branch):
+                  return None, "substituicao so vale para push em main/maint/**, nunca para o head de um PR"
+              # Nenhuma falha real ja registrada fica escondida: todas as tentativas do run.
+              all_jobs = []
+              for page in range(1, 11):
+                  d = get(f"/repos/{REPO}/actions/runs/{run['id']}/jobs?filter=all&per_page=100&page={page}")
+                  all_jobs += d.get("jobs") or []
+                  if len(d.get("jobs") or []) < 100:
+                      break
+              failed = sorted({str(j.get("name")) for j in all_jobs if j.get("conclusion") in FAILED})
+              if failed:
+                  return None, "o run tem falha real registrada: " + ", ".join(failed)
+              # 1. Commit posterior na mesma branch, que continua descendendo deste.
+              head = (get(f"/repos/{REPO}/branches/{urllib.parse.quote(branch, safe='')}").get("commit") or {}).get("sha")
+              if not head or head == sha:
+                  return None, f"o commit e o topo de {branch}: o CI dele tem de rodar"
+              if not descends(sha, head):
+                  return None, f"o topo de {branch} nao descende deste commit"
+              # 2. A execucao foi substituida de fato, e 3. pelo run proprio de um commit posterior:
+              #    mesmo workflow, push, mesma branch (o mesmo grupo de concorrencia).
+              cancelled_at = ts(run["updated_at"])
+              q = urllib.parse.urlencode({"branch": branch, "event": "push", "per_page": 100,
+                                          "created": ">=" + run["created_at"]})
+              later = [r for r in get(f"/repos/{REPO}/actions/workflows/{CI_WORKFLOW}/runs?{q}").get("workflow_runs") or []
+                       if r["id"] != run["id"] and r.get("head_sha") != sha and r.get("event") == "push"
+                       and r.get("head_branch") == branch and r.get("created_at")]
+              by_ann = [j for j in all_jobs if j.get("conclusion") == "cancelled"
+                        and any(CONCURRENCY_CANCEL in m for m in annotations(j["id"]))]
+              found = []
+              for r in later:
+                  gap = (cancelled_at - ts(r["created_at"])).total_seconds()
+                  if gap < -CLOCK_SKEW:
+                      continue  # criado depois do cancelamento: nao foi ele que substituiu
+                  if by_ann:
+                      proof = f"anotacao do GitHub \"{CONCURRENCY_CANCEL}\" em {len(by_ann)} job(s) cancelado(s)"
+                  elif not all_jobs and gap <= SUPERSEDED_WINDOW:
+                      proof = (f"o run estava na fila (nenhum job criado) e foi cancelado {gap:.0f}s depois de o "
+                               "run do commit posterior entrar no mesmo grupo de concorrencia")
+                  else:
+                      continue
+                  found.append((abs(gap), r, gap, proof))
+              for _, r, gap, proof in sorted(found, key=lambda x: (x[0], x[1]["id"])):
+                  if descends(sha, r["head_sha"]):
+                      return {"branch": branch, "head": head, "run": run["id"], "run_url": run.get("html_url", ""),
+                              "created": run["created_at"], "cancelled": run["updated_at"], "jobs": len(all_jobs),
+                              "by_sha": r["head_sha"], "by_run": r["id"], "by_url": r.get("html_url", ""),
+                              "by_created": r["created_at"], "gap": gap, "proof": proof}, ""
+              if not later:
+                  return None, "nenhum commit posterior da branch tem run proprio do CI"
+              return None, "cancelamento sem prova de substituicao por um commit posterior"
 
 
           def latest_gate(sha):
@@ -300,13 +382,29 @@ jobs:
               def of(kind):
                   return ", ".join(sorted(j.get("name") for j, k, _ in rows if k == kind))
 
+              # Run cancelado: so vira SUPERSEDED com todas as provas da substituicao; falha
+              # real no macOS nunca e reavaliada como substituicao.
+              cancelled_run = done and run.get("conclusion") == "cancelled"
+              sup, sup_why = None, ""
+              if cancelled_run and "CODE_FAILURE" not in kinds and (missing or "NOT_TESTED" in kinds):
+                  sup, sup_why = superseded(sha, run)
+
               action, notes = "", []
-              if done and missing:
+              if sup:
+                  # `cancelled`, nunca `success` nem `neutral`: o macOS nao foi testado neste commit,
+                  # e o verify-release-commit nao aceita `cancelled` (o SHA de uma release precisa
+                  # do proprio CI). O vigia de regressao nao trata `cancelled` como regressao.
+                  status, concl = "completed", "cancelled"
+                  title = (f"SUPERSEDED: CI substituido pelo do commit posterior {sup['by_sha'][:12]} "
+                           f"(run {sup['by_run']}); macOS NAO validado neste commit")
+              elif done and missing and cancelled_run and not jobs:
+                  status, concl, title = "completed", "failure", f"NOT_TESTED: CI cancelado antes de criar os jobs ({sup_why})"
+              elif done and missing:
                   status, concl, title = "completed", "failure", "CONFIGURATION_FAILURE: job macOS esperado ausente do CI: " + ", ".join(missing)
               elif "CODE_FAILURE" in kinds:
                   status, concl, title = "completed", "failure", "CODE_FAILURE no macOS: " + of("CODE_FAILURE")
               elif "NOT_TESTED" in kinds:
-                  status, concl, title = "completed", "failure", "NOT_TESTED no macOS sem falta de runner comprovada: " + of("NOT_TESTED")
+                  status, concl, title = "completed", "failure", "NOT_TESTED no macOS sem falta de runner comprovada: " + of("NOT_TESTED") + (f" ({sup_why})" if sup_why else "")
               elif "PENDING" in kinds or not done:
                   status, concl, title = "in_progress", None, "Aguardando os jobs macOS do CI"
               elif "INFRASTRUCTURE_UNAVAILABLE" in kinds:
@@ -333,7 +431,22 @@ jobs:
                   if other:
                       action = retry(run, jobs, other)
 
-              body = "\n".join([
+              evidence = [] if not sup else [
+                  "**SUPERSEDED**: o CI deste commit foi substituido pelo de um commit posterior da mesma "
+                  "branch. Provas:", "",
+                  f"- commit posterior na mesma branch: `{sup['branch']}` esta em `{sup['head'][:12]}`, que "
+                  "descende deste commit;",
+                  f"- execucao substituida: [run {sup['run']}]({sup['run_url']}), criado {sup['created']}, "
+                  f"cancelado {sup['cancelled']}, {sup['jobs']} job(s); {sup['proof']};",
+                  f"- o commit posterior tem CI proprio: [run {sup['by_run']}]({sup['by_url']}) do commit "
+                  f"`{sup['by_sha'][:12]}`, criado {sup['by_created']};",
+                  "- nenhuma falha real registrada no run substituido (todas as tentativas).", "",
+                  "`cancelled` neste check NAO e aprovacao: o macOS nao foi testado neste commit. O commit "
+                  "posterior e avaliado pelo proprio CI. Para uma release, o SHA exato publicado precisa do "
+                  "proprio CI (o `verify-release-commit` nao aceita `cancelled`): reexecute o CI deste commit "
+                  "e o gate o reavalia.", "",
+              ]
+              body = "\n".join(evidence + [
                   table(rows, run), "",
                   f"Acao: {action}" if action else "",
                   "`neutral` neste check NAO e aprovacao: significa que o macOS nao foi validado por falta "
@@ -353,7 +466,8 @@ jobs:
                       f"Politica: `{POLICY}`.",
                   ]))
               return {"sha": sha, "run": run["id"], "attempt": attempt, "title": title,
-                      "conclusion": concl or status, "action": action, "gate": gate, "notes": notes}
+                      "conclusion": concl or status, "action": action, "gate": gate, "notes": notes,
+                      "superseded_by": sup["by_sha"] if sup else None}
 
 
           def targets():

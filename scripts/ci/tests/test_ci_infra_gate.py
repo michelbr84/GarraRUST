@@ -55,19 +55,43 @@ class Fake:
         self.comments: dict[int, list] = {}
         self.open_prs: list[dict] = []
         self.branch_heads: dict[str, list[str]] = {"main": []}
+        # historico linear por branch, do mais antigo ao topo (compare e branches/<b>)
+        self.history: dict[str, list[str]] = {}
+        self.all_jobs: dict[int, list] = {}
         self.writes: list[tuple[str, str, object]] = []
         self.rerun_status = 201
         self.next_id = 1000
 
-    def run(self, id_, jobs, attempt=1, status="completed", sha=SHA, pr=7):
+    def run(self, id_, jobs, attempt=1, status="completed", sha=SHA, pr=7, conclusion=None,
+            event="pull_request", branch="feature/x", created=None, updated=None):
+        created = created or f"2026-12-09T00:00:{id_ % 60:02d}Z"
         self.runs[id_] = {"id": id_, "head_sha": sha, "status": status, "run_attempt": attempt,
-                          "path": ".github/workflows/ci.yml", "created_at": f"2026-12-09T00:00:{id_ % 60:02d}Z",
+                          "conclusion": conclusion, "event": event, "head_branch": branch,
+                          "path": ".github/workflows/ci.yml", "created_at": created,
+                          "updated_at": updated or created,
                           "html_url": f"https://x/run/{id_}",
                           "pull_requests": [{"number": pr}] if pr else []}
         self.jobs[id_] = jobs
         for j in jobs:
             if j["conclusion"] == "cancelled" and not j["runner_id"]:
                 self.ann.setdefault(j["id"], [NOT_ACQUIRED])
+
+    def push_run(self, id_, sha, jobs=(), conclusion="cancelled", created="2026-12-09T22:09:36Z",
+                 updated=None, branch="main", status="completed", attempt=1):
+        """Run do CI de push numa branch protegida (sem PR)."""
+        self.run(id_, list(jobs), sha=sha, pr=None, conclusion=conclusion, event="push", branch=branch,
+                 created=created, updated=updated, status=status, attempt=attempt)
+
+    def compare(self, base, head):
+        for h in self.history.values():
+            if base in h and head in h:
+                i, j = h.index(base), h.index(head)
+                if j > i:
+                    return {"status": "ahead", "ahead_by": j - i, "behind_by": 0}
+                if j == i:
+                    return {"status": "identical", "ahead_by": 0, "behind_by": 0}
+                return {"status": "behind", "ahead_by": 0, "behind_by": i - j}
+        return {"status": "diverged", "ahead_by": 1, "behind_by": 1}
 
     def handle(self, method, url, body):
         u = urlparse(url)
@@ -78,12 +102,29 @@ class Fake:
         if method == "GET" and (m := re.fullmatch(pre + r"/actions/runs/(\d+)", p)):
             return 200, self.runs[int(m[1])]
         if method == "GET" and (m := re.fullmatch(pre + r"/actions/runs/(\d+)/jobs", p)):
-            return 200, {"jobs": self.jobs[int(m[1])]}
+            rid = int(m[1])
+            if q.get("filter") == ["all"]:
+                return 200, {"jobs": self.all_jobs.get(rid, self.jobs[rid])}
+            return 200, {"jobs": self.jobs[rid]}
         if method == "GET" and (m := re.fullmatch(pre + r"/check-runs/(\d+)/annotations", p)):
             return 200, [{"message": a} for a in self.ann.get(int(m[1]), [])]
         if method == "GET" and p == pre + "/actions/workflows/ci.yml/runs":
-            sha = q["head_sha"][0]
-            return 200, {"workflow_runs": [r for r in self.runs.values() if r["head_sha"] == sha]}
+            runs = list(self.runs.values())
+            if "head_sha" in q:
+                runs = [r for r in runs if r["head_sha"] == q["head_sha"][0]]
+            if "branch" in q:
+                runs = [r for r in runs if r["head_branch"] == q["branch"][0]]
+            if "event" in q:
+                runs = [r for r in runs if r["event"] == q["event"][0]]
+            if "created" in q:
+                assert q["created"][0].startswith(">=")
+                runs = [r for r in runs if r["created_at"] >= q["created"][0][2:]]
+            return 200, {"workflow_runs": runs}
+        if method == "GET" and (m := re.fullmatch(pre + r"/branches/(.+)", p)):
+            h = self.history.get(m[1].replace("%2F", "/"))
+            return (200, {"commit": {"sha": h[-1]}}) if h else (404, {"message": "Branch not found"})
+        if method == "GET" and (m := re.fullmatch(pre + r"/compare/(\w+)\.\.\.(\w+)", p)):
+            return 200, self.compare(m[1], m[2])
         if method == "GET" and (m := re.fullmatch(pre + r"/commits/(\w+)/check-runs", p)):
             assert q["check_name"] == ["macOS gate"] and q["app_id"] == ["15368"]
             return 200, {"check_runs": [c for c in self.checks if c["head_sha"] == m[1]]}
@@ -405,3 +446,183 @@ def test_script_so_escreve_nas_rotas_previstas():
                "/repos/{REPO}/actions/jobs/{target['id']}/rerun", "/repos/{REPO}/issues/{n}/comments"}
     assert writes and {p for _, p in writes} <= allowed
     assert "${{" not in code
+
+
+# --- SUPERSEDED: CI substituido pelo de um commit posterior da mesma branch ---------
+#
+# Caso real (main, 2026-12-09): o run de push de 9d7ff676 esperava no grupo
+# "CI-refs/heads/main" e foi cancelado 1 s depois de o run de b3eaab71 entrar no
+# grupo. O run cancelado na fila nao tem jobs nem anotacoes. Antes desta regra o gate
+# publicava CONFIGURATION_FAILURE, e o vigia de regressao veria uma falha falsa.
+
+B, C = "b" * 40, "c" * 40
+CONCURRENCY_ANN = "Canceling since a higher priority waiting request for 'CI-refs/heads/main' exists"
+
+
+def superseded_setup(fake):
+    fake.history = {"main": [SHA, B]}
+    fake.push_run(10, SHA, created="2026-12-09T22:09:36Z", updated="2026-12-09T22:11:30Z")
+    fake.push_run(11, B, jobs=ci_jobs(job(3, "Unit tests (macos-latest)", status="queued", conclusion=None)),
+                  conclusion=None, status="in_progress", created="2026-12-09T22:11:29Z")
+
+
+def verify_commit_module():
+    import importlib.util
+    path = Path(__file__).resolve().parents[3] / "scripts" / "release" / "verify_commit.py"
+    spec = importlib.util.spec_from_file_location("verify_commit_for_gate", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_ci_substituido_por_commit_posterior_vira_superseded_e_nao_failure(fake, tmp_path):
+    superseded_setup(fake)
+    r = run_gate(fake, tmp_path)
+    assert r.returncode == 0, r.stderr
+    g = fake.gate()
+    # cancelled: nem failure (alarme falso), nem success/neutral (teste nao executado)
+    assert (g["status"], g["conclusion"]) == ("completed", "cancelled")
+    assert g["output"]["title"].startswith("SUPERSEDED") and B[:12] in g["output"]["title"]
+    assert "NAO validado" in g["output"]["title"]
+    s = g["output"]["summary"]
+    assert "run 11" in s and "1s depois" in s and "nenhuma falha real" in s and "descende" in s
+    assert fake.reruns() == [] and fake.comments == {}
+
+
+def test_topo_da_branch_nunca_e_superseded(fake, tmp_path):
+    fake.history = {"main": [SHA]}
+    fake.push_run(10, SHA, updated="2026-12-09T22:11:30Z")
+    run_gate(fake, tmp_path)
+    g = fake.gate()
+    assert g["conclusion"] == "failure" and g["output"]["title"].startswith("NOT_TESTED")
+    assert "topo de main" in g["output"]["title"]
+
+
+@pytest.mark.parametrize("later_created", [
+    "2026-12-09T23:49:05Z",   # o run do commit posterior entrou depois do cancelamento (caso b3eaab71)
+    "2026-12-09T22:20:00Z",   # entrou 31 min antes do cancelamento: nao foi ele que substituiu
+])
+def test_cancelamento_sem_run_novo_no_momento_nao_e_superseded(fake, tmp_path, later_created):
+    fake.history = {"main": [SHA, B]}
+    fake.push_run(10, SHA, created="2026-12-09T22:11:29Z", updated="2026-12-09T22:51:52Z")
+    fake.push_run(11, B, jobs=ci_jobs(job(3, "Unit tests (macos-latest)")), conclusion="success",
+                  created=later_created)
+    run_gate(fake, tmp_path)
+    g = fake.gate()
+    assert g["conclusion"] == "failure" and "sem prova de substituicao" in g["output"]["title"]
+
+
+def test_commit_posterior_sem_ci_proprio_nao_substitui(fake, tmp_path):
+    fake.history = {"main": [SHA, B]}
+    fake.push_run(10, SHA, updated="2026-12-09T22:11:30Z")
+    run_gate(fake, tmp_path)
+    g = fake.gate()
+    assert g["conclusion"] == "failure" and "nenhum commit posterior" in g["output"]["title"]
+
+
+def test_falha_real_registrada_no_run_nunca_fica_escondida(fake, tmp_path):
+    # tentativa 1 falhou de verdade; a tentativa 2 ficou na fila e foi cancelada
+    superseded_setup(fake)
+    fake.runs[10]["run_attempt"] = 2
+    fake.all_jobs[10] = [job(1, "Format Check", macos=False, conclusion="failure")]
+    run_gate(fake, tmp_path)
+    g = fake.gate()
+    assert g["conclusion"] == "failure"
+    assert "falha real registrada: Format Check" in g["output"]["title"]
+
+
+def test_falha_real_no_macos_de_run_cancelado_continua_code_failure(fake, tmp_path):
+    superseded_setup(fake)
+    fake.jobs[10] = ci_jobs(job(3, "Unit tests (macos-latest)", conclusion="failure"))
+    run_gate(fake, tmp_path)
+    g = fake.gate()
+    assert g["conclusion"] == "failure" and g["output"]["title"].startswith("CODE_FAILURE")
+
+
+def test_job_cancelado_pela_concorrencia_com_anotacao_vira_superseded(fake, tmp_path):
+    fake.history = {"main": [SHA, B]}
+    fake.push_run(10, SHA, jobs=ci_jobs(job(3, "Unit tests (macos-latest)", conclusion="cancelled")),
+                  created="2026-12-09T22:00:00Z", updated="2026-12-09T22:30:00Z")
+    fake.ann[3] = [CONCURRENCY_ANN]
+    fake.push_run(11, B, conclusion=None, status="in_progress", created="2026-12-09T22:29:59Z")
+    run_gate(fake, tmp_path)
+    g = fake.gate()
+    assert g["conclusion"] == "cancelled" and g["output"]["title"].startswith("SUPERSEDED")
+    assert "anotacao do GitHub" in g["output"]["summary"]
+
+
+def test_run_de_pr_nunca_e_superseded(fake, tmp_path):
+    fake.history = {"main": [SHA, B]}
+    fake.run(10, ci_jobs(job(3, "Unit tests (macos-latest)", conclusion="cancelled")), conclusion="cancelled",
+             updated="2026-12-09T00:00:12Z")
+    fake.ann[3] = [CONCURRENCY_ANN]
+    fake.push_run(11, B, conclusion=None, status="in_progress", created="2026-12-09T00:00:11Z")
+    run_gate(fake, tmp_path)
+    g = fake.gate()
+    assert g["conclusion"] == "failure" and "nunca para o head de um PR" in g["output"]["title"]
+
+
+def test_commit_fora_do_historico_da_branch_nao_e_superseded(fake, tmp_path):
+    fake.history = {"main": [B, C]}
+    fake.push_run(10, SHA, updated="2026-12-09T22:11:30Z")
+    fake.push_run(11, C, conclusion=None, status="in_progress", created="2026-12-09T22:11:29Z")
+    run_gate(fake, tmp_path)
+    g = fake.gate()
+    assert g["conclusion"] == "failure" and "nao descende" in g["output"]["title"]
+
+
+def test_run_de_outra_branch_nao_substitui(fake, tmp_path):
+    fake.history = {"main": [SHA, B]}
+    fake.push_run(10, SHA, updated="2026-12-09T22:11:30Z")
+    fake.push_run(11, B, branch="maint/v0.5", conclusion=None, status="in_progress",
+                  created="2026-12-09T22:11:29Z")
+    run_gate(fake, tmp_path)
+    assert fake.gate()["conclusion"] == "failure"
+
+
+def test_topo_continua_monitorado_depois_de_substituir(fake, tmp_path):
+    superseded_setup(fake)
+    fake.branch_heads = {"main": [B, SHA]}
+    fake.push_run(11, B, jobs=ci_jobs(job(3, "Unit tests (macos-latest)", conclusion="failure")),
+                  conclusion="failure", created="2026-12-09T22:11:29Z")
+    run_gate(fake, tmp_path, sha="")
+    assert fake.gate(SHA)["conclusion"] == "cancelled"
+    g = fake.gate(B)
+    assert g["conclusion"] == "failure" and g["output"]["title"].startswith("CODE_FAILURE")
+
+
+def test_superseded_nao_vale_como_aprovacao_para_release(fake, tmp_path):
+    # o verify-release-commit valida o SHA exato: SUPERSEDED (cancelled) nao passa
+    superseded_setup(fake)
+    run_gate(fake, tmp_path)
+    vc = verify_commit_module()
+    g = dict(fake.gate(), completed_at="2026-12-09T23:00:00Z")
+    assert g["name"] == "macOS gate"
+    verdict, why = vc.evaluate(["macOS gate"], vc.latest_results([g]))
+    assert verdict == "fail" and why == ["macOS gate: cancelled"]
+
+
+def test_ci_reexecutado_no_commit_substituido_e_reavaliado(fake, tmp_path):
+    # para publicar o SHA substituido, o CI dele roda de novo; o gate reavalia esse run
+    superseded_setup(fake)
+    fake.branch_heads = {"main": [B, SHA]}
+    run_gate(fake, tmp_path, sha="")
+    assert fake.gate()["conclusion"] == "cancelled" and fake.gate()["external_id"] == "10:1"
+    fake.push_run(10, SHA, jobs=ci_jobs(job(3, "Unit tests (macos-latest)")), conclusion="success",
+                  created="2026-12-09T22:09:36Z", updated="2026-12-10T01:00:00Z", attempt=2)
+    run_gate(fake, tmp_path, sha="")
+    g = fake.gate()
+    assert g["conclusion"] == "success" and g["external_id"] == "10:2"
+
+
+def test_falso_configuration_failure_antigo_e_corrigido_pela_varredura(fake, tmp_path):
+    # check publicado antes desta regra (sem external_id): a varredura reavalia
+    superseded_setup(fake)
+    fake.branch_heads = {"main": [B, SHA]}
+    fake.checks.append({"id": 1, "head_sha": SHA, "status": "completed", "conclusion": "failure",
+                        "app": {"id": 15368},
+                        "output": {"title": "CONFIGURATION_FAILURE: job macOS esperado ausente do CI: "
+                                            "Unit tests (macos-latest)"}})
+    run_gate(fake, tmp_path, sha="")
+    g = fake.gate()
+    assert g["id"] == 1 and g["conclusion"] == "cancelled" and g["output"]["title"].startswith("SUPERSEDED")
