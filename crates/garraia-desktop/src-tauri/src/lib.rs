@@ -117,6 +117,9 @@ pub fn run() {
             setup::setup_checkpoint_ler,
             setup::setup_checkpoint_gravar,
             setup::setup_atualizacao_preparar,
+            // #2088 (S05): "Verificar meu computador" — sonda do host com
+            // recomendacao de modelo local e motivo.
+            setup::setup_verificar_computador,
         ])
         .build(tauri::generate_context!())
         .expect("error while running garraia-desktop")

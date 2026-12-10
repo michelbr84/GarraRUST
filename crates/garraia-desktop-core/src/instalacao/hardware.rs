@@ -588,12 +588,46 @@ pub fn ram_de_meminfo(texto: &str) -> Option<u64> {
     valor.checked_mul(1024)
 }
 
+/// RAM total reportada por `sysctl -n hw.memsize` no macOS, em **bytes**.
+///
+/// O comando imprime so o inteiro, sem unidade; qualquer outro formato
+/// (nome do MIB junto, unidade, texto) devolve `None` em vez de um numero
+/// que nao e byte. Zero tambem, pela mesma regra do `meminfo`: 0 significa
+/// "a sonda nao concluiu", nao "maquina sem RAM".
+pub fn ram_de_sysctl(saida: &str) -> Option<u64> {
+    match saida.trim().parse::<u64>().ok()? {
+        0 => None,
+        bytes => Some(bytes),
+    }
+}
+
 /// VRAM reportada em `mem_info_vram_total`. `0` e "o driver nao reporta",
 /// nao "zero byte de VRAM".
 pub fn vram_de_sysfs(texto: &str) -> Option<u64> {
     match texto.trim().parse::<u64>().ok()? {
         0 => None,
         bytes => Some(bytes),
+    }
+}
+
+/// VRAM do arquivo `information` de `/proc/driver/nvidia/gpus/<bus>`.
+///
+/// Formato da linha: `Video Memory: 12288 MiB`. A unidade e conferida: um
+/// valor sem ela, ou em unidade desconhecida, devolve `None` em vez de um
+/// numero 1024x errado.
+pub fn vram_de_informacao_nvidia(texto: &str) -> Option<u64> {
+    let resto = texto
+        .lines()
+        .find_map(|l| l.trim_start().strip_prefix("Video Memory:"))?;
+    let mut partes = resto.split_whitespace();
+    let valor: u64 = partes.next()?.parse().ok()?;
+    if valor == 0 {
+        return None;
+    }
+    match partes.next()? {
+        "MiB" => valor.checked_mul(1024 * 1024),
+        "GiB" => valor.checked_mul(GIB),
+        _ => None,
     }
 }
 

@@ -20,6 +20,10 @@
 use std::path::{Path, PathBuf};
 
 use garraia_config::ConfigLoader;
+use garraia_desktop_core::instalacao::hardware::{
+    self, CatalogoModelos, Diagnostico, SistemaObservado,
+};
+use garraia_desktop_core::instalacao::sonda_host::{HostReal, LeitorHost, RaizesHost, sondar};
 use garraia_desktop_core::setup::{
     self, CheckpointSetup, Divergencia, Escolhas, Etapa, Observacao,
 };
@@ -130,4 +134,48 @@ pub async fn preparar_atualizacao_em(dir: &Path) -> Result<PreparoAtualizacao, S
 #[tauri::command]
 pub async fn setup_atualizacao_preparar() -> Result<PreparoAtualizacao, String> {
     preparar_atualizacao_em(&dir_do_produto()).await
+}
+
+/// Sonda o host e avalia o hardware contra o catálogo embutido (#2088, S05).
+///
+/// Recebe o leitor para que o comando seja testável com um host falso; a
+/// produção chama [`setup_verificar_computador`], que usa o host real.
+pub fn verificar_computador_em(dir: &Path, leitor: &dyn LeitorHost) -> Diagnostico {
+    let raizes = RaizesHost::do_sistema(dir.to_path_buf());
+    // Mesmo prazo do handshake do Ollama no onboarding: um daemon mudo não
+    // pode travar a tela de diagnóstico.
+    let observado = sondar(leitor, &raizes, std::time::Duration::from_millis(1500));
+    hardware::avaliar(&observado, &CatalogoModelos::embutido())
+}
+
+/// Diagnóstico sem nenhuma sonda concluída — só usado quando a sondagem
+/// estoura o prazo. Tudo sai `Desconhecido`, nunca zero nem "sem GPU".
+fn diagnostico_sem_sonda() -> Diagnostico {
+    let observado = SistemaObservado {
+        arch: hardware::arquitetura_do_alvo(std::env::consts::ARCH),
+        cpu_logical: None,
+        ram_bytes: None,
+        gpu: hardware::GpuInformado::Desconhecido,
+        disco_livre_bytes: None,
+        runtime: hardware::RuntimeLocal::Desconhecido,
+    };
+    hardware::avaliar(&observado, &CatalogoModelos::embutido())
+}
+
+/// Comando da tela "Verificar meu computador": sonda e recomendação com
+/// motivo. A leitura real (arquivos, `/sys`, `statvfs`, Ollama) fica fora do
+/// thread da interface e tem prazo; sem resposta a tempo, a tela recebe o
+/// diagnóstico desconhecido em vez de travar.
+#[tauri::command]
+pub async fn setup_verificar_computador() -> Result<Diagnostico, String> {
+    let dir = dir_do_produto();
+    let tarefa = tauri::async_runtime::spawn_blocking(move || {
+        let leitor = HostReal::do_sistema(dir.clone());
+        verificar_computador_em(&dir, &leitor)
+    });
+    match tokio::time::timeout(std::time::Duration::from_secs(6), tarefa).await {
+        Ok(Ok(diagnostico)) => Ok(diagnostico),
+        Ok(Err(e)) => Err(format!("sondar o host: {e}")),
+        Err(_) => Ok(diagnostico_sem_sonda()),
+    }
 }
