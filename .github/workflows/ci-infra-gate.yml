@@ -9,7 +9,8 @@ name: CI infra gate
 # "Unit tests (macos-latest)" nas rulesets de main e maint/**.
 #
 # Invariantes:
-#   - Roda sempre o arquivo da branch padrao (schedule / workflow_dispatch).
+#   - Roda sempre o arquivo da branch padrao (schedule / workflow_dispatch /
+#     repository_dispatch do tipo macos-gate, sem parametro).
 #     Um PR nao muda este codigo antes do merge, e a App dos agentes nao tem
 #     permissao `workflows`. Sem `workflow_run` nem `pull_request_target`: a
 #     politica dos secrets de assinatura proibe os dois (contexto privilegiado
@@ -47,6 +48,13 @@ on:
         description: "SHA de 40 caracteres a avaliar (vazio = varredura dos PRs abertos)"
         required: false
         default: ""
+  # Disparo local da varredura (docs/ci/disponibilidade-de-infraestrutura.md,
+  # secao 5.1): o GitHub nao executa o `schedule` deste repositorio. O emissor
+  # local `garra-tokend` envia so este tipo de evento, por um timer de 10
+  # minutos. O GitHub roda sempre o arquivo da branch padrao, e o
+  # `client_payload` e ignorado: o evento nao carrega parametro nenhum.
+  repository_dispatch:
+    types: [macos-gate]
 
 concurrency:
   group: ci-infra-gate-${{ inputs.sha || 'varredura' }}
