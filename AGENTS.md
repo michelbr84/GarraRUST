@@ -67,8 +67,11 @@ packages".
   job GitHub could not give a runner (for example macOS, "not acquired by
   Runner") gets up to 2 automatic retries and then a note on the pull request;
   it never blocks a merge forever and is never reported as passed. A real code
-  or security failure, on any platform, blocks and must be fixed. Say
-  "not tested" when a test did not run. Policy and the `macOS gate` check:
+  or security failure blocks through the required checks. Since 2026-12-10 no
+  macOS check is required (no merge may depend on the owner's computer): macOS
+  jobs still run, a real macOS failure is reported (PR check, `macOS gate`) and,
+  on `main`/`maint/**`, the `regression-watch` job opens a `regression` issue to
+  fix by pull request. Say "not tested" when a test did not run. Policy:
   [docs/ci/disponibilidade-de-infraestrutura.md](docs/ci/disponibilidade-de-infraestrutura.md).
 - Never print, log or commit a credential. Use fictitious data in tests.
 - The access model and its current limits are described in

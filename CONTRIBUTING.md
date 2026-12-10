@@ -216,9 +216,11 @@ seguem as regras do `AGENTS.md`. Ver `docs/security/credential-management.md`.
 
 **Falta de runner nao trava o merge; falha real trava.** Job que o GitHub nao conseguiu colocar em
 um runner (hoje, macOS: "not acquired by Runner") ganha ate 2 novas tentativas automaticas e depois
-vira observacao no PR, nunca bloqueio indefinido nem resultado aprovado. O check obrigatorio do macOS
-e o `macOS gate`: `success` com os testes macOS aprovados, `failure` com falha real, `neutral`
-(nao validado) so com a falta de runner comprovada. Ver `docs/ci/disponibilidade-de-infraestrutura.md`.
+vira observacao no PR, nunca bloqueio indefinido nem resultado aprovado. Desde 2026-12-10 nenhum check
+macOS e obrigatorio (nenhum merge pode depender do computador do proprietario): os jobs macOS continuam
+rodando, o `macOS gate` informativo classifica o resultado (`success`, `failure` com falha real,
+`neutral` sem runner comprovado), e falha real na `main` abre uma issue `regression` pelo job
+`regression-watch`, para corrigir por PR. Ver `docs/ci/disponibilidade-de-infraestrutura.md`, secao 8.
 
 ---
 
