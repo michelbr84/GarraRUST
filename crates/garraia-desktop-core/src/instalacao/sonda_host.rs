@@ -17,8 +17,8 @@
 //!   `/proc/driver/nvidia/gpus/<bus>/information` (parser no núcleo).
 //!
 //! Cada sistema tem o seu caminho: Linux lê `/proc` e sysfs; macOS só sabe a
-//! memória unificada quando o leitor a informa (o `sysctl hw.memsize` fica na
-//! casca); Windows não é sondado nesta fatia e sai `Desconhecido`.
+//! memória unificada quando o leitor a informa (o `HostReal` pergunta ao
+//! `/usr/sbin/sysctl hw.memsize`); Windows não é sondado nesta fatia e sai `Desconhecido`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -126,7 +126,9 @@ impl LeitorHost for HostReal {
         {
             // macOS nao publica /proc/meminfo; o total vem do sysctl. Saida
             // ilegivel ou exit nao-zero vira None — nunca um numero inventado.
-            let saida = std::process::Command::new("sysctl")
+            // Caminho absoluto: resolver `sysctl` pelo PATH deixaria o app
+            // executar o binario que estivesse primeiro na PATH.
+            let saida = std::process::Command::new("/usr/sbin/sysctl")
                 .args(["-n", "hw.memsize"])
                 .output()
                 .ok()?;
