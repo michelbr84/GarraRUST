@@ -1,0 +1,25 @@
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): false
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v3.2 scheme (APK Signature Scheme v3.2): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 2
+V2 Signer #1: certificate SHA-256 digest: 84864ec7b7ed903fe8a9e3b8786c9cb2b6a2bae0607a0689c14489d6e4de7619
+V2 Signer #1: certificate SHA-1 digest: 935df8221f3d615fbe5d79ae63401460e68965c0
+V2 Signer #1: certificate MD5 digest: c3896dbf1efbb8c2175205192e6d37cd
+V2 Signer #1: key algorithm: RSA
+V2 Signer #1: key size (bits): 2048
+V2 Signer #1: public key SHA-256 digest: 08186293e31903a42e1cadc8ce1e4acf440ee9063bfc82834591f714524d79c4
+V2 Signer #1: public key SHA-1 digest: 9d98c6db3df7e8902aba3ebe77cd25620b364900
+V2 Signer #1: public key MD5 digest: 5f8e4eae67ccfe1068461d2a9c86cdb6
+V2 Signer #2: certificate SHA-256 digest: eb04125afc1cdc53d9f86cd319f55427f0455d4d2b4d41d0b9e470f028184485
+V2 Signer #2: certificate SHA-1 digest: d17c484c8d197ccbde04addeec5fe5cabf5b6055
+V2 Signer #2: certificate MD5 digest: 4c038979424f194e09b5b26c001aade4
+V2 Signer #2: key algorithm: RSA
+V2 Signer #2: key size (bits): 2048
+V2 Signer #2: public key SHA-256 digest: baec79ce442e69aa45542acf15353269bdb70588dc54ee60715c29d285ed3e1b
+V2 Signer #2: public key SHA-1 digest: 4bf41c4cfe068a6ed973d28ee3e113d6ed2ae4ce
+V2 Signer #2: public key MD5 digest: 9ea8209c8d840e9a641dca0216f7bddb
