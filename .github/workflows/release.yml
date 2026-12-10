@@ -23,20 +23,25 @@ permissions:
 
 jobs:
   # Trava de release: o commit da tag esta numa branch protegida (main ou
-  # maint/*) e passou nos checks obrigatorios dela. Todo job depende deste;
-  # os que usam `always()` exigem o sucesso dele explicitamente. Ver
-  # scripts/release/verify_commit.py.
+  # maint/*) e passou nos checks obrigatorios dela E nos criterios proprios da
+  # release (testes Linux/Windows, seguranca e a classe dos jobs macOS:
+  # PASS ou falta de runner comprovada publicam; falha real, configuracao,
+  # nao testado e pendente nao). Todo job depende deste; os que usam `always()`
+  # exigem o sucesso dele explicitamente. Ver scripts/release/verify_commit.py.
   verify-release-commit:
     name: Verify release commit (protected branch, approvals, required checks)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     outputs:
       sha: ${{ steps.trava.outputs.sha }}
+      macos: ${{ steps.trava.outputs.macos }}
+      macos_note: ${{ steps.trava.outputs.macos_note }}
     permissions:
       contents: read
       checks: read
       statuses: read
       pull-requests: read
+      actions: read  # runner e steps de um job macOS cancelado (prova de falta de runner)
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -988,8 +993,7 @@ jobs:
       needs.verify-release-commit.result == 'success' &&
       needs.smoke-appimages-linux.result == 'success' &&
       needs.build-linux-x86_64.result == 'success' &&
-      needs.build-windows-x86_64.result == 'success' &&
-      needs.build-macos-x86_64.result == 'success'
+      needs.build-windows-x86_64.result == 'success'
     # Publicar exige a aprovacao do environment `release` (revisor
     # obrigatorio, configurado no repositorio). Os builds acima rodam antes
     # e ficam como artifacts do run; nada e publicado sem a aprovacao.
@@ -1039,7 +1043,15 @@ jobs:
           # Required (x86_64) — release job's `if:` already gated on these.
           cp artifacts/garraia-linux-x86_64/garraia-linux-x86_64 release/
           cp artifacts/garraia-windows-x86_64/garraia-windows-x86_64.exe release/
-          cp artifacts/garraia-macos-x86_64/garraia-macos-x86_64 release/
+
+          # macOS x86_64: best-effort since 2026-12-10 (owner's decision: a macOS
+          # artifact that cannot be produced, e.g. no Intel runner, must not block
+          # the other platforms). Never an old artifact: only this run's build.
+          if [ -f artifacts/garraia-macos-x86_64/garraia-macos-x86_64 ]; then
+            cp artifacts/garraia-macos-x86_64/garraia-macos-x86_64 release/
+          else
+            echo "::warning ::macOS x86_64 binary not built; release will ship without it."
+          fi
 
           # Optional (aarch64) — included only if their build job succeeded and
           # uploaded an artifact. softprops/action-gh-release defaults
@@ -1349,11 +1361,19 @@ jobs:
         # O script **nunca falha**: versao ausente, arquivo ausente ou prosa
         # vazia produzem um corpo minimo com exit 0. Uma release nao pode ser
         # bloqueada pelas proprias notas.
+        #
+        # Observacao macOS: quando a trava publicou com falta de runner macOS
+        # comprovada (INFRASTRUCTURE_UNAVAILABLE), o texto dela entra nas notas.
+        # Teste nao executado nunca aparece como aprovado.
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
+          MACOS_NOTE: ${{ needs.verify-release-commit.outputs.macos_note }}
         run: |
           set -euo pipefail
           python3 scripts/release/notes.py "$VERSION" CHANGELOG.md > RELEASE_NOTES.md
+          if [ -n "${MACOS_NOTE:-}" ]; then
+            printf '\n> **macOS:** %s\n' "$MACOS_NOTE" >> RELEASE_NOTES.md
+          fi
           echo "--- corpo da release ($(wc -c < RELEASE_NOTES.md) caracteres) ---"
           cat RELEASE_NOTES.md
 
