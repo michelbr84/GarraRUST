@@ -180,10 +180,9 @@ impl Jornada {
     ) -> Result<&RespostaVerificada, FalhaInferencia> {
         match super::ollama::verificar_resposta(modelo_pedido, status, corpo) {
             Ok(resposta) => {
-                self.resposta = Some(resposta);
                 self.falha = None;
                 self.etapa = Etapa::Concluida;
-                Ok(self.resposta.as_ref().expect("acabou de ser gravada"))
+                Ok(&*self.resposta.insert(resposta))
             }
             Err(falha) => {
                 self.falha = Some(falha);
