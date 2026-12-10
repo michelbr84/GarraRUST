@@ -616,10 +616,9 @@ pub fn vram_de_sysfs(texto: &str) -> Option<u64> {
 /// valor sem ela, ou em unidade desconhecida, devolve `None` em vez de um
 /// numero 1024x errado.
 pub fn vram_de_informacao_nvidia(texto: &str) -> Option<u64> {
-    let linha = texto
+    let resto = texto
         .lines()
-        .find(|l| l.trim_start().starts_with("Video Memory:"))?;
-    let resto = &linha[linha.find("Video Memory:").unwrap() + "Video Memory:".len()..];
+        .find_map(|l| l.trim_start().strip_prefix("Video Memory:"))?;
     let mut partes = resto.split_whitespace();
     let valor: u64 = partes.next()?.parse().ok()?;
     if valor == 0 {
