@@ -614,13 +614,15 @@ impl LlmProvider for OpenAiProvider {
             )));
         }
 
+        // `fuse`: depois da drenagem das chamadas pendentes (#2138) o fim do
+        // corpo pode ser consultado mais de uma vez.
         let byte_stream: Pin<
             Box<dyn Stream<Item = std::result::Result<bytes::Bytes, reqwest::Error>> + Send>,
-        > = Box::pin(response.bytes_stream());
+        > = Box::pin(response.bytes_stream().fuse());
 
         let event_stream = futures::stream::unfold(
-            (byte_stream, String::new()),
-            |(mut stream, mut buffer)| async move {
+            (byte_stream, String::new(), MontagemDeToolCalls::default()),
+            |(mut stream, mut buffer, mut montagem)| async move {
                 loop {
                     // Try to consume a complete SSE event from the buffer
                     if let Some(pos) = buffer.find("\n\n") {
@@ -644,22 +646,26 @@ impl LlmProvider for OpenAiProvider {
                         if let Some(data) = data_line {
                             // OpenAI sends "data: [DONE]" as the final event
                             if data == "[DONE]" {
-                                return Some((Ok(StreamEvent::MessageStop), (stream, buffer)));
+                                // Servidor que fecha sem `finish_reason` nao
+                                // pode engolir o que ja foi montado (#2138).
+                                let mut eventos = montagem.drenar();
+                                eventos.push(StreamEvent::MessageStop);
+                                if let Some(primeiro) =
+                                    primeiro_e_resto_no_buffer(eventos, &mut buffer)
+                                {
+                                    return Some((Ok(primeiro), (stream, buffer, montagem)));
+                                }
+                                return None;
                             }
 
-                            if let Some(events) = parse_stream_chunk(&data) {
+                            if let Some(events) = parse_stream_chunk(&data, &mut montagem) {
                                 // Yield the first event; remaining events get pushed back
                                 // into the buffer as synthetic SSE blocks so the loop
                                 // picks them up on the next iteration.
-                                let mut iter = events.into_iter();
-                                let first = iter.next().unwrap();
-                                for extra in iter.rev() {
-                                    // Push synthetic SSE event back into buffer
-                                    let json =
-                                        serde_json::to_string(&SyntheticEvent(extra)).unwrap();
-                                    buffer = format!("data: {json}\n\n{buffer}");
+                                if let Some(first) = primeiro_e_resto_no_buffer(events, &mut buffer)
+                                {
+                                    return Some((Ok(first), (stream, buffer, montagem)));
                                 }
-                                return Some((Ok(first), (stream, buffer)));
                             }
                             continue;
                         }
@@ -674,10 +680,19 @@ impl LlmProvider for OpenAiProvider {
                         Some(Err(e)) => {
                             return Some((
                                 Err(crate::providers::erro_de_leitura("stream read error", &e)),
-                                (stream, buffer),
+                                (stream, buffer, montagem),
                             ));
                         }
-                        None => return None,
+                        None => {
+                            // Corpo acabou sem `[DONE]` nem `finish_reason`:
+                            // drena o que estava montado antes de encerrar.
+                            if montagem.vazia() {
+                                return None;
+                            }
+                            let eventos = montagem.drenar();
+                            let primeiro = primeiro_e_resto_no_buffer(eventos, &mut buffer)?;
+                            return Some((Ok(primeiro), (stream, buffer, montagem)));
+                        }
                     }
                 }
             },
@@ -1033,8 +1048,153 @@ fn parse_synthetic_event(value: &serde_json::Value) -> Option<StreamEvent> {
     }
 }
 
+/// Uma chamada de ferramenta em montagem, enquanto os pedacos chegam.
+#[derive(Debug)]
+struct ChamadaEmMontagem {
+    id: String,
+    name: String,
+    arguments: String,
+}
+
+/// Monta as chamadas de ferramenta de um stream OpenAI-compativel (#2138).
+///
+/// # Por que montar aqui, e nao no runtime
+///
+/// O `/v1/chat/completions` em streaming nao delimita bloco: nao ha
+/// `content_block_start`/`stop` como no Anthropic. As chamadas paralelas
+/// chegam em sequencia, os pedacos de argumento podem vir intercalados, e o
+/// unico fim e o `finish_reason: "tool_calls"` — um so, para todas. O
+/// acumulador do runtime guarda **uma** chamada por vez, entao, emitindo os
+/// eventos crus, a segunda `ToolUseStart` sobrescrevia a primeira e so a
+/// ultima chamada era executada.
+///
+/// Aqui os pedacos sao absorvidos e, na drenagem, saem ja delimitados:
+/// `ToolUseStart` → `InputJsonDelta` → `ContentBlockStop` por chamada, na
+/// ordem de chegada. O runtime (e o `/v1/messages` do gateway, que repassa os
+/// mesmos eventos) continua lendo o formato que ja lia.
+///
+/// # A chave
+///
+/// O `index` do delta e a chave normal, mas nao da sozinho:
+/// - servidor que **repete o id** a cada pedaco tem de render UMA chamada,
+///   com os argumentos concatenados;
+/// - servidor que manda **toda chamada com `index: 0`** e so distingue pelo
+///   id tem de render uma chamada por id.
+///
+/// Por isso o id, quando vem, manda: id ja visto reaproveita a chamada; id
+/// novo abre outra e passa a ser o dono daquele indice. Sem id, o indice
+/// decide.
+#[derive(Debug, Default)]
+struct MontagemDeToolCalls {
+    chamadas: Vec<ChamadaEmMontagem>,
+    /// `index` do delta → posicao em `chamadas`.
+    por_indice: std::collections::HashMap<usize, usize>,
+}
+
+impl MontagemDeToolCalls {
+    fn vazia(&self) -> bool {
+        self.chamadas.is_empty()
+    }
+
+    fn absorver(&mut self, tc: &OpenAiStreamToolCallDelta) {
+        let posicao = match tc.id.as_deref().filter(|id| !id.is_empty()) {
+            Some(id) => match self.chamadas.iter().position(|c| c.id == id) {
+                Some(p) => {
+                    self.por_indice.insert(tc.index, p);
+                    p
+                }
+                None => {
+                    self.chamadas.push(ChamadaEmMontagem {
+                        id: id.to_string(),
+                        name: String::new(),
+                        arguments: String::new(),
+                    });
+                    let p = self.chamadas.len() - 1;
+                    self.por_indice.insert(tc.index, p);
+                    p
+                }
+            },
+            None => match self.por_indice.get(&tc.index) {
+                Some(p) => *p,
+                // Pedaco sem id e sem indice conhecido: sem id a chamada nao
+                // e executavel, mas guardar o que chegou mantem os pedacos
+                // seguintes do mesmo indice juntos.
+                None => {
+                    self.chamadas.push(ChamadaEmMontagem {
+                        id: String::new(),
+                        name: String::new(),
+                        arguments: String::new(),
+                    });
+                    let p = self.chamadas.len() - 1;
+                    self.por_indice.insert(tc.index, p);
+                    p
+                }
+            },
+        };
+
+        let Some(chamada) = self.chamadas.get_mut(posicao) else {
+            return;
+        };
+        if let Some(func) = &tc.function {
+            if let Some(nome) = &func.name
+                && !nome.is_empty()
+                && chamada.name.is_empty()
+            {
+                chamada.name = nome.clone();
+            }
+            if let Some(args) = &func.arguments {
+                chamada.arguments.push_str(args);
+            }
+        }
+    }
+
+    /// Esvazia a montagem e devolve os eventos ja delimitados.
+    ///
+    /// Chamada sem id fica de fora: sem id nao ha como casar o
+    /// `ToolResult` de volta, e era o que acontecia antes (o runtime so
+    /// abria chamada no `ToolUseStart`, que so existia com id).
+    fn drenar(&mut self) -> Vec<StreamEvent> {
+        self.por_indice.clear();
+        let mut eventos = Vec::new();
+        for (posicao, chamada) in std::mem::take(&mut self.chamadas).into_iter().enumerate() {
+            if chamada.id.is_empty() {
+                continue;
+            }
+            eventos.push(StreamEvent::ToolUseStart {
+                index: posicao,
+                id: chamada.id,
+                name: chamada.name,
+            });
+            if !chamada.arguments.is_empty() {
+                eventos.push(StreamEvent::InputJsonDelta(chamada.arguments));
+            }
+            eventos.push(StreamEvent::ContentBlockStop { index: posicao });
+        }
+        eventos
+    }
+}
+
+/// Devolve o primeiro evento e empurra o resto de volta no buffer como blocos
+/// SSE sinteticos, preservando a ordem.
+fn primeiro_e_resto_no_buffer(
+    eventos: Vec<StreamEvent>,
+    buffer: &mut String,
+) -> Option<StreamEvent> {
+    let mut iter = eventos.into_iter();
+    let primeiro = iter.next()?;
+    for extra in iter.rev() {
+        if let Ok(json) = serde_json::to_string(&SyntheticEvent(extra)) {
+            *buffer = format!("data: {json}\n\n{buffer}");
+        }
+    }
+    Some(primeiro)
+}
+
 /// Parse an OpenAI streaming chunk into one or more StreamEvents.
-fn parse_stream_chunk(data: &str) -> Option<Vec<StreamEvent>> {
+///
+/// Os deltas de tool call nao viram evento na hora: sao absorvidos por
+/// `montagem` e saem na drenagem (`finish_reason`, `[DONE]` ou fim do corpo).
+fn parse_stream_chunk(data: &str, montagem: &mut MontagemDeToolCalls) -> Option<Vec<StreamEvent>> {
     let value: serde_json::Value = serde_json::from_str(data).ok()?;
 
     // Handle synthetic events we pushed back into the buffer
@@ -1057,28 +1217,7 @@ fn parse_stream_chunk(data: &str) -> Option<Vec<StreamEvent>> {
     // Tool call deltas
     if let Some(tool_calls) = &choice.delta.tool_calls {
         for tc in tool_calls {
-            // First chunk for a tool call includes id and name
-            if let Some(id) = &tc.id {
-                let name = tc
-                    .function
-                    .as_ref()
-                    .and_then(|f| f.name.as_ref())
-                    .cloned()
-                    .unwrap_or_default();
-                events.push(StreamEvent::ToolUseStart {
-                    index: tc.index,
-                    id: id.clone(),
-                    name,
-                });
-            }
-
-            // Argument fragments
-            if let Some(func) = &tc.function
-                && let Some(args) = &func.arguments
-                && !args.is_empty()
-            {
-                events.push(StreamEvent::InputJsonDelta(args.clone()));
-            }
+            montagem.absorver(tc);
         }
     }
 
@@ -1095,11 +1234,9 @@ fn parse_stream_chunk(data: &str) -> Option<Vec<StreamEvent>> {
             output_tokens: u.completion_tokens,
         });
 
-        // OpenAI-compatible chat-completions streams signal tool calling via `finish_reason: "tool_calls"`,
-        // but do not emit an explicit content-block stop event. Emit one so the runtime can flush the tool call.
-        if reason.as_str() == "tool_calls" {
-            events.push(StreamEvent::ContentBlockStop { index: 0 });
-        }
+        // O fim da geracao e o unico fim que este formato da para as
+        // chamadas: tudo que estava em montagem sai aqui, delimitado.
+        events.extend(montagem.drenar());
 
         events.push(StreamEvent::MessageDelta {
             stop_reason: Some(stop_reason),
@@ -1691,30 +1828,200 @@ mod tests {
     #[test]
     fn parses_text_stream_chunk() {
         let data = r#"{"id":"chatcmpl-abc","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant","content":"Hello"},"finish_reason":null}]}"#;
-        let events = parse_stream_chunk(data).unwrap();
+        let events = eventos_do_stream(&[data]);
         assert_eq!(events.len(), 1);
         assert!(matches!(&events[0], StreamEvent::TextDelta(t) if t == "Hello"));
     }
 
+    /// Roda uma sequencia de chunks pela MESMA montagem, como o stream de
+    /// producao faz, e devolve todos os eventos na ordem (#2138).
+    fn eventos_do_stream(chunks: &[&str]) -> Vec<StreamEvent> {
+        let mut montagem = MontagemDeToolCalls::default();
+        let mut eventos = Vec::new();
+        for chunk in chunks {
+            if let Some(lote) = parse_stream_chunk(chunk, &mut montagem) {
+                eventos.extend(lote);
+            }
+        }
+        eventos.extend(montagem.drenar());
+        eventos
+    }
+
+    /// As chamadas montadas, na ordem: `(id, nome, argumentos)`. Exige que
+    /// cada `ToolUseStart` feche com o seu `ContentBlockStop` antes do
+    /// proximo comecar — o contrato de que o acumulador do runtime depende.
+    fn chamadas_montadas(eventos: &[StreamEvent]) -> Vec<(String, String, String)> {
+        let mut chamadas = Vec::new();
+        let mut atual: Option<(String, String, String)> = None;
+        for e in eventos {
+            match e {
+                StreamEvent::ToolUseStart { id, name, .. } => {
+                    assert!(
+                        atual.is_none(),
+                        "ToolUseStart de `{id}` com outra chamada ainda aberta: {eventos:?}"
+                    );
+                    atual = Some((id.clone(), name.clone(), String::new()));
+                }
+                StreamEvent::InputJsonDelta(json) => {
+                    let (_, _, args) = atual.as_mut().unwrap_or_else(|| {
+                        panic!("InputJsonDelta sem chamada aberta: {eventos:?}")
+                    });
+                    args.push_str(json);
+                }
+                StreamEvent::ContentBlockStop { .. } => {
+                    if let Some(c) = atual.take() {
+                        chamadas.push(c);
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(atual.is_none(), "chamada aberta sem fim: {eventos:?}");
+        chamadas
+    }
+
     #[test]
     fn parses_tool_call_stream_chunks() {
-        // First chunk: tool_use start with id and name
-        let data1 = r#"{"id":"chatcmpl-abc","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_123","type":"function","function":{"name":"bash","arguments":""}}]},"finish_reason":null}]}"#;
-        let events1 = parse_stream_chunk(data1).unwrap();
-        assert!(
-            matches!(&events1[0], StreamEvent::ToolUseStart { id, name, .. } if id == "call_123" && name == "bash")
+        // Primeiro chunk: abre a chamada com id e nome; o segundo traz os
+        // argumentos. Os eventos so saem no fim, ja montados.
+        let eventos = eventos_do_stream(&[
+            r#"{"id":"chatcmpl-abc","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_123","type":"function","function":{"name":"bash","arguments":""}}]},"finish_reason":null}]}"#,
+            r#"{"id":"chatcmpl-abc","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"cmd\":1}"}}]},"finish_reason":null}]}"#,
+            r#"{"id":"chatcmpl-abc","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+        ]);
+        assert_eq!(
+            chamadas_montadas(&eventos),
+            vec![(
+                "call_123".to_string(),
+                "bash".to_string(),
+                r#"{"cmd":1}"#.to_string()
+            )]
         );
+    }
 
-        // Subsequent chunk: argument fragment
-        let data2 = r#"{"id":"chatcmpl-abc","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"cmd\":"}}]},"finish_reason":null}]}"#;
-        let events2 = parse_stream_chunk(data2).unwrap();
-        assert!(matches!(&events2[0], StreamEvent::InputJsonDelta(s) if s == r#"{"cmd":"#));
+    /// #2138 (b): duas chamadas paralelas chegam em sequencia, com um unico
+    /// `finish_reason: tool_calls` no fim. Antes do fix o stream emitia
+    /// `ToolUseStart` da segunda com a primeira ainda aberta e um unico
+    /// `ContentBlockStop`, entao so a ultima era executada.
+    #[test]
+    fn duas_chamadas_paralelas_em_sequencia_viram_duas_chamadas() {
+        let eventos = eventos_do_stream(&[
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"file_read","arguments":""}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":\"a\"}"}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_b","type":"function","function":{"name":"file_write","arguments":""}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"{\"path\":\"b\"}"}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+        ]);
+        assert_eq!(
+            chamadas_montadas(&eventos),
+            vec![
+                (
+                    "call_a".to_string(),
+                    "file_read".to_string(),
+                    r#"{"path":"a"}"#.to_string()
+                ),
+                (
+                    "call_b".to_string(),
+                    "file_write".to_string(),
+                    r#"{"path":"b"}"#.to_string()
+                ),
+            ]
+        );
+    }
+
+    /// #2138 (c): fragmentos de argumento das duas chamadas INTERCALADOS —
+    /// cada pedaco tem de ir para a chamada do seu indice, nunca para a
+    /// ultima aberta.
+    #[test]
+    fn argumentos_intercalados_vao_para_a_chamada_do_indice() {
+        let eventos = eventos_do_stream(&[
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"somar","arguments":"{\"x\":"}},{"index":1,"id":"call_b","function":{"name":"subtrair","arguments":"{\"y\":"}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"2"}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1"}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"}"}},{"index":0,"function":{"arguments":"}"}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+        ]);
+        assert_eq!(
+            chamadas_montadas(&eventos),
+            vec![
+                (
+                    "call_a".to_string(),
+                    "somar".to_string(),
+                    r#"{"x":1}"#.to_string()
+                ),
+                (
+                    "call_b".to_string(),
+                    "subtrair".to_string(),
+                    r#"{"y":2}"#.to_string()
+                ),
+            ]
+        );
+    }
+
+    /// #2138 (d): servidor que REPETE o id em todo pedaco. Isso e uma
+    /// chamada so, com os argumentos concatenados — nao uma por pedaco.
+    #[test]
+    fn id_repetido_em_todo_pedaco_vira_uma_chamada_so() {
+        let eventos = eventos_do_stream(&[
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"bash","arguments":"{\"cmd\":"}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"bash","arguments":"\"ls\""}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"arguments":"}"}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+        ]);
+        assert_eq!(
+            chamadas_montadas(&eventos),
+            vec![(
+                "call_a".to_string(),
+                "bash".to_string(),
+                r#"{"cmd":"ls"}"#.to_string()
+            )]
+        );
+    }
+
+    /// #2138 (e): servidor que manda TODA chamada com `index: 0` e so
+    /// distingue pelo id. Sao duas chamadas, nao uma com os argumentos
+    /// grudados.
+    #[test]
+    fn mesmo_indice_com_ids_distintos_vira_duas_chamadas() {
+        let eventos = eventos_do_stream(&[
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"somar","arguments":"{\"x\":1}"}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_2","function":{"name":"subtrair","arguments":"{\"y\":2}"}}]},"finish_reason":null}]}"#,
+            r#"{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+        ]);
+        assert_eq!(
+            chamadas_montadas(&eventos),
+            vec![
+                (
+                    "call_1".to_string(),
+                    "somar".to_string(),
+                    r#"{"x":1}"#.to_string()
+                ),
+                (
+                    "call_2".to_string(),
+                    "subtrair".to_string(),
+                    r#"{"y":2}"#.to_string()
+                ),
+            ]
+        );
+    }
+
+    /// Servidor que fecha o corpo sem nenhum `finish_reason`: o que ja foi
+    /// montado nao pode evaporar.
+    #[test]
+    fn stream_sem_finish_reason_ainda_drena_o_que_montou() {
+        let eventos = eventos_do_stream(&[
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"bash","arguments":"{}"}}]},"finish_reason":null}]}"#,
+        ]);
+        assert_eq!(
+            chamadas_montadas(&eventos),
+            vec![("call_a".to_string(), "bash".to_string(), "{}".to_string())]
+        );
     }
 
     #[test]
     fn parses_finish_reason_stop() {
         let data = r#"{"id":"chatcmpl-abc","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#;
-        let events = parse_stream_chunk(data).unwrap();
+        let events = eventos_do_stream(&[data]);
         assert!(
             matches!(&events[0], StreamEvent::MessageDelta { stop_reason: Some(r), .. } if r == "end_turn")
         );
@@ -1723,20 +2030,19 @@ mod tests {
     #[test]
     fn parses_finish_reason_tool_calls() {
         let data = r#"{"id":"chatcmpl-abc","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#;
-        let events = parse_stream_chunk(data).unwrap();
+        let events = eventos_do_stream(&[data]);
+        // Sem nenhuma chamada montada nao ha o que fechar: so o fim do
+        // turno. O `ContentBlockStop` agora sai por chamada, na drenagem.
+        assert_eq!(events.len(), 1, "{events:?}");
         assert!(
-            matches!(&events[0], StreamEvent::ContentBlockStop { .. }),
-            "expected a ContentBlockStop event to flush tool calls in streaming mode"
-        );
-        assert!(
-            matches!(&events[1], StreamEvent::MessageDelta { stop_reason: Some(r), .. } if r == "tool_use")
+            matches!(&events[0], StreamEvent::MessageDelta { stop_reason: Some(r), .. } if r == "tool_use")
         );
     }
 
     #[test]
     fn done_sentinel_returns_none() {
         // [DONE] is not valid JSON, so parse_stream_chunk returns None
-        assert!(parse_stream_chunk("[DONE]").is_none());
+        assert!(parse_stream_chunk("[DONE]", &mut MontagemDeToolCalls::default()).is_none());
     }
 
     #[test]

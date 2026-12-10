@@ -3225,7 +3225,18 @@ impl AgentRuntime {
                                 sink.text(text).await;
                             }
                             Ok(StreamEvent::ToolUseStart { id, name, .. }) => {
-                                current_tool = Some((id, name, String::new()));
+                                // #2138: comeco de chamada com outra ainda
+                                // aberta FECHA a anterior em vez de
+                                // sobrescreve-la. Formato sem delimitador de
+                                // bloco (o `/v1/chat/completions` em
+                                // streaming) abre a segunda chamada paralela
+                                // sem ter fechado a primeira, e ate aqui so a
+                                // ultima do lote sobrevivia.
+                                if let Some(anterior) =
+                                    current_tool.replace((id, name, String::new()))
+                                {
+                                    tool_uses.push(anterior);
+                                }
                             }
                             Ok(StreamEvent::InputJsonDelta(json)) => {
                                 if let Some((_, _, ref mut input)) = current_tool {

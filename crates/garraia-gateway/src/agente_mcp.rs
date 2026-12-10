@@ -116,6 +116,62 @@ fn impressao_do_call_id(id: &str) -> String {
 /// fundo ainda segurar um clone do emissor.
 const EVENT_DRAIN_CAP: Duration = Duration::from_millis(500);
 
+/// Capacidade do canal de eventos do turno. O dreno corre junto com o turno
+/// (#2138), então ela é folga de buffer, não teto do turno.
+const EVENT_CHANNEL_CAP: usize = 512;
+
+/// Roda o turno e drena o canal de eventos **ao mesmo tempo** (#2138).
+///
+/// # O impasse que isto desfaz
+///
+/// O canal é limitado, e o runtime **espera** cada envio: um turno que emita
+/// mais eventos do que a capacidade (texto longo em deltas, muitas chamadas de
+/// ferramenta) ficava parado no `send` enquanto ninguém lia. O turno só
+/// terminava quando o dreno começasse, e o dreno só começava quando o turno
+/// terminasse — então o `garra_agent` respondia timeout com o modelo já tendo
+/// respondido. Aumentar o buffer só move o número em que isso acontece; o que
+/// resolve é ler enquanto se escreve.
+///
+/// Depois que o turno fecha, o futuro dele é **largado** (é ele que carrega o
+/// emissor) e o resto do canal sai num dreno com teto — o `EVENT_DRAIN_CAP` só
+/// pesa se alguma tarefa de fundo ainda segurar um clone do emissor.
+async fn turno_drenando<F, T>(
+    call: F,
+    rx: &mut tokio::sync::mpsc::Receiver<TurnEvent>,
+    limite: Duration,
+) -> (
+    std::result::Result<T, tokio::time::error::Elapsed>,
+    Vec<TurnEvent>,
+)
+where
+    F: std::future::Future<Output = T>,
+{
+    let mut events: Vec<TurnEvent> = Vec::new();
+    let mut turno = Box::pin(tokio::time::timeout(limite, call));
+    // Sem a guarda, um `recv` que já devolveu `None` (emissor fechado antes do
+    // fim do turno) voltaria pronto a cada volta e giraria o `select!` a seco.
+    let mut canal_vivo = true;
+    let resultado = loop {
+        tokio::select! {
+            r = &mut turno => break r,
+            evento = rx.recv(), if canal_vivo => match evento {
+                Some(e) => events.push(e),
+                None => canal_vivo = false,
+            },
+        }
+    };
+    // Larga o futuro do turno: é dele o emissor, e sem isto o dreno abaixo
+    // esperaria o teto inteiro por um canal que nunca fecha.
+    drop(turno);
+    let _ = tokio::time::timeout(EVENT_DRAIN_CAP, async {
+        while let Some(e) = rx.recv().await {
+            events.push(e);
+        }
+    })
+    .await;
+    (resultado, events)
+}
+
 /// Opções já validadas de uma execução: defaults aplicados, política checada.
 #[derive(Debug, Clone)]
 pub struct AgentOptions {
@@ -491,7 +547,7 @@ pub async fn agent_oneshot(
     //    O canal de eventos dá o ciclo de vida das tools para o resumo.
     let session_id = format!("{session_prefix}-{}", uuid::Uuid::new_v4());
     let history: Vec<ChatMessage> = Vec::new();
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<TurnEvent>(512);
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<TurnEvent>(EVENT_CHANNEL_CAP);
     // Excecao DECLARADA: `garra_agent` so e invocavel pelo MCP HTTP com o
     // bearer `api_key` do gateway (credencial do administrador).
     let exec = ExecContext::with_working_dir(opts.working_dir.clone()).com_credencial_de_operador();
@@ -509,19 +565,12 @@ pub async fn agent_oneshot(
         None,
         &exec,
     );
-    let result = tokio::time::timeout(Duration::from_secs(opts.timeout_secs), call).await;
+    // O turno e o dreno correm juntos: o canal é limitado e o runtime espera
+    // cada envio (#2138).
+    let (result, events) =
+        turno_drenando(call, &mut rx, Duration::from_secs(opts.timeout_secs)).await;
     let latency_ms = start.elapsed().as_millis();
 
-    // Drena o que sobrou. O produtor já fechou o emissor nos dois caminhos (turno
-    // terminou, ou o timeout derrubou o future), então `recv` devolve `None` na
-    // hora. O limite só pesa se uma tarefa de fundo ainda segurar um clone.
-    let mut events: Vec<TurnEvent> = Vec::new();
-    let _ = tokio::time::timeout(EVENT_DRAIN_CAP, async {
-        while let Some(e) = rx.recv().await {
-            events.push(e);
-        }
-    })
-    .await;
     let tool_calls = events_to_summaries(&events);
 
     match result {
@@ -740,6 +789,110 @@ mod tests {
         let (tools, exposicao) = build_tools(&config, &jail_de(&config));
         assert!(tools.iter().any(|t| t.name() == "bash"));
         assert_eq!(exposicao, ExposicaoDoBash::HostDoPod);
+    }
+
+    // ─── #2138: o turno e o dreno correm juntos ────────────────────────
+
+    /// Quantos `TextDelta` o provider tagarela emite: mais do que a
+    /// capacidade do canal, que é o ponto do teste.
+    const DELTAS_ACIMA_DA_CAPACIDADE: usize = EVENT_CHANNEL_CAP + 50;
+
+    /// Provider que responde em streaming com MUITOS deltas de texto — mais
+    /// do que o canal de eventos aguenta sem ninguém lendo.
+    struct Tagarela;
+
+    #[async_trait::async_trait]
+    impl garraia_agents::LlmProvider for Tagarela {
+        fn provider_id(&self) -> &str {
+            "tagarela"
+        }
+
+        async fn complete(
+            &self,
+            _request: &garraia_agents::LlmRequest,
+        ) -> garraia_common::Result<garraia_agents::LlmResponse> {
+            Err(garraia_common::Error::Agent(
+                "o teste e do caminho de streaming".to_string(),
+            ))
+        }
+
+        async fn stream_complete(
+            &self,
+            _request: &garraia_agents::LlmRequest,
+        ) -> garraia_common::Result<
+            std::pin::Pin<
+                Box<
+                    dyn futures::Stream<Item = garraia_common::Result<garraia_agents::StreamEvent>>
+                        + Send,
+                >,
+            >,
+        > {
+            use garraia_agents::StreamEvent;
+            let mut eventos: Vec<garraia_common::Result<StreamEvent>> =
+                Vec::with_capacity(DELTAS_ACIMA_DA_CAPACIDADE + 2);
+            for i in 0..DELTAS_ACIMA_DA_CAPACIDADE {
+                eventos.push(Ok(StreamEvent::TextDelta(format!("p{i} "))));
+            }
+            eventos.push(Ok(StreamEvent::MessageDelta {
+                stop_reason: Some("end_turn".to_string()),
+                usage: None,
+            }));
+            eventos.push(Ok(StreamEvent::MessageStop));
+            Ok(Box::pin(futures::stream::iter(eventos)))
+        }
+
+        async fn health_check(&self) -> garraia_common::Result<bool> {
+            Ok(true)
+        }
+    }
+
+    /// #2138: turno que emite MAIS eventos do que a capacidade do canal
+    /// termina — não vira timeout com o modelo já tendo respondido.
+    ///
+    /// O canal é limitado e o runtime espera cada envio; drenando só depois
+    /// do turno, o `send` de número `EVENT_CHANNEL_CAP + 1` ficava parado
+    /// para sempre. Com tempo virtual (`start_paused`) o impasse não custa
+    /// os 60 s do limite: sem ninguém pronto para rodar, o relógio pula
+    /// direto para o estouro e o teste reprova na hora.
+    #[tokio::test(start_paused = true)]
+    async fn turno_acima_da_capacidade_do_canal_nao_vira_timeout() {
+        let config = AppConfig::default();
+        let jail = jail_de(&config);
+        let runtime = montar_runtime(&config, &jail, Arc::new(Tagarela), None);
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<TurnEvent>(EVENT_CHANNEL_CAP);
+        let exec = ExecContext::default();
+        let call = runtime.process_message_streaming_with_events(
+            "mcp-teste-2138",
+            "fala muito",
+            &[],
+            tx,
+            None,
+            None,
+            Some("tagarela"),
+            Some("stub"),
+            None,
+            None,
+            &exec,
+        );
+
+        let (resultado, eventos) = turno_drenando(call, &mut rx, Duration::from_secs(60)).await;
+
+        let resposta = resultado
+            .expect("o turno nao pode estourar o tempo: o modelo ja respondeu")
+            .expect("o turno tem de completar");
+        assert!(resposta.contains("p0 "), "veio: {resposta:?}");
+        assert!(
+            resposta.contains(&format!("p{} ", DELTAS_ACIMA_DA_CAPACIDADE - 1)),
+            "o fim da resposta sumiu: {resposta:?}"
+        );
+        let deltas = eventos
+            .iter()
+            .filter(|e| matches!(e, TurnEvent::TextDelta(_)))
+            .count();
+        assert_eq!(
+            deltas, DELTAS_ACIMA_DA_CAPACIDADE,
+            "o dreno tem de ver TODOS os eventos, nao so os que couberam no buffer"
+        );
     }
 
     /// Provider de stub: pede, uma por rodada, as tool calls do roteiro e guarda

@@ -85,6 +85,9 @@ mod streaming_quebra_no_meio;
 mod streaming_redo;
 mod telemetria_e_ruido;
 mod teto_por_capacidade;
+/// #2138: duas chamadas de ferramenta no mesmo lote de streaming, sem
+/// fecho entre elas — o formato dos servidores OpenAI-compativeis.
+mod tool_calls_paralelas;
 mod tool_program_basico;
 mod tool_program_gate_e_orcamento;
 mod tool_program_loop_e_streaming;
