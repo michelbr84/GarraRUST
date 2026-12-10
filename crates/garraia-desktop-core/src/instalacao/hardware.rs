@@ -597,6 +597,28 @@ pub fn vram_de_sysfs(texto: &str) -> Option<u64> {
     }
 }
 
+/// VRAM do arquivo `information` de `/proc/driver/nvidia/gpus/<bus>`.
+///
+/// Formato da linha: `Video Memory: 12288 MiB`. A unidade e conferida: um
+/// valor sem ela, ou em unidade desconhecida, devolve `None` em vez de um
+/// numero 1024x errado.
+pub fn vram_de_informacao_nvidia(texto: &str) -> Option<u64> {
+    let linha = texto
+        .lines()
+        .find(|l| l.trim_start().starts_with("Video Memory:"))?;
+    let resto = &linha[linha.find("Video Memory:").unwrap() + "Video Memory:".len()..];
+    let mut partes = resto.split_whitespace();
+    let valor: u64 = partes.next()?.parse().ok()?;
+    if valor == 0 {
+        return None;
+    }
+    match partes.next()? {
+        "MiB" => valor.checked_mul(1024 * 1024),
+        "GiB" => valor.checked_mul(GIB),
+        _ => None,
+    }
+}
+
 /// Vendor PCI do sysfs -> familia da GPU. Desconhecido nao vira `SemGpu`:
 /// a placa integrada do host nao prova ausencia de GPU dedicada.
 pub fn gpu_de_vendor(vendor: &str, vram_bytes: Option<u64>) -> GpuInformado {
