@@ -60,6 +60,71 @@ it does not isolate a mounted host filesystem, the Docker socket or host
 secrets. Details and the list of what is **not** isolated:
 [`docs/execution-profiles.md`](docs/execution-profiles.md).
 
+## Release integrity and agent access
+
+How a release is protected, including against automated contributors (AI
+agents) that work on this repository:
+
+- **Protected branches.** `main` and the maintenance lines `maint/**` accept
+  changes only through pull requests, with the required status checks green,
+  no force push, no deletion and no bypass for anyone. `maint/**` additionally
+  requires the CodeQL analyses.
+- **Protected release tags.** Only repository administrators can create, move
+  or delete `v*` tags.
+- **Release gate.** The first job of `release.yml` and `deploy.yml`
+  (`scripts/release/verify_commit.py`) publishes nothing unless: the run comes
+  from a pushed `v*` tag that points at the run's commit; that commit is the
+  merge of a merged pull request into `main` or `maint/*`; the branch's
+  effective rules require pull requests and status checks; the pull request
+  has the approvals those rules require from someone other than its author;
+  and every required check passed on that exact commit. Missing evidence fails
+  the release.
+- **Approval before publication.** Jobs that publish (GitHub Release, container
+  image) run in the `release` environment, which waits for a required
+  reviewer. Builds run first and stay as workflow artifacts until then. The
+  published commit is re-checked against the one the gate approved, and every
+  asset is verified against its checksum before upload.
+- **GitHub Actions cannot approve pull requests** in this repository.
+- **Signing keys live only in the `release` environment.** The desktop
+  updater key and the Android keystore are environment secrets: only `v*` tag
+  runs that passed the release gate and the owner's approval receive them, and
+  only in the step that signs. Pull requests, branches and development CI never
+  do: desktop pull request builds sign with a throwaway key generated on the
+  runner, and Android CI builds use the debug keystore. Jobs that sign use
+  actions pinned by commit SHA and no caches, and the release refuses updater
+  signatures that do not verify against the public key the installed apps
+  trust. `scripts/release/check_signing_secrets.py` fails a pull request that
+  would hand a signing secret to any other job. Details:
+  [docs/releasing.md](docs/releasing.md#chaves-de-assinatura-e-credenciais-de-publicacao).
+- **The release gate trusts only GitHub Actions results.** Required checks of
+  `main` and `maint/**` count only when produced by GitHub Actions, and the
+  release gate ignores commit statuses and check runs from any other app, so a
+  status posted with any write credential cannot replace a failed check.
+- **Merges are automated, releases are not.** By the owner's permanent decision,
+  pull requests need no human approval: they merge automatically once every
+  required check passes (CI, tests, Security Gate, CodeQL, gitleaks, cargo-deny,
+  cargo-audit, signing-secret policy), all pinned to GitHub Actions. Publishing a
+  signed release still needs an admin-created tag, the release gate and the
+  owner's approval of the `release` environment.
+- **A missing runner is never a pass, and never a permanent block.** A job that
+  GitHub could not place on a runner (for example macOS) gets up to two
+  automatic retries; after that the required `macOS gate` check is `neutral`
+  (not validated) and the pull request gets a note. A real failure, on macOS
+  or anywhere else, keeps blocking. See
+  `docs/ci/disponibilidade-de-infraestrutura.md`.
+- **Every tag is admin-only**, not only `v*`: no other identity can create,
+  move or delete a tag, and therefore cannot publish a release on one.
+- **Signing keys have an offline, encrypted backup** held disconnected by the
+  owner; the passphrase is not stored with it. Recovery and rotation:
+  [docs/security/credential-management.md](docs/security/credential-management.md).
+- **Agents work with their own, non-administrative identity.** Development
+  agents may read the repository, push development branches, open and update
+  issues and pull requests, read CI results and answer reviews. They must not
+  hold credentials that can change rulesets, environments, secrets or
+  repository settings, approve their own work, approve a release deployment,
+  or create release tags. The strategy and its current status are in
+  [docs/releasing.md](docs/releasing.md#agentes-e-credenciais).
+
 ## Scope
 
 **In scope:**

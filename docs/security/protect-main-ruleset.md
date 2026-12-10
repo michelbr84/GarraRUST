@@ -11,6 +11,18 @@ divergência entre o JSON commitado e a ruleset live é considerada **drift** e
 precisa ser reconciliada antes que mudanças adicionais sejam aplicadas (ver
 seção [Drift detection](#drift-detection)).
 
+## Atualizacao 2026-12-09
+
+O JSON acima foi realinhado com a ruleset live. Politica permanente do dono: PR obrigatorio, **zero
+aprovacoes**, auto-merge. **16 checks obrigatorios**, cada um fixado ao GitHub Actions
+(`integration_id: 15368`; status ou check run de outro app com o mesmo nome nao conta): os 9 de antes
+(a tabela abaixo mais `Test (windows-latest)`, `Unit tests (windows-latest)` e
+`Unit tests (macos-latest)`) e `Analyze (rust)`, `Analyze (actions)`, `Analyze (javascript-typescript)`,
+`Secret Scan (gitleaks)`, `cargo-deny`, `Security Audit`, `Changelog fragments`. Modo **loose**
+(`strict_required_status_checks_policy: false`): a fila de merge do GitHub nao esta disponivel para
+repositorio de conta pessoal, e o push em `main` roda o CI completo depois de cada merge. `maint/**`
+tem os mesmos 16 checks em modo *strict*. Detalhes em [`credential-management.md`](credential-management.md).
+
 ## Regras enforçadas
 
 A ruleset aplica os seguintes controles à branch `main`:

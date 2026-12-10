@@ -55,6 +55,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+use crate::instalacao::{PreVoo, Situacao};
+
 mod assistente;
 pub use assistente::{Assistente, Resumo, Textos};
 
@@ -128,7 +130,13 @@ impl Etapa {
         match self {
             Etapa::Idioma | Etapa::Destino => &[],
             Etapa::Preparacao => &[Etapa::Destino],
-            Etapa::Inteligencia | Etapa::Identidade | Etapa::Canal => &[Etapa::Preparacao],
+            // A identidade (nome e prompt) mora no arquivo de escolhas e so
+            // precisa da instalacao de destino para existir. Uma atualizacao
+            // herda a identidade anterior; se ela dependesse da preparacao
+            // desta versao (nao iniciada no momento em que herda), `retomar`
+            // reabriria a heranca como checkpoint corrompido.
+            Etapa::Identidade => &[Etapa::Destino],
+            Etapa::Inteligencia | Etapa::Canal => &[Etapa::Preparacao],
             Etapa::TesteConversa => &[Etapa::Inteligencia, Etapa::Identidade, Etapa::Canal],
         }
     }
@@ -255,6 +263,22 @@ pub enum ErroTransicao {
     /// So etapa opcional pode ser pulada.
     #[error("etapa {0:?} e obrigatoria e nao pode ser pulada")]
     NaoOpcional(Etapa),
+    /// O pre-voo da preparacao tem falha obrigatoria: a etapa nao pode ser
+    /// validada com o sistema ainda bloqueado.
+    #[error("etapa {etapa:?} nao valida: pre-voo bloqueado por {bloqueios:?}")]
+    PreVooBloqueado {
+        /// A etapa (sempre [`Etapa::Preparacao`]).
+        etapa: Etapa,
+        /// As verificacoes obrigatorias que falharam, com a mensagem.
+        bloqueios: Vec<String>,
+    },
+    /// Nenhuma verificacao foi coletada: ausencia de pre-voo nao e evidencia
+    /// de que o sistema esta preparado.
+    #[error("etapa {etapa:?} nao valida: pre-voo sem nenhuma verificacao")]
+    PreVooIncompleto {
+        /// A etapa (sempre [`Etapa::Preparacao`]).
+        etapa: Etapa,
+    },
     /// [`Setup::concluir`] antes de tudo estar pronto.
     #[error("setup ainda nao esta pronto ({estado:?}); pendentes: {pendentes:?}")]
     NaoPronto {
@@ -336,6 +360,36 @@ pub enum Divergencia {
     /// Ja existe um gateway desta instalacao rodando: a casca nao pode subir
     /// um segundo supervisor. Nao reabre etapa alguma.
     ProcessoEmExecucao,
+}
+
+/// Por que a heranca da instalacao anterior foi recusada (#2085, S02).
+///
+/// Atualizar nao repete o onboarding: o que o arquivo de escolhas e o disco
+/// provam e herdado. Nada e herdado quando a jornada nao e uma atualizacao de
+/// instalacao existente — rebaixar uma instalacao nova a "validada" seria
+/// declarar sucesso pelo que se pretendia.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ErroHeranca {
+    /// A jornada e uma instalacao nova: nao ha o que herdar.
+    #[error("a jornada e '{intencao:?}', nao uma atualizacao de instalacao existente")]
+    NaoEhAtualizacao {
+        /// Intencao do Setup.
+        intencao: Intencao,
+    },
+    /// O destino ou a configuracao efetiva nao existem no disco.
+    #[error("a instalacao anterior nao foi encontrada no destino")]
+    SemInstalacao,
+    /// O arquivo de escolhas foi gravado para outra intencao.
+    #[error("as escolhas sao de '{escolhas:?}' e o Setup e '{setup:?}'")]
+    EscolhasDeOutraIntencao {
+        /// Intencao gravada nas escolhas.
+        escolhas: Intencao,
+        /// Intencao do Setup.
+        setup: Intencao,
+    },
+    /// As escolhas persistidas nao passam na validacao do contrato.
+    #[error("as escolhas persistidas nao passam na validacao: {0}")]
+    EscolhasInvalidas(#[from] ErroEscolha),
 }
 
 /// A maquina de estados do Setup.
@@ -434,6 +488,51 @@ impl Setup {
         divergencias
     }
 
+    /// Semeia o Setup de uma atualizacao com o que a instalacao anterior ja
+    /// prova, para nao repetir o onboarding inteiro (#2085, S02).
+    ///
+    /// So herda as etapas cuja evidencia e **declaracao persistida** mais
+    /// presenca no disco: idioma (trocar a lingua nunca invalida nada),
+    /// destino (os tres diretorios existem) e identidade (nome e prompt
+    /// validos no arquivo de escolhas). Preparacao, Inteligencia, Canal e
+    /// TesteConversa continuam nao iniciadas: o binario novo exige pre-voo
+    /// proprio, o modelo exige requisicao de prova e a conversa e o aceite —
+    /// nada disso se herda de uma versao anterior. O checkpoint continua
+    /// sendo a fonte das etapas que ja tinham evidencia de execucao
+    /// ([`Setup::retomar`]).
+    ///
+    /// Idempotente: etapa que ja nao esta [`EstadoEtapa::NaoIniciado`] fica
+    /// como esta e nao aparece no retorno. Em caso de recusa, nada muda.
+    pub fn herdar_atualizacao(
+        &mut self,
+        escolhas: &Escolhas,
+        obs: &Observacao,
+    ) -> Result<Vec<Etapa>, ErroHeranca> {
+        if !matches!(self.intencao, Intencao::Atualizar | Intencao::Reparar) {
+            return Err(ErroHeranca::NaoEhAtualizacao {
+                intencao: self.intencao,
+            });
+        }
+        if escolhas.intencao != self.intencao {
+            return Err(ErroHeranca::EscolhasDeOutraIntencao {
+                escolhas: escolhas.intencao,
+                setup: self.intencao,
+            });
+        }
+        escolhas.validar()?;
+        if !obs.destino_presente || !obs.config_presente {
+            return Err(ErroHeranca::SemInstalacao);
+        }
+        let mut herdadas = Vec::new();
+        for etapa in [Etapa::Idioma, Etapa::Destino, Etapa::Identidade] {
+            if self.estado(etapa) == EstadoEtapa::NaoIniciado {
+                self.definir(etapa, EstadoEtapa::Validado);
+                herdadas.push(etapa);
+            }
+        }
+        Ok(herdadas)
+    }
+
     /// Dependencias de `etapa` ainda nao satisfeitas.
     pub fn dependencias_pendentes(&self, etapa: Etapa) -> Vec<Etapa> {
         etapa
@@ -490,6 +589,37 @@ impl Setup {
             etapa,
             &[EstadoEtapa::EmAndamento, EstadoEtapa::AguardandoAcao],
         )?;
+        self.definir(etapa, EstadoEtapa::Validado);
+        Ok(())
+    }
+
+    /// Valida a [`Etapa::Preparacao`] contra o pre-voo realmente coletado.
+    ///
+    /// Diferente de [`Setup::validar`], exige o resultado das verificacoes do
+    /// sistema: falha obrigatoria recusa a transicao e pre-voo vazio nao conta
+    /// como evidencia. Verificacao opcional que so alerta nao bloqueia.
+    pub fn validar_preparacao(&mut self, pre_voo: &PreVoo) -> Result<(), ErroTransicao> {
+        let etapa = Etapa::Preparacao;
+        self.exigir(
+            etapa,
+            &[EstadoEtapa::EmAndamento, EstadoEtapa::AguardandoAcao],
+        )?;
+        if pre_voo.verificacoes().is_empty() {
+            return Err(ErroTransicao::PreVooIncompleto { etapa });
+        }
+        let bloqueios: Vec<String> = pre_voo
+            .bloqueios()
+            .into_iter()
+            .map(|v| match &v.situacao {
+                Situacao::Falha(motivo) => format!("{}: {motivo}", v.nome),
+                // `bloqueia()` exige `Situacao::Falha`; os demais casos nao
+                // chegam aqui, mas nao inventamos mensagem vazia.
+                outra => format!("{}: {outra:?}", v.nome),
+            })
+            .collect();
+        if !bloqueios.is_empty() {
+            return Err(ErroTransicao::PreVooBloqueado { etapa, bloqueios });
+        }
         self.definir(etapa, EstadoEtapa::Validado);
         Ok(())
     }

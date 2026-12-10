@@ -88,6 +88,25 @@ pub enum FalhaProvedor {
     Servidor,
 }
 
+// Mensagem para a interface e para o log da casca. Nenhum segredo aqui: só o
+// motivo da recusa, nunca a credencial nem o corpo da resposta.
+impl std::fmt::Display for FalhaProvedor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let texto = match self {
+            Self::Autenticacao => "credencial recusada pelo provedor",
+            Self::SemAcessoAoModelo => "a conta nao tem acesso ao modelo escolhido",
+            Self::Cota => "cota ou saldo insuficiente",
+            Self::StreamInterrompido => "resposta truncada; nao e resposta completa",
+            Self::FallbackOculto => "respondeu outro provedor ou modelo",
+            Self::RespostaVazia => "resposta sem conteudo",
+            Self::Servidor => "falha do provedor",
+        };
+        f.write_str(texto)
+    }
+}
+
+impl std::error::Error for FalhaProvedor {}
+
 #[derive(Debug, Deserialize)]
 struct Envelope {
     model: Option<String>,
@@ -210,14 +229,20 @@ impl Validacao {
 
     /// Registra acesso ao modelo **escolhido**; outro modelo não conta.
     pub fn registrar_acesso(&mut self, provedor: Provedor, modelo: &str) {
-        if self.credencial && provedor == self.escolha.provedor && modelo == self.escolha.modelo {
+        if self.credencial
+            && provedor == self.escolha.provedor
+            && modelo.trim() == self.escolha.modelo.trim()
+        {
             self.acesso = true;
         }
     }
 
     /// Registra a inferência completa; exige acesso prévio ao mesmo modelo.
     pub fn registrar_inferencia(&mut self, provedor: Provedor, modelo: &str) {
-        if self.acesso && provedor == self.escolha.provedor && modelo == self.escolha.modelo {
+        if self.acesso
+            && provedor == self.escolha.provedor
+            && modelo.trim() == self.escolha.modelo.trim()
+        {
             self.inferencia = true;
         }
     }
