@@ -12,6 +12,8 @@
 - [Contribuir, Roadmap e FAQ](Contribuir-Roadmap-e-FAQ)
 
 **Novidades / What's New**
+- [v0.5.5 — Novidades](Novidades-v0.5.5)
+- [v0.5.5 — What's New (EN)](Whats-New-v0.5.5)
 - [v0.5.4 — Novidades](Novidades-v0.5.4)
 - [v0.5.4 — What's New (EN)](Whats-New-v0.5.4)
 - [v0.5.3 — Novidades](Novidades-v0.5.3)
