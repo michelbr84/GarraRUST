@@ -1331,6 +1331,31 @@ Melhorias futuras, nenhuma e pre-requisito do que esta feito:
 - [ ] Teste `repo_search_busca_dentro_do_container_sobre_o_mount` varre `/` do container sem mount e pode levar minutos com Docker real.
 - [ ] Limite de contexto por modelo (`agent.max_context_tokens` nao e aplicado hoje); `reasoning_content`; `max_tokens` configuravel no `garra_agent`; chave por arquivo ou variavel por entrada de `llm:`.
 
+### T6 — CI, identidades e cadeia de publicacao: melhorias opcionais (registradas em 2026-12-10)
+
+Estado: v0.5.5 publicada com advisory; correcoes na `main` (#2168); identidades separadas (App
+`garrarust-dev-agents` com `Actions: read`, emissor `garra-tokend`, usuarios Linux); macOS nao
+bloqueante com vigia de regressao nativo (`docs/ci/disponibilidade-de-infraestrutura.md`, secao 8).
+Nada abaixo e pre-requisito do que esta feito.
+
+- [ ] Gate macOS obrigatorio sem depender da maquina local: revisitar se o GitHub voltar a executar o
+  `schedule` deste repositorio, ou com um job no `CI` que consulte os jobs macOS ate um prazo (custo
+  medido: um runner Ubuntu por ate ~2 h por run; precisa de `checks: write` em evento de PR).
+- [ ] Segunda App so para disparar workflows (`garrarust-ci-dispatcher`, autorizada pelo proprietario
+  apenas se faltar alternativa nativa): hoje desnecessaria, o `repository_dispatch` basta.
+- [ ] `regression-watch` tambem pausar o auto-merge dos PRs abertos quando um check obrigatorio quebra
+  a `main` (hoje so o vigia local faz isso).
+- [ ] Docker: a tag de SHA curto e compartilhada por rc e final do mesmo commit, e vale a do build que
+  termina por ultimo (v0.5.5: `a34b775` ficou no build da rc2). Tag de rc nao publicar a de SHA curto.
+- [ ] Teste intermitente: o binario de testes da lib `garraia-config` caiu uma vez com SIGSEGV sob
+  carga (91 `set_var`/`remove_var` em testes paralelos); serializar o acesso ao ambiente nos testes.
+- [ ] Releases imutaveis (fase 3 de `protections.py`) depois que a `release.yml` publicar
+  prereleases primeiro como rascunho.
+- [ ] Separacao Linux: L4 (volume NTFS so do dono), L5 (Hera/Hermes em `garra-hera`), L6 (Ollama e
+  gateway em `garra-llm`), L7 (Hefesto em `garra-hefesto`, sem aprova-lo por si so), cada fase numa
+  janela combinada com a Hera.
+- [ ] Hefesto continua NAO APROVADO ate o SECURITY GATE dele ser aprovado de forma independente.
+
 ## 3. Risk register
 
 | Risco | Probabilidade | Impacto | Mitigação |
