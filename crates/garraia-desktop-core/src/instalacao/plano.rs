@@ -24,7 +24,9 @@
 //! entram como dados. Quem executa é a casca, passo a passo, consultando o
 //! plano.
 
-use crate::instalacao::{Estrategia, Gerenciador, Origem, estrategia, troca_de_formato};
+use crate::instalacao::{
+    Classe, Estrategia, Gerenciador, Origem, Situacao, Verificacao, estrategia, troca_de_formato,
+};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -252,6 +254,51 @@ impl Plano {
     /// Total a gravar em disco durante a operação.
     pub fn disco_total(&self) -> u64 {
         self.passos.iter().map(|p| p.disco_bytes).sum()
+    }
+
+    /// Pico de espaço que a operação ocupa, contando a cópia de backup.
+    ///
+    /// [`Self::disco_total`] já soma o download (temporário, ainda presente na
+    /// hora de instalar) ao conteúdo instalado. Numa **atualização**, os dados
+    /// do usuário são copiados para um backup protegido antes da troca, e essa
+    /// cópia coexiste com o original: o pico soma `dados_em_uso`. Instalação
+    /// limpa não tem o que preservar.
+    pub fn espaco_necessario(&self, dados_em_uso: u64) -> u64 {
+        if self.estrategia == Estrategia::NaoInstalado {
+            self.disco_total()
+        } else {
+            self.disco_total() + dados_em_uso
+        }
+    }
+
+    /// Verificação de espaço do pré-voo para **este** plano.
+    ///
+    /// A casca não recalcula o tamanho: se esquecesse o backup, aprovaria uma
+    /// atualização que estoura o disco no meio da troca.
+    pub fn verificar_espaco(&self, disponivel: u64, dados_em_uso: u64) -> Verificacao {
+        let necessario = self.espaco_necessario(dados_em_uso);
+        if disponivel >= necessario {
+            Verificacao {
+                nome: "espaco_em_disco",
+                classe: Classe::Obrigatorio,
+                situacao: Situacao::Ok,
+            }
+        } else {
+            let backup = self.espaco_necessario(dados_em_uso) - self.disco_total();
+            let detalhe = if backup > 0 {
+                format!(
+                    "espaco insuficiente: precisa de {necessario} bytes \
+                     (sendo {backup} para o backup dos dados), ha {disponivel}"
+                )
+            } else {
+                format!("espaco insuficiente: precisa de {necessario} bytes, ha {disponivel}")
+            };
+            Verificacao {
+                nome: "espaco_em_disco",
+                classe: Classe::Obrigatorio,
+                situacao: Situacao::Falha(detalhe),
+            }
+        }
     }
 }
 
