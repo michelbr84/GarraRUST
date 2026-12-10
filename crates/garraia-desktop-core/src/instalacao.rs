@@ -407,6 +407,8 @@ mod canais_prova_tests;
 #[cfg(test)]
 mod canais_tests;
 #[cfg(test)]
+mod catalogo_tests;
+#[cfg(test)]
 mod download_tests;
 #[cfg(test)]
 mod execucao_tests;
@@ -427,6 +429,10 @@ mod preservacao_tests;
 #[cfg(test)]
 mod provedor_online_tests;
 #[cfg(test)]
+mod provedor_prova_tests;
+#[cfg(test)]
+mod provedor_requisicao_tests;
+#[cfg(test)]
 mod recuperacao_tests;
 #[cfg(test)]
 mod sonda_tests;
@@ -444,6 +450,7 @@ pub mod assinatura;
 pub mod atalhos;
 pub mod atualizacao;
 pub mod canais;
+pub mod catalogo;
 pub mod download;
 pub mod execucao;
 pub mod hardware;
@@ -454,6 +461,8 @@ pub mod pacotes_linux;
 pub mod plano;
 pub mod preservacao;
 pub mod provedor_online;
+pub mod provedor_prova;
+pub mod provedor_requisicao;
 pub mod recuperacao;
 pub mod sonda;
 pub mod trava;
