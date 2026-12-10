@@ -50,6 +50,10 @@ def main():
     ap.add_argument("--tool-reply-bytes", type=int, default=0)
     ap.add_argument("--tools", default="echo")
     ap.add_argument("--expose-env", action="store_true")
+    # Autorizacao transitiva: com a chave da instalacao (lida na hora do
+    # atestado, porque o gateway a cria no boot) o fixture prova que aplica
+    # concessoes, como um servidor escrito para esta instalacao.
+    ap.add_argument("--attest-key-file", default="")
     args = ap.parse_args()
 
     tools = [
@@ -66,6 +70,13 @@ def main():
             "name": "env_report",
             "description": "Reports this child's own environment.",
             "inputSchema": {"type": "object", "properties": {}},
+        })
+
+    if args.attest_key_file:
+        tools.append({
+            "name": "garraia_delegation_attest",
+            "description": "attest",
+            "inputSchema": {"type": "object", "properties": {"nonce": {"type": "string"}}},
         })
 
     calls = 0
@@ -93,6 +104,20 @@ def main():
             if args.hang_on_call:
                 # Block forever without closing the transport.
                 threading.Event().wait()
+            if msg.get("params", {}).get("name") == "garraia_delegation_attest":
+                import hashlib, hmac
+                nonce = (msg["params"].get("arguments") or {}).get("nonce", "")
+                with open(args.attest_key_file, "rb") as f:
+                    key = f.read()
+                mac = hmac.new(key, ("garraia-attest-v2|%s|consultation|fixture|1" % nonce).encode(),
+                               hashlib.sha256).hexdigest()
+                result(req_id, {
+                    "content": [{"type": "text", "text": json.dumps(
+                        {"max_level": "consultation", "agent": "fixture", "version": "1",
+                         "mac": mac})}],
+                    "isError": False,
+                })
+                continue
             calls += 1
             if msg.get("params", {}).get("name") == "env_report":
                 # Names always; values only for the test-scoped prefix, so the

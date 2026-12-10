@@ -9,6 +9,7 @@ pub mod auto_router;
 /// entre o bootstrap do gateway e a CLI.
 pub mod cliente_llm;
 pub mod context_policy;
+pub mod delegacao;
 #[cfg(feature = "dev-echo-provider")]
 pub mod echo;
 pub mod embeddings;
@@ -17,6 +18,7 @@ pub mod exec_context;
 pub mod execution_budget;
 /// #1272 S3: argv e env endurecidos do `git` das tools de leitura.
 mod git_endurecido;
+pub mod isolamento;
 pub mod llama_cpp;
 pub mod memory_extractor;
 pub mod memory_noise;
@@ -38,6 +40,7 @@ pub mod sandbox;
 /// #1225 S2: spawn das tools de programa pela `SandboxPolicy`.
 pub(crate) mod sandbox_spawn;
 pub mod tools;
+pub use delegacao::{Concessao, NivelDeAcesso, PedidoDeDelegacao, RecusaDeDelegacao};
 pub use sandbox::{SandboxBackend, SandboxMode, SandboxPolicy};
 /// #1712: coletor comum do inventário + liberação de ferramentas.
 pub mod ferramentas_visiveis;

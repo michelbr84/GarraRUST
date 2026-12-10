@@ -1077,6 +1077,18 @@ fn parse_stream_chunk(data: &str) -> Option<Vec<StreamEvent>> {
                 && let Some(args) = &func.arguments
                 && !args.is_empty()
             {
+                // `InputJsonDelta` nao carrega indice. Um pedaco sem `id` diz de
+                // quem e pelo `index`: o inicio com id e nome vazios e o
+                // marcador "retoma a chamada deste indice", que o runtime nunca
+                // trata como chamada nova. Sem ele, argumentos de chamadas
+                // intercaladas (0,1,0,1) iam todos para a ultima iniciada.
+                if tc.id.is_none() {
+                    events.push(StreamEvent::ToolUseStart {
+                        index: tc.index,
+                        id: String::new(),
+                        name: String::new(),
+                    });
+                }
                 events.push(StreamEvent::InputJsonDelta(args.clone()));
             }
         }
@@ -1708,7 +1720,11 @@ mod tests {
         // Subsequent chunk: argument fragment
         let data2 = r#"{"id":"chatcmpl-abc","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"cmd\":"}}]},"finish_reason":null}]}"#;
         let events2 = parse_stream_chunk(data2).unwrap();
-        assert!(matches!(&events2[0], StreamEvent::InputJsonDelta(s) if s == r#"{"cmd":"#));
+        // O pedaco sem id vem precedido do marcador de retomada do indice.
+        assert!(
+            matches!(&events2[0], StreamEvent::ToolUseStart { index: 0, id, name } if id.is_empty() && name.is_empty())
+        );
+        assert!(matches!(&events2[1], StreamEvent::InputJsonDelta(s) if s == r#"{"cmd":"#));
     }
 
     #[test]

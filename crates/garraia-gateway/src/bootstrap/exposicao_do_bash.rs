@@ -11,7 +11,9 @@
 //! 1. [`ExposicaoDoBash::Sandbox`]: a policy `agent.sandbox` exige sandbox
 //!    para `bash` (modo `all` sem `bash` em `elevated`, ou `allowlist` com
 //!    `bash`), o backend e `docker` ou `podman`, a plataforma e unix e o
-//!    binario existe. O `bash` e registrado e TODO comando passa por
+//!    isolamento foi VERIFICADO por efeito (`garraia_agents::isolamento`:
+//!    runtime rootless, imagem local, container de sonda sem mount extra,
+//!    sem socket de engine, sem rede). O `bash` e registrado e TODO comando passa por
 //!    `wrap_command`, que continua fail-closed em runtime (daemon parado =
 //!    comando recusado). Nunca ha fallback para o host.
 //! 2. [`ExposicaoDoBash::HostDoPod`]: o operador declarou
@@ -19,14 +21,12 @@
 //!    `GARRAIA_EXECUTION_PROFILE`) e o caso 1 nao se aplica. O `bash` roda no
 //!    host **do pod**, com a denylist do `safety_gate` e o tier arriscado
 //!    intactos — o perfil libera tools, nao desliga protecoes (ADR 0024).
-//! 3. [`ExposicaoDoBash::HostComAllowlist`]: em `standard`, sem sandbox
-//!    utilizavel, o operador PODE declarar `agent.bash_allowlist` nao-vazia;
-//!    o `bash` e registrado no host em modo allowlist-only (so padrao
-//!    declarado executa). E uma escolha explicita do operador — a lista
-//!    vazia (default) nunca a liga — e o texto continua sendo fronteira fraca
-//!    por si so: a forca vem da sintaxe pobre (prefixo/coringa no fim ou
-//!    exato, composto recusado) somada a denylist e ao tier arriscado, que
-//!    seguem valendo. `run_tests` NUNCA entra por aqui.
+//! 3. `agent.bash_allowlist` NAO abre o host. Ate a 0.5.4 uma allowlist
+//!    nao-vazia registrava o `bash` no host em modo allowlist-only; casar um
+//!    padrao de texto nao e isolamento, e os testes adversariais mostraram que
+//!    a lista nao segura o que o comando permitido alcanca. Hoje a allowlist so dispensa confirmacao DENTRO do
+//!    sandbox, e a tool fica `Desligado` com o motivo
+//!    [`MotivoDoBashDesligado::AllowlistNaoAbreOHost`].
 //! 4. [`ExposicaoDoBash::Desligado`]: todo o resto em `standard`. O `bash`
 //!    NAO e registrado. Nao registrar (em vez de registrar e negar) e a menor
 //!    superficie possivel, e como o system prompt e gerado das tools
@@ -99,6 +99,12 @@ pub enum MotivoDoBashDesligado {
     BackendIndisponivel,
     /// O wrap so e suportado em unix (#1225 F2).
     PlataformaNaoUnix,
+    /// `agent.bash_allowlist` declarada sem sandbox: a allowlist nao e
+    /// isolamento e nao registra a tool no host.
+    AllowlistNaoAbreOHost,
+    /// `execution.profile = isolated-pod` declarado num processo que alcanca
+    /// um grupo privilegiado ou um socket de engine gravavel.
+    PodComPrivilegioDeHost,
 }
 
 impl MotivoDoBashDesligado {
@@ -113,7 +119,17 @@ impl MotivoDoBashDesligado {
             Self::ToolSemSandbox => "a tool ainda nao passa pelo sandbox (rodaria no host)",
             Self::SemBackend => "agent.sandbox sem backend",
             Self::BackendSsh => "agent.sandbox.backend = ssh e execucao remota, nao isolamento",
-            Self::BackendIndisponivel => "o binario do backend (docker/podman) nao existe no host",
+            Self::BackendIndisponivel => {
+                "o isolamento do backend (docker/podman) nao passou na verificacao: runtime \
+                 ausente ou rootful, imagem ausente, ou container de sonda reprovado"
+            }
+            Self::AllowlistNaoAbreOHost => {
+                "agent.bash_allowlist nao e isolamento e nao liga a tool no host"
+            }
+            Self::PodComPrivilegioDeHost => {
+                "execution.profile = isolated-pod declarado, mas o processo alcanca um grupo \
+                 privilegiado ou um socket de engine de container"
+            }
             Self::PlataformaNaoUnix => "sandbox so e suportado em unix",
         }
     }
@@ -129,14 +145,6 @@ pub enum ExposicaoDoBash {
     },
     /// Registrada no host do pod (`execution.profile = isolated-pod`).
     HostDoPod,
-    /// Registrada no host porque o operador declarou `agent.bash_allowlist`
-    /// nao-vazia e nenhuma sandbox esta disponivel (#1272, variante
-    /// `HostComAllowlist`). Diferente do `HostDoPod`, aqui a allowlist e
-    /// FRONTEIRA (`BashTool::with_allowlist_only`): so padrao declarado
-    /// roda — comando composto nunca casa, denylist e tier arriscado ficam
-    /// na frente. Vale so para o `bash`: `run_tests` executa codigo do
-    /// repositorio e continua sem casa no host de `standard`.
-    HostComAllowlist,
     /// Nao registrada.
     Desligado {
         /// O primeiro motivo que impediu o caso `Sandbox`.
@@ -146,9 +154,8 @@ pub enum ExposicaoDoBash {
 
 /// O passo acionavel quando o `bash` esta desligado. Sem valor de config.
 pub const COMO_LIGAR_O_BASH: &str = "para ter bash: agent.sandbox { mode: all, backend: docker } \
-     (ou podman) com o binario instalado; ou execution.profile = isolated-pod se este processo \
-     roda mesmo num pod descartavel; ou agent.bash_allowlist com os padroes confiaveis para um \
-     bash minimo no host em que SO a allowlist executa (#1272)";
+     (ou docker rootless) com a imagem ja baixada; ou execution.profile = isolated-pod se este \
+     processo roda mesmo num pod descartavel. agent.bash_allowlist sozinha nao liga o bash";
 
 /// O passo acionavel para uma tool de [`TOOLS_QUE_EXECUTAM_CODIGO_DO_REPO`]
 /// desligada. Sem valor de config.
@@ -189,11 +196,6 @@ impl ExposicaoDoBash {
             Self::HostDoPod => format!(
                 "{tool} ligado no host do pod (execution.profile = isolated-pod); denylist e \
                  tier arriscado continuam valendo"
-            ),
-            Self::HostComAllowlist => format!(
-                "{tool} ligado no host SEM sandbox, em modo allowlist-only (agent.bash_allowlist \
-                 declarada); so padrao declarado executa; denylist e tier arriscado continuam \
-                 valendo"
             ),
             Self::Desligado { motivo } => format!(
                 "{tool} DESLIGADO (sem sandbox docker/podman utilizavel): {}",
@@ -241,12 +243,12 @@ pub fn decidir_exposicao_de(
         Err(_) if perfil.is_isolated_pod() && !policy.requires_sandbox(tool) => {
             ExposicaoDoBash::HostDoPod
         }
-        // `isolated-pod` vem antes: o comportamento do pod nao muda com a
-        // allowlist (nela ela segue sendo so dispensa de confirmacao).
-        // Allowlist so abre o host quando a policy NAO exige sandbox para o
-        // bash: sandbox pedido e quebrado continua desligando (fail-closed).
+        // A allowlist nunca abre o host: sem sandbox exigido ela so muda o
+        // motivo, para o operador saber por que a lista dele nao deu shell.
         Err(_) if tool == BASH && allowlist_bash && !policy.requires_sandbox(tool) => {
-            ExposicaoDoBash::HostComAllowlist
+            ExposicaoDoBash::Desligado {
+                motivo: MotivoDoBashDesligado::AllowlistNaoAbreOHost,
+            }
         }
         Err(motivo) => ExposicaoDoBash::Desligado { motivo },
     }
@@ -283,37 +285,74 @@ fn motivo_sem_sandbox(
     Ok(backend.clone())
 }
 
-/// [`decidir_exposicao_do_bash`] com a plataforma real e a sonda real do
-/// binario (`SandboxBackend::is_available`).
+/// A decisao com as sondas reais. Unico lugar em que uma superficie descobre
+/// se pode registrar uma tool que executa codigo:
+///
+/// - `Sandbox` so depois de [`garraia_agents::isolamento::verificar_isolamento`]
+///   aprovar a policy por efeito (nao basta o binario existir);
+/// - `HostDoPod` so quando o processo nao alcanca grupo privilegiado nem
+///   socket de engine ([`garraia_agents::isolamento::privilegios_de_host`]).
+fn exposicao_real(
+    tool: &str,
+    perfil: ExecutionProfile,
+    policy: &SandboxPolicy,
+    allowlist_bash: bool,
+) -> ExposicaoDoBash {
+    use garraia_agents::isolamento::{privilegios_de_host, verificar_isolamento};
+    let falha = std::cell::RefCell::new(None);
+    let exposicao = decidir_exposicao_de(
+        tool,
+        perfil,
+        policy,
+        cfg!(unix),
+        |_| match verificar_isolamento(policy, tool) {
+            Ok(_) => true,
+            Err(f) => {
+                *falha.borrow_mut() = Some(f);
+                false
+            }
+        },
+        allowlist_bash,
+    );
+    if let Some(f) = falha.borrow().as_ref() {
+        warn!(
+            tool,
+            motivo = f.descricao(),
+            "isolamento reprovado: a tool nao sera registrada"
+        );
+    }
+    if exposicao == ExposicaoDoBash::HostDoPod {
+        let achados = privilegios_de_host();
+        if !achados.is_empty() {
+            warn!(
+                tool,
+                achados = achados.join(", "),
+                "isolated-pod declarado num processo com privilegio de host: a tool nao sera registrada"
+            );
+            return ExposicaoDoBash::Desligado {
+                motivo: MotivoDoBashDesligado::PodComPrivilegioDeHost,
+            };
+        }
+    }
+    exposicao
+}
+
+/// [`decidir_exposicao_do_bash`] com a plataforma e as sondas reais.
 pub fn exposicao_do_bash(
     perfil: ExecutionProfile,
     policy: &SandboxPolicy,
     allowlist_ativa: bool,
 ) -> ExposicaoDoBash {
-    decidir_exposicao_de(
-        BASH,
-        perfil,
-        policy,
-        cfg!(unix),
-        SandboxBackend::is_available,
-        allowlist_ativa,
-    )
+    exposicao_real(BASH, perfil, policy, allowlist_ativa)
 }
 
-/// [`decidir_exposicao_de`] com a plataforma e a sonda reais.
+/// [`decidir_exposicao_de`] com a plataforma e as sondas reais.
 pub fn exposicao_de(
     tool: &str,
     perfil: ExecutionProfile,
     policy: &SandboxPolicy,
 ) -> ExposicaoDoBash {
-    decidir_exposicao_de(
-        tool,
-        perfil,
-        policy,
-        cfg!(unix),
-        SandboxBackend::is_available,
-        false,
-    )
+    exposicao_real(tool, perfil, policy, false)
 }
 
 /// Anuncia a decisao do `bash` uma vez por subida. `Desligado` e o unico
@@ -570,16 +609,70 @@ mod tests {
         }
     }
 
-    /// #1272 variante `HostComAllowlist`: com `agent.bash_allowlist`
-    /// declarada e sandbox off, o `bash` entra no host em modo allowlist-only.
+    /// `agent.bash_allowlist` declarada com sandbox off NAO registra o `bash`
+    /// no host: a allowlist nao e isolamento.
     #[test]
-    fn standard_com_allowlist_declarada_registra_bash_no_host() {
+    fn standard_com_allowlist_declarada_nao_registra_bash_no_host() {
         let e = decidir_exposicao_do_bash(STD, &SandboxPolicy::default(), true, sim, true);
-        assert_eq!(e, ExposicaoDoBash::HostComAllowlist);
-        assert!(e.registra_bash());
+        assert_eq!(e, desligado(MotivoDoBashDesligado::AllowlistNaoAbreOHost));
+        assert!(!e.registra_bash());
         let d = e.descricao();
-        assert!(d.contains("allowlist-only"), "{d}");
-        assert!(d.contains("host"), "{d}");
+        assert!(
+            d.contains("DESLIGADO") && d.contains("nao e isolamento"),
+            "{d}"
+        );
+    }
+
+    /// Nenhuma combinacao de policy, plataforma, sonda e allowlist em
+    /// `standard` termina com a tool registrada fora de um sandbox.
+    #[test]
+    fn em_standard_so_existe_sandbox_ou_desligado() {
+        let backends = [
+            None,
+            Some(SandboxBackend::Docker),
+            Some(SandboxBackend::Podman),
+            Some(SandboxBackend::Ssh("caixa".into())),
+        ];
+        for tool in TOOLS_QUE_EXECUTAM_CODIGO_DO_REPO {
+            for mode in [SandboxMode::Off, SandboxMode::All, SandboxMode::Allowlist] {
+                for backend in backends.clone() {
+                    for elevada in [false, true] {
+                        for unix in [false, true] {
+                            for verificado in [false, true] {
+                                for allowlist in [false, true] {
+                                    let mut p = policy(mode.clone(), backend.clone());
+                                    if elevada {
+                                        p.elevated = vec![(*tool).to_string()];
+                                    }
+                                    let e = decidir_exposicao_de(
+                                        tool,
+                                        STD,
+                                        &p,
+                                        unix,
+                                        |_| verificado,
+                                        allowlist,
+                                    );
+                                    match e {
+                                        ExposicaoDoBash::Desligado { .. } => {}
+                                        ExposicaoDoBash::Sandbox { ref backend } => {
+                                            assert!(verificado && unix, "{p:?}");
+                                            assert!(p.requires_sandbox(tool), "{p:?}");
+                                            assert!(
+                                                !matches!(backend, SandboxBackend::Ssh(_)),
+                                                "{p:?}"
+                                            );
+                                        }
+                                        ExposicaoDoBash::HostDoPod => {
+                                            panic!("host em standard: {p:?}")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// O sandbox utilizavel vence da allowlist: com os dois ligados, a tool
@@ -636,13 +729,10 @@ mod tests {
         );
     }
 
-    /// `COMO_LIGAR_O_BASH` menciona o novo caminho (a allowlist).
+    /// `COMO_LIGAR_O_BASH` diz que a allowlist sozinha nao liga o bash.
     #[test]
-    fn como_ligar_menciona_allowlist() {
-        assert!(COMO_LIGAR_O_BASH.contains("agent.bash_allowlist"));
-        assert!(
-            COMO_LIGAR_O_BASH.contains("SO a allowlist executa")
-                || COMO_LIGAR_O_BASH.contains("so a allowlist executa")
-        );
+    fn como_ligar_diz_que_allowlist_nao_basta() {
+        assert!(COMO_LIGAR_O_BASH.contains("agent.bash_allowlist sozinha nao liga"));
+        assert!(COMO_LIGAR_O_BASH.contains("rootless"));
     }
 }

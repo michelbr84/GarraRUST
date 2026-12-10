@@ -446,6 +446,10 @@ pub struct ArgsAgent {
     pub timeout_secs: Option<u64>,
     #[serde(default)]
     pub system_prompt: Option<String>,
+    /// Concessao de delegacao selada, quando o chamador e outro agente da
+    /// mesma instalacao. So reduz o que a execucao pode; invalida = recusa.
+    #[serde(default)]
+    pub delegation: Option<String>,
 }
 
 /// Validacao de limites de `garra_agent`. Forma e tamanho apenas, como a de
@@ -884,6 +888,7 @@ mod tests {
 
     fn agente(message: &str) -> ArgsAgent {
         ArgsAgent {
+            delegation: None,
             message: message.to_string(),
             provider: None,
             model: None,

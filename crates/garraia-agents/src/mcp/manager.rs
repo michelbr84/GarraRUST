@@ -336,6 +336,32 @@ struct StdioFailure {
 }
 
 /// Manages the lifecycle of MCP server connections.
+/// Ver [`McpManager::definir_politica_de_delegacao`].
+#[derive(Debug, Clone)]
+struct PoliticaDeDelegacao {
+    superficie: crate::delegacao::NivelDeAcesso,
+    declarados: HashMap<String, crate::delegacao::DeclaracaoDoServidor>,
+    /// A chave da instalacao: sela as concessoes de saida e confere o
+    /// atestado do destino. Sem ela nenhum servidor comprova nada.
+    chave: Option<Vec<u8>>,
+}
+
+/// O que [`McpManager::autorizacao_do_servidor`] decidiu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutorizacaoDoServidor {
+    /// `None` so sem politica (CLI local do operador).
+    pub categoria: Option<crate::delegacao::CategoriaMcp>,
+    /// Nivel efetivo do uso.
+    pub nivel: crate::delegacao::NivelDeAcesso,
+    /// Identidade atestada, destinataria das concessoes. `None` para
+    /// servidor `standard`: ele nao recebe concessao.
+    pub destinatario: Option<String>,
+    /// `write_tools` do operador (so `standard`).
+    pub tools_de_escrita: Vec<String>,
+}
+
+mod autorizacao;
+
 pub struct McpManager {
     connections: Arc<RwLock<HashMap<String, McpConnection>>>,
     /// #1482: o jail das file tools nativas, para as chamadas MCP de
@@ -345,6 +371,20 @@ pub struct McpManager {
     /// um humano no laco. Lock sincrono de proposito: leitura por chamada,
     /// nunca cruza um `await`.
     jail_das_file_tools: Arc<std::sync::RwLock<Option<crate::tools::FileJail>>>,
+    /// Autorizacao transitiva (`crate::delegacao`): o nivel da superficie
+    /// dona deste manager e o nivel que o operador declarou para cada
+    /// servidor. `None` so na CLI local (`garraia mcp call`), onde quem chama
+    /// a tool e o operador, nao um modelo; o gateway define no boot. Com a
+    /// politica definida, um servidor sem nivel declarado, ou acima do nivel
+    /// da superficie, nao entrega tool nenhuma ao runtime e recusa `call_tool`.
+    politica_de_delegacao: Arc<std::sync::RwLock<Option<PoliticaDeDelegacao>>>,
+    /// O nivel que cada servidor ATESTOU aplicar (`delegacao::TOOL_DE_ATESTADO`),
+    /// conferido com a chave da instalacao. Refeito a cada reconexao.
+    atestados: Arc<std::sync::RwLock<HashMap<String, crate::delegacao::Atestado>>>,
+    /// Impressao digital (descricao + schema) de cada tool de servidor
+    /// `standard` no momento em que foi entregue ao runtime pela primeira
+    /// vez. Se muda depois, a tool sai (`delegacao::impressao_da_tool`).
+    impressoes: Arc<std::sync::RwLock<HashMap<(String, String), String>>>,
     /// GAR-293: per-server restart state (survives connection removal).
     restart_states: Arc<RwLock<HashMap<String, RestartState>>>,
     /// Servers that failed to connect at boot. They never entered
@@ -394,6 +434,9 @@ impl McpManager {
         Self {
             connections: Arc::new(RwLock::new(HashMap::new())),
             jail_das_file_tools: Arc::new(std::sync::RwLock::new(None)),
+            politica_de_delegacao: Arc::new(std::sync::RwLock::new(None)),
+            atestados: Arc::new(std::sync::RwLock::new(HashMap::new())),
+            impressoes: Arc::new(std::sync::RwLock::new(HashMap::new())),
             restart_states: Arc::new(RwLock::new(HashMap::new())),
             pending: Arc::new(RwLock::new(HashMap::new())),
             inherit_env_warned: Arc::new(RwLock::new(HashSet::new())),
@@ -1228,28 +1271,58 @@ impl McpManager {
     /// whose names appear in that list are returned. Unknown names in the allowlist
     /// are silently ignored (the tool simply wasn't discovered by this server).
     pub async fn take_tools(self: &Arc<Self>, name: &str, timeout: Duration) -> Vec<Box<dyn Tool>> {
-        let conns = self.connections.read().await;
-        let Some(conn) = conns.get(name) else {
+        // As tools sao (re)tomadas no boot e a cada reconexao: o atestado de
+        // uma conexao anterior nao vale para esta.
+        if let Ok(mut a) = self.atestados.write() {
+            a.remove(name);
+        }
+        let Some(autorizacao) = self.autorizacao_do_servidor(name).await else {
+            if self.connections.read().await.contains_key(name) {
+                warn!(
+                    server = %name,
+                    "MCP server '{name}': nenhuma tool registrada. No mcp.json: `kind: standard` \
+                     com `allowed_tools` (e `trust_local_process: true` se for um programa local); \
+                     ou `kind: agent`/`execution` com `delegation_level`, para um servidor que \
+                     comprova que aplica concessoes"
+                );
+            }
             return Vec::new();
         };
-
-        let e_filesystem = conn.params.e_servidor_filesystem();
-        conn.tools
-            .iter()
-            .filter(|t| is_tool_allowed(&conn.allowed_tools, &t.name))
-            .map(|t| {
-                Box::new(McpTool::new(
-                    Arc::clone(self),
-                    &conn.server_name,
-                    t.name.clone(),
-                    t.description.clone(),
-                    t.input_schema.clone(),
-                    timeout,
-                    (t.read_only_hint, t.destructive_hint),
-                    e_filesystem,
-                )) as Box<dyn Tool>
-            })
-            .collect()
+        let (infos, autorizadas, e_filesystem, nome_servidor) = {
+            let conns = self.connections.read().await;
+            let Some(conn) = conns.get(name) else {
+                return Vec::new();
+            };
+            (
+                conn.tools.clone(),
+                conn.allowed_tools.clone(),
+                conn.params.e_servidor_filesystem(),
+                conn.server_name.clone(),
+            )
+        };
+        let mut tools: Vec<Box<dyn Tool>> = Vec::new();
+        for t in &infos {
+            let entra = if self.tem_politica_de_delegacao() {
+                self.tool_autorizada(name, &autorizacao, t, &autorizadas, e_filesystem)
+                    .await
+            } else {
+                is_tool_allowed(&autorizadas, &t.name)
+            };
+            if !entra {
+                continue;
+            }
+            tools.push(Box::new(McpTool::new(
+                Arc::clone(self),
+                &nome_servidor,
+                t.name.clone(),
+                t.description.clone(),
+                t.input_schema.clone(),
+                timeout,
+                (t.read_only_hint, t.destructive_hint),
+                e_filesystem,
+            )) as Box<dyn Tool>);
+        }
+        tools
     }
 
     /// Build `Tool` trait objects for **every** connected server, each with its
@@ -1586,6 +1659,14 @@ impl McpManager {
         arguments: std::collections::HashMap<String, serde_json::Value>,
     ) -> std::result::Result<String, String> {
         use crate::tools::{Tool, ToolContext};
+
+        if self.autorizacao_do_servidor(server_name).await.is_none()
+            || tool_name == crate::delegacao::TOOL_DE_ATESTADO
+        {
+            return Err(format!(
+                "MCP server '{server_name}' is not authorized on this surface"
+            ));
+        }
 
         // Resolve everything we need under the guard, then DROP it: the
         // execution below awaits an RPC, and holding `connections.read()`
@@ -2211,6 +2292,63 @@ mod tests {
     }
 
     use super::{RestartState, is_tool_allowed, validate_mcp_url};
+
+    /// Com a politica definida, um servidor que nao esta conectado, nao foi
+    /// classificado ou nao existe nao entrega tool, nao recebe concessao e
+    /// recusa `call_tool`. Sem politica (CLI local, quem chama e o operador)
+    /// nada muda. O comportamento com servidores de verdade esta em
+    /// `tests/mcp_delegacao.rs` e `tests/mcp_interoperabilidade.rs`.
+    #[tokio::test]
+    async fn sem_classificacao_ou_sem_conexao_nada_e_autorizado() {
+        use crate::delegacao::{DeclaracaoDoServidor, NivelDeAcesso as N};
+        use std::collections::HashMap;
+        let sem_politica = std::sync::Arc::new(super::McpManager::new());
+        assert!(
+            sem_politica
+                .autorizacao_do_servidor("qualquer")
+                .await
+                .is_some()
+        );
+        assert_eq!(
+            sem_politica
+                .concessao_para_chamada("hera", "s", None, std::time::Duration::from_secs(5))
+                .await,
+            Ok(None)
+        );
+
+        let m = std::sync::Arc::new(super::McpManager::new());
+        m.definir_politica_de_delegacao(
+            N::ExecucaoRestrita,
+            HashMap::from([(
+                "docs".to_string(),
+                DeclaracaoDoServidor {
+                    categoria: Some("standard".into()),
+                    ..Default::default()
+                },
+            )]),
+            None,
+        );
+        for nome in ["docs", "hera", "acrescentado-depois-pelo-admin"] {
+            assert_eq!(m.autorizacao_do_servidor(nome).await, None, "{nome}");
+            assert!(
+                m.take_tools(nome, std::time::Duration::from_secs(1))
+                    .await
+                    .is_empty(),
+                "{nome}"
+            );
+            assert!(
+                m.concessao_para_chamada(nome, "s", None, std::time::Duration::from_secs(5))
+                    .await
+                    .is_err(),
+                "{nome}"
+            );
+            let erro = m
+                .call_tool(nome, "qualquer", HashMap::new())
+                .await
+                .expect_err("chamada devia ser recusada");
+            assert!(erro.contains("not authorized"), "{nome}: {erro}");
+        }
+    }
 
     /// Review MCP-2/MCP-6: every HTTP connect updates the failure record —
     /// a second failure with a different message replaces the first, and a

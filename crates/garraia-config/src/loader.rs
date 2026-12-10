@@ -1007,6 +1007,11 @@ mod tests {
         config.mcp.insert(
             "server1".to_string(),
             crate::model::McpServerConfig {
+                delegation_level: None,
+                kind: None,
+                write_tools: Vec::new(),
+                trust_local_process: false,
+                agent_id: None,
                 command: "from-config-yml".to_string(),
                 args: vec![],
                 env: std::collections::HashMap::new(),

@@ -11,6 +11,7 @@ Welcome to the GarraIA documentation. GarraIA is a secure, lightweight open-sour
 - [Garra Desktop — installer e runtime Node privado](./desktop.md) — o que o instalador traz, onde poe o Node, o que a desinstalacao remove (#1636)
 - [MCP Setup](./mcp.md) — GarraIA as MCP **client**
 - [`garra mcp-server`](./cli-mcp-server.md) — GarraIA as MCP **server** (stdio)
+- [Agent tools: mandatory isolation and MCP authorization](./mcp-authorization.md) — rules, test results and migration
 - [`POST /mcp`](./gateway-mcp-http.md) — GarraIA as MCP **server** over HTTP, for external orchestrators
 - [Android / Termux install](./installation.md#android-termux)
 - [Hermes ↔ GarraIA Interop (MCP + A2A)](./integrations/hermes-mcp.md)
