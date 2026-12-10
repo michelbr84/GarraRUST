@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Garra Setup</title>
+  <!--
+    Garra Setup (#2088, S05) — tela "Verificar meu computador".
+    Garra Glass (ADR 0009): fundo escuro, dourado nos CTAs, cyan no foco/info.
+    Tudo inline — NUNCA CDN. A logica de exibicao e PURA: nao sonda nada nem
+    decide nada; o diagnostico (recomendacao, nivel e motivos) vem pronto do
+    core pela casca (`setup_verificar_computador`). Sonda inconclusiva aparece
+    como "nao foi possivel medir", nunca como zero. O script e externo porque a
+    CSP do app e `script-src 'self'`.
+  -->
+  <style>
+    :root {
+      --garra-bg: #12121a;
+      --garra-surface: rgba(255, 255, 255, 0.05);
+      --garra-border: rgba(255, 255, 255, 0.10);
+      --garra-text: #eceef5;
+      --garra-muted: #9aa0b4;
+      --garra-gold: #ffd400;
+      --garra-cyan: #16d9ff;
+      --garra-ok: #37d67a;
+      --garra-warn: #ffb020;
+      --garra-danger: #ff6b6b;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      height: 100%;
+      background: var(--garra-bg);
+      color: var(--garra-text);
+      font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    body { display: flex; flex-direction: column; min-height: 100vh; }
+    .wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      max-width: 440px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 28px 20px 24px;
+    }
+    .marca { font-size: 13px; color: var(--garra-muted); letter-spacing: .4px; }
+    .marca b { color: var(--garra-gold); }
+    h1 { font-size: 23px; line-height: 1.25; }
+    p { color: var(--garra-muted); font-size: 14px; line-height: 1.5; }
+    .spacer { flex: 1; }
+    button {
+      font: inherit; cursor: pointer; border-radius: 10px; border: 1px solid transparent;
+      transition: background .15s, border-color .15s, transform .05s;
+    }
+    button:active { transform: translateY(1px); }
+    button:disabled { opacity: .55; cursor: default; }
+    .btn-primario {
+      background: var(--garra-gold); color: #241f00; font-weight: 700;
+      padding: 13px 18px; font-size: 15px; width: 100%;
+    }
+    .cards { display: flex; flex-direction: column; gap: 10px; }
+    .card {
+      background: var(--garra-surface);
+      border: 1px solid var(--garra-border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .card .rotulo { font-size: 12px; letter-spacing: .4px; text-transform: uppercase; color: var(--garra-muted); }
+    .card .valor { font-size: 15px; color: var(--garra-text); }
+    .card .detalhe { font-size: 13px; color: var(--garra-muted); }
+    .estado-ok .valor { color: var(--garra-ok); }
+    .estado-insuficiente .valor { color: var(--garra-warn); }
+    .estado-ausente .valor { color: var(--garra-muted); }
+    .estado-desconhecida .valor { color: var(--garra-cyan); }
+    .recomendacao { border-color: rgba(255, 212, 0, .35); }
+    .recomendacao .valor { color: var(--garra-gold); font-weight: 600; }
+    ul.motivos { list-style: none; display: flex; flex-direction: column; gap: 4px; }
+    ul.motivos li { font-size: 13px; color: var(--garra-muted); padding-left: 14px; position: relative; }
+    ul.motivos li::before { content: "–"; position: absolute; left: 0; }
+    .status { font-size: 14px; color: var(--garra-cyan); }
+    .erro {
+      font-size: 14px; color: var(--garra-danger);
+      background: rgba(255, 107, 107, 0.08);
+      border: 1px solid rgba(255, 107, 107, 0.35);
+      border-radius: 10px; padding: 10px 12px;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="marca"><b>Garra</b> · Setup</div>
+    <h1>Verificar meu computador</h1>
+    <p>
+      Vamos ler memória, placa de vídeo e disco livre deste computador e dizer
+      qual modelo local cabe aqui. Nada é baixado nesta etapa.
+    </p>
+
+    <div class="status hidden" id="verificar-status" data-testid="verificar-status" role="status">
+      Sondando o computador…
+    </div>
+
+    <div class="cards hidden" id="diagnostico" data-testid="diagnostico" aria-live="polite">
+      <div class="card" id="card-cpu" data-testid="diag-cpu">
+        <span class="rotulo">Processador</span>
+        <span class="valor" id="diag-cpu-valor" data-testid="diag-cpu-valor"></span>
+        <span class="detalhe" id="diag-cpu-detalhe" data-testid="diag-cpu-detalhe"></span>
+      </div>
+      <div class="card" id="card-gpu" data-testid="diag-gpu">
+        <span class="rotulo">Placa de vídeo</span>
+        <span class="valor" id="diag-gpu-valor" data-testid="diag-gpu-valor"></span>
+        <span class="detalhe" id="diag-gpu-detalhe" data-testid="diag-gpu-detalhe"></span>
+      </div>
+      <div class="card" id="card-disco" data-testid="diag-disco">
+        <span class="rotulo">Disco livre</span>
+        <span class="valor" id="diag-disco-valor" data-testid="diag-disco-valor"></span>
+        <span class="detalhe" id="diag-disco-detalhe" data-testid="diag-disco-detalhe"></span>
+      </div>
+      <div class="card" id="card-memoria" data-testid="diag-memoria">
+        <span class="rotulo">Memória para o modelo</span>
+        <span class="valor" id="diag-memoria-valor" data-testid="diag-memoria-valor"></span>
+        <span class="detalhe" id="diag-memoria-detalhe" data-testid="diag-memoria-detalhe"></span>
+      </div>
+      <div class="card recomendacao" id="card-recomendacao" data-testid="diag-recomendacao">
+        <span class="rotulo">Modelo sugerido</span>
+        <span class="valor" id="diag-recomendacao-valor" data-testid="diag-recomendacao-valor"></span>
+        <span class="detalhe" id="diag-recomendacao-detalhe" data-testid="diag-recomendacao-detalhe"></span>
+        <ul class="motivos" id="diag-motivos" data-testid="diag-motivos"></ul>
+      </div>
+    </div>
+
+    <div class="erro hidden" id="verificar-erro" data-testid="verificar-erro" role="alert"></div>
+
+    <div class="spacer"></div>
+    <button class="btn-primario" id="btn-verificar" data-testid="btn-verificar">
+      Verificar meu computador
+    </button>
+  </div>
+
+  <script src="setup.js"></script>
+</body>
+</html>

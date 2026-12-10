@@ -188,6 +188,37 @@ jobs:
 
           echo "ok: wizard sem script inline (CSP), ouve NDJSON, desenha o QR, os 13 comandos existem + registrados, os 4 que gravam pedem confirmacao com gateway de fora (#1824), a chave vai pelo stdin, e a janela tem capability propria minima"
 
+      # #2088 (S05): a tela "Verificar meu computador" e o primeiro passo do
+      # Garra Setup na interface. O comportamento e provado no job onboarding-ui
+      # (Playwright, `setup.spec.ts`); aqui garantimos que a pagina existe, nao
+      # tem script inline (CSP), chama o comando REGISTRADO e que o menu do tray
+      # abre a janela — sem isso o botao nunca chegaria na tela do usuario.
+      - name: Tela "Verificar meu computador" do Garra Setup esta ligada
+        run: |
+          set -euo pipefail
+          ui=crates/garraia-desktop/ui
+          setup_rs=crates/garraia-desktop/src-tauri/src/setup.rs
+          lib=crates/garraia-desktop/src-tauri/src/lib.rs
+          tray=crates/garraia-desktop/src-tauri/src/tray.rs
+          caps=crates/garraia-desktop/src-tauri/capabilities/setup.json
+
+          [ -f "$ui/setup.html" ] || { echo "::error ::$ui/setup.html ausente — a tela do Setup nao existe (#2088)"; exit 1; }
+          [ -f "$ui/setup.js" ] || { echo "::error ::$ui/setup.js ausente — a logica externa da tela sumiu (#2088)"; exit 1; }
+          grep -q 'data-testid="btn-verificar"' "$ui/setup.html" \
+            || { echo "::error ::$ui/setup.html nao tem o botao com data-testid estavel (#2088)"; exit 1; }
+          grep -q "setup_verificar_computador" "$ui/setup.js" \
+            || { echo "::error ::$ui/setup.js nao chama setup_verificar_computador (#2088)"; exit 1; }
+          grep -q "pub async fn setup_verificar_computador" "$setup_rs" \
+            || { echo "::error ::$setup_rs nao define setup_verificar_computador (#2088)"; exit 1; }
+          grep -q "setup::setup_verificar_computador" "$lib" \
+            || { echo "::error ::setup_verificar_computador nao esta no invoke_handler! (#2088)"; exit 1; }
+          grep -q '"setup"' "$caps" \
+            || { echo "::error ::$caps nao lista a janela 'setup' — o IPC da tela falharia (#2088)"; exit 1; }
+          grep -q "crate::setup::abrir" "$tray" \
+            || { echo "::error ::o menu do tray nao abre a janela do Setup (#2088)"; exit 1; }
+
+          echo "ok: tela Verificar meu computador existe, chama comando registrado, janela tem capability e o tray abre o Setup (#2088)"
+
   # #1636 (fatia 3): o unico teste AUTOMATIZADO da UI do wizard. Abre
   # `ui/onboarding.html` por file:// com um `window.__TAURI__` falso (sem Tauri,
   # sem gateway) e dirige o fluxo emitindo os eventos NDJSON gravados da fatia 1

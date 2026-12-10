@@ -25,6 +25,9 @@ fn build_menu(app: &AppHandle, autostart_on: bool) -> tauri::Result<Menu<tauri::
     let voice = MenuItem::with_id(app, "toggle_voice", "Toggle Voice", true, None::<&str>)?;
     let logs = MenuItem::with_id(app, "open_logs", "Open Logs", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
+    // #2088: tela "Verificar meu computador" do Garra Setup. Ponto de entrada
+    // do Setup sem terminal — a janela nasce sob demanda, nunca no boot.
+    let setup = MenuItem::with_id(app, "setup", "Garra Setup", true, None::<&str>)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let auto_lbl = if autostart_on {
         "\u{2713} Start with OS"
@@ -39,7 +42,7 @@ fn build_menu(app: &AppHandle, autostart_on: bool) -> tauri::Result<Menu<tauri::
     Menu::with_items(
         app,
         &[
-            &open, &chat_bar, &sep1, &restart, &voice, &logs, &settings, &sep2, &autostart,
+            &open, &chat_bar, &sep1, &restart, &voice, &logs, &settings, &setup, &sep2, &autostart,
             &update, &sep3, &quit,
         ],
     )
@@ -71,6 +74,11 @@ pub fn setup_tray(
             }
             "open_logs" => open_log_dir(app),
             "settings" => open_settings(app),
+            "setup" => {
+                if let Err(e) = crate::setup::abrir(app) {
+                    eprintln!("[garra] setup window failed: {e}");
+                }
+            }
             "autostart" => toggle_autostart(app),
             "check_update" => check_update_from_tray(app),
             "quit" => app.exit(0),
