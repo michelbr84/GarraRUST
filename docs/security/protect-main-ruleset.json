@@ -4,10 +4,10 @@
   "enforcement": "active",
   "conditions": {
     "ref_name": {
+      "exclude": [],
       "include": [
         "refs/heads/main"
-      ],
-      "exclude": []
+      ]
     }
   },
   "rules": [
@@ -22,44 +22,89 @@
       "parameters": {
         "required_approving_review_count": 0,
         "dismiss_stale_reviews_on_push": false,
+        "required_reviewers": [],
         "require_code_owner_review": false,
         "require_last_push_approval": false,
-        "required_review_thread_resolution": false
+        "required_review_thread_resolution": false,
+        "require_extra_approval_for_unattributed_changes": true,
+        "allowed_merge_methods": [
+          "merge",
+          "squash",
+          "rebase"
+        ]
       }
     },
     {
       "type": "required_status_checks",
       "parameters": {
         "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
         "required_status_checks": [
           {
-            "context": "Format Check"
+            "context": "Format Check",
+            "integration_id": 15368
           },
           {
-            "context": "Clippy Linting"
+            "context": "Clippy Linting",
+            "integration_id": 15368
           },
           {
-            "context": "Test (ubuntu-latest)"
+            "context": "Test (ubuntu-latest)",
+            "integration_id": 15368
           },
           {
-            "context": "Test (windows-latest)"
+            "context": "Test (windows-latest)",
+            "integration_id": 15368
           },
           {
-            "context": "Security Gate (BOLA & Tenant Isolation)"
+            "context": "Security Gate (BOLA & Tenant Isolation)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Auth Integration (test-support)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Gateway Integration (Postgres)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Unit tests (windows-latest)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Unit tests (macos-latest)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Analyze (rust)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Analyze (actions)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Analyze (javascript-typescript)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Secret Scan (gitleaks)",
+            "integration_id": 15368
+          },
+          {
+            "context": "cargo-deny",
+            "integration_id": 15368
+          },
+          {
+            "context": "Security Audit",
+            "integration_id": 15368
+          },
+          {
+            "context": "Changelog fragments",
+            "integration_id": 15368
           }
         ]
-      }
-    },
-    {
-      "type": "merge_queue",
-      "parameters": {
-        "check_response_timeout_minutes": 60,
-        "grouping_strategy": "ALLGREEN",
-        "max_entries_to_build": 5,
-        "max_entries_to_merge": 5,
-        "merge_method": "SQUASH",
-        "min_entries_to_merge": 1,
-        "min_entries_to_merge_wait_minutes": 5
       }
     }
   ],
