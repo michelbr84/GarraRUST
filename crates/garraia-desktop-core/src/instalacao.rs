@@ -425,6 +425,8 @@ mod modelo_local_tests;
 #[cfg(test)]
 mod nuvem_tests;
 #[cfg(test)]
+mod nuvem_vista_tests;
+#[cfg(test)]
 mod oauth_tests;
 #[cfg(test)]
 mod ollama_tests;
@@ -469,6 +471,8 @@ pub mod hardware;
 pub mod macos_dmg;
 pub mod modelo_local;
 pub mod nuvem;
+pub mod nuvem_sessao;
+pub mod nuvem_vista;
 pub mod oauth;
 pub mod ollama;
 pub mod pacotes_linux;
