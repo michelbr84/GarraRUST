@@ -1,4 +1,1 @@
-Liga o portao do Garra Setup (`scripts/release/setup_gate.py`) ao job de
-publicacao do `release.yml`, antes do upload da Release, com manifesto
-versionado em `release-setup/` e canal derivado da versao. Testes leem o
-workflow e reprovam a remocao ou o reordenamento do passo (#2096).
+- **Garra Setup: portao verificavel ligado ao job de publicacao (#2096).** O `release.yml` passa a rodar `scripts/release/setup_gate.py` antes do upload da Release, com manifesto versionado em `release-setup/setup-<versao>.json` e canal derivado da versao; a 0.6.0 sem manifesto ou com hash/assinatura/evidencia divergente reprova o job, e a serie 0.5.x mantem o processo atual. Testes leem o workflow e falham quando o passo e removido ou reordenado.
