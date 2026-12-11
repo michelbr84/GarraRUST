@@ -215,6 +215,27 @@
       </div>
     </div>
 
+    <h2>Garra Cloud</h2>
+    <p>
+      A conexão com o Garra Cloud só vale com a conta, a instância e o modelo
+      autorizados. Esta tela mostra o estado que o aplicativo conhece.
+    </p>
+
+    <div class="card" id="nuvem-card" data-testid="nuvem-card">
+      <span class="rotulo">Conexão</span>
+      <span class="valor" id="nuvem-valor" data-testid="nuvem-valor"></span>
+      <span class="detalhe" id="nuvem-mensagem" data-testid="nuvem-mensagem"></span>
+      <span class="detalhe hidden" id="nuvem-atualizar" data-testid="nuvem-atualizar">
+        Atualize o aplicativo para falar com a versão atual do serviço.
+      </span>
+    </div>
+
+    <div class="erro hidden" id="nuvem-erro" data-testid="nuvem-erro" role="alert"></div>
+
+    <button class="btn-primario" id="btn-nuvem-atualizar" data-testid="btn-nuvem-atualizar">
+      Ler estado da conexão
+    </button>
+
     <div class="spacer"></div>
   </div>
 

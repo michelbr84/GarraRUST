@@ -419,3 +419,80 @@ test('falha no resumo de canais mostra erro acionavel e reabilita o botao', asyn
   await expect(page.getByTestId('btn-canais-resumo')).toBeEnabled();
   await expect(page.getByTestId('canais-resumo')).toBeHidden();
 });
+
+test.describe('#2090 — conexão Cloud na tela', () => {
+  async function comVista(page: Page, vista: unknown, delayMs = 0) {
+    await instalarTauriFalso(page);
+    await page.addInitScript(
+      ([v, d]) => {
+        (window as unknown as { __cfg: unknown }).__cfg = {
+          porComando: { setup_nuvem_estado: [v] },
+          delayMs: d,
+        };
+      },
+      [vista, delayMs] as [unknown, number],
+    );
+    await page.goto(PAGE_URL);
+  }
+
+  test('contrato incompatível pede atualizar o aplicativo e nunca aparece como conectado', async ({ page }) => {
+    await comVista(page, {
+      estado: 'incompativel',
+      codigo: 'contrato_incompativel',
+      mensagem:
+        'O Garra Cloud respondeu com o contrato 2, e este aplicativo fala o 1. Atualize o aplicativo para conectar.',
+      acao: 'atualizar_aplicativo',
+      contrato_cliente: 1,
+    });
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Atualização necessária');
+    await expect(page.getByTestId('nuvem-mensagem')).toContainText('Atualize o aplicativo');
+    await expect(page.getByTestId('nuvem-atualizar')).toBeVisible();
+
+    const corpo = await page.locator('body').innerText();
+    expect(corpo).not.toContain('Conectado');
+    // O botão de reconectar não pode ser oferecido como se resolvesse.
+    await expect(page.getByTestId('btn-nuvem-atualizar')).toHaveText('Ler estado da conexão');
+  });
+
+  test('indisponível pede tentar de novo, com texto diferente de incompatível', async ({ page }) => {
+    await comVista(page, {
+      estado: 'indisponivel',
+      codigo: 'indisponivel',
+      mensagem: 'O Garra Cloud está indisponível agora. Tente de novo em alguns minutos.',
+      acao: 'tentar_de_novo',
+      contrato_cliente: 1,
+    });
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Serviço indisponível');
+    await expect(page.getByTestId('nuvem-mensagem')).toContainText('Tente de novo');
+    await expect(page.getByTestId('nuvem-atualizar')).toBeHidden();
+  });
+
+  test('desconectado é o estado inicial e não mostra aviso de atualização', async ({ page }) => {
+    await comVista(page, {
+      estado: 'desconectado',
+      codigo: 'desconectado',
+      mensagem: 'Sem conexão com o Garra Cloud.',
+      acao: 'conectar',
+      contrato_cliente: 1,
+    });
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Sem conexão');
+    await expect(page.getByTestId('nuvem-atualizar')).toBeHidden();
+  });
+
+  test('falha do comando mostra erro e mantém o botão utilizável', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: { setup_nuvem_estado: [{ __rejeitar: 'ponte indisponivel' }] },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    await expect(page.getByTestId('nuvem-erro')).toBeVisible();
+    await expect(page.getByTestId('nuvem-erro')).toContainText('ponte indisponivel');
+    await expect(page.getByTestId('btn-nuvem-atualizar')).toBeEnabled();
+  });
+});

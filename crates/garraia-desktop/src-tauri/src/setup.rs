@@ -24,6 +24,9 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use garraia_config::ConfigLoader;
 use garraia_desktop_core::instalacao::canais;
 use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa};
+use garraia_desktop_core::instalacao::nuvem::Autorizacao;
+use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
+use garraia_desktop_core::instalacao::nuvem_vista::Vista;
 use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
 };
@@ -229,4 +232,66 @@ pub async fn setup_verificar_computador() -> Result<Diagnostico, String> {
         Ok(Err(e)) => Err(format!("sondar o host: {e}")),
         Err(_) => Ok(diagnostico_sem_sonda()),
     }
+}
+
+// ── Garra Cloud (#2090, S07) ────────────────────────────────────────────────
+
+/// Uma sessão Cloud por processo: o fluxo é modal na janela do Setup, e duas
+/// conexões concorrentes na mesma instalação não têm significado.
+static SESSAO_NUVEM: std::sync::Mutex<Option<Sessao>> = std::sync::Mutex::new(None);
+
+fn agora_segundos() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Envenenar o mutex não pode derrubar a tela: a sessão é estado de UI, e o
+/// pior caso é recomeçar a conexão.
+fn com_sessao<T>(f: impl FnOnce(&mut Sessao) -> T) -> T {
+    let mut guard = SESSAO_NUVEM.lock().unwrap_or_else(|e| e.into_inner());
+    f(guard.get_or_insert_with(Sessao::nova))
+}
+
+/// Estado atual da conexão Cloud, pronto para a tela.
+///
+/// `Incompativel` chega aqui com código próprio e ação de atualizar — a tela
+/// nunca deve desenhar isso como "conectado" nem como "indisponível".
+#[tauri::command]
+pub fn setup_nuvem_estado() -> Vista {
+    com_sessao(|sessao| sessao.vista())
+}
+
+#[tauri::command]
+pub fn setup_nuvem_iniciar(base: String, state: String, desafio: String) -> Result<String, Vista> {
+    let agora = agora_segundos();
+    com_sessao(|sessao| sessao.iniciar(&base, &state, &desafio, agora))
+}
+
+#[tauri::command]
+pub fn setup_nuvem_retorno(consulta: String) -> Result<Vista, Vista> {
+    let agora = agora_segundos();
+    com_sessao(|sessao| sessao.retorno(&consulta, agora))
+}
+
+#[tauri::command]
+pub fn setup_nuvem_vincular(
+    contrato: u32,
+    conta: String,
+    instancia: String,
+    modelos: Vec<String>,
+) -> Result<Vista, Vista> {
+    let autorizacao = Autorizacao {
+        contrato,
+        conta,
+        instancia,
+        modelos,
+    };
+    com_sessao(|sessao| sessao.vincular(autorizacao))
+}
+
+#[tauri::command]
+pub fn setup_nuvem_cancelar() -> Vista {
+    com_sessao(|sessao| sessao.cancelar())
 }
