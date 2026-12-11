@@ -1,0 +1,502 @@
+/**
+ * Garra Setup (#2086, S03) — textos da tela em EN, PT-BR, ES e FR.
+ *
+ * Uma unica fonte para a copia da tela `setup.html`. O idioma escolhido mora
+ * em `Escolhas.idioma` (core, #2084) — este modulo apenas desenha; quem grava
+ * e le e a casca (`setup_escolhas_ler`/`setup_escolhas_gravar`), chamada por
+ * `setup.js`. Nada aqui sonda, decide ou persiste por conta propria.
+ *
+ * Regras travadas pelos testes (`tests/setup.spec.ts`):
+ *   1. todo idioma de [`Idioma::TODOS`] do core tem todas as chaves — chave
+ *      ausente nunca vira texto vazio silencioso (cai no PT-BR e loga);
+ *   2. trocar o idioma NAO apaga resultado ja exibido: a tela repinta o que
+ *      tinha com os rotulos novos;
+ *   3. o `lang` do <html> acompanha o idioma escolhido.
+ *
+ * Script externo por causa da CSP `script-src 'self'` do app (#1636 F3).
+ */
+(function () {
+  'use strict';
+
+  const PT_BR = {
+    marca: 'Garra · Setup',
+    idioma_rotulo: 'Idioma',
+    erro_sem_ponte: 'interface sem a ponte do aplicativo',
+    etapa_idioma: 'Idioma',
+    etapa_destino: 'Destino',
+    etapa_preparacao: 'Preparação',
+    etapa_inteligencia: 'Inteligência',
+    etapa_identidade: 'Identidade',
+    etapa_canal: 'Canal',
+    etapa_teste: 'Teste de conversa',
+
+    verificar_titulo: 'Verificar meu computador',
+    verificar_intro:
+      'Vamos ler memória, placa de vídeo e disco livre deste computador e dizer ' +
+      'qual modelo local cabe aqui. Nada é baixado nesta etapa.',
+    verificar_status: 'Sondando o computador…',
+    card_proc: 'Processador',
+    card_gpu: 'Placa de vídeo',
+    card_disco: 'Disco livre',
+    card_mem: 'Memória para o modelo',
+    card_modelo: 'Modelo sugerido',
+    btn_verificar: 'Verificar meu computador',
+    btn_verificar_novo: 'Verificar de novo',
+    erro_verificar:
+      'Não foi possível verificar este computador: {msg}. Tente de novo; se ' +
+      'continuar, abra o Garra da linha de comando.',
+
+    cap_ok: 'OK',
+    cap_ausente: 'Não encontrado',
+    cap_insuficiente: 'Insuficiente',
+    cap_desconhecida: 'Não foi possível medir',
+    nivel_recomendado: 'Recomendado',
+    nivel_possivel: 'Possível, com pouca margem',
+    nivel_insuficiente: 'Não cabe neste computador',
+    nivel_desconhecido: 'Não foi possível concluir',
+    mem_detalhe_ok: 'limite usado para escolher o modelo',
+    mem_detalhe_ausente: 'memória não informada pela sonda',
+    rec_nenhum: 'Nenhum modelo do catálogo cabe neste computador.',
+    rec_nenhum_detalhe: 'As dimensões acima explicam o motivo.',
+    rec_detalhe_baixar: 'para baixar',
+    rec_detalhe_contexto: 'tokens de contexto',
+
+    atualizar_titulo: 'Atualizar o Garra',
+    atualizar_intro:
+      'Se o Garra já está instalado, esta etapa lê o que a instalação anterior ' +
+      'deixou pronto — sem repetir idioma, destino nem nome. Nada é trocado aqui.',
+    preparar_status: 'Lendo o que a instalação anterior deixou pronto…',
+    card_herdadas: 'Já herdado da instalação anterior',
+    card_mudou: 'Mudou desde a última vez',
+    btn_preparar: 'Preparar atualização',
+    preparo_resumo_ok: 'Pronto: a atualização não vai pedir {itens} de novo.',
+    preparo_resumo_nada: 'A atualização já estava preparada; nada mudou desde a última leitura.',
+    erro_preparar:
+      'Não foi possível preparar a atualização: {msg}. Tente de novo; se continuar, ' +
+      'use o Garra da linha de comando.',
+    div_versao: 'A instalação registrada é {registrada} e a encontrada agora é {encontrada}.',
+    div_destino: 'A pasta do programa não está mais no disco.',
+    div_config: 'A configuração não foi encontrada no destino.',
+    div_processo: 'O Garra já está rodando: feche-o antes de atualizar.',
+    div_outro: 'Mudança não reconhecida: {tipo}',
+
+    canais_titulo: 'Canais',
+    canais_intro:
+      'O chat do aplicativo sempre funciona. Marque Telegram ou WhatsApp se ' +
+      'quiser conversar por lá; canal marcado fica pendente até conectar, e só ' +
+      'uma conversa de verdade aprova a etapa.',
+    canais_status: 'Lendo os canais disponíveis…',
+    btn_canais_resumo: 'Ver resumo dos canais',
+    card_etapa_canais: 'Etapa de canais',
+    canal_chat_local: 'Chat do aplicativo',
+    canal_telegram: 'Telegram',
+    canal_whatsapp: 'WhatsApp',
+    canal_det_chat: 'Sempre disponível, não precisa de conta.',
+    canal_det_telegram: 'Precisa de um bot seu no Telegram.',
+    canal_det_whatsapp: 'Precisa parear um número.',
+    est_nao_config: 'Não configurado',
+    est_pendente: 'Pendente',
+    est_conectado: 'Conectado, falta a conversa',
+    est_aprovada: 'Conversa aprovada',
+    resumo_so_chat: 'Tudo pronto: o Garra fica só no chat do aplicativo.',
+    resumo_pendencia: 'Ainda falta conectar os canais marcados antes de aprovar esta etapa.',
+    resumo_nenhum: 'Nenhum canal externo escolhido.',
+    erro_canais_listar: 'Não foi possível listar os canais: {msg}.',
+    erro_canais_resumo: 'Não foi possível ler o resumo dos canais: {msg}.',
+
+    nuvem_titulo: 'Garra Cloud',
+    nuvem_intro:
+      'A conexão com o Garra Cloud só vale com a conta, a instância e o modelo ' +
+      'autorizados. Esta tela mostra o estado que o aplicativo conhece.',
+    card_conexao: 'Conexão',
+    nuvem_atualizar_texto: 'Atualize o aplicativo para falar com a versão atual do serviço.',
+    btn_nuvem_ler: 'Ler estado da conexão',
+    erro_nuvem: 'Não foi possível ler o estado da conexão: {msg}.',
+    nuvem_desconectado: 'Sem conexão',
+    nuvem_aguardando_navegador: 'Aguardando o navegador',
+    nuvem_aguardando_conta: 'Aguardando confirmação da conta',
+    nuvem_conectada: 'Conectado',
+    nuvem_expirado: 'Conexão expirada',
+    nuvem_cancelada: 'Conexão cancelada',
+    nuvem_indisponivel: 'Serviço indisponível',
+    nuvem_contrato: 'Atualização necessária',
+    nuvem_desconhecido: 'Estado desconhecido',
+  };
+
+  const EN = {
+    marca: 'Garra · Setup',
+    idioma_rotulo: 'Language',
+    erro_sem_ponte: 'interface without the app bridge',
+    etapa_idioma: 'Language',
+    etapa_destino: 'Destination',
+    etapa_preparacao: 'Preparation',
+    etapa_inteligencia: 'Intelligence',
+    etapa_identidade: 'Identity',
+    etapa_canal: 'Channel',
+    etapa_teste: 'Conversation test',
+
+    verificar_titulo: 'Check my computer',
+    verificar_intro:
+      'We will read this computer’s memory, graphics card and free disk space and tell you ' +
+      'which local model fits here. Nothing is downloaded at this step.',
+    verificar_status: 'Probing the computer…',
+    card_proc: 'Processor',
+    card_gpu: 'Graphics card',
+    card_disco: 'Free disk',
+    card_mem: 'Memory for the model',
+    card_modelo: 'Suggested model',
+    btn_verificar: 'Check my computer',
+    btn_verificar_novo: 'Check again',
+    erro_verificar:
+      'This computer could not be checked: {msg}. Try again; if it persists, ' +
+      'run Garra from the command line.',
+
+    cap_ok: 'OK',
+    cap_ausente: 'Not found',
+    cap_insuficiente: 'Insufficient',
+    cap_desconhecida: 'Could not measure',
+    nivel_recomendado: 'Recommended',
+    nivel_possivel: 'Possible, with little headroom',
+    nivel_insuficiente: 'Does not fit this computer',
+    nivel_desconhecido: 'Could not determine',
+    mem_detalhe_ok: 'limit used to choose the model',
+    mem_detalhe_ausente: 'memory not reported by the probe',
+    rec_nenhum: 'No catalog model fits this computer.',
+    rec_nenhum_detalhe: 'The dimensions above explain why.',
+    rec_detalhe_baixar: 'to download',
+    rec_detalhe_contexto: 'context tokens',
+
+    atualizar_titulo: 'Update Garra',
+    atualizar_intro:
+      'If Garra is already installed, this step reads what the previous installation ' +
+      'left ready — no re-asking language, location or name. Nothing is changed here.',
+    preparar_status: 'Reading what the previous installation left ready…',
+    card_herdadas: 'Already inherited from the previous installation',
+    card_mudou: 'Changed since last time',
+    btn_preparar: 'Prepare update',
+    preparo_resumo_ok: 'Ready: the update will not ask for {itens} again.',
+    preparo_resumo_nada: 'The update was already prepared; nothing changed since the last read.',
+    erro_preparar:
+      'The update could not be prepared: {msg}. Try again; if it persists, ' +
+      'use Garra from the command line.',
+    div_versao: 'The recorded installation is {registrada} and the one found now is {encontrada}.',
+    div_destino: 'The program folder is no longer on disk.',
+    div_config: 'The configuration was not found in the destination.',
+    div_processo: 'Garra is already running: close it before updating.',
+    div_outro: 'Unrecognized change: {tipo}',
+
+    canais_titulo: 'Channels',
+    canais_intro:
+      'The app chat always works. Select Telegram or WhatsApp if you want to ' +
+      'chat there; a selected channel stays pending until connected, and only ' +
+      'a real conversation approves this step.',
+    canais_status: 'Reading available channels…',
+    btn_canais_resumo: 'Show channel summary',
+    card_etapa_canais: 'Channel step',
+    canal_chat_local: 'App chat',
+    canal_telegram: 'Telegram',
+    canal_whatsapp: 'WhatsApp',
+    canal_det_chat: 'Always available, no account needed.',
+    canal_det_telegram: 'Needs your own bot on Telegram.',
+    canal_det_whatsapp: 'Needs a paired number.',
+    est_nao_config: 'Not configured',
+    est_pendente: 'Pending',
+    est_conectado: 'Connected, conversation missing',
+    est_aprovada: 'Conversation approved',
+    resumo_so_chat: 'All set: Garra stays in the app chat only.',
+    resumo_pendencia: 'The selected channels still need to be connected before this step is approved.',
+    resumo_nenhum: 'No external channel selected.',
+    erro_canais_listar: 'The channels could not be listed: {msg}.',
+    erro_canais_resumo: 'The channel summary could not be read: {msg}.',
+
+    nuvem_titulo: 'Garra Cloud',
+    nuvem_intro:
+      'The Garra Cloud connection is only valid with the authorized account, instance ' +
+      'and model. This screen shows the state the app knows.',
+    card_conexao: 'Connection',
+    nuvem_atualizar_texto: 'Update the app to talk to the current version of the service.',
+    btn_nuvem_ler: 'Read connection state',
+    erro_nuvem: 'The connection state could not be read: {msg}.',
+    nuvem_desconectado: 'Not connected',
+    nuvem_aguardando_navegador: 'Waiting for the browser',
+    nuvem_aguardando_conta: 'Waiting for account confirmation',
+    nuvem_conectada: 'Connected',
+    nuvem_expirado: 'Connection expired',
+    nuvem_cancelada: 'Connection cancelled',
+    nuvem_indisponivel: 'Service unavailable',
+    nuvem_contrato: 'Update required',
+    nuvem_desconhecido: 'Unknown state',
+  };
+
+  const ES = {
+    marca: 'Garra · Setup',
+    idioma_rotulo: 'Idioma',
+    erro_sem_ponte: 'interfaz sin el puente de la aplicación',
+    etapa_idioma: 'Idioma',
+    etapa_destino: 'Destino',
+    etapa_preparacao: 'Preparación',
+    etapa_inteligencia: 'Inteligencia',
+    etapa_identidade: 'Identidad',
+    etapa_canal: 'Canal',
+    etapa_teste: 'Prueba de conversación',
+
+    verificar_titulo: 'Comprobar mi computadora',
+    verificar_intro:
+      'Vamos a leer la memoria, la tarjeta gráfica y el disco libre de esta computadora y ' +
+      'decir qué modelo local cabe aquí. No se descarga nada en este paso.',
+    verificar_status: 'Sondeando la computadora…',
+    card_proc: 'Procesador',
+    card_gpu: 'Tarjeta gráfica',
+    card_disco: 'Disco libre',
+    card_mem: 'Memoria para el modelo',
+    card_modelo: 'Modelo sugerido',
+    btn_verificar: 'Comprobar mi computadora',
+    btn_verificar_novo: 'Comprobar de nuevo',
+    erro_verificar:
+      'No fue posible comprobar esta computadora: {msg}. Inténtalo de nuevo; si persiste, ' +
+      'abre Garra desde la línea de comandos.',
+
+    cap_ok: 'OK',
+    cap_ausente: 'No encontrado',
+    cap_insuficiente: 'Insuficiente',
+    cap_desconhecida: 'No fue posible medir',
+    nivel_recomendado: 'Recomendado',
+    nivel_possivel: 'Posible, con poco margen',
+    nivel_insuficiente: 'No cabe en esta computadora',
+    nivel_desconhecido: 'No fue posible concluir',
+    mem_detalhe_ok: 'límite usado para elegir el modelo',
+    mem_detalhe_ausente: 'memoria no informada por la sonda',
+    rec_nenhum: 'Ningún modelo del catálogo cabe en esta computadora.',
+    rec_nenhum_detalhe: 'Las dimensiones anteriores explican el motivo.',
+    rec_detalhe_baixar: 'para descargar',
+    rec_detalhe_contexto: 'tokens de contexto',
+
+    atualizar_titulo: 'Actualizar Garra',
+    atualizar_intro:
+      'Si Garra ya está instalado, este paso lee lo que la instalación anterior ' +
+      'dejó listo — sin repetir idioma, destino ni nombre. Nada se cambia aquí.',
+    preparar_status: 'Leyendo lo que la instalación anterior dejó listo…',
+    card_herdadas: 'Ya heredado de la instalación anterior',
+    card_mudou: 'Cambió desde la última vez',
+    btn_preparar: 'Preparar actualización',
+    preparo_resumo_ok: 'Listo: la actualización no volverá a pedir {itens}.',
+    preparo_resumo_nada: 'La actualización ya estaba preparada; nada cambió desde la última lectura.',
+    erro_preparar:
+      'No fue posible preparar la actualización: {msg}. Inténtalo de nuevo; si persiste, ' +
+      'usa Garra desde la línea de comandos.',
+    div_versao: 'La instalación registrada es {registrada} y la encontrada ahora es {encontrada}.',
+    div_destino: 'La carpeta del programa ya no está en el disco.',
+    div_config: 'La configuración no se encontró en el destino.',
+    div_processo: 'Garra ya está en ejecución: ciérralo antes de actualizar.',
+    div_outro: 'Cambio no reconocido: {tipo}',
+
+    canais_titulo: 'Canales',
+    canais_intro:
+      'El chat de la aplicación siempre funciona. Marca Telegram o WhatsApp si ' +
+      'quieres conversar por allí; un canal marcado queda pendiente hasta conectar, ' +
+      'y solo una conversación real aprueba este paso.',
+    canais_status: 'Leyendo los canales disponibles…',
+    btn_canais_resumo: 'Ver resumen de canales',
+    card_etapa_canais: 'Etapa de canales',
+    canal_chat_local: 'Chat de la aplicación',
+    canal_telegram: 'Telegram',
+    canal_whatsapp: 'WhatsApp',
+    canal_det_chat: 'Siempre disponible, no necesita cuenta.',
+    canal_det_telegram: 'Necesita tu propio bot en Telegram.',
+    canal_det_whatsapp: 'Necesita emparejar un número.',
+    est_nao_config: 'No configurado',
+    est_pendente: 'Pendiente',
+    est_conectado: 'Conectado, falta la conversación',
+    est_aprovada: 'Conversación aprobada',
+    resumo_so_chat: 'Todo listo: Garra se queda solo en el chat de la aplicación.',
+    resumo_pendencia: 'Todavía falta conectar los canales marcados antes de aprobar este paso.',
+    resumo_nenhum: 'Ningún canal externo elegido.',
+    erro_canais_listar: 'No fue posible listar los canales: {msg}.',
+    erro_canais_resumo: 'No fue posible leer el resumen de los canales: {msg}.',
+
+    nuvem_titulo: 'Garra Cloud',
+    nuvem_intro:
+      'La conexión con Garra Cloud solo vale con la cuenta, la instancia y el modelo ' +
+      'autorizados. Esta pantalla muestra el estado que la aplicación conoce.',
+    card_conexao: 'Conexión',
+    nuvem_atualizar_texto: 'Actualiza la aplicación para hablar con la versión actual del servicio.',
+    btn_nuvem_ler: 'Leer estado de la conexión',
+    erro_nuvem: 'No fue posible leer el estado de la conexión: {msg}.',
+    nuvem_desconectado: 'Sin conexión',
+    nuvem_aguardando_navegador: 'Esperando el navegador',
+    nuvem_aguardando_conta: 'Esperando confirmación de la cuenta',
+    nuvem_conectada: 'Conectado',
+    nuvem_expirado: 'Conexión expirada',
+    nuvem_cancelada: 'Conexión cancelada',
+    nuvem_indisponivel: 'Servicio no disponible',
+    nuvem_contrato: 'Actualización necesaria',
+    nuvem_desconhecido: 'Estado desconocido',
+  };
+
+  const FR = {
+    marca: 'Garra · Setup',
+    idioma_rotulo: 'Langue',
+    erro_sem_ponte: 'interface sans la passerelle de l’application',
+    etapa_idioma: 'Langue',
+    etapa_destino: 'Destination',
+    etapa_preparacao: 'Préparation',
+    etapa_inteligencia: 'Intelligence',
+    etapa_identidade: 'Identité',
+    etapa_canal: 'Canal',
+    etapa_teste: 'Test de conversation',
+
+    verificar_titulo: 'Vérifier mon ordinateur',
+    verificar_intro:
+      'Nous allons lire la mémoire, la carte graphique et l’espace disque libre de cet ' +
+      'ordinateur et indiquer quel modèle local y tient. Rien n’est téléchargé à cette étape.',
+    verificar_status: 'Analyse de l’ordinateur…',
+    card_proc: 'Processeur',
+    card_gpu: 'Carte graphique',
+    card_disco: 'Disque libre',
+    card_mem: 'Mémoire pour le modèle',
+    card_modelo: 'Modèle suggéré',
+    btn_verificar: 'Vérifier mon ordinateur',
+    btn_verificar_novo: 'Vérifier à nouveau',
+    erro_verificar:
+      'Impossible de vérifier cet ordinateur : {msg}. Réessayez ; si le problème persiste, ' +
+      'lancez Garra en ligne de commande.',
+
+    cap_ok: 'OK',
+    cap_ausente: 'Introuvable',
+    cap_insuficiente: 'Insuffisant',
+    cap_desconhecida: 'Impossible de mesurer',
+    nivel_recomendado: 'Recommandé',
+    nivel_possivel: 'Possible, avec peu de marge',
+    nivel_insuficiente: 'Ne tient pas sur cet ordinateur',
+    nivel_desconhecido: 'Impossible de conclure',
+    mem_detalhe_ok: 'limite utilisée pour choisir le modèle',
+    mem_detalhe_ausente: 'mémoire non signalée par la sonde',
+    rec_nenhum: 'Aucun modèle du catalogue ne tient sur cet ordinateur.',
+    rec_nenhum_detalhe: 'Les dimensions ci-dessus en expliquent la raison.',
+    rec_detalhe_baixar: 'à télécharger',
+    rec_detalhe_contexto: 'jetons de contexte',
+
+    atualizar_titulo: 'Mettre à jour Garra',
+    atualizar_intro:
+      'Si Garra est déjà installé, cette étape lit ce que l’installation précédente ' +
+      'a laissé prêt — sans redemander langue, destination ni nom. Rien n’est modifié ici.',
+    preparar_status: 'Lecture de ce que l’installation précédente a laissé prêt…',
+    card_herdadas: 'Déjà hérité de l’installation précédente',
+    card_mudou: 'A changé depuis la dernière fois',
+    btn_preparar: 'Préparer la mise à jour',
+    preparo_resumo_ok: 'Prêt : la mise à jour ne redemandera pas {itens}.',
+    preparo_resumo_nada: 'La mise à jour était déjà préparée ; rien n’a changé depuis la dernière lecture.',
+    erro_preparar:
+      'Impossible de préparer la mise à jour : {msg}. Réessayez ; si le problème persiste, ' +
+      'utilisez Garra en ligne de commande.',
+    div_versao: 'L’installation enregistrée est {registrada} et celle trouvée maintenant est {encontrada}.',
+    div_destino: 'Le dossier du programme n’est plus sur le disque.',
+    div_config: 'La configuration n’a pas été trouvée à la destination.',
+    div_processo: 'Garra est déjà en cours d’exécution : fermez-le avant de mettre à jour.',
+    div_outro: 'Changement non reconnu : {tipo}',
+
+    canais_titulo: 'Canaux',
+    canais_intro:
+      'Le chat de l’application fonctionne toujours. Cochez Telegram ou WhatsApp si ' +
+      'vous voulez discuter là-bas ; un canal coché reste en attente jusqu’à la connexion, ' +
+      'et seule une vraie conversation valide cette étape.',
+    canais_status: 'Lecture des canaux disponibles…',
+    btn_canais_resumo: 'Voir le résumé des canaux',
+    card_etapa_canais: 'Étape des canaux',
+    canal_chat_local: 'Chat de l’application',
+    canal_telegram: 'Telegram',
+    canal_whatsapp: 'WhatsApp',
+    canal_det_chat: 'Toujours disponible, aucun compte requis.',
+    canal_det_telegram: 'Nécessite votre propre bot sur Telegram.',
+    canal_det_whatsapp: 'Nécessite l’appairage d’un numéro.',
+    est_nao_config: 'Non configuré',
+    est_pendente: 'En attente',
+    est_conectado: 'Connecté, conversation manquante',
+    est_aprovada: 'Conversation approuvée',
+    resumo_so_chat: 'Tout est prêt : Garra reste dans le chat de l’application.',
+    resumo_pendencia: 'Il reste à connecter les canaux cochés avant de valider cette étape.',
+    resumo_nenhum: 'Aucun canal externe choisi.',
+    erro_canais_listar: 'Impossible de lister les canaux : {msg}.',
+    erro_canais_resumo: 'Impossible de lire le résumé des canaux : {msg}.',
+
+    nuvem_titulo: 'Garra Cloud',
+    nuvem_intro:
+      'La connexion à Garra Cloud n’est valable qu’avec le compte, l’instance et le modèle ' +
+      'autorisés. Cet écran montre l’état que l’application connaît.',
+    card_conexao: 'Connexion',
+    nuvem_atualizar_texto: 'Mettez l’application à jour pour parler à la version actuelle du service.',
+    btn_nuvem_ler: 'Lire l’état de la connexion',
+    erro_nuvem: 'Impossible de lire l’état de la connexion : {msg}.',
+    nuvem_desconectado: 'Sans connexion',
+    nuvem_aguardando_navegador: 'En attente du navigateur',
+    nuvem_aguardando_conta: 'En attente de confirmation du compte',
+    nuvem_conectada: 'Connecté',
+    nuvem_expirado: 'Connexion expirée',
+    nuvem_cancelada: 'Connexion annulée',
+    nuvem_indisponivel: 'Service indisponible',
+    nuvem_contrato: 'Mise à jour requise',
+    nuvem_desconhecido: 'État inconnu',
+  };
+
+  const TEXTOS = { pt_br: PT_BR, en: EN, es: ES, fr: FR };
+  const LANG_HTML = { pt_br: 'pt-BR', en: 'en', es: 'es', fr: 'fr' };
+  const IDIOMAS = ['pt_br', 'en', 'es', 'fr'];
+
+  let atual = 'pt_br';
+  const ouvintes = [];
+
+  /** Texto da chave no idioma atual; cai no PT-BR e avisa no console. */
+  function t(chave, valores) {
+    let bruto = (TEXTOS[atual] || PT_BR)[chave];
+    if (bruto === undefined) {
+      // Chave ausente num idioma e bug de release, nunca texto vazio na tela.
+      console.error('idioma.js: chave ausente em ' + atual + ': ' + chave);
+      bruto = PT_BR[chave] !== undefined ? PT_BR[chave] : '';
+    }
+    if (!valores) return bruto;
+    return bruto.replace(/\{([a-z_]+)\}/g, function (_, nome) {
+      return valores[nome] === undefined ? '{' + nome + '}' : String(valores[nome]);
+    });
+  }
+
+  /** Pinta os elementos estáticos marcados com data-i18n. */
+  function aplicarRaiz(raiz) {
+    const doc = raiz || document;
+    doc.querySelectorAll('[data-i18n]').forEach(function (el) {
+      el.textContent = t(el.getAttribute('data-i18n'));
+    });
+    doc.querySelectorAll('[data-i18n-title]').forEach(function (el) {
+      el.setAttribute('title', t(el.getAttribute('data-i18n-title')));
+    });
+    if (doc.documentElement) doc.documentElement.lang = LANG_HTML[atual] || 'pt-BR';
+  }
+
+  /** Troca o idioma e repinta; os ouvintes redesenham o dinamico. */
+  function definir(idioma, raiz) {
+    if (!TEXTOS[idioma]) idioma = 'pt_br';
+    atual = idioma;
+    aplicarRaiz(raiz);
+    for (const ouvinte of ouvintes) {
+      try {
+        ouvinte(atual);
+      } catch (erro) {
+        console.error('idioma.js: ouvinte falhou', erro);
+      }
+    }
+  }
+
+  window.GarraIdioma = {
+    t: t,
+    atual: function () {
+      return atual;
+    },
+    idiomas: IDIOMAS.slice(),
+    aplicar: function (raiz) {
+      aplicarRaiz(raiz);
+    },
+    definir: definir,
+    aoTrocar: function (fn) {
+      ouvintes.push(fn);
+    },
+  };
+})();

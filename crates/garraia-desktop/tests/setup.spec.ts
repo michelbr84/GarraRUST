@@ -496,3 +496,146 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     await expect(page.getByTestId('btn-nuvem-atualizar')).toBeEnabled();
   });
 });
+
+test.describe('#2086 — tela em EN/PT/ES/FR', () => {
+  test('nasce em PT-BR e o seletor mostra os quatro idiomas', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.goto(PAGE_URL);
+
+    await expect(page.getByTestId('setup-idioma')).toHaveValue('pt_br');
+    const opcoes = page.getByTestId('setup-idioma').locator('option');
+    await expect(opcoes).toHaveCount(4);
+    await expect(opcoes).toHaveText([/Português/, /English/, /Español/, /Français/]);
+    await expect(page.getByTestId('btn-verificar')).toHaveText('Verificar meu computador');
+    expect(await page.locator('html').getAttribute('lang')).toBe('pt-BR');
+  });
+
+  test('trocar para inglês repinta a tela toda, inclusive o resultado já exibido', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript((diag) => {
+      (window as unknown as { __cfg: unknown }).__cfg = { respostas: [diag] };
+    }, diagnostico());
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('btn-verificar').click();
+    await expect(page.getByTestId('diag-recomendacao-detalhe')).toContainText('Recomendado');
+
+    await page.getByTestId('setup-idioma').selectOption('en');
+
+    await expect(page.getByTestId('btn-verificar')).toHaveText('Check again');
+    await expect(page.locator('h1')).toHaveText('Check my computer');
+    await expect(page.locator('h2').first()).toHaveText('Update Garra');
+    await expect(page.getByTestId('diag-cpu')).toContainText('Processor');
+    // O resultado da sonda continua na tela, agora em inglês.
+    await expect(page.getByTestId('diag-recomendacao-detalhe')).toContainText('Recommended');
+    await expect(page.getByTestId('diag-recomendacao-detalhe')).toContainText('to download');
+    await expect(page.getByTestId('diag-recomendacao-detalhe')).not.toContainText('Recomendado');
+    expect(await page.locator('html').getAttribute('lang')).toBe('en');
+  });
+
+  test('espanhol e francês têm cópia própria (sem herdar o português)', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('setup-idioma').selectOption('es');
+    await expect(page.locator('h1')).toHaveText('Comprobar mi computadora');
+    await expect(page.getByTestId('btn-preparar')).toHaveText('Preparar actualización');
+    expect(await page.locator('html').getAttribute('lang')).toBe('es');
+
+    await page.getByTestId('setup-idioma').selectOption('fr');
+    await expect(page.locator('h1')).toHaveText('Vérifier mon ordinateur');
+    await expect(page.getByTestId('btn-preparar')).toHaveText('Préparer la mise à jour');
+    expect(await page.locator('html').getAttribute('lang')).toBe('fr');
+  });
+
+  test('o idioma gravado nas escolhas do core manda sobre o rascunho local', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_escolhas_ler: [
+            {
+              versao: 1,
+              intencao: 'instalar',
+              idioma: 'fr',
+              destino: {
+                programa: '/opt/garra',
+                dados: '/home/u/.garraia',
+                modelos: '/home/u/.garraia/modelos',
+              },
+              backend: 'garra_cloud',
+              identidade: { nome: 'Garra', prompt: null },
+              canal: 'nenhum',
+              credencial_provedor: false,
+              credencial_canal: false,
+            },
+          ],
+        },
+      };
+      window.localStorage.setItem('garra-setup-idioma', 'en');
+    });
+    await page.goto(PAGE_URL);
+
+    // O rascunho local dizia "en", mas o core respondeu "fr": o core manda.
+    await expect(page.locator('h1')).toHaveText('Vérifier mon ordinateur');
+    await expect(page.getByTestId('setup-idioma')).toHaveValue('fr');
+  });
+
+  test('escolher idioma grava as escolhas inteiras de volta no core', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_escolhas_ler: [
+            {
+              versao: 1,
+              intencao: 'instalar',
+              idioma: 'pt_br',
+              destino: {
+                programa: '/opt/garra',
+                dados: '/home/u/.garraia',
+                modelos: '/home/u/.garraia/modelos',
+              },
+              backend: 'garra_cloud',
+              identidade: { nome: 'Garra', prompt: null },
+              canal: 'nenhum',
+              credencial_provedor: false,
+              credencial_canal: false,
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+    await expect(page.getByTestId('setup-idioma')).toHaveValue('pt_br');
+
+    await page.getByTestId('setup-idioma').selectOption('es');
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> }).__invokes
+            .filter((i) => i.cmd === 'setup_escolhas_gravar')
+            .map((i) => i.args),
+        ),
+      )
+      .toEqual([
+        {
+          escolhas: {
+            versao: 1,
+            intencao: 'instalar',
+            idioma: 'es',
+            destino: {
+              programa: '/opt/garra',
+              dados: '/home/u/.garraia',
+              modelos: '/home/u/.garraia/modelos',
+            },
+            backend: 'garra_cloud',
+            identidade: { nome: 'Garra', prompt: null },
+            canal: 'nenhum',
+            credencial_provedor: false,
+            credencial_canal: false,
+          },
+        },
+      ]);
+  });
+});
