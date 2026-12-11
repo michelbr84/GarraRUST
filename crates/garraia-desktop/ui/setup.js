@@ -142,5 +142,108 @@
 
   window.addEventListener('DOMContentLoaded', function () {
     $('btn-verificar').addEventListener('click', verificar);
+    $('btn-preparar').addEventListener('click', preparar);
   });
+
+  // ---- Atualização (#2085, S02) ------------------------------------------
+  // A tela não decide se a atualização é possível nem o que herdar: chama
+  // `setup_atualizacao_preparar` (que lê escolhas/checkpoint e grava o novo
+  // checkpoint) e exibe `herdadas`, `divergencias` e o resumo. Segunda chamada
+  // é idempotente (herdadas vazias), então "nada herdado" não é erro.
+
+  const ROTULO_ETAPA = {
+    idioma: 'Idioma',
+    destino: 'Destino',
+    preparacao: 'Preparação',
+    inteligencia: 'Inteligência',
+    identidade: 'Identidade',
+    canal: 'Canal',
+    teste_conversa: 'Teste de conversa',
+  };
+
+  function rotuloEtapa(etapa) {
+    return ROTULO_ETAPA[etapa] || String(etapa);
+  }
+
+  function textoDivergencia(d) {
+    const tipo = d && d.tipo;
+    if (tipo === 'versao_diferente') {
+      return (
+        'A instalação registrada é ' + (d.registrada || 'desconhecida') +
+        ' e a encontrada agora é ' + (d.encontrada || 'desconhecida') + '.'
+      );
+    }
+    if (tipo === 'destino_ausente') {
+      return 'A pasta do programa não está mais no disco.';
+    }
+    if (tipo === 'config_ausente') {
+      return 'A configuração não foi encontrada no destino.';
+    }
+    if (tipo === 'processo_em_execucao') {
+      return 'O Garra já está rodando: feche-o antes de atualizar.';
+    }
+    return 'Mudança não reconhecida: ' + String(tipo);
+  }
+
+  function pintarPreparo(preparo) {
+    const herdadas = (preparo && preparo.herdadas) || [];
+    const divergencias = (preparo && preparo.divergencias) || [];
+
+    const listaHerdadas = $('preparo-herdadas');
+    listaHerdadas.replaceChildren();
+    for (const etapa of herdadas) {
+      const li = document.createElement('li');
+      li.textContent = rotuloEtapa(etapa);
+      listaHerdadas.appendChild(li);
+    }
+    mostrar($('card-herdadas'), herdadas.length > 0);
+
+    const listaDiv = $('preparo-divergencias');
+    listaDiv.replaceChildren();
+    for (const divergencia of divergencias) {
+      const li = document.createElement('li');
+      li.textContent = textoDivergencia(divergencia);
+      listaDiv.appendChild(li);
+    }
+    mostrar($('card-divergencias'), divergencias.length > 0);
+
+    texto(
+      $('preparo-resumo'),
+      herdadas.length > 0
+        ? 'Pronto: a atualização não vai pedir ' + herdadas.map(rotuloEtapa).join(', ').toLowerCase() + ' de novo.'
+        : 'A atualização já estava preparada; nada mudou desde a última leitura.',
+    );
+    mostrar($('preparo'), true);
+  }
+
+  function limparPreparo() {
+    mostrar($('preparo'), false);
+    mostrar($('preparar-erro'), false);
+    texto($('preparar-erro'), '');
+  }
+
+  async function preparar() {
+    const botao = $('btn-preparar');
+    const status = $('preparar-status');
+    limparPreparo();
+    botao.disabled = true;
+    mostrar(status, true);
+    try {
+      if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
+        throw new Error('interface sem a ponte do aplicativo');
+      }
+      const resultado = await window.__TAURI__.core.invoke('setup_atualizacao_preparar');
+      pintarPreparo(resultado || {});
+    } catch (erro) {
+      texto(
+        $('preparar-erro'),
+        'Não foi possível preparar a atualização: ' + (erro && erro.message ? erro.message : erro) +
+          '. Tente de novo; se continuar, use o Garra da linha de comando.',
+      );
+      mostrar($('preparar-erro'), true);
+    } finally {
+      mostrar(status, false);
+      botao.disabled = false;
+    }
+  }
 })();

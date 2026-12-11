@@ -28,6 +28,21 @@ async function instalarTauriFalso(page: Page) {
       core: {
         invoke(cmd: string, args: unknown) {
           invokes.push({ cmd, args });
+          const porComando = (cfg().porComando || {}) as Record<string, unknown[]>;
+          const fila = porComando[cmd];
+          if (fila) {
+            const proxima = fila.length > 0 ? fila.shift() : undefined;
+            return new Promise((resolve, reject) => {
+              setTimeout(() => {
+                const marcada = proxima as { __rejeitar?: string } | undefined;
+                if (marcada && marcada.__rejeitar !== undefined) {
+                  reject(new Error(marcada.__rejeitar));
+                } else {
+                  resolve(proxima);
+                }
+              }, Number(cfg().delayMs || 0));
+            });
+          }
           if (cmd !== 'setup_verificar_computador') {
             return Promise.resolve();
           }
@@ -195,4 +210,115 @@ test('durante a sonda o botao fica desabilitado e o status visivel', async ({ pa
   await expect(page.getByTestId('verificar-status')).toBeHidden();
   await expect(botao).toBeEnabled();
   await expect(botao).toHaveText('Verificar de novo');
+});
+
+/** Resposta de `setup_atualizacao_preparar` (#2085, S02). */
+function preparo(over: Record<string, unknown> = {}) {
+  return {
+    herdadas: ['idioma', 'destino', 'identidade'],
+    divergencias: [],
+    checkpoint: {
+      versao: 1,
+      intencao: 'atualizar',
+      etapas: {
+        idioma: 'validado',
+        destino: 'validado',
+        preparacao: 'nao_iniciado',
+        inteligencia: 'nao_iniciado',
+        identidade: 'validado',
+        canal: 'nao_iniciado',
+        teste_conversa: 'nao_iniciado',
+      },
+      concluido: false,
+      versao_programa: '0.5.4',
+    },
+    ...over,
+  };
+}
+
+async function comRespostaPreparo(page: Page, resposta: unknown, delayMs = 0) {
+  await instalarTauriFalso(page);
+  await page.addInitScript(
+    ([r, d]) => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: { setup_atualizacao_preparar: [r] },
+        delayMs: d,
+      };
+    },
+    [resposta, delayMs] as [unknown, number],
+  );
+  await page.goto(PAGE_URL);
+}
+
+test('preparar a atualizacao mostra o que foi herdado e nao pede idioma de novo', async ({ page }) => {
+  await comRespostaPreparo(page, preparo());
+  await expect(page.getByTestId('preparo')).toBeHidden();
+  await page.getByTestId('btn-preparar').click();
+
+  await expect(page.getByTestId('preparo')).toBeVisible();
+  const herdadas = page.getByTestId('preparo-herdadas');
+  await expect(herdadas.locator('li')).toHaveCount(3);
+  await expect(herdadas).toContainText('Idioma');
+  await expect(herdadas).toContainText('Destino');
+  await expect(herdadas).toContainText('Identidade');
+  await expect(page.getByTestId('preparo-resumo')).toContainText('não vai pedir');
+  await expect(page.getByTestId('preparar-erro')).toBeHidden();
+  await expect(page.getByTestId('btn-preparar')).toBeEnabled();
+
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+  );
+  expect(invokes.filter((i) => i.cmd === 'setup_atualizacao_preparar')).toHaveLength(1);
+});
+
+test('divergencias da atualizacao aparecem com as duas versoes e o processo em uso', async ({ page }) => {
+  await comRespostaPreparo(page, preparo({
+    herdadas: ['idioma', 'destino'],
+    divergencias: [
+      { tipo: 'versao_diferente', registrada: '0.5.4', encontrada: '0.6.0' },
+      { tipo: 'processo_em_execucao' },
+    ],
+  }));
+  await page.getByTestId('btn-preparar').click();
+
+  const divs = page.getByTestId('preparo-divergencias');
+  await expect(divs.locator('li')).toHaveCount(2);
+  await expect(divs).toContainText('0.5.4');
+  await expect(divs).toContainText('0.6.0');
+  await expect(divs).toContainText('já está rodando');
+  // Divergencia nao some com a lista de herdadas, e nao vira erro fatal.
+  await expect(page.getByTestId('preparo-herdadas').locator('li')).toHaveCount(2);
+  await expect(page.getByTestId('preparar-erro')).toBeHidden();
+});
+
+test('preparo ja feito nao repete etapas nem inventa heranca', async ({ page }) => {
+  await comRespostaPreparo(page, preparo({ herdadas: [] }));
+  await page.getByTestId('btn-preparar').click();
+
+  await expect(page.getByTestId('preparo')).toBeVisible();
+  await expect(page.getByTestId('preparo-herdadas').locator('li')).toHaveCount(0);
+  await expect(page.getByTestId('preparo-resumo')).toContainText('já estava preparada');
+  await expect(page.getByTestId('btn-preparar')).toBeEnabled();
+});
+
+test('falha ao preparar mostra erro acionavel e a nova tentativa funciona', async ({ page }) => {
+  await comRespostaPreparo(page, { __rejeitar: 'o Setup ainda nao tem escolhas gravadas' });
+  await page.getByTestId('btn-preparar').click();
+
+  await expect(page.getByTestId('preparar-erro')).toBeVisible();
+  await expect(page.getByTestId('preparar-erro')).toContainText('escolhas gravadas');
+  await expect(page.getByTestId('btn-preparar')).toBeEnabled();
+  await expect(page.getByTestId('preparo')).toBeHidden();
+  expect(
+    await page.evaluate(() => document.body.innerText.includes('Preparando')),
+  ).toBe(false);
+
+  await page.evaluate((resposta: unknown) => {
+    const cfg = (window as unknown as { __cfg: { porComando: Record<string, unknown[]> } }).__cfg;
+    cfg.porComando.setup_atualizacao_preparar.push(resposta);
+  }, preparo());
+  await page.getByTestId('btn-preparar').click();
+  await expect(page.getByTestId('preparo')).toBeVisible();
+  await expect(page.getByTestId('preparar-erro')).toBeHidden();
+  await expect(page.getByTestId('preparo-resumo')).toContainText('não vai pedir');
 });
