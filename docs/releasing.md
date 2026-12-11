@@ -202,6 +202,14 @@ attestation) como artifacts do run, sem criar tag, Release ou mover o canal
 estável. O passo `Create Release` só executa em tag push ou com `publish`
 marcado; o portão continua incondicional nos dois caminhos.
 
+O escopo que o portão exige não fica só no código: ele lê a matriz versionada
+`release-setup/matriz-v0.6.0.json` (plataformas, formatos gráficos, entradas do
+updater e evidências obrigatórias). Matriz ausente, ilegível ou de outro
+contrato reprova a release com `MATRIZ_AUSENTE`/`MATRIZ_INVALIDA`; encolher a
+lista é reduzir a promessa e exige decisão registrada do dono. O manifesto de
+evidências continua sendo gerado a partir dos artefatos do candidato
+(`release-setup/setup-<versão>.json`).
+
 Fora dele, cada grupo de linhas tem uma origem de candidato diferente, e três
 delas **não precisam de tag nenhum**:
 

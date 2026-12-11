@@ -1,0 +1,19 @@
+{
+  "contrato": "garra-setup/v0.6.0",
+  "descricao": "Escopo prometido do Garra Setup completo (epico #2083, gate #2096). O portao scripts/release/setup_gate.py exige exatamente esta matriz; encolher a lista aqui e reduzir a promessa e precisa de decisao registrada do dono.",
+  "versao_minima": "0.6.0",
+  "formatos": [
+    { "plataforma": "windows", "arquitetura": "x86_64", "formatos": ["exe-nsis", "msi"] },
+    { "plataforma": "linux", "arquitetura": "x86_64", "formatos": ["appimage", "deb", "rpm"] },
+    { "plataforma": "macos", "arquitetura": "aarch64", "formatos": ["dmg"] },
+    { "plataforma": "macos", "arquitetura": "x86_64", "formatos": ["dmg"] }
+  ],
+  "atualizador": {
+    "nome": "latest.json",
+    "entradas": ["windows-x86_64", "linux-x86_64", "darwin-aarch64", "darwin-x86_64"]
+  },
+  "evidencias": {
+    "por_plataforma": ["instalacao-limpa", "atualizacao"],
+    "gerais": ["idiomas", "modalidades", "canais", "retomada"]
+  }
+}
