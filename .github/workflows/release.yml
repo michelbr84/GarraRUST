@@ -1271,28 +1271,6 @@ jobs:
           echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
           echo "VERSION: $VERSION"
 
-      - name: Setup gate (v0.6.0+) — matriz, assinaturas e evidencias do Garra Setup
-        # O portao do Setup (issue #2096) le o manifesto versionado e reprova a
-        # publicacao quando falta pacote grafico, assinatura, hash medido,
-        # entrada do updater ou evidencia amarrada ao SHA inteiro. A serie
-        # 0.5.x continua com o processo atual: o proprio script devolve OK
-        # abaixo de 0.6.0, por isso o passo roda sempre (um `if:` que erre o
-        # formato sumiria com o gate em silencio).
-        env:
-          VERSION_FULL: ${{ steps.version.outputs.VERSION }}
-        run: |
-          set -euo pipefail
-          VERSION="${VERSION_FULL#v}"
-          CANAL=stable
-          case "${VERSION}" in
-            *-*) CANAL=rc ;;
-          esac
-          python3 scripts/release/setup_gate.py \
-            --versao "$VERSION" \
-            --manifesto "release-setup/setup-${VERSION#v}.json" \
-            --canal "${CANAL}" \
-            --artefatos release
-
       - name: Generate checksums
         # Produces BOTH the aggregate SHA256SUMS (for human verification +
         # install.sh single-fetch) AND per-asset `<name>.sha256` files
@@ -1393,6 +1371,66 @@ jobs:
             --notes-file RELEASE_NOTES.md
           echo "--- latest.json ---"
           cat release/latest.json
+
+      - name: Generate Setup evidence manifest (v0.6.0+)
+        # #2096: o portao le `release-setup/setup-<versao>.json`, e esse arquivo
+        # precisa ser MEDIDO dos artefatos deste run (sha256, assinaturas,
+        # entradas do latest.json), nunca escrito a mao. Roda depois do
+        # latest.json — entrada obrigatoria do gerador — e antes do portao.
+        # A serie 0.5.x mantem o processo atual: o corte em 0.6.0 e feito por
+        # compare de versao no proprio passo (um `if:` de tag que erre o
+        # formato sumiria com o gerador em silencio).
+        env:
+          VERSION_FULL: ${{ steps.version.outputs.VERSION }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          VERSION="${VERSION_FULL#v}"
+          MENOR="$(printf '%s\n0.6.0\n' "$VERSION" | sort -V | head -1)"
+          if [ "$MENOR" != "0.6.0" ]; then
+            echo "serie ${VERSION} < 0.6.0: manifesto do Setup nao se aplica"
+            exit 0
+          fi
+          CANAL=stable
+          case "${VERSION}" in
+            *-*) CANAL=rc ;;
+          esac
+          ASSINATURAS=()
+          if [ -f "release-setup/assinaturas-${VERSION}.json" ]; then
+            ASSINATURAS=(--assinaturas "release-setup/assinaturas-${VERSION}.json")
+          fi
+          python3 scripts/release/setup_manifest.py \
+            --versao "$VERSION" \
+            --commit "${COMMIT_SHA}" \
+            --artefatos release \
+            "${ASSINATURAS[@]}" \
+            --evidencias "release-setup/evidencias-${VERSION}.json" \
+            --promessas "release-setup/promessas-${VERSION}.json" \
+            --latest-json release/latest.json \
+            --canal "${CANAL}" \
+            --saida "release-setup/setup-${VERSION}.json"
+
+      - name: Setup gate (v0.6.0+) — matriz, assinaturas e evidencias do Garra Setup
+        # O portao do Setup (issue #2096) le o manifesto versionado e reprova a
+        # publicacao quando falta pacote grafico, assinatura, hash medido,
+        # entrada do updater ou evidencia amarrada ao SHA inteiro. A serie
+        # 0.5.x continua com o processo atual: o proprio script devolve OK
+        # abaixo de 0.6.0, por isso o passo roda sempre (um `if:` que erre o
+        # formato sumiria com o gate em silencio).
+        env:
+          VERSION_FULL: ${{ steps.version.outputs.VERSION }}
+        run: |
+          set -euo pipefail
+          VERSION="${VERSION_FULL#v}"
+          CANAL=stable
+          case "${VERSION}" in
+            *-*) CANAL=rc ;;
+          esac
+          python3 scripts/release/setup_gate.py \
+            --versao "$VERSION" \
+            --manifesto "release-setup/setup-${VERSION#v}.json" \
+            --canal "${CANAL}" \
+            --artefatos release
 
       - name: Attest build provenance
         # P1-5 (supply chain): cada asset da release ganha uma attestacao
