@@ -322,3 +322,100 @@ test('falha ao preparar mostra erro acionavel e a nova tentativa funciona', asyn
   await expect(page.getByTestId('preparar-erro')).toBeHidden();
   await expect(page.getByTestId('preparo-resumo')).toContainText('não vai pedir');
 });
+
+// ---- Canais (#2091, S08) ---------------------------------------------------
+// O picker vem do core; a tela so desenha. Regras travadas aqui: o chat do app
+// nao pode ser desmarcado, e canal escolhido aparece como "Pendente" — nunca
+// como "Conversa aprovada", porque escolher nao e aprovar.
+
+function picker(opcoes: Array<{ id: string; inicial: boolean }>) {
+  return { opcoes };
+}
+
+function resumoDaEtapa(estadoTelegram: string) {
+  return {
+    linhas: [
+      { canal: 'telegram', estado: estadoTelegram },
+      { canal: 'whatsapp', estado: 'nao_configurado' },
+    ],
+    so_chat_local: false,
+    tem_pendencia: true,
+  };
+}
+
+async function comPicker(
+  page: Page,
+  respostas: Record<string, unknown[]>,
+) {
+  await instalarTauriFalso(page);
+  await page.addInitScript((cfg: unknown) => {
+    (window as unknown as { __cfg: unknown }).__cfg = cfg;
+  }, { porComando: respostas });
+  await page.goto(PAGE_URL);
+}
+
+test('picker vem do core e o chat do app nao pode ser desmarcado', async ({ page }) => {
+  await comPicker(page, {
+    setup_canais_opcoes: [picker([
+      { id: 'chat_local', inicial: true },
+      { id: 'telegram', inicial: false },
+      { id: 'whatsapp', inicial: false },
+    ])],
+  });
+
+  await expect(page.getByTestId('canais-opcoes')).toBeVisible();
+  const local = page.getByTestId('canal-chat_local');
+  await expect(local).toBeChecked();
+  await expect(local).toBeDisabled();
+  await expect(page.getByTestId('canal-telegram')).not.toBeChecked();
+  await expect(page.getByTestId('canais-opcoes')).toContainText('Telegram');
+  await expect(page.getByTestId('canais-opcoes')).toContainText('WhatsApp');
+});
+
+test('canal escolhido aparece como pendente e nunca como conversa aprovada', async ({ page }) => {
+  await comPicker(page, {
+    setup_canais_opcoes: [picker([
+      { id: 'chat_local', inicial: true },
+      { id: 'telegram', inicial: false },
+      { id: 'whatsapp', inicial: false },
+    ])],
+    setup_canais_resumo: [resumoDaEtapa('pendente')],
+  });
+
+  await page.getByTestId('canal-telegram').check();
+  await page.getByTestId('btn-canais-resumo').click();
+
+  await expect(page.getByTestId('canais-resumo')).toBeVisible();
+  const telegram = page.getByTestId('canais-linhas').locator('li', { hasText: 'Telegram' });
+  await expect(telegram).toContainText('Pendente');
+  await expect(telegram.locator('.estado')).toHaveAttribute('data-estado', 'pendente');
+  await expect(page.getByTestId('canais-pendencia')).toContainText('falta conectar');
+  const corpo = await page.locator('body').innerText();
+  expect(corpo).not.toContain('Conversa aprovada');
+
+  const invokes = await page.evaluate(
+    () =>
+      (window as unknown as { __invokes: Array<{ cmd: string; args: { escolhidos?: string[] } }> })
+        .__invokes,
+  );
+  const chamada = invokes.filter((i) => i.cmd === 'setup_canais_resumo');
+  expect(chamada).toHaveLength(1);
+  expect(chamada[0].args.escolhidos).toEqual(['chat_local', 'telegram']);
+});
+
+test('falha no resumo de canais mostra erro acionavel e reabilita o botao', async ({ page }) => {
+  await comPicker(page, {
+    setup_canais_opcoes: [picker([
+      { id: 'chat_local', inicial: true },
+      { id: 'telegram', inicial: false },
+    ])],
+    setup_canais_resumo: [{ __rejeitar: 'a seleção inclui um canal que o Setup não oferece' }],
+  });
+
+  await page.getByTestId('btn-canais-resumo').click();
+
+  await expect(page.getByTestId('canais-erro')).toBeVisible();
+  await expect(page.getByTestId('canais-erro')).toContainText('não oferece');
+  await expect(page.getByTestId('btn-canais-resumo')).toBeEnabled();
+  await expect(page.getByTestId('canais-resumo')).toBeHidden();
+});

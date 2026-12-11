@@ -143,7 +143,148 @@
   window.addEventListener('DOMContentLoaded', function () {
     $('btn-verificar').addEventListener('click', verificar);
     $('btn-preparar').addEventListener('click', preparar);
+    $('btn-canais-resumo').addEventListener('click', resumoDosCanais);
+    carregarCanais();
   });
+
+  // ---- Canais (#2091, S08) -----------------------------------------------
+  // A tela nao decide canal nem estado: pede o picker ao core
+  // (`setup_canais_opcoes`) e manda a selecao de volta
+  // (`setup_canais_resumo`). Regras travadas pelos testes:
+  //   1. o chat do app aparece marcado e nao pode ser desmarcado — ele nunca
+  //      depende de token nem de pareamento;
+  //   2. canal escolhido aparece como "Pendente", NUNCA como "Conversa
+  //      aprovada": escolher nao e conectar, e conectar nao e aprovar;
+  //   3. falha do comando vira mensagem acionavel e o botao volta a funcionar.
+
+  const ROTULO_CANAL = {
+    chat_local: 'Chat do aplicativo',
+    telegram: 'Telegram',
+    whatsapp: 'WhatsApp',
+  };
+
+  const DETALHE_CANAL = {
+    chat_local: 'Sempre disponível, não precisa de conta.',
+    telegram: 'Precisa de um bot seu no Telegram.',
+    whatsapp: 'Precisa parear um número.',
+  };
+
+  const ROTULO_ESTADO_CANAL = {
+    nao_configurado: 'Não configurado',
+    pendente: 'Pendente',
+    conectado: 'Conectado, falta a conversa',
+    conversa_aprovada: 'Conversa aprovada',
+  };
+
+  function rotuloCanal(id) {
+    return ROTULO_CANAL[id] || String(id);
+  }
+
+  function renderizarOpcoes(picker) {
+    const lista = $('canais-opcoes');
+    lista.replaceChildren();
+    const opcoes = (picker && picker.opcoes) || [];
+    for (const opcao of opcoes) {
+      const li = document.createElement('li');
+      const label = document.createElement('label');
+      const caixa = document.createElement('input');
+      caixa.type = 'checkbox';
+      caixa.value = opcao.id;
+      caixa.checked = Boolean(opcao.inicial);
+      caixa.disabled = Boolean(opcao.inicial);
+      caixa.dataset.testid = 'canal-' + opcao.id;
+      const nome = document.createElement('span');
+      nome.textContent = rotuloCanal(opcao.id);
+      const detalhe = document.createElement('span');
+      detalhe.className = 'detalhe';
+      detalhe.textContent = DETALHE_CANAL[opcao.id] || '';
+      label.append(caixa, nome, detalhe);
+      li.appendChild(label);
+      lista.appendChild(li);
+    }
+    mostrar(lista, opcoes.length > 0);
+  }
+
+  function selecionados() {
+    const caixas = $('canais-opcoes').querySelectorAll('input[type="checkbox"]');
+    const ids = [];
+    for (const caixa of caixas) {
+      if (caixa.checked) ids.push(caixa.value);
+    }
+    return ids;
+  }
+
+  function pintarResumo(resumo) {
+    const linhas = (resumo && resumo.linhas) || [];
+    const lista = $('canais-linhas');
+    lista.replaceChildren();
+    for (const linha of linhas) {
+      const li = document.createElement('li');
+      const nome = document.createElement('span');
+      nome.textContent = rotuloCanal(linha.canal);
+      const estado = document.createElement('span');
+      estado.className = linha.estado === 'pendente' ? 'estado estado-pendente' : 'estado';
+      estado.dataset.estado = linha.estado;
+      estado.textContent = ROTULO_ESTADO_CANAL[linha.estado] || String(linha.estado);
+      li.append(nome, estado);
+      lista.appendChild(li);
+    }
+    let mensagem;
+    if (resumo && resumo.so_chat_local) {
+      mensagem = 'Tudo pronto: o Garra fica só no chat do aplicativo.';
+    } else if (resumo && resumo.tem_pendencia) {
+      mensagem = 'Ainda falta conectar os canais marcados antes de aprovar esta etapa.';
+    } else {
+      mensagem = 'Nenhum canal externo escolhido.';
+    }
+    texto($('canais-pendencia'), mensagem);
+    mostrar($('canais-resumo'), true);
+  }
+
+  async function carregarCanais() {
+    const status = $('canais-status');
+    mostrar(status, true);
+    try {
+      if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
+        throw new Error('interface sem a ponte do aplicativo');
+      }
+      const picker = await window.__TAURI__.core.invoke('setup_canais_opcoes');
+      renderizarOpcoes(picker || {});
+    } catch (erro) {
+      texto(
+        $('canais-erro'),
+        'Não foi possível listar os canais: ' + (erro && erro.message ? erro.message : erro) + '.',
+      );
+      mostrar($('canais-erro'), true);
+    } finally {
+      mostrar(status, false);
+    }
+  }
+
+  async function resumoDosCanais() {
+    const botao = $('btn-canais-resumo');
+    mostrar($('canais-erro'), false);
+    texto($('canais-erro'), '');
+    mostrar($('canais-resumo'), false);
+    botao.disabled = true;
+    try {
+      if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
+        throw new Error('interface sem a ponte do aplicativo');
+      }
+      const resumo = await window.__TAURI__.core.invoke('setup_canais_resumo', {
+        escolhidos: selecionados(),
+      });
+      pintarResumo(resumo || {});
+    } catch (erro) {
+      texto(
+        $('canais-erro'),
+        'Não foi possível ler o resumo dos canais: ' + (erro && erro.message ? erro.message : erro) + '.',
+      );
+      mostrar($('canais-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
 
   // ---- Atualização (#2085, S02) ------------------------------------------
   // A tela não decide se a atualização é possível nem o que herdar: chama

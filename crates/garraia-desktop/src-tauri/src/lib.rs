@@ -120,6 +120,10 @@ pub fn run() {
             // #2088 (S05): "Verificar meu computador" — sonda do host com
             // recomendacao de modelo local e motivo.
             setup::setup_verificar_computador,
+            // #2091 (S08): picker e resumo da etapa de canais, sem rede —
+            // validar token/conversa entra na fatia seguinte.
+            setup::setup_canais_opcoes,
+            setup::setup_canais_resumo,
         ])
         .build(tauri::generate_context!())
         .expect("error while running garraia-desktop")

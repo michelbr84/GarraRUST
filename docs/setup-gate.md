@@ -52,6 +52,24 @@ O manifesto é um JSON versionado cujo campo `contrato` deve ser exatamente
 }
 ```
 
+## Onde o manifesto mora e quem o executa
+
+O manifesto do candidato fica versionado em `release-setup/setup-<versao>.json`
+(sem o `v` da tag: `release-setup/setup-0.6.0.json`). Ele **nao** entra no
+diretorio `release/`, que e o que vai anexado a Release: o manifesto descreve
+os pacotes, nao e um deles.
+
+O job `release` do `.github/workflows/release.yml` executa o portao antes do
+`softprops/action-gh-release`, com `--artefatos release` (os arquivos que
+serao publicados). O passo nao tem `if:` de versao: o proprio script devolve OK
+para a serie 0.5.x, e um `if:` que erre o formato da tag sumiria com o gate em
+silencio. Versao com `-` (pré-release) e avaliada como canal `rc`; o resto,
+como `stable`.
+
+A ligacao e verificada por `scripts/release/tests/test_release_wiring.py`, que
+le o workflow e reprova se o passo sumir, perder a versao/manifesto ou for
+movido para depois da publicacao.
+
 ## O que o gate exige
 
 - **Matriz prometida** (`FORMATOS_OBRIGATORIOS`): `.exe` NSIS e `.msi`

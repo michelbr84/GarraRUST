@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use garraia_config::ConfigLoader;
+use garraia_desktop_core::instalacao::canais;
+use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa};
 use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
 };
@@ -109,6 +111,25 @@ pub fn setup_checkpoint_ler() -> Result<Option<CheckpointSetup>, String> {
 #[tauri::command]
 pub fn setup_checkpoint_gravar(checkpoint: CheckpointSetup) -> Result<(), String> {
     checkpoint_gravar_em(&dir_do_produto(), &checkpoint)
+}
+
+/// Canais que a tela pode oferecer (#2091, S08).
+///
+/// Lista do contrato do core; a tela nunca inventa canal. O chat do app vem
+/// marcado como inicial porque ele não depende de nada.
+#[tauri::command]
+pub fn setup_canais_opcoes() -> Picker {
+    Picker::de(&canais::oferecer(&[]))
+}
+
+/// Resumo da etapa de canais para a seleção atual da tela.
+///
+/// Canal desconhecido é erro: a tela recusa, em vez de exibir estado de um
+/// canal que não existe no contrato.
+#[tauri::command]
+pub fn setup_canais_resumo(escolhidos: Vec<String>) -> Result<ResumoDaEtapa, String> {
+    canais_vista::resumo_da_selecao(&escolhidos)
+        .ok_or_else(|| "a seleção inclui um canal que o Setup não oferece".to_string())
 }
 
 /// O que o preparo da atualizacao devolve para a interface (#2085, S02).
