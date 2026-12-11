@@ -1,6 +1,1 @@
-O portão de release do Garra Setup (#2096) passa a ler o escopo de uma matriz
-versionada (`release-setup/matriz-v0.6.0.json`): plataformas/arquiteturas,
-formatos gráficos obrigatórios, entradas do updater e evidências exigidas.
-Matriz ausente, ilegível ou de outro contrato reprova a publicação de 0.6.0
-com `MATRIZ_AUSENTE`/`MATRIZ_INVALIDA`, para que o escopo prometido não fique
-implícito em constantes do código.
+- **O portão do Setup passa a ler o escopo de uma matriz versionada (#2096).** `release-setup/matriz-v0.6.0.json` declara plataformas/arquiteturas, formatos gráficos obrigatórios (`.dmg`/`.AppImage`/`.deb`/`.rpm`/`.msi`/`.exe`), entradas do updater e evidências exigidas; `setup_gate.py` deriva o escopo desse arquivo em vez de constantes do código. Matriz ausente, ilegível ou de outro contrato reprova a publicação de 0.6.0 com `MATRIZ_AUSENTE`/`MATRIZ_INVALIDA`, para que o escopo prometido não fique implícito e a release não passe com uma plataforma a menos.
