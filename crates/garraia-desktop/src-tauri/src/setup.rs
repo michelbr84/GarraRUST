@@ -230,3 +230,48 @@ pub async fn setup_verificar_computador() -> Result<Diagnostico, String> {
         Err(_) => Ok(diagnostico_sem_sonda()),
     }
 }
+
+// ── Download do artefato (#2085, S02) ───────────────────────────────────────
+
+/// Cancelamento do download em curso. Um por processo: o Setup baixa um
+/// artefato por vez e um botão "cancelar" ambíguo seria pior que nenhum.
+static CANCELAR_DOWNLOAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Baixa (ou retoma) o artefato e reporta progresso para a janela.
+///
+/// Toda a matriz de falhas — espaço, permissão, Range, corpo curto, checksum,
+/// cancelamento — está em `download_casca`, que roda nos gates normais. Este
+/// comando é só o adaptador: monta o pedido, liga o progresso a um evento e
+/// devolve a vista.
+#[tauri::command]
+pub async fn setup_download_iniciar(
+    app: tauri::AppHandle,
+    url: String,
+    parcial: String,
+    destino: String,
+    total: u64,
+    sha256: Option<String>,
+    espaco_livre: Option<u64>,
+) -> Result<VistaDownload, ErroDownloadVista> {
+    use std::sync::atomic::Ordering;
+    use tauri::Emitter;
+
+    CANCELAR_DOWNLOAD.store(false, Ordering::Relaxed);
+    let mut pedido = Pedido::novo(url, parcial, destino, total);
+    pedido.sha256 = sha256;
+    pedido.espaco_livre = espaco_livre;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        download_casca::baixar(&pedido, &CANCELAR_DOWNLOAD, |baixados, total| {
+            let _ = app.emit("setup://download", ProgressoDownload { baixados, total });
+        })
+    })
+    .await
+    .map_err(|e| ErroDownloadVista::interna(format!("download interrompido: {e}")))?
+}
+
+/// Pede o cancelamento. O parcial fica no disco e a próxima tentativa retoma.
+#[tauri::command]
+pub fn setup_download_cancelar() {
+    CANCELAR_DOWNLOAD.store(true, std::sync::atomic::Ordering::Relaxed);
+}

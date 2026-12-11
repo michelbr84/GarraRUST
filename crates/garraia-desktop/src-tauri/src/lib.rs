@@ -124,6 +124,10 @@ pub fn run() {
             // validar token/conversa entra na fatia seguinte.
             setup::setup_canais_opcoes,
             setup::setup_canais_resumo,
+            // #2085 (S02): download do artefato — o comando delega ao
+            // transporte testado (`download_casca`) e emite `setup://download`.
+            setup::setup_download_iniciar,
+            setup::setup_download_cancelar,
         ])
         .build(tauri::generate_context!())
         .expect("error while running garraia-desktop")

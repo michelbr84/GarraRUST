@@ -9,7 +9,6 @@ description = "Transporte HTTP do Garra Setup: download retomável do artefato o
 [dependencies]
 # A decisão de download (Range, parcial, cancelamento, completo) é do core; esta
 # crate só executa bytes. Dependência mínima de propósito.
-garraia-desktop-core = { workspace = true }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
 sha2 = "0.10"
 thiserror = { workspace = true }

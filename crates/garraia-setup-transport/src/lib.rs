@@ -106,6 +106,20 @@ pub struct Baixado {
 /// `cancelado` é consultado entre blocos; quando liga, o parcial fica no disco
 /// com o que já chegou e o erro é [`ErroTransporte::Cancelado`].
 pub fn baixar(pedido: &Pedido, cancelado: &AtomicBool) -> Result<Baixado, ErroTransporte> {
+    baixar_observando(pedido, cancelado, |_, _| {})
+}
+
+/// Igual a [`baixar`], mas avisa o progresso a cada bloco escrito.
+///
+/// A casca usa isto para a barra de progresso: `(baixados, total)`. Avisar só
+/// quando o número muda evita redesenhar a tela à toa, e o primeiro aviso vem
+/// antes do socket — assim a tela mostra "retomando de N" sem esperar o
+/// primeiro byte.
+pub fn baixar_observando(
+    pedido: &Pedido,
+    cancelado: &AtomicBool,
+    mut ao_progredir: impl FnMut(u64, u64),
+) -> Result<Baixado, ErroTransporte> {
     if pedido.total == 0 {
         return Err(ErroTransporte::TotalInvalido);
     }
@@ -156,8 +170,10 @@ pub fn baixar(pedido: &Pedido, cancelado: &AtomicBool) -> Result<Baixado, ErroTr
     }
     let retomou = baixado > 0;
 
+    ao_progredir(baixado, pedido.total);
+
     if baixado < pedido.total {
-        baixado = transferir(pedido, &mut arquivo, baixado, cancelado)?;
+        baixado = transferir(pedido, &mut arquivo, baixado, cancelado, &mut ao_progredir)?;
     }
 
     arquivo.flush().map_err(|e| io_de(&pedido.parcial, e))?;
@@ -195,6 +211,7 @@ fn transferir(
     arquivo: &mut File,
     baixado: u64,
     cancelado: &AtomicBool,
+    ao_progredir: &mut dyn FnMut(u64, u64),
 ) -> Result<u64, ErroTransporte> {
     let cliente = reqwest::blocking::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(15))
@@ -254,6 +271,7 @@ fn transferir(
             .write_all(&bloco[..lido])
             .map_err(|e| io_de(&pedido.parcial, e))?;
         escrito += lido as u64;
+        ao_progredir(escrito.min(pedido.total), pedido.total);
         if escrito > pedido.total {
             return Err(ErroTransporte::Excedeu {
                 esperado: pedido.total,

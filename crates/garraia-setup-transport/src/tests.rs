@@ -409,3 +409,90 @@ fn total_desconhecido_e_recusado() {
         Err(ErroTransporte::TotalInvalido)
     ));
 }
+
+#[test]
+fn avisa_progresso_do_zero_ao_total_sem_regredir() {
+    // Corpo em vários blocos garante mais de um aviso: um único callback no fim
+    // não provaria barra de progresso, só o resultado.
+    let corpo: Vec<u8> = (0..(BLOCO as u32 * 2 + 500))
+        .map(|i| (i % 251) as u8)
+        .collect();
+    let servidor = Servidor::novo({
+        let corpo = corpo.clone();
+        move |_| Resposta::ok(&corpo)
+    });
+    let base = dir("progresso");
+    let mut pedido = Pedido::novo(
+        servidor.url.clone(),
+        base.join("artefato.part"),
+        base.join("artefato"),
+        corpo.len() as u64,
+    );
+    pedido.sha256 = Some(sha(&corpo));
+
+    let avisos = Arc::new(Mutex::new(Vec::new()));
+    let coletor = Arc::clone(&avisos);
+    let baixado = baixar_observando(&pedido, &sem_cancelar(), move |feitos, total| {
+        coletor.lock().unwrap().push((feitos, total));
+    })
+    .expect("download");
+
+    let avisos = avisos.lock().unwrap().clone();
+    assert!(avisos.len() >= 2, "avisos de progresso: {avisos:?}");
+    assert_eq!(
+        avisos[0],
+        (0, corpo.len() as u64),
+        "abre em zero antes do socket"
+    );
+    assert_eq!(
+        *avisos.last().unwrap(),
+        (corpo.len() as u64, corpo.len() as u64)
+    );
+    assert!(
+        avisos.windows(2).all(|par| par[0].0 <= par[1].0),
+        "progresso nao regride: {avisos:?}"
+    );
+    assert_eq!(baixado.bytes, corpo.len() as u64);
+}
+
+#[test]
+fn progresso_de_retomada_comeca_no_byte_existente() {
+    let corpo: Vec<u8> = (0..2000u32).map(|i| (i % 251) as u8).collect();
+    let servidor = Servidor::novo({
+        let corpo = corpo.clone();
+        move |pedido: &str| {
+            let de = pedido
+                .to_lowercase()
+                .lines()
+                .find_map(|l| l.strip_prefix("range: bytes=").map(str::to_string))
+                .and_then(|v| v.trim_end_matches('-').trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            Resposta::parcial(&corpo[de..])
+        }
+    });
+    let base = dir("progresso-retomada");
+    std::fs::create_dir_all(&base).unwrap();
+    let parcial = base.join("artefato.part");
+    std::fs::write(&parcial, &corpo[..700]).unwrap();
+    let mut pedido = Pedido::novo(
+        servidor.url.clone(),
+        parcial,
+        base.join("artefato"),
+        corpo.len() as u64,
+    );
+    pedido.sha256 = Some(sha(&corpo));
+
+    let mut primeiro = None;
+    baixar_observando(&pedido, &sem_cancelar(), |feitos, total| {
+        if primeiro.is_none() {
+            primeiro = Some((feitos, total));
+        }
+    })
+    .expect("retomada");
+
+    assert_eq!(
+        primeiro,
+        Some((700, corpo.len() as u64)),
+        "abre no byte que ja existia"
+    );
+}

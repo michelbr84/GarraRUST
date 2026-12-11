@@ -219,6 +219,29 @@ jobs:
 
           echo "ok: tela Verificar meu computador existe, chama comando registrado, janela tem capability e o tray abre o Setup (#2088)"
 
+      # #2085 (S02): o download da casca precisa passar pelo transporte testado.
+      # A matriz de falhas roda em `download_casca` (crate do desktop-core, nos
+      # gates normais). Este guarda impede o caminho silencioso de voltar a ser
+      # um download artesanal no comando, que nenhum gate executaria.
+      - name: Download do Setup usa o transporte testado (#2085)
+        run: |
+          set -euo pipefail
+          setup_rs=crates/garraia-desktop/src-tauri/src/setup.rs
+          lib=crates/garraia-desktop/src-tauri/src/lib.rs
+          casca=crates/garraia-desktop-core/src/instalacao/download_casca.rs
+
+          [ -f "$casca" ] || { echo "::error ::$casca ausente — o adaptador testavel do download sumiu (#2085)"; exit 1; }
+          grep -q "download_casca::baixar" "$setup_rs" \
+            || { echo "::error ::$setup_rs nao chama download_casca::baixar — a casca voltou a ter transporte proprio, sem gate (#2085)"; exit 1; }
+          grep -q "pub async fn setup_download_iniciar" "$setup_rs" \
+            || { echo "::error ::$setup_rs nao define setup_download_iniciar (#2085)"; exit 1; }
+          grep -q "setup::setup_download_iniciar" "$lib" \
+            || { echo "::error ::setup_download_iniciar nao esta no invoke_handler! (#2085)"; exit 1; }
+          grep -q "garraia_setup_transport::baixar_observando" "$casca" \
+            || { echo "::error ::$casca nao usa o transporte da crate — a matriz de falhas deixaria de valer (#2085)"; exit 1; }
+
+          echo "ok: comando do Setup delega ao transporte testado e esta registrado (#2085)"
+
   # #1636 (fatia 3): o unico teste AUTOMATIZADO da UI do wizard. Abre
   # `ui/onboarding.html` por file:// com um `window.__TAURI__` falso (sem Tauri,
   # sem gateway) e dirige o fluxo emitindo os eventos NDJSON gravados da fatia 1

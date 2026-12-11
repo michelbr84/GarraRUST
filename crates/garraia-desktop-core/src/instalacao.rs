@@ -409,6 +409,8 @@ mod canais_tests;
 #[cfg(test)]
 mod catalogo_tests;
 #[cfg(test)]
+mod download_casca_tests;
+#[cfg(test)]
 mod download_tests;
 #[cfg(test)]
 mod execucao_tests;
@@ -461,6 +463,7 @@ pub mod canais;
 pub mod canais_vista;
 pub mod catalogo;
 pub mod download;
+pub mod download_casca;
 pub mod execucao;
 pub mod hardware;
 pub mod macos_dmg;

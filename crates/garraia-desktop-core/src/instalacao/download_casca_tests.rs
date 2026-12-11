@@ -1,0 +1,249 @@
+//! A camada que a casca chama: vista de sucesso e de falha do download (#2085).
+//!
+//! Estes testes rodam o mesmo caminho do comando Tauri — [`super::download_casca::baixar`] —
+//! contra um servidor HTTP local, para que a matriz de falhas não fique só na
+//! crate de transporte.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+
+use garraia_setup_transport::{ErroTransporte, Pedido};
+
+use super::download_casca::{
+    ACAO_ESCOLHER_PASTA, ACAO_LIBERAR_ESPACO, ACAO_TENTAR_DE_NOVO, ErroDownloadVista, baixar,
+};
+
+fn dir(nome: &str) -> std::path::PathBuf {
+    let base = std::env::temp_dir().join(format!(
+        "garra-download-casca-{nome}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    base
+}
+
+/// Servidor mínimo: responde um corpo fixo por conexão e guarda os pedidos.
+struct Servidor {
+    url: String,
+    pedidos: Arc<Mutex<Vec<String>>>,
+}
+
+impl Servidor {
+    fn novo(corpo: Vec<u8>, status: u16, cortar: bool) -> Self {
+        let escuta = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endereco = escuta.local_addr().unwrap();
+        let pedidos = Arc::new(Mutex::new(Vec::new()));
+        let guardados = Arc::clone(&pedidos);
+        std::thread::spawn(move || {
+            for fluxo in escuta.incoming() {
+                let Ok(mut fluxo) = fluxo else { continue };
+                let mut leitor = BufReader::new(fluxo.try_clone().unwrap());
+                let mut cabecalho = String::new();
+                loop {
+                    let mut linha = String::new();
+                    if leitor.read_line(&mut linha).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    if linha == "\r\n" {
+                        break;
+                    }
+                    cabecalho.push_str(&linha);
+                }
+                guardados.lock().unwrap().push(cabecalho.clone());
+
+                let motivo = if status == 200 {
+                    "OK"
+                } else {
+                    "Partial Content"
+                };
+                let corpo: &[u8] = &corpo;
+                let _ = write!(
+                    fluxo,
+                    "HTTP/1.1 {status} {motivo}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    corpo.len()
+                );
+                let _ = fluxo.write_all(corpo);
+                if cortar {
+                    let _ = fluxo.flush();
+                    let _ = fluxo.shutdown(std::net::Shutdown::Both);
+                }
+            }
+        });
+        Self {
+            url: format!("http://{endereco}/artefato"),
+            pedidos,
+        }
+    }
+
+    fn pedidos(&self) -> Vec<String> {
+        self.pedidos.lock().unwrap().clone()
+    }
+}
+
+fn sem_cancelar() -> AtomicBool {
+    AtomicBool::new(false)
+}
+
+fn sha(corpo: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let resumo = Sha256::digest(corpo);
+    resumo.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[test]
+fn download_bem_sucedido_chega_a_tela_como_baixado_e_verificado() {
+    let corpo = b"artefato do garra".to_vec();
+    let servidor = Servidor::novo(corpo.clone(), 200, false);
+    let base = dir("ok");
+    let mut pedido = Pedido::novo(
+        servidor.url.clone(),
+        base.join("a.part"),
+        base.join("a"),
+        corpo.len() as u64,
+    );
+    pedido.sha256 = Some(sha(&corpo));
+
+    let vistos = Arc::new(Mutex::new(Vec::new()));
+    let registro = Arc::clone(&vistos);
+    let vista = baixar(&pedido, &sem_cancelar(), move |feitos, total| {
+        registro.lock().unwrap().push((feitos, total));
+    })
+    .expect("download");
+
+    assert_eq!(vista.codigo, "baixado");
+    assert_eq!(vista.bytes, corpo.len() as u64);
+    assert!(vista.verificado, "checksum conferido antes do rename");
+    assert!(std::fs::read(&pedido.destino).unwrap() == corpo);
+    let vistos = vistos.lock().unwrap().clone();
+    assert!(vistos.len() >= 2, "progresso reportado: {vistos:?}");
+    assert_eq!(
+        *vistos.last().unwrap(),
+        (corpo.len() as u64, corpo.len() as u64)
+    );
+}
+
+#[test]
+fn espaco_insuficiente_pede_liberar_espaco_e_nao_tenta_de_novo() {
+    let base = dir("espaco");
+    let mut pedido = Pedido::novo(
+        "http://127.0.0.1:9/artefato",
+        base.join("a.part"),
+        base.join("a"),
+        10_000,
+    );
+    pedido.espaco_livre = Some(10);
+
+    let erro = baixar(&pedido, &sem_cancelar(), |_, _| {}).expect_err("recusa antes do socket");
+
+    assert_eq!(erro.codigo, "sem_espaco");
+    assert_eq!(erro.acao, Some(ACAO_LIBERAR_ESPACO));
+    assert_ne!(erro.acao, Some(ACAO_TENTAR_DE_NOVO));
+    assert!(
+        erro.mensagem.contains("espaco insuficiente"),
+        "{}",
+        erro.mensagem
+    );
+}
+
+#[test]
+fn sem_permissao_manda_escolher_outra_pasta() {
+    let erro = ErroDownloadVista::de(
+        &ErroTransporte::Permissao("/caminho/protegido".to_string()),
+        100,
+    );
+    assert_eq!(erro.codigo, "sem_permissao");
+    assert_eq!(erro.acao, Some(ACAO_ESCOLHER_PASTA));
+}
+
+#[test]
+fn erro_transitorio_oferece_tentar_de_novo_preservando_o_parcial() {
+    let corpo: Vec<u8> = (0..2000u32).map(|i| (i % 251) as u8).collect();
+    // Servidor que manda 300 bytes e corta: rede caindo no meio.
+    let servidor = Servidor::novo(corpo[..300].to_vec(), 206, true);
+    let base = dir("curto");
+    let pedido = Pedido::novo(
+        servidor.url.clone(),
+        base.join("a.part"),
+        base.join("a"),
+        corpo.len() as u64,
+    );
+
+    let erro = baixar(&pedido, &sem_cancelar(), |_, _| {}).expect_err("corpo curto");
+
+    assert_eq!(erro.codigo, "transporte");
+    assert_eq!(erro.acao, Some(ACAO_TENTAR_DE_NOVO));
+    assert_eq!(erro.total, corpo.len() as u64);
+    assert!(erro.bytes > 0, "a vista informa o que ja chegou");
+    assert!(pedido.parcial.exists(), "retomar depende do parcial");
+    assert!(!pedido.destino.exists(), "nada e entregue pela metade");
+}
+
+#[test]
+fn cancelamento_nao_oferece_repetir_a_mesma_chamada() {
+    let corpo: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+    let servidor = Servidor::novo(corpo.clone(), 200, false);
+    let base = dir("cancelado");
+    let pedido = Pedido::novo(
+        servidor.url.clone(),
+        base.join("a.part"),
+        base.join("a"),
+        corpo.len() as u64,
+    );
+    let cancelado = AtomicBool::new(true);
+
+    let erro = baixar(&pedido, &cancelado, |_, _| {}).expect_err("cancelado");
+
+    assert_eq!(erro.codigo, "cancelado");
+    assert_eq!(erro.acao, None, "cancelar foi escolha do usuario");
+    assert!(
+        pedido.parcial.exists(),
+        "o parcial fica para a proxima tentativa"
+    );
+    assert_eq!(std::fs::metadata(&pedido.parcial).unwrap().len(), 0);
+}
+
+#[test]
+fn checksum_divergente_oferece_tentar_de_novo_e_apaga_o_parcial() {
+    let corpo = b"conteudo".to_vec();
+    let servidor = Servidor::novo(corpo.clone(), 200, false);
+    let base = dir("checksum");
+    let mut pedido = Pedido::novo(
+        servidor.url.clone(),
+        base.join("a.part"),
+        base.join("a"),
+        corpo.len() as u64,
+    );
+    pedido.sha256 = Some(sha(b"outra coisa"));
+
+    let erro = baixar(&pedido, &sem_cancelar(), |_, _| {}).expect_err("checksum");
+
+    assert_eq!(erro.codigo, "checksum_invalido");
+    assert_eq!(erro.acao, Some(ACAO_TENTAR_DE_NOVO));
+    assert!(
+        !pedido.parcial.exists(),
+        "parcial corrompido nao serve para retomar"
+    );
+    assert!(!pedido.destino.exists());
+    assert!(!servidor.pedidos().is_empty());
+}
+
+#[test]
+fn http_de_erro_nao_entrega_arquivo_nem_esconde_o_status() {
+    let servidor = Servidor::novo(b"nao".to_vec(), 503, false);
+    let base = dir("http-erro");
+    let pedido = Pedido::novo(
+        servidor.url.clone(),
+        base.join("a.part"),
+        base.join("a"),
+        100,
+    );
+
+    let erro = baixar(&pedido, &sem_cancelar(), |_, _| {}).expect_err("http 503");
+
+    assert_eq!(erro.codigo, "transporte");
+    assert!(erro.mensagem.contains("503"), "{}", erro.mensagem);
+    assert!(!pedido.destino.exists());
+}
