@@ -10,6 +10,15 @@ on:
         description: 'Version tag (e.g., v0.1.12)'
         required: false
         type: string
+      publish:
+        # #2096: disparo manual sem este flag e ensaio de staging — constroi,
+        # roda o portao do Setup e deixa os artefatos como artifact do run, mas
+        # NAO cria tag/Release nem move o canal estavel. Só marque para
+        # promover um candidato ja validado. Tag push continua publicando.
+        description: 'Publicar a Release (desmarcado = so staging dos artefatos)'
+        required: false
+        default: false
+        type: boolean
 
 env:
   CARGO_TERM_COLOR: always
@@ -1404,6 +1413,12 @@ jobs:
             release/*
 
       - name: Create Release
+        # #2096: staging x publicacao. Tag push publica (o caminho de release
+        # nao regride); `workflow_dispatch` so publica com `publish` marcado —
+        # sem o flag o run termina com os artefatos (inclusive SHA256SUMS,
+        # latest.json e attestation) como artifacts, sem tag, Release ou
+        # mudanca do canal estavel. O portao do Setup roda antes nos dois.
+        if: ${{ github.event_name == 'push' || inputs.publish }}
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           # Sem tag_name explícito, o softprops usa github.ref — que num
