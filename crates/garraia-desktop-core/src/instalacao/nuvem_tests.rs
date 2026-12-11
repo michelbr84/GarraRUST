@@ -1,4 +1,4 @@
-use super::nuvem::{Autorizacao, Conexao, ErroNuvem, Estado, CONTRATO};
+use super::nuvem::{Autorizacao, CONTRATO, Conexao, ErroNuvem, Estado};
 
 const BASE: &str = "https://garra.cloud";
 const STATE: &str = "st-abc123";
