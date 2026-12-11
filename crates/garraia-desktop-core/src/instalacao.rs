@@ -458,6 +458,7 @@ pub mod assinatura;
 pub mod atalhos;
 pub mod atualizacao;
 pub mod canais;
+pub mod canais_vista;
 pub mod catalogo;
 pub mod download;
 pub mod execucao;
