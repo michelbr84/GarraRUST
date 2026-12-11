@@ -125,6 +125,7 @@ pub fn run() {
             setup::setup_nuvem_retorno,
             setup::setup_nuvem_vincular,
             setup::setup_nuvem_cancelar,
+            setup::setup_nuvem_login,
             // #2091 (S08): picker e resumo da etapa de canais, sem rede —
             // validar token/conversa entra na fatia seguinte.
             setup::setup_canais_opcoes,

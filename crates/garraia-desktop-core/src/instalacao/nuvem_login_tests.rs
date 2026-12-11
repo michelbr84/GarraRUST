@@ -12,7 +12,7 @@ use std::time::Duration;
 use super::callback::ErroCallback;
 use super::nuvem::{Conexao, Estado};
 use super::nuvem_fluxo::{ErroFluxo, preparar};
-use super::nuvem_login::{aguardar, entrar, vista_de_erro_fluxo};
+use super::nuvem_login::{abrir_no_navegador, aguardar, entrar, vista_de_erro_fluxo};
 use super::nuvem_sessao::Sessao;
 use super::oauth::ErroOauth;
 
@@ -128,4 +128,41 @@ fn aguardar_devolve_a_conexao_para_a_casca_adotar_depois() {
     assert_eq!(conexao.estado(), Estado::AguardandoConta);
     let mut sessao = Sessao::nova();
     assert_eq!(sessao.adotar(conexao).codigo, "aguardando_conta");
+}
+
+#[test]
+fn abrir_no_navegador_espera_o_retorno_pelo_socket_real() {
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let abrir = |url: &str| -> std::io::Result<()> {
+        let porta: u16 = url
+            .split("127.0.0.1%3A")
+            .nth(1)
+            .and_then(|resto| resto.split("%2F").next())
+            .and_then(|p| p.parse().ok())
+            .expect("url com retorno loopback");
+        navegador_volta(porta, &format!("code=abc123&state={STATE}"));
+        Ok(())
+    };
+
+    let conexao = abrir_no_navegador(fluxo, abrir, Duration::from_secs(5)).expect("retorno aceito");
+
+    assert_eq!(conexao.estado(), Estado::AguardandoConta);
+}
+
+#[test]
+fn navegador_que_nao_abre_vira_acao_de_abrir_o_link_sem_esperar_prazo() {
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let abrir = |_: &str| -> std::io::Result<()> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "sem gerenciador de janelas",
+        ))
+    };
+
+    let vista =
+        abrir_no_navegador(fluxo, abrir, Duration::from_secs(30)).expect_err("navegador nao abriu");
+
+    assert_eq!(vista.codigo, "navegador_indisponivel", "vista: {vista:?}");
+    assert_eq!(vista.acao, Some("abrir_link"));
+    assert!(!vista.conectada());
 }
