@@ -1,0 +1,295 @@
+"""Testes do gerador de manifesto do Setup (`scripts/release/setup_manifest.py`).
+
+O gerador existe porque o portao (`setup_gate.py`) reprova 0.6.0 com
+`MANIFESTO_AUSENTE` e nenhum script produzia o arquivo. Ele NAO inventa
+evidencia: mede o sha256 dos arquivos reais, copia assinatura apenas do que foi
+verificado por outro passo e recusa evidencia de outro commit ou de outro
+conjunto de artefatos.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+RELEASE_DIR = Path(__file__).resolve().parents[1]
+MODULE_PATH = RELEASE_DIR / "setup_manifest.py"
+_spec = importlib.util.spec_from_file_location("setup_manifest", MODULE_PATH)
+assert _spec and _spec.loader
+setup_manifest = importlib.util.module_from_spec(_spec)
+sys.modules["setup_manifest"] = setup_manifest
+_spec.loader.exec_module(setup_manifest)
+
+_gate_spec = importlib.util.spec_from_file_location("setup_gate", RELEASE_DIR / "setup_gate.py")
+assert _gate_spec and _gate_spec.loader
+setup_gate = importlib.util.module_from_spec(_gate_spec)
+sys.modules["setup_gate"] = setup_gate
+_gate_spec.loader.exec_module(setup_gate)
+
+SHA = "a" * 40
+SHA_ANTERIOR = "b" * 40
+VERSAO = "0.6.0"
+
+NOMES = [
+    "Garra_0.6.0_x64-setup.exe",
+    "Garra_0.6.0_x64_en-US.msi",
+    "Garra_0.6.0_amd64.AppImage",
+    "garra_0.6.0_amd64.deb",
+    "garra-0.6.0-1.x86_64.rpm",
+    "Garra_0.6.0_aarch64.dmg",
+    "Garra_0.6.0_x64.dmg",
+]
+
+
+def _assinar(plataforma: str, nome: str) -> dict:
+    if plataforma == "windows":
+        return {"tipo": "authenticode", "verificada": True, "identidade": "BANANUKI"}
+    if plataforma == "macos":
+        return {"tipo": "developer-id", "verificada": True, "identidade": "BANANUKI",
+                "notarizacao": "stapled"}
+    return {"tipo": "sha256", "verificada": True, "identidade": "SHA256SUMS"}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.art = self.root / "release"
+        self.art.mkdir()
+        self.hashes = {}
+        for nome in NOMES:
+            conteudo = ("bytes de " + nome).encode()
+            (self.art / nome).write_bytes(conteudo)
+            self.hashes[nome] = hashlib.sha256(conteudo).hexdigest()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    # --- helpers -----------------------------------------------------------
+    def assinaturas(self, *, plataformas=("windows", "linux", "macos")):
+        mapa = {}
+        for nome in NOMES:
+            plataforma = setup_manifest.classificar(nome)[0]
+            if plataforma in plataformas:
+                mapa[nome] = _assinar(plataforma, nome)
+        return mapa
+
+    def evidencias(self, *, commit=SHA, hashes=None, status="success"):
+        hashes = self.hashes if hashes is None else hashes
+        out = []
+        for plataforma in ("windows", "linux", "macos"):
+            for tipo in ("instalacao-limpa", "atualizacao"):
+                out.append({
+                    "id": f"{tipo}-{plataforma}",
+                    "tipo": tipo,
+                    "plataforma": plataforma,
+                    "commit": commit,
+                    "status": status,
+                    "artefatos_sha256": sorted(hashes.values()),
+                })
+        out.append({
+            "id": "idiomas",
+            "tipo": "idiomas",
+            "commit": commit,
+            "status": status,
+            "cobertura": ["pt-BR", "en", "es", "fr"],
+        })
+        out.append({
+            "id": "modalidades",
+            "tipo": "modalidades",
+            "commit": commit,
+            "status": status,
+            "cobertura": ["local", "online-nativo", "online-claude", "cloud"],
+        })
+        out.append({
+            "id": "canais",
+            "tipo": "canais",
+            "commit": commit,
+            "status": status,
+            "cobertura": ["telegram", "whatsapp"],
+        })
+        out.append({
+            "id": "retomada",
+            "tipo": "retomada",
+            "commit": commit,
+            "status": status,
+            "cobertura": ["instalacao-interrompida"],
+        })
+        return out
+
+    def promessas(self):
+        return {
+            "idiomas": ["pt-BR", "en", "es", "fr"],
+            "modalidades": ["local", "online-nativo", "online-claude", "cloud"],
+            "canais": ["telegram", "whatsapp"],
+        }
+
+    def latest(self):
+        return {
+            "version": VERSAO,
+            "platforms": {alvo: {"signature": "x", "url": "https://example/x"}
+                          for alvo in ("windows-x86_64", "linux-x86_64",
+                                       "darwin-aarch64", "darwin-x86_64")},
+        }
+
+    def gerar(self, **kwargs):
+        params = dict(
+            versao=VERSAO,
+            commit=SHA,
+            diretorio=self.art,
+            assinaturas=self.assinaturas(),
+            evidencias=self.evidencias(),
+            promessas=self.promessas(),
+            latest=self.latest(),
+            canal="stable",
+        )
+        params.update(kwargs)
+        return setup_manifest.construir(**params)
+
+
+class TestClassificacao(Base):
+    def test_nomes_reais_do_tauri_sao_classificados(self):
+        esperado = {
+            "Garra_0.6.0_x64-setup.exe": ("windows", "x86_64", "exe-nsis"),
+            "Garra_0.6.0_x64_en-US.msi": ("windows", "x86_64", "msi"),
+            "Garra_0.6.0_amd64.AppImage": ("linux", "x86_64", "appimage"),
+            "garra_0.6.0_amd64.deb": ("linux", "x86_64", "deb"),
+            "garra-0.6.0-1.x86_64.rpm": ("linux", "x86_64", "rpm"),
+            "Garra_0.6.0_aarch64.dmg": ("macos", "aarch64", "dmg"),
+            "Garra_0.6.0_x64.dmg": ("macos", "x86_64", "dmg"),
+        }
+        for nome, tripla in esperado.items():
+            self.assertEqual(setup_manifest.classificar(nome), tripla, nome)
+
+    def test_nome_desconhecido_nao_e_adivinhado(self):
+        with self.assertRaises(setup_manifest.ErroManifesto):
+            setup_manifest.classificar("pacote-desconhecido.zip")
+
+
+class TestConstrucao(Base):
+    def test_hashes_sao_medidos_dos_arquivos(self):
+        m = self.gerar()
+        por_nome = {a["nome"]: a for a in m["artefatos"]}
+        for nome, esperado in self.hashes.items():
+            self.assertEqual(por_nome[nome]["sha256"], esperado, nome)
+        self.assertEqual(m["contrato"], setup_gate.CONTRATO)
+        self.assertEqual(m["commit"], SHA)
+        self.assertEqual(m["versao"], VERSAO)
+
+    def test_manifesto_gerado_passa_no_portao(self):
+        m = self.gerar()
+        rel = setup_gate.avaliar(
+            m, canal="stable", artefatos_reais=dict(self.hashes),
+            latest_estavel=VERSAO,
+        )
+        self.assertTrue(rel.ok, rel.render())
+
+    def test_arquivo_desconhecido_no_diretorio_reprova(self):
+        (self.art / "sobra-desconhecida.bin").write_bytes(b"x")
+        with self.assertRaises(setup_manifest.ErroManifesto) as ctx:
+            self.gerar()
+        self.assertIn("sobra-desconhecida.bin", str(ctx.exception))
+
+    def test_artefato_faltando_nao_e_inventado(self):
+        (self.art / "Garra_0.6.0_x64.dmg").unlink()
+        mapa = self.assinaturas()
+        mapa.pop("Garra_0.6.0_x64.dmg")
+        restantes = {n: h for n, h in self.hashes.items() if n != "Garra_0.6.0_x64.dmg"}
+        m = self.gerar(assinaturas=mapa, evidencias=self.evidencias(hashes=restantes))
+        nomes = {a["nome"] for a in m["artefatos"]}
+        self.assertNotIn("Garra_0.6.0_x64.dmg", nomes)
+        rel = setup_gate.avaliar(
+            m, canal="stable", artefatos_reais=dict(self.hashes),
+            latest_estavel=VERSAO,
+        )
+        self.assertFalse(rel.ok)
+        self.assertIn("ESCOPO_INCOMPLETO", [f.codigo for f in rel.falhas])
+
+    def test_assinatura_ausente_nao_vira_verificada(self):
+        mapa = self.assinaturas()
+        mapa.pop("Garra_0.6.0_x64.dmg")
+        m = self.gerar(assinaturas=mapa)
+        por_nome = {a["nome"]: a for a in m["artefatos"]}
+        self.assertIn("assinatura", por_nome["Garra_0.6.0_x64.dmg"])
+        self.assertIsNot(por_nome["Garra_0.6.0_x64.dmg"]["assinatura"].get("verificada"), True)
+        rel = setup_gate.avaliar(
+            m, canal="stable", artefatos_reais=dict(self.hashes),
+            latest_estavel=VERSAO,
+        )
+        self.assertIn("ASSINATURA_NAO_VERIFICADA", [f.codigo for f in rel.falhas])
+
+    def test_assinatura_para_arquivo_inexistente_reprova(self):
+        mapa = self.assinaturas()
+        mapa["Garra_0.6.0_x64.dmg.bak"] = _assinar("macos", "x")
+        with self.assertRaises(setup_manifest.ErroManifesto):
+            self.gerar(assinaturas=mapa)
+
+    def test_evidencia_de_outro_commit_reprova(self):
+        with self.assertRaises(setup_manifest.ErroManifesto) as ctx:
+            self.gerar(evidencias=self.evidencias(commit=SHA_ANTERIOR))
+        self.assertIn("commit", str(ctx.exception))
+
+    def test_evidencia_citando_hash_antigo_reprova(self):
+        hashes_antigos = {n: "0" * 64 for n in self.hashes}
+        with self.assertRaises(setup_manifest.ErroManifesto) as ctx:
+            self.gerar(evidencias=self.evidencias(hashes=hashes_antigos))
+        self.assertIn("artefato", str(ctx.exception))
+
+    def test_evidencia_nao_executada_e_preservada_com_status(self):
+        m = self.gerar(evidencias=self.evidencias(status="skipped"))
+        por_id = {e["id"]: e for e in m["evidencias"]}
+        self.assertEqual(por_id["idiomas"]["status"], "skipped")
+        rel = setup_gate.avaliar(
+            m, canal="stable", artefatos_reais=dict(self.hashes),
+            latest_estavel=VERSAO,
+        )
+        self.assertIn("EVIDENCIA_NAO_EXECUTADA", [f.codigo for f in rel.falhas])
+
+    def test_promessa_nao_declarada_reprova(self):
+        with self.assertRaises(setup_manifest.ErroManifesto):
+            self.gerar(promessas={})
+
+    def test_updater_vem_do_latest_json_e_nao_da_constante(self):
+        latest = self.latest()
+        latest["platforms"].pop("darwin-x86_64")
+        m = self.gerar(latest=latest)
+        self.assertEqual(
+            sorted(m["atualizador"]["entradas"]),
+            sorted(["windows-x86_64", "linux-x86_64", "darwin-aarch64"]),
+        )
+        rel = setup_gate.avaliar(
+            m, canal="stable", artefatos_reais=dict(self.hashes),
+            latest_estavel=VERSAO,
+        )
+        self.assertIn("UPDATER_INCOMPLETO", [f.codigo for f in rel.falhas])
+
+    def test_latest_json_de_outra_versao_reprova(self):
+        latest = self.latest()
+        latest["version"] = "0.5.4"
+        with self.assertRaises(setup_manifest.ErroManifesto):
+            self.gerar(latest=latest)
+
+    def test_commit_invalido_reprova(self):
+        for ruim in ("", "a" * 39, "A" * 40, "a" * 41):
+            with self.assertRaises(setup_manifest.ErroManifesto):
+                self.gerar(commit=ruim)
+
+    def test_arquivo_escrito_e_relegivel_pelo_portao(self):
+        saida = self.root / "setup-0.6.0.json"
+        setup_manifest.escrever(saida, self.gerar())
+        rel = setup_gate.portao(
+            VERSAO, saida, canal="stable", artefatos_reais=dict(self.hashes),
+            latest_estavel=VERSAO,
+        )
+        self.assertTrue(rel.ok, rel.render())
+        dados = json.loads(saida.read_text(encoding="utf-8"))
+        self.assertEqual(dados["versao"], VERSAO)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -207,8 +207,14 @@ O escopo que o portão exige não fica só no código: ele lê a matriz versiona
 updater e evidências obrigatórias). Matriz ausente, ilegível ou de outro
 contrato reprova a release com `MATRIZ_AUSENTE`/`MATRIZ_INVALIDA`; encolher a
 lista é reduzir a promessa e exige decisão registrada do dono. O manifesto de
-evidências continua sendo gerado a partir dos artefatos do candidato
-(`release-setup/setup-<versão>.json`).
+evidências (`release-setup/setup-<versão>.json`) é produzido por
+`scripts/release/setup_manifest.py`, que **mede** o `sha256` de cada pacote no
+diretório da release, copia assinatura só do que outro passo marcou como
+`verificada: true`, tira as entradas do updater do `latest.json` real e recusa
+evidência de outro commit, hash que não existe mais, arquivo de formato
+desconhecido ou promessa (`idiomas`/`modalidades`/`canais`) omitida. Manifesto
+sem essas entradas não é aceito: o portão continua reprovando o que o gerador
+não conseguiu provar.
 
 Fora dele, cada grupo de linhas tem uma origem de candidato diferente, e três
 delas **não precisam de tag nenhum**:
