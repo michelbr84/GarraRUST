@@ -1262,6 +1262,28 @@ jobs:
           echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
           echo "VERSION: $VERSION"
 
+      - name: Setup gate (v0.6.0+) — matriz, assinaturas e evidencias do Garra Setup
+        # O portao do Setup (issue #2096) le o manifesto versionado e reprova a
+        # publicacao quando falta pacote grafico, assinatura, hash medido,
+        # entrada do updater ou evidencia amarrada ao SHA inteiro. A serie
+        # 0.5.x continua com o processo atual: o proprio script devolve OK
+        # abaixo de 0.6.0, por isso o passo roda sempre (um `if:` que erre o
+        # formato sumiria com o gate em silencio).
+        env:
+          VERSION_FULL: ${{ steps.version.outputs.VERSION }}
+        run: |
+          set -euo pipefail
+          VERSION="${VERSION_FULL#v}"
+          CANAL=stable
+          case "${VERSION}" in
+            *-*) CANAL=rc ;;
+          esac
+          python3 scripts/release/setup_gate.py \
+            --versao "$VERSION" \
+            --manifesto "release-setup/setup-${VERSION#v}.json" \
+            --canal "${CANAL}" \
+            --artefatos release
+
       - name: Generate checksums
         # Produces BOTH the aggregate SHA256SUMS (for human verification +
         # install.sh single-fetch) AND per-asset `<name>.sha256` files
