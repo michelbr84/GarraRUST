@@ -121,6 +121,47 @@ pub fn resumo_da_selecao(escolhidos: &[String]) -> Option<ResumoDaEtapa> {
     Some(ResumoDaEtapa::from(&Resumo::de(&situacoes)))
 }
 
+/// Uma linha do bot validado, como a tela recebe.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LinhaDoBot {
+    pub id: i64,
+    pub usuario: String,
+}
+
+/// Resultado do `getMe` para a tela de canais (#2091, S08).
+///
+/// `ok` é o único sinal de sucesso; `bot` só existe quando `ok`, e `falha`
+/// carrega o código estável de [`codigo_de_falha_telegram`] — nunca o corpo do
+/// Telegram, que pode trazer o token ou a descrição do servidor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ValidacaoTelegram {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<LinhaDoBot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub falha: Option<&'static str>,
+}
+
+/// Traduz a resposta do `getMe` (status + corpo, já lidos pelo transporte) para
+/// o payload da tela. `id_do_token` amarra a resposta ao token digitado.
+pub fn validacao_de_telegram(id_do_token: i64, status: u16, corpo: &str) -> ValidacaoTelegram {
+    match super::canais::verificar_get_me(id_do_token, status, corpo) {
+        Ok(bot) => ValidacaoTelegram {
+            ok: true,
+            bot: Some(LinhaDoBot {
+                id: bot.id,
+                usuario: bot.usuario,
+            }),
+            falha: None,
+        },
+        Err(falha) => ValidacaoTelegram {
+            ok: false,
+            bot: None,
+            falha: Some(codigo_de_falha_telegram(falha)),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,5 +270,54 @@ mod tests {
             codigo_de_falha_telegram(FalhaTelegram::OutroBot),
             "outro_bot"
         );
+    }
+
+    #[test]
+    fn getme_valido_vira_bot_sem_arroba_e_sem_falha() {
+        let corpo = r#"{"ok":true,"result":{"id":42,"is_bot":true,"username":"garra_bot"}}"#;
+        let vista = validacao_de_telegram(42, 200, corpo);
+        assert!(vista.ok);
+        assert_eq!(vista.falha, None);
+        let bot = vista.bot.as_ref().expect("bot validado tem linha");
+        assert_eq!(bot.id, 42);
+        assert_eq!(bot.usuario, "garra_bot");
+        let json = serde_json::to_value(&vista).unwrap();
+        assert_eq!(json["ok"], true);
+        assert_eq!(json["bot"]["usuario"], "garra_bot");
+        assert!(
+            json.get("falha").is_none(),
+            "sucesso nao carrega codigo de falha"
+        );
+    }
+
+    #[test]
+    fn getme_recusado_vira_codigo_sem_bot_e_sem_corpo_cru() {
+        let corpo = r#"{"ok":false,"error_code":401,"description":"Unauthorized"}"#;
+        let vista = validacao_de_telegram(42, 401, corpo);
+        assert!(!vista.ok);
+        assert!(vista.bot.is_none());
+        assert_eq!(vista.falha, Some("token_invalido"));
+        let json = serde_json::to_string(&vista).unwrap();
+        assert!(
+            !json.contains("Unauthorized"),
+            "a tela recebe codigo, nao o texto do Telegram"
+        );
+        assert!(json.contains("\"falha\":\"token_invalido\""));
+    }
+
+    #[test]
+    fn resposta_de_outro_bot_nao_vira_sucesso() {
+        let corpo = r#"{"ok":true,"result":{"id":99,"is_bot":true,"username":"outro_bot"}}"#;
+        let vista = validacao_de_telegram(42, 200, corpo);
+        assert!(!vista.ok);
+        assert_eq!(vista.falha, Some("outro_bot"));
+        assert!(vista.bot.is_none());
+    }
+
+    #[test]
+    fn pagina_html_com_200_nao_vira_sucesso() {
+        let vista = validacao_de_telegram(42, 200, "<html>captive portal</html>");
+        assert!(!vista.ok);
+        assert_eq!(vista.falha, Some("resposta_invalida"));
     }
 }
