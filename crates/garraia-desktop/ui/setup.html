@@ -98,6 +98,18 @@
       border-radius: 10px; padding: 10px 12px;
     }
     .hidden { display: none !important; }
+    .canais { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+    .canais li label {
+      display: flex; align-items: center; gap: 10px;
+      background: var(--garra-surface); border: 1px solid var(--garra-border);
+      border-radius: 10px; padding: 10px 12px; font-size: 14px;
+    }
+    .canais li input { accent-color: var(--garra-gold); }
+    .canais li .detalhe { color: var(--garra-muted); font-size: 12px; }
+    ul.resumo { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+    ul.resumo li { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
+    ul.resumo li .estado { color: var(--garra-cyan); }
+    ul.resumo li .estado-pendente { color: var(--garra-warn); }
   </style>
 </head>
 <body>
@@ -175,6 +187,33 @@
     <button class="btn-primario" id="btn-preparar" data-testid="btn-preparar">
       Preparar atualização
     </button>
+
+    <h2>Canais</h2>
+    <p>
+      O chat do aplicativo sempre funciona. Marque Telegram ou WhatsApp se
+      quiser conversar por lá; canal marcado fica pendente até conectar, e só
+      uma conversa de verdade aprova a etapa.
+    </p>
+
+    <div class="status hidden" id="canais-status" data-testid="canais-status" role="status">
+      Lendo os canais disponíveis…
+    </div>
+
+    <ul class="canais hidden" id="canais-opcoes" data-testid="canais-opcoes"></ul>
+
+    <div class="erro hidden" id="canais-erro" data-testid="canais-erro" role="alert"></div>
+
+    <button class="btn-primario" id="btn-canais-resumo" data-testid="btn-canais-resumo">
+      Ver resumo dos canais
+    </button>
+
+    <div class="cards hidden" id="canais-resumo" data-testid="canais-resumo" aria-live="polite">
+      <div class="card">
+        <span class="rotulo">Etapa de canais</span>
+        <ul class="resumo" id="canais-linhas" data-testid="canais-linhas"></ul>
+        <p class="detalhe" id="canais-pendencia" data-testid="canais-pendencia"></p>
+      </div>
+    </div>
 
     <div class="spacer"></div>
   </div>

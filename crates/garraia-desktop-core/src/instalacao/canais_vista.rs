@@ -8,7 +8,7 @@
 
 use serde::Serialize;
 
-use super::canais::{Estado, FalhaTelegram, Opcao, Resumo};
+use super::canais::{Estado, FalhaTelegram, Opcao, Resumo, Situacao};
 
 /// Uma linha do picker, como a tela recebe.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -95,6 +95,32 @@ impl From<&Resumo> for ResumoDaEtapa {
     }
 }
 
+/// Resumo da etapa a partir dos canais que a pessoa marcou na tela (#2091).
+///
+/// Os canais oferecidos sao os mesmos do picker; o chat do app nao entra no
+/// resumo porque ele sempre existe. Id desconhecido devolve `None`: a tela
+/// recusa a selecao em vez de mostrar estado para um canal que nao existe.
+pub fn resumo_da_selecao(escolhidos: &[String]) -> Option<ResumoDaEtapa> {
+    let oferecidos = super::canais::oferecer(&[]);
+    for id in escolhidos {
+        if !oferecidos.iter().any(|o| &o.id == id) {
+            return None;
+        }
+    }
+    let situacoes: Vec<Situacao> = oferecidos
+        .iter()
+        .filter(|o| o.id != super::canais::CHAT_LOCAL)
+        .map(|o| {
+            if escolhidos.iter().any(|e| e == &o.id) {
+                Situacao::escolhido(&o.id)
+            } else {
+                Situacao::pulado(&o.id)
+            }
+        })
+        .collect();
+    Some(ResumoDaEtapa::from(&Resumo::de(&situacoes)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +191,32 @@ mod tests {
         assert!(!vista.tem_pendencia);
         let json = serde_json::to_string(&vista).unwrap();
         assert!(json.contains("\"estado\":\"nao_configurado\""));
+    }
+
+    #[test]
+    fn selecao_vira_resumo_sem_transformar_escolha_em_conversa_aprovada() {
+        let vista = resumo_da_selecao(&[TELEGRAM.to_string()]).unwrap();
+        let tg = vista.linhas.iter().find(|l| l.canal == TELEGRAM).unwrap();
+        assert_eq!(tg.estado, "pendente");
+        assert!(vista.tem_pendencia);
+        assert!(!vista.so_chat_local);
+        assert!(
+            vista.linhas.iter().all(|l| l.canal != CHAT_LOCAL),
+            "o chat do app nao tem linha no resumo"
+        );
+    }
+
+    #[test]
+    fn selecao_vazia_fica_so_no_chat_local_sem_pendencia() {
+        let vista = resumo_da_selecao(&[]).unwrap();
+        assert!(vista.so_chat_local);
+        assert!(!vista.tem_pendencia);
+        assert!(vista.linhas.iter().all(|l| l.estado == "nao_configurado"));
+    }
+
+    #[test]
+    fn selecao_com_id_desconhecido_e_recusada_em_vez_de_ignorada() {
+        assert!(resumo_da_selecao(&["canal-que-nao-existe".to_string()]).is_none());
     }
 
     #[test]
