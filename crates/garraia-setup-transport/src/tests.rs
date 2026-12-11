@@ -1,0 +1,411 @@
+//! Matriz de falhas do transporte (#2085). Servidor HTTP local, sem rede
+//! externa: cada teste falha no ponto que o usuário veria na instalação.
+
+use super::*;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Resposta que o servidor de teste devolve.
+struct Resposta {
+    status: u16,
+    corpo: Vec<u8>,
+    /// Fecha a conexão no meio do corpo: simula rede caindo.
+    cortar: bool,
+    cabecalhos: Vec<String>,
+}
+
+impl Resposta {
+    fn ok(corpo: &[u8]) -> Self {
+        Self {
+            status: 200,
+            corpo: corpo.to_vec(),
+            cortar: false,
+            cabecalhos: vec![],
+        }
+    }
+    fn parcial(corpo: &[u8]) -> Self {
+        Self {
+            status: 206,
+            corpo: corpo.to_vec(),
+            cortar: false,
+            cabecalhos: vec![],
+        }
+    }
+    fn erro(status: u16) -> Self {
+        Self {
+            status,
+            corpo: b"erro".to_vec(),
+            cortar: false,
+            cabecalhos: vec![],
+        }
+    }
+    fn cortada(corpo: &[u8], enviar: usize) -> Self {
+        Self {
+            status: 200,
+            corpo: corpo[..enviar.min(corpo.len())].to_vec(),
+            cortar: true,
+            cabecalhos: vec![format!("Content-Length: {}", corpo.len())],
+        }
+    }
+}
+
+/// Servidor de uma porta efêmera que atende pedidos até ser derrubado.
+struct Servidor {
+    url: String,
+    pedidos: Arc<Mutex<Vec<String>>>,
+    parar: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Servidor {
+    fn novo<F>(handler: F) -> Self
+    where
+        F: Fn(&str) -> Resposta + Send + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("porta de teste");
+        let endereco = listener.local_addr().expect("endereco");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let pedidos = Arc::new(Mutex::new(Vec::new()));
+        let parar = Arc::new(AtomicBool::new(false));
+        let pedidos_thread = Arc::clone(&pedidos);
+        let parar_thread = Arc::clone(&parar);
+        let handle = std::thread::spawn(move || {
+            while !parar_thread.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((fluxo, _)) => atender(fluxo, &handler, &pedidos_thread),
+                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Self {
+            url: format!("http://127.0.0.1:{}/artefato", endereco.port()),
+            pedidos,
+            parar,
+            handle: Some(handle),
+        }
+    }
+
+    fn pedidos(&self) -> Vec<String> {
+        self.pedidos.lock().unwrap().clone()
+    }
+}
+
+impl Drop for Servidor {
+    fn drop(&mut self) {
+        self.parar.store(true, Ordering::Relaxed);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+fn atender<F>(mut fluxo: TcpStream, handler: &F, pedidos: &Arc<Mutex<Vec<String>>>)
+where
+    F: Fn(&str) -> Resposta,
+{
+    let _ = fluxo.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut leitor = BufReader::new(fluxo.try_clone().expect("clone"));
+    let mut cabecalho = String::new();
+    loop {
+        let mut linha = String::new();
+        if leitor.read_line(&mut linha).unwrap_or(0) == 0 {
+            break;
+        }
+        cabecalho.push_str(&linha);
+        if linha == "\r\n" || linha == "\n" {
+            break;
+        }
+    }
+    pedidos.lock().unwrap().push(cabecalho.clone());
+    let resposta = handler(&cabecalho);
+    let mut saida = format!("HTTP/1.1 {} X\r\nConnection: close\r\n", resposta.status);
+    if !resposta
+        .cabecalhos
+        .iter()
+        .any(|c| c.starts_with("Content-Length:"))
+    {
+        saida.push_str(&format!("Content-Length: {}\r\n", resposta.corpo.len()));
+    }
+    for c in &resposta.cabecalhos {
+        saida.push_str(c);
+        saida.push_str("\r\n");
+    }
+    saida.push_str("\r\n");
+    let _ = fluxo.write_all(saida.as_bytes());
+    let _ = fluxo.write_all(&resposta.corpo);
+    let _ = fluxo.flush();
+    if resposta.cortar {
+        let _ = fluxo.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+fn dir(nome: &str) -> PathBuf {
+    let base = std::env::temp_dir().join(format!(
+        "garra-transporte-{}-{}-{}",
+        nome,
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&base).expect("dir de teste");
+    base
+}
+
+fn sha(corpo: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(corpo);
+    format!("{:x}", h.finalize())
+}
+
+fn sem_cancelar() -> AtomicBool {
+    AtomicBool::new(false)
+}
+
+#[test]
+fn integral_verifica_checksum_e_renomeia() {
+    let corpo = b"conteudo do artefato oficial".to_vec();
+    let servidor = Servidor::novo({
+        let corpo = corpo.clone();
+        move |_| Resposta::ok(&corpo)
+    });
+    let base = dir("integral");
+    let mut pedido = Pedido::novo(
+        servidor.url.clone(),
+        base.join("artefato.part"),
+        base.join("artefato"),
+        corpo.len() as u64,
+    );
+    pedido.sha256 = Some(sha(&corpo));
+
+    let baixado = baixar(&pedido, &sem_cancelar()).expect("download");
+
+    assert_eq!(
+        baixado,
+        Baixado {
+            bytes: corpo.len() as u64,
+            retomou: false,
+            verificado: true
+        }
+    );
+    assert_eq!(std::fs::read(&pedido.destino).unwrap(), corpo);
+    assert!(
+        !pedido.parcial.exists(),
+        "parcial sai do caminho apos o checksum"
+    );
+    assert!(
+        !servidor.pedidos()[0].contains("Range:"),
+        "primeiro pedido nao pede range"
+    );
+}
+
+#[test]
+fn retoma_do_parcial_com_range() {
+    let corpo: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+    let servidor = Servidor::novo({
+        let corpo = corpo.clone();
+        move |_| Resposta::parcial(&corpo[400..])
+    });
+    let base = dir("retoma");
+    let parcial = base.join("artefato.part");
+    std::fs::write(&parcial, &corpo[..400]).unwrap();
+    let pedido = Pedido::novo(
+        servidor.url.clone(),
+        &parcial,
+        base.join("artefato"),
+        corpo.len() as u64,
+    );
+
+    let baixado = baixar(&pedido, &sem_cancelar()).expect("retomada");
+
+    assert!(baixado.retomou);
+    assert_eq!(std::fs::read(&pedido.destino).unwrap(), corpo);
+    let pedido_txt = servidor.pedidos().remove(0).to_lowercase();
+    assert!(
+        pedido_txt.contains("range: bytes=400-"),
+        "retoma pede o byte exato; veio: {pedido_txt}"
+    );
+}
+
+#[test]
+fn parcial_maior_que_o_total_recomeca() {
+    let corpo = b"versao nova".to_vec();
+    let servidor = Servidor::novo({
+        let corpo = corpo.clone();
+        move |_| Resposta::ok(&corpo)
+    });
+    let base = dir("maior");
+    let parcial = base.join("artefato.part");
+    std::fs::write(&parcial, vec![b'x'; 900]).unwrap();
+    let pedido = Pedido::novo(
+        servidor.url.clone(),
+        &parcial,
+        base.join("artefato"),
+        corpo.len() as u64,
+    );
+
+    let baixado = baixar(&pedido, &sem_cancelar()).expect("recomeco");
+
+    assert!(!baixado.retomou);
+    assert_eq!(std::fs::read(&pedido.destino).unwrap(), corpo);
+    assert!(
+        !servidor.pedidos()[0].contains("Range:"),
+        "nao retoma lixo de outra release"
+    );
+}
+
+#[test]
+fn erro_http_preserva_o_parcial() {
+    let servidor = Servidor::novo(|_| Resposta::erro(500));
+    let base = dir("http500");
+    let parcial = base.join("artefato.part");
+    std::fs::write(&parcial, b"pedaco").unwrap();
+    let pedido = Pedido::novo(servidor.url.clone(), &parcial, base.join("artefato"), 100);
+
+    match baixar(&pedido, &sem_cancelar()) {
+        Err(ErroTransporte::HttpStatus(500)) => {}
+        outro => panic!("esperava http 500, veio {outro:?}"),
+    }
+    assert_eq!(std::fs::read(&parcial).unwrap(), b"pedaco");
+    assert!(!pedido.destino.exists());
+}
+
+#[test]
+fn corpo_curto_nao_e_sucesso_e_mantem_parcial() {
+    let corpo = vec![7u8; 500];
+    let servidor = Servidor::novo({
+        let corpo = corpo.clone();
+        move |_| Resposta::cortada(&corpo, 200)
+    });
+    let base = dir("curto");
+    let pedido = Pedido::novo(
+        servidor.url.clone(),
+        base.join("artefato.part"),
+        base.join("artefato"),
+        500,
+    );
+
+    match baixar(&pedido, &sem_cancelar()) {
+        Err(ErroTransporte::Curto {
+            esperado: 500,
+            recebido: 200,
+        }) => {}
+        outro => panic!("esperava corpo curto, veio {outro:?}"),
+    }
+    assert_eq!(
+        std::fs::metadata(&pedido.parcial).unwrap().len(),
+        200,
+        "o que chegou serve para retomar"
+    );
+    assert!(!pedido.destino.exists());
+}
+
+#[test]
+fn checksum_errado_apaga_o_parcial_e_nao_renomeia() {
+    let corpo = b"artefato adulterado".to_vec();
+    let servidor = Servidor::novo({
+        let corpo = corpo.clone();
+        move |_| Resposta::ok(&corpo)
+    });
+    let base = dir("checksum");
+    let mut pedido = Pedido::novo(
+        servidor.url.clone(),
+        base.join("artefato.part"),
+        base.join("artefato"),
+        corpo.len() as u64,
+    );
+    pedido.sha256 = Some("00".repeat(32));
+
+    match baixar(&pedido, &sem_cancelar()) {
+        Err(ErroTransporte::ChecksumInvalido { .. }) => {}
+        outro => panic!("esperava checksum invalido, veio {outro:?}"),
+    }
+    assert!(
+        !pedido.parcial.exists(),
+        "parcial ruim nao fica para retomar"
+    );
+    assert!(!pedido.destino.exists());
+}
+
+#[test]
+fn sem_espaco_recusa_antes_de_conectar() {
+    let servidor = Servidor::novo(|_| Resposta::ok(b"x"));
+    let base = dir("espaco");
+    let mut pedido = Pedido::novo(
+        servidor.url.clone(),
+        base.join("artefato.part"),
+        base.join("artefato"),
+        4096,
+    );
+    pedido.espaco_livre = Some(100);
+
+    match baixar(&pedido, &sem_cancelar()) {
+        Err(ErroTransporte::SemEspaco {
+            precisa: 4096,
+            livre: 100,
+        }) => {}
+        outro => panic!("esperava sem espaco, veio {outro:?}"),
+    }
+    assert!(servidor.pedidos().is_empty(), "nao abre socket sem espaco");
+    assert!(!pedido.parcial.exists());
+}
+
+#[test]
+fn cancelamento_preserva_o_que_chegou() {
+    let corpo = vec![3u8; 256 * 1024];
+    let servidor = Servidor::novo({
+        let corpo = corpo.clone();
+        move |_| Resposta::ok(&corpo)
+    });
+    let base = dir("cancela");
+    let pedido = Pedido::novo(
+        servidor.url.clone(),
+        base.join("artefato.part"),
+        base.join("artefato"),
+        corpo.len() as u64,
+    );
+    let cancelado = AtomicBool::new(true);
+
+    match baixar(&pedido, &cancelado) {
+        Err(ErroTransporte::Cancelado) => {}
+        outro => panic!("esperava cancelamento, veio {outro:?}"),
+    }
+    assert!(!pedido.destino.exists());
+}
+
+#[test]
+fn http_fora_de_loopback_e_recusado() {
+    let base = dir("esquema");
+    let pedido = Pedido::novo(
+        "http://example.com/artefato",
+        base.join("a.part"),
+        base.join("a"),
+        10,
+    );
+
+    match baixar(&pedido, &sem_cancelar()) {
+        Err(ErroTransporte::EsquemaInseguro(_)) => {}
+        outro => panic!("esperava esquema inseguro, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn total_desconhecido_e_recusado() {
+    let base = dir("total");
+    let pedido = Pedido::novo(
+        "https://example.com/a",
+        base.join("a.part"),
+        base.join("a"),
+        0,
+    );
+    assert!(matches!(
+        baixar(&pedido, &sem_cancelar()),
+        Err(ErroTransporte::TotalInvalido)
+    ));
+}

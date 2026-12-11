@@ -3568,6 +3568,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "garraia-setup-transport"
+version = "0.5.4"
+dependencies = [
+ "garraia-desktop-core",
+ "reqwest 0.12.28",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "garraia-skills"
 version = "0.5.4"
 dependencies = [
@@ -7396,6 +7406,7 @@ checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
 dependencies = [
  "base64 0.22.1",
  "bytes",
+ "futures-channel",
  "futures-core",
  "futures-util",
  "http 1.4.1",

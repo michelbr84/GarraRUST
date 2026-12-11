@@ -1,0 +1,15 @@
+[package]
+name = "garraia-setup-transport"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Transporte HTTP do Garra Setup: download retomável do artefato oficial, fora da casca Tauri para rodar nos gates normais (#2085, S02)."
+
+[dependencies]
+# A decisão de download (Range, parcial, cancelamento, completo) é do core; esta
+# crate só executa bytes. Dependência mínima de propósito.
+garraia-desktop-core = { workspace = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
+sha2 = "0.10"
+thiserror = { workspace = true }

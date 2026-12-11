@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/garraia-desktop/src-tauri",
     "crates/garraia-desktop-core",
+    "crates/garraia-setup-transport",
     "crates/garraia-cli",
     "crates/garraia-gateway",
     "crates/garraia-config",
