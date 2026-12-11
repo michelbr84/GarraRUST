@@ -24,6 +24,9 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use garraia_config::ConfigLoader;
 use garraia_desktop_core::instalacao::canais;
 use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa};
+use garraia_desktop_core::instalacao::nuvem::Autorizacao;
+use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
+use garraia_desktop_core::instalacao::nuvem_vista::Vista;
 use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
 };
