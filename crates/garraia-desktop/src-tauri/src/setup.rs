@@ -319,10 +319,14 @@ fn abrir_navegador(url: &str) -> std::io::Result<()> {
         c.arg(url);
         c
     };
+    // Sem `cmd /C start`: o `cmd` interpreta `&` como separador de comando,
+    // e a URL de autorização sempre tem `&` na consulta — ela chegaria cortada
+    // ao navegador, e o resto viraria comando. O `FileProtocolHandler` recebe
+    // a URL como argumento, sem shell no caminho.
     #[cfg(target_os = "windows")]
     let mut comando = {
-        let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", "", url]);
+        let mut c = std::process::Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", url]);
         c
     };
     comando.spawn().map(|_| ())
@@ -340,10 +344,16 @@ pub async fn setup_nuvem_login(
 ) -> Result<Vista, Vista> {
     let fluxo = nuvem_fluxo::preparar(&base, &state, &verifier, agora_segundos())
         .map_err(|e| nuvem_login::vista_de_erro_fluxo(&e))?;
+    // Reserva antes de esperar: "cancelar" (ou outro login) durante a espera
+    // invalida a reserva, e o retorno que chegar depois é descartado.
+    let reserva = com_sessao(|sessao| sessao.reservar_login());
     let conexao = tauri::async_runtime::spawn_blocking(move || {
         nuvem_login::abrir_no_navegador(fluxo, abrir_navegador, PRAZO_LOGIN)
     })
     .await
-    .map_err(|_| Vista::de(nuvem::Estado::Desconectado, None))??;
-    Ok(com_sessao(|sessao| sessao.adotar(conexao)))
+    .map_err(|erro| {
+        eprintln!("[setup] login Cloud: a espera do navegador terminou sem resultado: {erro}");
+        Vista::de(nuvem::Estado::Desconectado, None)
+    })??;
+    com_sessao(|sessao| sessao.adotar_reservado(reserva, conexao))
 }

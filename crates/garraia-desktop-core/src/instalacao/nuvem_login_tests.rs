@@ -166,3 +166,55 @@ fn navegador_que_nao_abre_vira_acao_de_abrir_o_link_sem_esperar_prazo() {
     assert_eq!(vista.acao, Some("abrir_link"));
     assert!(!vista.conectada());
 }
+
+/// Cancelar durante a espera do navegador (fora da trava) vence: o retorno
+/// que chega depois não é adotado e a sessão continua onde o usuário a deixou.
+#[test]
+fn cancelar_durante_a_espera_descarta_o_retorno() {
+    let mut sessao = Sessao::nova();
+    let reserva = sessao.reservar_login();
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let porta = fluxo.porta();
+    let espera = std::thread::spawn(move || aguardar(fluxo, Duration::from_secs(5)));
+    sessao.cancelar();
+    navegador_volta(porta, &format!("code=codigo-1&state={STATE}"));
+    let conexao = espera
+        .join()
+        .expect("thread")
+        .expect("retorno aceito pelo fluxo");
+    let vista = sessao
+        .adotar_reservado(reserva, conexao)
+        .expect_err("reserva cancelada nao adota");
+    assert_ne!(vista.estado, Estado::AguardandoConta);
+    assert_eq!(sessao.vista().estado, vista.estado);
+}
+
+/// Sem cancelar no meio, a reserva vale e o retorno entra como antes.
+#[test]
+fn reserva_valida_adota_o_retorno() {
+    let mut sessao = Sessao::nova();
+    let reserva = sessao.reservar_login();
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let porta = fluxo.porta();
+    let espera = std::thread::spawn(move || aguardar(fluxo, Duration::from_secs(5)));
+    navegador_volta(porta, &format!("code=codigo-1&state={STATE}"));
+    let conexao = espera.join().expect("thread").expect("retorno aceito");
+    let vista = sessao
+        .adotar_reservado(reserva, conexao)
+        .expect("reserva valida");
+    assert_eq!(vista.estado, Estado::AguardandoConta);
+}
+
+/// Um segundo login reservado invalida o primeiro: só o mais recente adota.
+#[test]
+fn login_mais_recente_invalida_o_anterior() {
+    let mut sessao = Sessao::nova();
+    let antiga = sessao.reservar_login();
+    let _nova = sessao.reservar_login();
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let porta = fluxo.porta();
+    let espera = std::thread::spawn(move || aguardar(fluxo, Duration::from_secs(5)));
+    navegador_volta(porta, &format!("code=codigo-1&state={STATE}"));
+    let conexao = espera.join().expect("thread").expect("retorno aceito");
+    assert!(sessao.adotar_reservado(antiga, conexao).is_err());
+}

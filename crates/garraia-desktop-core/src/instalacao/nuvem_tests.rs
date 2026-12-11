@@ -352,3 +352,27 @@ fn debug_nao_expoe_state_desafio_nem_conta() {
         assert!(!texto.contains(segredo), "Debug vazou {segredo}: {texto}");
     }
 }
+
+/// A URL termina num processo do sistema que abre o navegador; metacaractere
+/// de shell ou não-ASCII na base não tem uso legítimo e é recusado.
+#[test]
+fn base_com_metacaractere_de_shell_e_recusada() {
+    for base in [
+        "https://h.invalid/a&calc",
+        "https://h.invalid/a|calc",
+        "https://h.invalid/a^b",
+        "https://h.invalid/<x>",
+        "https://h.invalid/\"x",
+        "https://h.invalid/'x",
+        "https://h.invalid/`x`",
+        "https://h.invalid/%PATH%",
+        "https://garrа.cloud",
+    ] {
+        assert_eq!(
+            Conexao::iniciar(base, STATE, DESAFIO, AGORA).unwrap_err(),
+            ErroNuvem::UrlInsegura,
+            "base: {base:?}"
+        );
+    }
+    assert!(Conexao::iniciar("https://cloud.garra.invalid/v1", STATE, DESAFIO, AGORA).is_ok());
+}
