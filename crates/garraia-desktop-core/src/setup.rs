@@ -18,7 +18,9 @@
 //!    o resto da evidencia continua valendo.
 //! 3. **Conclusao so depois do aceite final.** [`Setup::concluir`] recusa
 //!    enquanto o [`EstadoGlobal`] nao for [`EstadoGlobal::Pronto`] — e isso
-//!    exige a etapa [`Etapa::TesteConversa`] (S09) validada. Qualquer mudanca
+//!    exige a etapa [`Etapa::TesteConversa`] (S09) validada, que por sua vez so
+//!    se grava com a evidencia correlacionada da conversa real, por
+//!    [`Setup::validar_teste_conversa`] ([`conversa`]). Qualquer mudanca
 //!    posterior derruba o `concluido`.
 //!
 //! # Forma
@@ -287,6 +289,26 @@ pub enum ErroTransicao {
     PreparacaoExigePreVoo {
         /// A etapa (sempre [`Etapa::Preparacao`]).
         etapa: Etapa,
+    },
+    /// [`Setup::validar`] chamado para a [`Etapa::TesteConversa`]: essa etapa
+    /// so se valida com a evidencia correlacionada da conversa, via
+    /// [`Setup::validar_teste_conversa`]. QR lido, `getMe` ok ou canal online
+    /// nao chegam aqui; o caminho generico nao grava esse aceite.
+    #[error(
+        "etapa {etapa:?} exige validar_teste_conversa: o caminho generico nao prova a conversa"
+    )]
+    ConversaExigeEvidencia {
+        /// A etapa (sempre [`Etapa::TesteConversa`]).
+        etapa: Etapa,
+    },
+    /// A evidencia da conversa nao descreve a configuracao atual ou nao prova
+    /// entrega correlacionada no chat autorizado.
+    #[error("etapa {etapa:?} nao valida: conversa nao provada ({recusa:?})")]
+    ConversaNaoProvada {
+        /// A etapa (sempre [`Etapa::TesteConversa`]).
+        etapa: Etapa,
+        /// O motivo da recusa, na ordem fixa de [`conversa::verificar`].
+        recusa: conversa::Recusa,
     },
     /// [`Setup::concluir`] antes de tudo estar pronto.
     #[error("setup ainda nao esta pronto ({estado:?}); pendentes: {pendentes:?}")]
@@ -596,11 +618,16 @@ impl Setup {
     /// A etapa terminou com evidencia.
     ///
     /// A [`Etapa::Preparacao`] e recusada aqui: ela so se valida com o pre-voo
-    /// coletado, por [`Setup::validar_preparacao`]. As demais etapas seguem
-    /// validadas por este caminho.
+    /// coletado, por [`Setup::validar_preparacao`]; a [`Etapa::TesteConversa`]
+    /// tambem, por [`Setup::validar_teste_conversa`] — QR lido, `getMe` ok ou
+    /// canal online nao provam que a resposta voltou ao chat certo. As demais
+    /// etapas seguem validadas por este caminho.
     pub fn validar(&mut self, etapa: Etapa) -> Result<(), ErroTransicao> {
         if etapa == Etapa::Preparacao {
             return Err(ErroTransicao::PreparacaoExigePreVoo { etapa });
+        }
+        if etapa == Etapa::TesteConversa {
+            return Err(ErroTransicao::ConversaExigeEvidencia { etapa });
         }
         self.exigir(
             etapa,
@@ -637,6 +664,29 @@ impl Setup {
         if !bloqueios.is_empty() {
             return Err(ErroTransicao::PreVooBloqueado { etapa, bloqueios });
         }
+        self.definir(etapa, EstadoEtapa::Validado);
+        Ok(())
+    }
+
+    /// Valida a [`Etapa::TesteConversa`] contra a evidencia da conversa real.
+    ///
+    /// Diferente de [`Setup::validar`], exige a prova correlacionada (S09):
+    /// canal/chat autorizados, backend/modelo, versao, instalacao e revisao de
+    /// configuracao atuais, dentro da validade, com o identificador do teste
+    /// ecoado na resposta. Sem isso a etapa continua como estava e o aceite
+    /// final segue recusado.
+    pub fn validar_teste_conversa(
+        &mut self,
+        ev: &conversa::EvidenciaConversa,
+        ctx: &conversa::Contexto,
+    ) -> Result<(), ErroTransicao> {
+        let etapa = Etapa::TesteConversa;
+        self.exigir(
+            etapa,
+            &[EstadoEtapa::EmAndamento, EstadoEtapa::AguardandoAcao],
+        )?;
+        conversa::verificar(ev, ctx)
+            .map_err(|recusa| ErroTransicao::ConversaNaoProvada { etapa, recusa })?;
         self.definir(etapa, EstadoEtapa::Validado);
         Ok(())
     }

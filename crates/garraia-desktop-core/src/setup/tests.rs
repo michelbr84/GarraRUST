@@ -8,11 +8,15 @@ fn pre_voo_ok() -> crate::instalacao::PreVoo {
 }
 
 /// Leva uma etapa de nao iniciada a validada. A Preparacao passa pelo caminho
-/// do pre-voo, que e o unico que a valida.
+/// do pre-voo e o Teste de Conversa pela evidencia correlacionada — os unicos
+/// caminhos que as validam.
 fn validar(s: &mut Setup, e: Etapa) {
     s.iniciar(e).unwrap();
     if e == Etapa::Preparacao {
         s.validar_preparacao(&pre_voo_ok()).unwrap();
+    } else if e == Etapa::TesteConversa {
+        let (ev, ctx) = conversa_ok();
+        s.validar_teste_conversa(&ev, &ctx).unwrap();
     } else {
         s.validar(e).unwrap();
     }
@@ -1262,4 +1266,102 @@ fn validar_generico_segue_valendo_nas_demais_etapas() {
     s.iniciar(Etapa::Inteligencia).unwrap();
     s.validar(Etapa::Inteligencia).unwrap();
     assert_eq!(s.estado(Etapa::Inteligencia), EstadoEtapa::Validado);
+}
+
+/// Evidencia correlacionada com a configuracao pedida, para o teste de
+/// conversa (S09). `agora` fica dentro da validade.
+pub(crate) fn conversa_ok() -> (conversa::EvidenciaConversa, conversa::Contexto) {
+    let backend = Backend::Online {
+        modelo: "modelo-x".to_string(),
+    };
+    let canal = Canal::Telegram;
+    let chat = "chat-123".to_string();
+    let id = "garra-setup-0123456789abcdef".to_string();
+    let ev = conversa::EvidenciaConversa {
+        id_teste: id.clone(),
+        canal,
+        chat: chat.clone(),
+        backend: backend.clone(),
+        versao_programa: "0.6.0".to_string(),
+        instalacao: "inst-1".to_string(),
+        revisao_config: "rev-1".to_string(),
+        coletada_em: 1_000,
+        desfecho: conversa::Desfecho::Entregue {
+            eco_do_id: Some(id),
+            resposta_vazia: false,
+        },
+    };
+    let ctx = conversa::Contexto {
+        canal,
+        chat,
+        backend,
+        versao_programa: "0.6.0".to_string(),
+        instalacao: "inst-1".to_string(),
+        revisao_config: "rev-1".to_string(),
+        agora: 1_010,
+    };
+    (ev, ctx)
+}
+
+/// Jornada com todas as etapas anteriores ao teste de conversa validadas.
+fn ate_teste_de_conversa() -> Setup {
+    let mut s = Setup::novo(Intencao::Instalar);
+    for e in Etapa::TODAS {
+        if e != Etapa::TesteConversa {
+            validar(&mut s, e);
+        }
+    }
+    s.iniciar(Etapa::TesteConversa).unwrap();
+    s
+}
+
+#[test]
+fn teste_de_conversa_nao_valida_pelo_caminho_generico() {
+    // QR lido / getMe ok / canal online nao chegam nem a esta chamada: o
+    // caminho generico nao pode gravar o aceite sem evidencia correlacionada.
+    let mut s = ate_teste_de_conversa();
+    assert_eq!(
+        s.validar(Etapa::TesteConversa),
+        Err(ErroTransicao::ConversaExigeEvidencia {
+            etapa: Etapa::TesteConversa,
+        })
+    );
+    assert_eq!(s.estado(Etapa::TesteConversa), EstadoEtapa::EmAndamento);
+    assert!(!s.concluido());
+    assert_eq!(
+        s.concluir(),
+        Err(ErroTransicao::NaoPronto {
+            estado: EstadoGlobal::Incompleto,
+            pendentes: vec![Etapa::TesteConversa],
+        })
+    );
+}
+
+#[test]
+fn evidencia_de_outro_chat_nao_valida_o_teste_de_conversa() {
+    let mut s = ate_teste_de_conversa();
+    let (mut ev, ctx) = conversa_ok();
+    ev.chat = "chat-de-outra-pessoa".to_string();
+    assert_eq!(
+        s.validar_teste_conversa(&ev, &ctx),
+        Err(ErroTransicao::ConversaNaoProvada {
+            etapa: Etapa::TesteConversa,
+            recusa: conversa::Recusa::ChatDiferente {
+                esperado: "chat-123".to_string(),
+                recebido: "chat-de-outra-pessoa".to_string(),
+            },
+        })
+    );
+    assert_eq!(s.estado(Etapa::TesteConversa), EstadoEtapa::EmAndamento);
+    assert!(!s.concluido());
+}
+
+#[test]
+fn evidencia_correlacionada_valida_o_teste_e_permite_concluir() {
+    let mut s = ate_teste_de_conversa();
+    let (ev, ctx) = conversa_ok();
+    s.validar_teste_conversa(&ev, &ctx).unwrap();
+    assert_eq!(s.estado(Etapa::TesteConversa), EstadoEtapa::Validado);
+    s.concluir().unwrap();
+    assert!(s.concluido());
 }

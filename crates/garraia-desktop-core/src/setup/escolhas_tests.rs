@@ -296,6 +296,10 @@ fn aplicar_reabre_so_as_etapas_afetadas() {
             let pre_voo =
                 crate::instalacao::PreVoo::new(vec![crate::instalacao::verificar_espaco(10, 10)]);
             s.validar_preparacao(&pre_voo).unwrap();
+        } else if etapa == Etapa::TesteConversa {
+            // Teste de Conversa so se valida com a evidencia correlacionada.
+            let (ev, ctx) = super::tests::conversa_ok();
+            s.validar_teste_conversa(&ev, &ctx).unwrap();
         } else {
             s.validar(etapa).unwrap();
         }
