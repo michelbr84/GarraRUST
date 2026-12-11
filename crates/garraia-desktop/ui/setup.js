@@ -140,10 +140,65 @@
     }
   }
 
+
+  // ---- Garra Cloud (#2090, S07) -------------------------------------------
+  // A tela não decide compatibilidade: recebe a vista do core e desenha.
+  // Regra que os testes travam: "contrato incompatível" aparece com o texto de
+  // atualizar o aplicativo e NUNCA como "Conectado" — tentar de novo não
+  // resolve contrato velho, e o usuário não pode ficar num laço de reconexão.
+
+  const ROTULO_NUVEM = {
+    desconectado: 'Sem conexão',
+    aguardando_navegador: 'Aguardando o navegador',
+    aguardando_conta: 'Aguardando confirmação da conta',
+    conectada: 'Conectado',
+    expirado: 'Conexão expirada',
+    cancelada: 'Conexão cancelada',
+    indisponivel: 'Serviço indisponível',
+    contrato_incompativel: 'Atualização necessária',
+  };
+
+  function pintarNuvem(vista) {
+    const v = vista || {};
+    const codigo = v.codigo || 'desconectado';
+    const rotulo = ROTULO_NUVEM[codigo] || 'Estado desconhecido';
+    texto($('nuvem-valor'), rotulo);
+    texto($('nuvem-mensagem'), v.mensagem || '');
+    const card = $('nuvem-card');
+    card.classList.toggle('estado-ok', codigo === 'conectada');
+    card.classList.toggle('estado-insuficiente', codigo === 'contrato_incompativel' || codigo === 'indisponivel');
+    card.classList.toggle('estado-ausente', codigo === 'desconectado' || codigo === 'cancelada');
+    mostrar($('nuvem-atualizar'), v.acao === 'atualizar_aplicativo');
+  }
+
+  async function lerNuvem() {
+    const botao = $('btn-nuvem-atualizar');
+    mostrar($('nuvem-erro'), false);
+    texto($('nuvem-erro'), '');
+    botao.disabled = true;
+    try {
+      if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
+        throw new Error('interface sem a ponte do aplicativo');
+      }
+      const vista = await window.__TAURI__.core.invoke('setup_nuvem_estado');
+      pintarNuvem(vista);
+    } catch (erro) {
+      texto(
+        $('nuvem-erro'),
+        'Não foi possível ler o estado da conexão: ' + (erro && erro.message ? erro.message : erro) + '.',
+      );
+      mostrar($('nuvem-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
   window.addEventListener('DOMContentLoaded', function () {
     $('btn-verificar').addEventListener('click', verificar);
     $('btn-preparar').addEventListener('click', preparar);
     $('btn-canais-resumo').addEventListener('click', resumoDosCanais);
+    $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);
+    lerNuvem();
     carregarCanais();
   });
 
