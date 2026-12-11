@@ -1,4 +1,4 @@
-use super::nuvem::{Autorizacao, Conexao, ErroNuvem, Estado};
+use super::nuvem::{Autorizacao, CONTRATO, Conexao, ErroNuvem, Estado};
 
 const BASE: &str = "https://garra.cloud";
 const STATE: &str = "st-abc123";
@@ -9,12 +9,17 @@ fn iniciada() -> Conexao {
     Conexao::iniciar(BASE, STATE, DESAFIO, AGORA).expect("inicio valido")
 }
 
-fn autorizacao() -> Autorizacao {
+fn autorizacao_de_contrato(contrato: u32) -> Autorizacao {
     Autorizacao {
+        contrato,
         conta: "conta@teste.invalid".to_string(),
         instancia: "inst-01".to_string(),
         modelos: vec!["garra-cloud-mini".to_string()],
     }
+}
+
+fn autorizacao() -> Autorizacao {
+    autorizacao_de_contrato(CONTRATO)
 }
 
 #[test]
@@ -43,6 +48,75 @@ fn url_de_autorizacao_leva_state_e_desafio_sem_credencial() {
         assert!(!url.contains(proibido), "url nao pode conter {proibido}");
     }
     assert_eq!(c.expira_em(), AGORA + 600);
+}
+
+#[test]
+fn url_de_autorizacao_declara_a_versao_do_contrato() {
+    // O pedido diz ao serviço qual contrato este cliente fala. Sem isso o
+    // servidor não tem como recusar um cliente antigo antes de emitir código.
+    let url = iniciada().url_autorizacao();
+    assert!(
+        url.contains(&format!("client_contract={CONTRATO}")),
+        "url sem a versao do contrato: {url}"
+    );
+    assert_eq!(
+        CONTRATO, 1,
+        "mudar o contrato exige versao nova (o cliente antigo continua mandando a antiga)"
+    );
+}
+
+#[test]
+fn autorizacao_de_contrato_mais_novo_nao_conecta() {
+    let mut c = iniciada();
+    c.retorno("code=uma-vez&state=st-abc123", AGORA + 10)
+        .expect("retorno valido");
+    let erro = c
+        .vincular(autorizacao_de_contrato(CONTRATO + 1))
+        .unwrap_err();
+    assert_eq!(
+        erro,
+        ErroNuvem::ContratoIncompativel {
+            cliente: CONTRATO,
+            servico: CONTRATO + 1
+        }
+    );
+    assert_eq!(c.estado(), Estado::Incompativel);
+    assert!(
+        !c.testar_sessao("garra-cloud-mini", "inst-01"),
+        "contrato incompativel nao prova sessao"
+    );
+    assert_eq!(
+        c.conta(),
+        None,
+        "conta de contrato recusado nao fica vinculada"
+    );
+}
+
+#[test]
+fn autorizacao_de_contrato_antigo_tambem_e_recusada() {
+    let mut c = iniciada();
+    c.retorno("code=uma-vez&state=st-abc123", AGORA + 10)
+        .expect("retorno valido");
+    let erro = c
+        .vincular(autorizacao_de_contrato(CONTRATO - 1))
+        .unwrap_err();
+    assert_eq!(
+        erro,
+        ErroNuvem::ContratoIncompativel {
+            cliente: CONTRATO,
+            servico: CONTRATO - 1
+        }
+    );
+    assert_eq!(c.estado(), Estado::Incompativel);
+}
+
+#[test]
+fn estado_incompativel_nao_se_confunde_com_cancelado_ou_expirado() {
+    // A tela precisa dizer "atualize o aplicativo" e não "cancelou" ou
+    // "expirou": são causas diferentes para o usuário.
+    assert_ne!(Estado::Incompativel, Estado::Cancelada);
+    assert_ne!(Estado::Incompativel, Estado::Expirada);
+    assert_ne!(Estado::Incompativel, Estado::Indisponivel);
 }
 
 #[test]
@@ -114,7 +188,7 @@ fn sessao_so_conecta_apos_vinculo_e_prova_no_mesmo_modelo() {
     assert!(!c.testar_sessao("garra-cloud-mini", "inst-01"));
     assert_eq!(c.estado(), Estado::AguardandoConta, "sem prova nao conecta");
 
-    c.vincular(autorizacao());
+    c.vincular(autorizacao()).expect("contrato compativel");
     assert!(
         !c.testar_sessao("outro-modelo", "inst-01"),
         "modelo diferente"
@@ -135,7 +209,7 @@ fn renovar_preserva_conexao_e_prazo_novo() {
     let mut c = iniciada();
     c.retorno("code=uma-vez&state=st-abc123", AGORA + 10)
         .unwrap();
-    c.vincular(autorizacao());
+    c.vincular(autorizacao()).expect("contrato compativel");
     assert!(c.testar_sessao("garra-cloud-mini", "inst-01"));
 
     c.renovar(AGORA + 500).expect("renovacao valida");
@@ -152,7 +226,7 @@ fn desconectar_limpa_conta_e_permite_nova_conexao() {
     let mut c = iniciada();
     c.retorno("code=uma-vez&state=st-abc123", AGORA + 10)
         .unwrap();
-    c.vincular(autorizacao());
+    c.vincular(autorizacao()).expect("contrato compativel");
     assert!(c.testar_sessao("garra-cloud-mini", "inst-01"));
 
     c.desconectar();
@@ -170,7 +244,7 @@ fn desconectar_nao_autoriza_uso_de_sessao_antiga() {
     let mut c = iniciada();
     c.retorno("code=uma-vez&state=st-abc123", AGORA + 10)
         .unwrap();
-    c.vincular(autorizacao());
+    c.vincular(autorizacao()).expect("contrato compativel");
     assert!(c.testar_sessao("garra-cloud-mini", "inst-01"));
     c.desconectar();
 
@@ -196,7 +270,7 @@ fn retorno_fora_da_etapa_iniciada_nao_ressuscita_o_fluxo() {
             .unwrap_err();
         assert_eq!(erro, ErroNuvem::EtapaInvalida);
         assert_eq!(c.estado(), antes);
-        c.vincular(autorizacao());
+        c.vincular(autorizacao()).expect("contrato compativel");
         assert!(!c.testar_sessao("garra-cloud-mini", "inst-01"));
     }
 }
@@ -261,7 +335,7 @@ fn prazo_satura_em_vez_de_estourar() {
     assert_eq!(c.expira_em(), u64::MAX);
     c.retorno("code=uma-vez&state=st-abc123", u64::MAX - 1)
         .expect("retorno");
-    c.vincular(autorizacao());
+    c.vincular(autorizacao()).expect("contrato compativel");
     assert!(c.testar_sessao("garra-cloud-mini", "inst-01"));
     c.renovar(u64::MAX - 1).expect("renova");
     assert_eq!(c.expira_em(), u64::MAX);
@@ -272,7 +346,7 @@ fn debug_nao_expoe_state_desafio_nem_conta() {
     let mut c = iniciada();
     c.retorno("code=uma-vez&state=st-abc123", AGORA + 10)
         .expect("retorno");
-    c.vincular(autorizacao());
+    c.vincular(autorizacao()).expect("contrato compativel");
     let texto = format!("{c:?} {:?}", autorizacao());
     for segredo in [STATE, DESAFIO, "conta@teste.invalid"] {
         assert!(!texto.contains(segredo), "Debug vazou {segredo}: {texto}");

@@ -24,6 +24,14 @@ use std::fmt;
 
 use serde::Serialize;
 
+/// Versão do contrato público cliente/Cloud que este cliente fala.
+///
+/// Entra na URL de autorização (`client_contract`) e é exigida no retorno da
+/// autorização. Muda junto com o contrato, nunca por compatibilidade
+/// presumida: um cliente antigo continua declarando a versão antiga e o
+/// serviço decide.
+pub const CONTRATO: u32 = 1;
+
 /// Prazo da autorização de uso único, em segundos.
 pub const VALIDADE_SEGUNDOS: u64 = 600;
 
@@ -50,6 +58,8 @@ pub enum ErroNuvem {
     Replay,
     #[error("conexao ainda nao aceita esta etapa")]
     EtapaInvalida,
+    #[error("contrato incompativel: cliente fala {cliente}, servico respondeu {servico}")]
+    ContratoIncompativel { cliente: u32, servico: u32 },
 }
 
 /// Estados visíveis da conexão. Distintos de propósito: a interface precisa
@@ -69,13 +79,18 @@ pub enum Estado {
     Cancelada,
     /// O serviço respondeu indisponível.
     Indisponivel,
+    /// O serviço respondeu com outro contrato: atualizar o aplicativo resolve.
+    Incompativel,
     /// Sem conexão (inicial ou após logout).
     Desconectado,
 }
 
-/// Conta, instância e modelos que o serviço autorizou.
+/// Conta, instância e modelos que o serviço autorizou, mais o contrato com que
+/// o serviço respondeu. A versão vem do serviço: é ela que decide se este
+/// cliente entende a resposta.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Autorizacao {
+    pub contrato: u32,
     pub conta: String,
     pub instancia: String,
     pub modelos: Vec<String>,
@@ -177,11 +192,12 @@ impl Conexao {
         })
     }
 
-    /// URL que a casca abre no navegador do sistema.
+    /// URL que a casca abre no navegador do sistema. Declara a versão do
+    /// contrato para o serviço poder recusar um cliente antigo.
     pub fn url_autorizacao(&self) -> String {
         format!(
-            "{}/auth/autorizar?response_type=code&state={}&code_challenge={}&code_challenge_method=S256",
-            self.base, self.state, self.desafio
+            "{}/auth/autorizar?response_type=code&state={}&code_challenge={}&code_challenge_method=S256&client_contract={}",
+            self.base, self.state, self.desafio, CONTRATO
         )
     }
 
@@ -247,10 +263,25 @@ impl Conexao {
     }
 
     /// Vincula a conta/instância/modelos que o serviço autorizou. Não conecta.
-    pub fn vincular(&mut self, autorizacao: Autorizacao) {
-        if self.estado == Estado::AguardandoConta {
-            self.autorizacao = Some(autorizacao);
+    ///
+    /// Fora de [`Estado::AguardandoConta`] é no-op (callbacks atrasados não
+    /// reabrem o fluxo). Contrato diferente do nosso não vincula: a conta
+    /// fica fora, o estado vira [`Estado::Incompativel`] e o erro diz as duas
+    /// versões — assumir compatibilidade é o que colocaria o usuário numa
+    /// sessão que o cliente não entende.
+    pub fn vincular(&mut self, autorizacao: Autorizacao) -> Result<(), ErroNuvem> {
+        if self.estado != Estado::AguardandoConta {
+            return Ok(());
         }
+        if autorizacao.contrato != CONTRATO {
+            self.estado = Estado::Incompativel;
+            return Err(ErroNuvem::ContratoIncompativel {
+                cliente: CONTRATO,
+                servico: autorizacao.contrato,
+            });
+        }
+        self.autorizacao = Some(autorizacao);
+        Ok(())
     }
 
     /// Registra a prova de sessão obtida pela casca. Só conecta quando a
