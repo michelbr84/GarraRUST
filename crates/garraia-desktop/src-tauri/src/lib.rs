@@ -129,6 +129,7 @@ pub fn run() {
             // validar token/conversa entra na fatia seguinte.
             setup::setup_canais_opcoes,
             setup::setup_canais_resumo,
+            setup::setup_canais_verificar_telegram,
         ])
         .build(tauri::generate_context!())
         .expect("error while running garraia-desktop")
