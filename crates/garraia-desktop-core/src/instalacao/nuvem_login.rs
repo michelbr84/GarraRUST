@@ -24,6 +24,23 @@ pub fn aguardar(fluxo: Fluxo, prazo: Duration) -> Result<Conexao, Vista> {
         .map_err(|erro| vista_de_erro_fluxo(&erro))
 }
 
+/// Abre a URL no navegador do sistema e espera o retorno.
+///
+/// A abertura é injetada (`abrir`) porque só a casca sabe qual processo abre
+/// navegador em cada SO; aqui a ordem fica testável: se o navegador não abrir,
+/// o pedido termina com ação própria em vez de esperar um prazo longo por um
+/// retorno que ninguém pode dar.
+pub fn abrir_no_navegador(
+    fluxo: Fluxo,
+    abrir: impl FnOnce(&str) -> std::io::Result<()>,
+    prazo: Duration,
+) -> Result<Conexao, Vista> {
+    if let Err(erro) = abrir(fluxo.url()) {
+        return Err(vista_de_erro_fluxo(&ErroFluxo::Navegador(erro)));
+    }
+    aguardar(fluxo, prazo)
+}
+
 /// Espera o navegador e entrega o retorno à sessão.
 ///
 /// Sucesso significa `AguardandoConta` (login recebido, conta por vincular) —
@@ -47,6 +64,13 @@ pub fn vista_de_erro_fluxo(erro: &ErroFluxo) -> Vista {
         ),
         ErroFluxo::Porta(_) => Vista::de(Estado::Indisponivel, None),
         ErroFluxo::SemRetorno(_) => Vista::de(Estado::Expirada, None),
+        ErroFluxo::Navegador(_) => Vista {
+            estado: Estado::Desconectado,
+            codigo: "navegador_indisponivel",
+            mensagem: "Não foi possível abrir o navegador neste computador. Abra o link da conexão você mesmo.".to_string(),
+            acao: Some("abrir_link"),
+            contrato_cliente: super::nuvem::CONTRATO,
+        },
         ErroFluxo::Contrato(erro) => {
             let estado = match erro {
                 super::nuvem::ErroNuvem::ContratoIncompativel { .. } => Estado::Incompativel,
