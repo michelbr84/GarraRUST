@@ -167,6 +167,17 @@ fn base_segura(base: &str) -> bool {
     !host.is_empty() && !host.contains('@')
 }
 
+/// Aceita apenas `http://127.0.0.1:<porta>/callback`, porta não nula.
+fn retorno_seguro(retorno: &str) -> bool {
+    let Some(resto) = retorno.strip_prefix("http://127.0.0.1:") else {
+        return false;
+    };
+    let Some((porta, caminho)) = resto.split_once('/') else {
+        return false;
+    };
+    caminho == "callback" && porta.parse::<u16>().map(|p| p != 0).unwrap_or(false)
+}
+
 impl Conexao {
     /// Cria o pedido de conexão. `base` deve ser https com host simples;
     /// `state` e `desafio` vêm da casca (aleatoriedade é dela), não podem ser
@@ -199,6 +210,22 @@ impl Conexao {
             "{}/auth/autorizar?response_type=code&state={}&code_challenge={}&code_challenge_method=S256&client_contract={}",
             self.base, self.state, self.desafio, CONTRATO
         )
+    }
+
+    /// URL de autorização com o destino loopback do retorno declarado.
+    ///
+    /// `None` quando `retorno` não é `http://127.0.0.1:<porta>/callback`:
+    /// um retorno fora de loopback entregaria o código a terceiros, e um
+    /// destino inventado pela casca não é aceito só porque veio dela.
+    pub fn url_autorizacao_com_retorno(&self, retorno: &str) -> Option<String> {
+        if !retorno_seguro(retorno) {
+            return None;
+        }
+        let codificado = retorno.replace(':', "%3A").replace('/', "%2F");
+        Some(format!(
+            "{}&redirect_uri={codificado}",
+            self.url_autorizacao()
+        ))
     }
 
     pub fn estado(&self) -> Estado {
