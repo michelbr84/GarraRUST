@@ -223,9 +223,33 @@ fn transferir(
     if baixado > 0 {
         req = req.header("Range", format!("bytes={baixado}-"));
     }
-    let mut resposta = req
-        .send()
-        .map_err(|e| ErroTransporte::Rede(e.to_string()))?;
+    // Conexão derrubada antes do status não escreve byte nenhum: repetir é
+    // seguro e cobre recusa transitória do runner/proxy. Depois do status,
+    // quem retoma é a próxima tentativa do chamador, com o parcial no disco.
+    const TENTATIVAS_DE_CONEXAO: u32 = 3;
+    let mut ultimo_erro = None;
+    let mut resposta = None;
+    for tentativa in 0..TENTATIVAS_DE_CONEXAO {
+        match req
+            .try_clone()
+            .unwrap_or_else(|| cliente.get(&pedido.url))
+            .send()
+        {
+            Ok(r) => {
+                resposta = Some(r);
+                break;
+            }
+            Err(e) if e.is_connect() || e.is_request() => {
+                ultimo_erro = Some(e.to_string());
+                if tentativa + 1 < TENTATIVAS_DE_CONEXAO {
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                }
+            }
+            Err(e) => return Err(ErroTransporte::Rede(e.to_string())),
+        }
+    }
+    let mut resposta =
+        resposta.ok_or_else(|| ErroTransporte::Rede(ultimo_erro.unwrap_or_default()))?;
     let status = resposta.status().as_u16();
 
     // 206 continua de onde parou; 200 só é aceitável quando nada foi baixado

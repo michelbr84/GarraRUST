@@ -13,6 +13,9 @@ struct Resposta {
     corpo: Vec<u8>,
     /// Fecha a conexão no meio do corpo: simula rede caindo.
     cortar: bool,
+    /// Derruba a conexão antes de qualquer resposta: o cliente não recebe
+    /// nem a linha de status (recusa transitória de rede/proxy).
+    silenciar: bool,
     cabecalhos: Vec<String>,
 }
 
@@ -22,6 +25,7 @@ impl Resposta {
             status: 200,
             corpo: corpo.to_vec(),
             cortar: false,
+            silenciar: false,
             cabecalhos: vec![],
         }
     }
@@ -30,6 +34,7 @@ impl Resposta {
             status: 206,
             corpo: corpo.to_vec(),
             cortar: false,
+            silenciar: false,
             cabecalhos: vec![],
         }
     }
@@ -38,6 +43,16 @@ impl Resposta {
             status,
             corpo: b"erro".to_vec(),
             cortar: false,
+            silenciar: false,
+            cabecalhos: vec![],
+        }
+    }
+    fn silenciosa() -> Self {
+        Self {
+            status: 0,
+            corpo: vec![],
+            cortar: false,
+            silenciar: true,
             cabecalhos: vec![],
         }
     }
@@ -46,6 +61,7 @@ impl Resposta {
             status: 200,
             corpo: corpo[..enviar.min(corpo.len())].to_vec(),
             cortar: true,
+            silenciar: false,
             cabecalhos: vec![format!("Content-Length: {}", corpo.len())],
         }
     }
@@ -123,6 +139,10 @@ where
     }
     pedidos.lock().unwrap().push(cabecalho.clone());
     let resposta = handler(&cabecalho);
+    if resposta.silenciar {
+        let _ = fluxo.shutdown(std::net::Shutdown::Both);
+        return;
+    }
     let mut saida = format!("HTTP/1.1 {} X\r\nConnection: close\r\n", resposta.status);
     if !resposta
         .cabecalhos
@@ -230,6 +250,42 @@ fn retoma_do_parcial_com_range() {
     assert!(
         pedido_txt.contains("range: bytes=400-"),
         "retoma pede o byte exato; veio: {pedido_txt}"
+    );
+}
+
+#[test]
+fn conexao_sem_resposta_tenta_de_novo() {
+    use std::sync::atomic::AtomicUsize;
+    let corpo = b"pacote oficial".to_vec();
+    let tentativas = Arc::new(AtomicUsize::new(0));
+    let servidor = Servidor::novo({
+        let corpo = corpo.clone();
+        let tentativas = Arc::clone(&tentativas);
+        move |_| {
+            if tentativas.fetch_add(1, Ordering::SeqCst) == 0 {
+                // Primeira conexão cai antes do status: recusa transitória.
+                Resposta::silenciosa()
+            } else {
+                Resposta::ok(&corpo)
+            }
+        }
+    });
+    let base = dir("recusa");
+    let pedido = Pedido::novo(
+        servidor.url.clone(),
+        base.join("artefato.part"),
+        base.join("artefato"),
+        corpo.len() as u64,
+    );
+
+    let baixado = baixar(&pedido, &sem_cancelar()).expect("retenta apos a recusa");
+
+    assert_eq!(std::fs::read(&pedido.destino).unwrap(), corpo);
+    assert!(!baixado.retomou, "nada foi escrito na primeira tentativa");
+    assert_eq!(
+        servidor.pedidos().len(),
+        2,
+        "uma conexao recusada e uma entrega"
     );
 }
 
