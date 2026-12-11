@@ -142,10 +142,49 @@ def main() -> int:
     parser.add_argument("--out", required=True, type=Path, help="Caminho do latest.json")
     parser.add_argument(
         "--notes",
-        default="",
+        default=None,
         help="Notas curtas exibidas no dialogo de atualizacao",
     )
+    parser.add_argument(
+        "--notes-file",
+        type=Path,
+        default=None,
+        help=(
+            "Arquivo cujo conteudo vira `notes` (uso: RELEASE_NOTES.md). "
+            "Fail-closed: arquivo ausente ou vazio derruba o job em vez de "
+            "publicar um updater sem notas (#2075)."
+        ),
+    )
     args = parser.parse_args()
+
+    if args.notes is not None and args.notes_file is not None:
+        print("ERRO: use --notes OU --notes-file, nao os dois.", file=sys.stderr)
+        return 1
+
+    notas = args.notes or ""
+    if args.notes_file is not None:
+        # #2075: o workflow chamava o gerador sem notas e o passo de notas
+        # rodava depois — toda release publicava `"notes": ""`.
+        if not args.notes_file.is_file():
+            print(
+                f"ERRO: --notes-file {args.notes_file} nao existe. "
+                "Recusando publicar latest.json sem notas (fail-closed).",
+                file=sys.stderr,
+            )
+            return 1
+        try:
+            notas = args.notes_file.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            print(f"ERRO: nao consegui ler --notes-file {args.notes_file}: {exc}", file=sys.stderr)
+            return 1
+        if not notas:
+            print(
+                f"ERRO: --notes-file {args.notes_file} esta vazio. "
+                "Recusando publicar latest.json sem notas (fail-closed).",
+                file=sys.stderr,
+            )
+            return 1
+
 
     # O workflow passa `--version` com o tag completo (ex.: "v0.4.8"), mas o
     # contrato do script e "versao sem v" (a URL e `v{version}` e o campo
@@ -184,7 +223,7 @@ def main() -> int:
 
     doc = {
         "version": versao,
-        "notes": args.notes,
+        "notes": notas,
         "pub_date": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "platforms": plataformas,
     }
