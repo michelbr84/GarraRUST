@@ -28,10 +28,10 @@ use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
 };
 use garraia_desktop_core::instalacao::nuvem::{self, Autorizacao};
-use garraia_desktop_core::instalacao::{nuvem_fluxo, nuvem_login};
 use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
 use garraia_desktop_core::instalacao::sonda_host::{HostReal, LeitorHost, RaizesHost, sondar};
+use garraia_desktop_core::instalacao::{nuvem_fluxo, nuvem_login};
 use garraia_desktop_core::setup::{
     self, CheckpointSetup, Divergencia, Escolhas, Etapa, Observacao,
 };
@@ -333,7 +333,11 @@ fn abrir_navegador(url: &str) -> std::io::Result<()> {
 /// "cancelar" continuar respondendo. O retorno aceito chega como
 /// `AguardandoConta`; conectar exige a troca do código e a prova de sessão.
 #[tauri::command]
-pub async fn setup_nuvem_login(base: String, state: String, verifier: String) -> Result<Vista, Vista> {
+pub async fn setup_nuvem_login(
+    base: String,
+    state: String,
+    verifier: String,
+) -> Result<Vista, Vista> {
     let fluxo = nuvem_fluxo::preparar(&base, &state, &verifier, agora_segundos())
         .map_err(|e| nuvem_login::vista_de_erro_fluxo(&e))?;
     let conexao = tauri::async_runtime::spawn_blocking(move || {
