@@ -1,0 +1,152 @@
+//! Texto e código estáveis da etapa Cloud para a casca e a interface (#2090).
+//!
+//! O core já distingue os estados (`Iniciada`, `AguardandoConta`, `Conectada`,
+//! `Expirada`, `Cancelada`, `Indisponivel`, `Incompativel`, `Desconectado`).
+//! Faltava o que a tela mostra: um código estável (para teste e telemetria sem
+//! texto), uma mensagem própria por estado e, quando existe ação do usuário, o
+//! nome dela.
+//!
+//! # Por que "incompatível" não é "indisponível"
+//!
+//! Indisponível é o serviço fora do ar: tentar de novo resolve. Incompatível é
+//! contrato diferente: tentar de novo **não** resolve, o aplicativo é que está
+//! velho. Se a tela tratar os dois como "falhou", o usuário fica tentando
+//! conectar para sempre.
+
+use serde::Serialize;
+
+use super::nuvem::{CONTRATO, ErroNuvem, Estado};
+
+/// O que a interface desenha para a etapa Cloud.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Vista {
+    pub estado: Estado,
+    /// Código estável em `snake_case`; a tela escolhe o texto por ele.
+    pub codigo: &'static str,
+    pub mensagem: String,
+    /// Ação que o usuário precisa tomar, quando existe uma.
+    pub acao: Option<&'static str>,
+    /// Contrato que **este** aplicativo fala; a mensagem de incompatível cita
+    /// também o que o serviço respondeu.
+    pub contrato_cliente: u32,
+}
+
+/// Ação exibida quando o serviço fala outro contrato.
+pub const ACAO_ATUALIZAR: &str = "atualizar_aplicativo";
+
+impl Vista {
+    /// Converte estado + erro opcional na vista da tela.
+    pub fn de(estado: Estado, erro: Option<&ErroNuvem>) -> Self {
+        let (codigo, mensagem, acao) = match erro {
+            Some(ErroNuvem::ContratoIncompativel { cliente, servico }) => (
+                "contrato_incompativel",
+                format!(
+                    "O Garra Cloud respondeu com o contrato {servico}, e este aplicativo fala o {cliente}. Atualize o aplicativo para conectar."
+                ),
+                Some(ACAO_ATUALIZAR),
+            ),
+            Some(ErroNuvem::UrlInsegura) => (
+                "url_insegura",
+                "O endereço do Garra Cloud precisa ser https.".to_string(),
+                None,
+            ),
+            Some(ErroNuvem::MaterialVazio) | Some(ErroNuvem::MaterialInvalido) => (
+                "pedido_invalido",
+                "Este pedido de conexão não pôde ser montado. Comece a conexão de novo.".to_string(),
+                Some("recomecar"),
+            ),
+            Some(ErroNuvem::StateDivergente) => (
+                "state_divergente",
+                "O retorno não corresponde a este pedido de conexão. Comece de novo pelo aplicativo.".to_string(),
+                Some("recomecar"),
+            ),
+            Some(ErroNuvem::CodigoAusente) => (
+                "codigo_ausente",
+                "O retorno do login veio sem o código de autorização.".to_string(),
+                Some("recomecar"),
+            ),
+            Some(ErroNuvem::CredencialNaUrl) => (
+                "credencial_na_url",
+                "O retorno trouxe uma credencial na URL; por segurança ela foi recusada. Comece de novo pelo aplicativo.".to_string(),
+                Some("recomecar"),
+            ),
+            Some(ErroNuvem::ParametroDesconhecido) => (
+                "parametro_desconhecido",
+                "O retorno trouxe um parâmetro que este aplicativo não reconhece. Atualize o aplicativo.".to_string(),
+                Some(ACAO_ATUALIZAR),
+            ),
+            Some(ErroNuvem::Expirado) => (
+                "expirado",
+                "O tempo para concluir a conexão acabou. Comece de novo.".to_string(),
+                Some("recomecar"),
+            ),
+            Some(ErroNuvem::Replay) => (
+                "replay",
+                "Este retorno já foi usado. Comece uma conexão nova.".to_string(),
+                Some("recomecar"),
+            ),
+            Some(ErroNuvem::EtapaInvalida) => (
+                "etapa_invalida",
+                "A conexão não está nesta etapa; nada foi alterado. Comece de novo.".to_string(),
+                Some("recomecar"),
+            ),
+            None => match estado {
+                Estado::Iniciada => (
+                    "aguardando_navegador",
+                    "Aguardando você concluir o login no navegador.".to_string(),
+                    None,
+                ),
+                Estado::AguardandoConta => (
+                    "aguardando_conta",
+                    "Login recebido. Falta confirmar a conta, a instância e o modelo autorizados.".to_string(),
+                    None,
+                ),
+                Estado::Conectada => (
+                    "conectada",
+                    "Conectado ao Garra Cloud na conta e na instância autorizadas.".to_string(),
+                    None,
+                ),
+                Estado::Expirada => (
+                    "expirado",
+                    "O tempo para concluir a conexão acabou. Comece de novo.".to_string(),
+                    Some("recomecar"),
+                ),
+                Estado::Cancelada => (
+                    "cancelada",
+                    "Conexão cancelada por você. Nada foi alterado.".to_string(),
+                    Some("recomecar"),
+                ),
+                Estado::Indisponivel => (
+                    "indisponivel",
+                    "O Garra Cloud está indisponível agora. Tente de novo em alguns minutos.".to_string(),
+                    Some("tentar_de_novo"),
+                ),
+                Estado::Incompativel => (
+                    "contrato_incompativel",
+                    format!(
+                        "O Garra Cloud usa um contrato mais novo que este aplicativo (cliente {CONTRATO}). Atualize o aplicativo para conectar."
+                    ),
+                    Some(ACAO_ATUALIZAR),
+                ),
+                Estado::Desconectado => (
+                    "desconectado",
+                    "Sem conexão com o Garra Cloud.".to_string(),
+                    Some("conectar"),
+                ),
+            },
+        };
+        Self {
+            estado,
+            codigo,
+            mensagem,
+            acao,
+            contrato_cliente: CONTRATO,
+        }
+    }
+
+    /// `true` quando a tela deve mostrar o bloco de "conectado". Incompatível
+    /// nunca é conectado, mesmo que o serviço tenha autorizado algo.
+    pub fn conectada(&self) -> bool {
+        self.estado == Estado::Conectada && self.codigo == "conectada"
+    }
+}
