@@ -24,6 +24,9 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use garraia_config::ConfigLoader;
 use garraia_desktop_core::instalacao::canais;
 use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa};
+use garraia_desktop_core::instalacao::download_casca::{
+    self, ErroDownloadVista, Pedido, ProgressoDownload, VistaDownload,
+};
 use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
 };
