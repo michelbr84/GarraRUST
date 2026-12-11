@@ -12,7 +12,7 @@ use std::time::Duration;
 use super::callback::ErroCallback;
 use super::nuvem::{Conexao, Estado};
 use super::nuvem_fluxo::{ErroFluxo, preparar};
-use super::nuvem_login::{entrar, vista_de_erro_fluxo};
+use super::nuvem_login::{aguardar, entrar, vista_de_erro_fluxo};
 use super::nuvem_sessao::Sessao;
 use super::oauth::ErroOauth;
 
@@ -112,4 +112,20 @@ fn adotar_substitui_a_conexao_anterior_sem_conectar() {
         !vista.conectada(),
         "adotar pedido em andamento nunca conecta"
     );
+}
+
+#[test]
+fn aguardar_devolve_a_conexao_para_a_casca_adotar_depois() {
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let porta = fluxo.porta();
+    let espera =
+        std::thread::spawn(move || navegador_volta(porta, &format!("code=abc123&state={STATE}")));
+
+    // A casca espera fora do mutex da sessao; so depois adota.
+    let conexao = aguardar(fluxo, Duration::from_secs(5)).expect("retorno aceito");
+    espera.join().expect("thread do navegador");
+
+    assert_eq!(conexao.estado(), Estado::AguardandoConta);
+    let mut sessao = Sessao::nova();
+    assert_eq!(sessao.adotar(conexao).codigo, "aguardando_conta");
 }

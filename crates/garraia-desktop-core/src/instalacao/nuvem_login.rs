@@ -8,20 +8,29 @@
 
 use std::time::Duration;
 
-use super::nuvem::Estado;
+use super::nuvem::{Conexao, Estado};
 use super::nuvem_fluxo::{ErroFluxo, Fluxo};
 use super::nuvem_sessao::Sessao;
 use super::nuvem_vista::Vista;
+
+/// Espera o navegador e devolve a conexão já na etapa de retorno.
+///
+/// Separado de [`entrar`] porque a casca segura o mutex da sessão: esperar o
+/// navegador por minutos com o mutex tomado travaria o botão "cancelar".
+/// A casca espera aqui, fora da trava, e só então adota o resultado.
+pub fn aguardar(fluxo: Fluxo, prazo: Duration) -> Result<Conexao, Vista> {
+    fluxo
+        .aguardar_com_prazo(prazo)
+        .map_err(|erro| vista_de_erro_fluxo(&erro))
+}
 
 /// Espera o navegador e entrega o retorno à sessão.
 ///
 /// Sucesso significa `AguardandoConta` (login recebido, conta por vincular) —
 /// nunca `Conectada`: conexão exige troca do código e prova de sessão.
 pub fn entrar(fluxo: Fluxo, sessao: &mut Sessao, prazo: Duration) -> Result<Vista, Vista> {
-    match fluxo.aguardar_com_prazo(prazo) {
-        Ok(conexao) => Ok(sessao.adotar(conexao)),
-        Err(erro) => Err(vista_de_erro_fluxo(&erro)),
-    }
+    let conexao = aguardar(fluxo, prazo)?;
+    Ok(sessao.adotar(conexao))
 }
 
 /// Estado e ação que a tela mostra para cada falha do fluxo.
