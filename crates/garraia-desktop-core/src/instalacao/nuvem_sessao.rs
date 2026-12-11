@@ -44,6 +44,16 @@ impl Sessao {
         self.atual.as_ref().map(Conexao::url_autorizacao)
     }
 
+    /// Adota uma conexão já concluída na etapa de retorno (o fluxo loopback
+    /// termina fora desta sessão). Substitui a anterior — uma conexão por vez
+    /// — e devolve a vista do estado que a conexão trouxe, nunca "conectada"
+    /// só por ter sido adotada.
+    pub fn adotar(&mut self, conexao: Conexao) -> Vista {
+        let vista = Vista::de(conexao.estado(), None);
+        self.atual = Some(conexao);
+        vista
+    }
+
     /// Processa o retorno do navegador.
     pub fn retorno(&mut self, consulta: &str, agora: u64) -> Result<Vista, Vista> {
         let Some(conexao) = self.atual.as_mut() else {
