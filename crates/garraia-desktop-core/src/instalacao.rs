@@ -423,6 +423,8 @@ mod macos_dmg_tests;
 #[cfg(test)]
 mod modelo_local_tests;
 #[cfg(test)]
+mod nuvem_fluxo_tests;
+#[cfg(test)]
 mod nuvem_tests;
 #[cfg(test)]
 mod oauth_tests;
@@ -469,6 +471,7 @@ pub mod hardware;
 pub mod macos_dmg;
 pub mod modelo_local;
 pub mod nuvem;
+pub mod nuvem_fluxo;
 pub mod oauth;
 pub mod ollama;
 pub mod pacotes_linux;
