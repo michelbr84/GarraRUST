@@ -1,0 +1,115 @@
+//! #2090 (última milha): o retorno aceito entra na sessão que a tela desenha
+//! e cada falha do fluxo chega com estado próprio — nunca como "conectado".
+//!
+//! A casca Tauri abre o navegador e empresta o relógio; a ordem (porta antes
+//! da URL, retorno antes de consumir, falha em vez de conexão parcial) mora
+//! aqui, onde os gates normais rodam.
+
+use std::io::Write;
+use std::net::TcpStream;
+use std::time::Duration;
+
+use super::callback::ErroCallback;
+use super::nuvem::{Conexao, Estado};
+use super::nuvem_fluxo::{ErroFluxo, preparar};
+use super::nuvem_login::{entrar, vista_de_erro_fluxo};
+use super::nuvem_sessao::Sessao;
+use super::oauth::ErroOauth;
+
+const BASE: &str = "https://cloud.garra.invalid";
+const STATE: &str = "estado-de-teste-123";
+const VERIFIER: &str = "verifier-de-teste-0123456789-abcdefghijklmnop";
+
+fn agora_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn navegador_volta(porta: u16, query: &str) {
+    let mut fluxo = TcpStream::connect(("127.0.0.1", porta)).expect("conectar na porta do retorno");
+    let pedido = format!("GET /callback?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+    fluxo.write_all(pedido.as_bytes()).expect("enviar pedido");
+}
+
+#[test]
+fn retorno_aceito_entra_na_sessao_como_aguardando_conta() {
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let porta = fluxo.porta();
+    let espera =
+        std::thread::spawn(move || navegador_volta(porta, &format!("code=abc123&state={STATE}")));
+
+    let mut sessao = Sessao::nova();
+    let vista = entrar(fluxo, &mut sessao, Duration::from_secs(5)).expect("retorno aceito");
+    espera.join().expect("thread do navegador");
+
+    assert_eq!(vista.codigo, "aguardando_conta", "vista: {vista:?}");
+    assert!(!vista.conectada(), "login sozinho nao e conexao");
+    assert_eq!(sessao.vista().codigo, "aguardando_conta");
+}
+
+#[test]
+fn state_divergente_chega_a_tela_e_a_sessao_nao_conecta() {
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let porta = fluxo.porta();
+    let espera = std::thread::spawn(move || navegador_volta(porta, "code=abc123&state=outro"));
+
+    let mut sessao = Sessao::nova();
+    let erro = entrar(fluxo, &mut sessao, Duration::from_secs(5)).expect_err("retorno recusado");
+    espera.join().expect("thread do navegador");
+
+    assert_eq!(erro.codigo, "state_divergente", "vista: {erro:?}");
+    assert_eq!(erro.acao, Some("recomecar"));
+    assert_eq!(
+        sessao.vista().codigo,
+        "desconectado",
+        "sessao nao pode conectar"
+    );
+}
+
+#[test]
+fn sem_retorno_no_prazo_vira_expirado_com_recomecar() {
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let mut sessao = Sessao::nova();
+
+    let erro = entrar(fluxo, &mut sessao, Duration::from_millis(150)).expect_err("sem retorno");
+
+    assert_eq!(erro.codigo, "expirado", "vista: {erro:?}");
+    assert_eq!(erro.acao, Some("recomecar"));
+    assert_eq!(sessao.vista().codigo, "desconectado");
+}
+
+#[test]
+fn porta_indisponivel_vira_indisponivel_com_tentar_de_novo() {
+    let vista = vista_de_erro_fluxo(&ErroFluxo::Porta(ErroCallback::SemRetorno));
+    assert_eq!(vista.estado, Estado::Indisponivel);
+    assert_eq!(vista.codigo, "indisponivel");
+    assert_eq!(vista.acao, Some("tentar_de_novo"));
+}
+
+#[test]
+fn verifier_recusado_vira_pedido_invalido_e_nao_culpa_o_servico() {
+    let vista = vista_de_erro_fluxo(&ErroFluxo::Verifier(ErroOauth::VerifierInvalido));
+    assert_eq!(vista.codigo, "pedido_invalido", "vista: {vista:?}");
+    assert_eq!(vista.acao, Some("recomecar"));
+    assert_ne!(vista.estado, Estado::Indisponivel);
+}
+
+#[test]
+fn adotar_substitui_a_conexao_anterior_sem_conectar() {
+    let primeira =
+        Conexao::iniciar(BASE, STATE, "desafio", agora_unix()).expect("primeira conexao");
+    let segunda =
+        Conexao::iniciar(BASE, "outro-estado-123", "desafio", agora_unix()).expect("segunda");
+
+    let mut sessao = Sessao::nova();
+    let vista = sessao.adotar(primeira);
+    assert_eq!(vista.codigo, "aguardando_navegador");
+    let vista = sessao.adotar(segunda);
+    assert_eq!(vista.codigo, "aguardando_navegador");
+    assert!(
+        !vista.conectada(),
+        "adotar pedido em andamento nunca conecta"
+    );
+}
