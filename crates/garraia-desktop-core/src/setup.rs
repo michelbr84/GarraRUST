@@ -60,6 +60,8 @@ use crate::instalacao::{PreVoo, Situacao};
 mod assistente;
 pub use assistente::{Assistente, Resumo, Textos};
 
+pub mod conversa;
+
 mod escolhas;
 pub use escolhas::{
     ARQUIVO_ESCOLHAS, Backend, Campo, Canal, ConfigEfetiva, Destino, ErroEscolha,
@@ -1056,3 +1058,7 @@ mod escolhas_tests;
 #[cfg(test)]
 #[path = "setup/assistente_tests.rs"]
 mod assistente_tests;
+
+#[cfg(test)]
+#[path = "setup/conversa_tests.rs"]
+mod conversa_tests;
