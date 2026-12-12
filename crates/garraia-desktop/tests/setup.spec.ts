@@ -808,6 +808,44 @@ test.describe('#2086 — tela em EN/PT/ES/FR', () => {
     }
   });
 
+  test('a secao de download tambem troca de idioma, inclusive o progresso', async ({
+    page,
+  }) => {
+    await instalarTauriComDownloadControlado(page);
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('setup-idioma').selectOption('es');
+    await expect(page.getByRole('heading', { name: 'Descargar e instalar' })).toBeVisible();
+    await expect(page.getByTestId('btn-download-resolver')).toHaveText(
+      'Obtener el artefacto oficial',
+    );
+    await expect(page.getByTestId('btn-download-cancelar')).toHaveText('Cancelar descarga');
+
+    await page.evaluate(() => {
+      (window as unknown as { setupDownloadIniciar: (p: unknown) => void }).setupDownloadIniciar({
+        url: 'https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/garraia-linux-x86_64',
+        parcial: '/tmp/garraia.part',
+        destino: '/tmp/garraia',
+        total: 2000,
+      });
+    });
+    await expect(page.getByTestId('download-status')).toHaveText(
+      'Descargando el artefacto oficial…',
+    );
+
+    await page.evaluate(() => {
+      const w = window as unknown as { __ev: Record<string, (e: unknown) => void> };
+      w.__ev['setup://download']({ payload: { baixados: 500, total: 2000 } });
+    });
+    await expect(page.getByTestId('download-texto')).toHaveText('500 B de 2.0 kB (25%)');
+
+    await page.evaluate(() => {
+      const w = window as unknown as { __dl: { resolver: (v: unknown) => void } };
+      w.__dl.resolver({ codigo: 'baixado', bytes: 2000, total: 2000, verificado: true });
+    });
+    await expect(page.getByTestId('download-status')).toHaveText('Descarga verificada');
+  });
+
   test('o bloco do bot do Telegram tambem troca de idioma, inclusive o resultado', async ({
     page,
   }) => {

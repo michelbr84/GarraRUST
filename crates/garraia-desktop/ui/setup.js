@@ -648,10 +648,10 @@
   }
 
   function pintarProgresso(baixados, total) {
-    const t = Number(total) || 0;
+    const tam = Number(total) || 0;
     const b = Number(baixados) || 0;
-    const pct = t > 0 ? Math.min(100, Math.round((b * 100) / t)) : 0;
-    texto($('download-texto'), bytes(b) + ' de ' + bytes(t) + ' (' + pct + '%)');
+    const pct = tam > 0 ? Math.min(100, Math.round((b * 100) / tam)) : 0;
+    texto($('download-texto'), t('dl_progresso', { feito: bytes(b), total: bytes(tam), pct: pct }));
     $('download-barra').value = pct;
   }
 
@@ -668,7 +668,7 @@
     if (!baixando) return;
     const botao = $('btn-download-cancelar');
     botao.disabled = true;
-    texto($('download-status'), 'Cancelando o download; o que já veio fica para a próxima tentativa…');
+    texto($('download-status'), t('dl_cancelando'));
     mostrar($('download-status'), true);
     try {
       if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
@@ -677,8 +677,10 @@
       await window.__TAURI__.core.invoke('setup_download_cancelar');
     } catch (erro) {
       mostrarErroDownload(
-        'Não foi possível cancelar: ' + (erro && erro.message ? erro.message : erro),
-        'feche a janela e abra o Garra de novo',
+        t('erro_cancelar_download', {
+          msg: erro && erro.message ? erro.message : erro,
+        }),
+        t('dl_acao_reabrir'),
       );
     }
   }
@@ -692,7 +694,7 @@
     mostrar(botao, true);
     botao.disabled = false;
     pintarProgresso(0, (pedido && pedido.total) || 0);
-    texto($('download-status'), 'Baixando o artefato oficial…');
+    texto($('download-status'), t('dl_status'));
     mostrar($('download-status'), true);
     try {
       if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
@@ -702,19 +704,21 @@
       baixando = false;
       mostrar(botao, false);
       pintarProgresso(vista && vista.bytes, vista && vista.total);
-      const partes = ['Download ' + (vista && vista.verificado ? 'verificado' : 'concluído')];
-      if (vista && vista.retomou) partes.push('retomado do parcial');
+      const partes = [t(vista && vista.verificado ? 'dl_ok_verificado' : 'dl_ok_concluido')];
+      if (vista && vista.retomou) partes.push(t('dl_retomado'));
       texto($('download-status'), partes.join(' · '));
     } catch (erro) {
       baixando = false;
       const vista = erro && typeof erro === 'object' ? erro : {};
       mostrarErroDownload(
-        'O download falhou: ' + (vista.mensagem || (erro && erro.message) || String(erro)),
+        t('erro_download', {
+          msg: vista.mensagem || (erro && erro.message) || String(erro),
+        }),
         vista.acao,
         vista.bytes,
         vista.total,
       );
-      texto($('download-status'), 'Download interrompido.');
+      texto($('download-status'), t('dl_interrompido'));
       botao.disabled = false;
     }
   }

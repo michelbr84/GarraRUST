@@ -211,26 +211,26 @@
       Preparar atualização
     </button>
 
-    <h2>Baixar e instalar</h2>
-    <p>
+    <h2 data-i18n="dl_titulo">Baixar e instalar</h2>
+    <p data-i18n="dl_intro">
       O download pode ser retomado e cancelado; o que já veio fica guardado
       para a próxima tentativa. Nada é executado antes do checksum conferir.
     </p>
 
     <div class="cards hidden" id="download-artefato" data-testid="download-artefato" aria-live="polite">
       <div class="card">
-        <span class="rotulo">Artefato oficial</span>
+        <span class="rotulo" data-i18n="dl_artefato">Artefato oficial</span>
         <span class="detalhe" id="download-artefato-texto" data-testid="download-artefato-texto"></span>
       </div>
     </div>
 
-    <button class="btn-primario" id="btn-download-resolver" data-testid="btn-download-resolver">
+    <button class="btn-primario" id="btn-download-resolver" data-testid="btn-download-resolver" data-i18n="btn_dl_resolver">
       Obter o artefato oficial
     </button>
 
     <div class="cards hidden" id="download" data-testid="download" aria-live="polite">
       <div class="card">
-        <span class="rotulo">Download</span>
+        <span class="rotulo" data-i18n="dl_rotulo">Download</span>
         <span class="detalhe" id="download-texto" data-testid="download-texto"></span>
         <progress id="download-barra" max="100" value="0" style="width: 100%"></progress>
       </div>
@@ -239,7 +239,7 @@
     <div class="status hidden" id="download-status" data-testid="download-status" role="status"></div>
     <div class="erro hidden" id="download-erro" data-testid="download-erro" role="alert"></div>
 
-    <button class="btn-primario hidden" id="btn-download-cancelar" data-testid="btn-download-cancelar">
+    <button class="btn-primario hidden" id="btn-download-cancelar" data-testid="btn-download-cancelar" data-i18n="btn_dl_cancelar">
       Cancelar download
     </button>
 

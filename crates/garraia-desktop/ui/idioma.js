@@ -80,6 +80,27 @@
     div_processo: 'O Garra já está rodando: feche-o antes de atualizar.',
     div_outro: 'Mudança não reconhecida: {tipo}',
 
+    dl_titulo: 'Baixar e instalar',
+    dl_intro:
+      'O download pode ser retomado e cancelado; o que já veio fica guardado ' +
+      'para a próxima tentativa. Nada é executado antes do checksum conferir.',
+    dl_artefato: 'Artefato oficial',
+    dl_rotulo: 'Download',
+    btn_dl_resolver: 'Obter o artefato oficial',
+    btn_dl_cancelar: 'Cancelar download',
+    dl_status: 'Baixando o artefato oficial…',
+    dl_cancelando:
+      'Cancelando o download; o que já veio fica para a próxima tentativa…',
+    dl_interrompido: 'Download interrompido.',
+    dl_progresso: '{feito} de {total} ({pct}%)',
+    erro_download:
+      'O download falhou: {msg}. Tente de novo; o que já veio fica guardado.',
+    erro_cancelar_download: 'Não foi possível cancelar: {msg}.',
+    dl_acao_reabrir: 'feche a janela e abra o Garra de novo',
+    dl_ok_verificado: 'Download verificado',
+    dl_ok_concluido: 'Download concluído',
+    dl_retomado: 'retomado do parcial',
+
     canais_titulo: 'Canais',
     canais_intro:
       'O chat do aplicativo sempre funciona. Marque Telegram ou WhatsApp se ' +
@@ -197,6 +218,27 @@
     div_config: 'The configuration was not found in the destination.',
     div_processo: 'Garra is already running: close it before updating.',
     div_outro: 'Unrecognized change: {tipo}',
+
+    dl_titulo: 'Download and install',
+    dl_intro:
+      'The download can be resumed and cancelled; what already arrived is kept ' +
+      'for the next attempt. Nothing runs before the checksum matches.',
+    dl_artefato: 'Official artifact',
+    dl_rotulo: 'Download',
+    btn_dl_resolver: 'Get the official artifact',
+    btn_dl_cancelar: 'Cancel download',
+    dl_status: 'Downloading the official artifact…',
+    dl_cancelando:
+      'Cancelling the download; what already arrived is kept for the next attempt…',
+    dl_interrompido: 'Download interrupted.',
+    dl_progresso: '{feito} of {total} ({pct}%)',
+    erro_download:
+      'The download failed: {msg}. Try again; what already arrived is kept.',
+    erro_cancelar_download: 'The download could not be cancelled: {msg}.',
+    dl_acao_reabrir: 'close the window and open Garra again',
+    dl_ok_verificado: 'Download verified',
+    dl_ok_concluido: 'Download finished',
+    dl_retomado: 'resumed from the partial file',
 
     canais_titulo: 'Channels',
     canais_intro:
@@ -316,6 +358,27 @@
     div_processo: 'Garra ya está en ejecución: ciérralo antes de actualizar.',
     div_outro: 'Cambio no reconocido: {tipo}',
 
+    dl_titulo: 'Descargar e instalar',
+    dl_intro:
+      'La descarga se puede reanudar y cancelar; lo que ya llegó se guarda ' +
+      'para el próximo intento. Nada se ejecuta antes de que el checksum coincida.',
+    dl_artefato: 'Artefacto oficial',
+    dl_rotulo: 'Descarga',
+    btn_dl_resolver: 'Obtener el artefacto oficial',
+    btn_dl_cancelar: 'Cancelar descarga',
+    dl_status: 'Descargando el artefacto oficial…',
+    dl_cancelando:
+      'Cancelando la descarga; lo que ya llegó se guarda para el próximo intento…',
+    dl_interrompido: 'Descarga interrumpida.',
+    dl_progresso: '{feito} de {total} ({pct}%)',
+    erro_download:
+      'La descarga falló: {msg}. Inténtalo de nuevo; lo que ya llegó se guarda.',
+    erro_cancelar_download: 'No se pudo cancelar la descarga: {msg}.',
+    dl_acao_reabrir: 'cierra la ventana y abre Garra de nuevo',
+    dl_ok_verificado: 'Descarga verificada',
+    dl_ok_concluido: 'Descarga completada',
+    dl_retomado: 'reanudado desde el parcial',
+
     canais_titulo: 'Canales',
     canais_intro:
       'El chat de la aplicación siempre funciona. Marca Telegram o WhatsApp si ' +
@@ -433,6 +496,27 @@
     div_config: 'La configuration n’a pas été trouvée à la destination.',
     div_processo: 'Garra est déjà en cours d’exécution : fermez-le avant de mettre à jour.',
     div_outro: 'Changement non reconnu : {tipo}',
+
+    dl_titulo: 'Télécharger et installer',
+    dl_intro:
+      'Le téléchargement peut être repris et annulé ; ce qui est déjà arrivé est ' +
+      'conservé pour la prochaine tentative. Rien ne s’exécute avant la vérification du checksum.',
+    dl_artefato: 'Artefact officiel',
+    dl_rotulo: 'Téléchargement',
+    btn_dl_resolver: 'Obtenir l’artefact officiel',
+    btn_dl_cancelar: 'Annuler le téléchargement',
+    dl_status: 'Téléchargement de l’artefact officiel…',
+    dl_cancelando:
+      'Annulation du téléchargement ; ce qui est déjà arrivé est conservé pour la prochaine tentative…',
+    dl_interrompido: 'Téléchargement interrompu.',
+    dl_progresso: '{feito} sur {total} ({pct} %)',
+    erro_download:
+      'Le téléchargement a échoué : {msg}. Réessayez ; ce qui est déjà arrivé est conservé.',
+    erro_cancelar_download: 'Le téléchargement n’a pas pu être annulé : {msg}.',
+    dl_acao_reabrir: 'fermez la fenêtre et rouvrez Garra',
+    dl_ok_verificado: 'Téléchargement vérifié',
+    dl_ok_concluido: 'Téléchargement terminé',
+    dl_retomado: 'repris depuis le fichier partiel',
 
     canais_titulo: 'Canaux',
     canais_intro:
