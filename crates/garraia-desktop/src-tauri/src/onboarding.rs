@@ -273,7 +273,7 @@ fn so_da_janela_do_assistente(window: &tauri::WebviewWindow) -> Result<(), Strin
 /// exigem: sem `confirmo_externo` recusa sem tocar em nada; confirmado, copia o
 /// `config.yml` para `backups/` e so entao libera; o pareamento com gateway de
 /// fora e recusado sempre. A regra e o backup moram no core (testados no CI).
-fn guardar_config_alheia(
+pub(crate) fn guardar_config_alheia(
     confirmo_externo: Option<bool>,
     passo: Passo,
 ) -> Result<config_alheia::Liberado, String> {

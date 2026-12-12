@@ -23,9 +23,52 @@
 //! [`Prova`]: super::canais::Prova
 //! [`Estado::Conectado`]: super::canais::Estado::Conectado
 
+use serde::Serialize;
+
 use crate::onboarding::{EventoNdjson, FaseQr, normalizar_numero};
 
 use super::canais::{Estado, Situacao, WHATSAPP};
+use super::canais_vista::codigo_de_estado;
+
+/// A matriz do QR corrente, como o sidecar a entrega (linhas de `0`/`1`).
+///
+/// O QR nunca é payload de credencial: o sidecar emite só a matriz e a
+/// webview a rasteriza num canvas. Guardada aqui apenas para a [`Vista`] da
+/// tela não precisar reparsear a linha.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MatrizQr {
+    pub tentativa: u32,
+    pub max: u32,
+    pub largura: u32,
+    pub modulos: Vec<String>,
+}
+
+/// Snapshot do vínculo para a tela do Setup (#2091, S08/S89).
+///
+/// Códigos estáveis em snake_case: a tela compara `fase`/`estado`/
+/// `codigo_falha`, nunca texto traduzido. `qr` só existe enquanto há um QR na
+/// tela; depois de concluir, falhar ou cancelar a matriz sai da vista.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Vista {
+    pub fase: &'static str,
+    pub codigo_falha: Option<String>,
+    pub ativo: bool,
+    pub numero: String,
+    pub estado: &'static str,
+    pub qr: Option<MatrizQr>,
+}
+
+/// Código estável da fase do QR. Não depende do serde de [`FaseQr`], para um
+/// rename da variante não mudar o contrato da tela em silêncio.
+pub fn codigo_de_fase(fase: &FaseQr) -> &'static str {
+    match fase {
+        FaseQr::Conectando => "conectando",
+        FaseQr::AguardandoQr { .. } => "aguardando_qr",
+        FaseQr::Autenticado => "autenticado",
+        FaseQr::Concluido => "concluido",
+        FaseQr::Falhou { .. } => "falhou",
+    }
+}
 
 /// Por que um evento foi recusado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +89,7 @@ pub struct Vinculo {
     numero: String,
     fase: FaseQr,
     ativo: bool,
+    qr: Option<MatrizQr>,
 }
 
 impl Vinculo {
@@ -61,6 +105,7 @@ impl Vinculo {
             numero,
             fase: FaseQr::Conectando,
             ativo: false,
+            qr: None,
         })
     }
 
@@ -69,11 +114,15 @@ impl Vinculo {
     pub fn iniciar(&mut self) {
         self.fase = FaseQr::Conectando;
         self.ativo = true;
+        self.qr = None;
     }
 
     /// Cancela o pareamento em andamento. Um vínculo já concluído permanece.
+    ///
+    /// A matriz sai da vista: um QR cancelado não pode continuar desenhado.
     pub fn cancelar(&mut self) {
         self.ativo = false;
+        self.qr = None;
     }
 
     /// Aplica uma linha NDJSON do sidecar.
@@ -85,6 +134,23 @@ impl Vinculo {
         if !self.ativo {
             return Err(RecusaVinculo::NaoIniciado);
         }
+        // A matriz só existe no evento `qr`; é guardada antes do ramo de fase
+        // para a vista da tela poder desenhar sem reparsear a linha.
+        if let EventoNdjson::Qr {
+            attempt,
+            max_attempts,
+            width,
+            modules,
+            ..
+        } = evento
+        {
+            self.qr = Some(MatrizQr {
+                tentativa: *attempt,
+                max: *max_attempts,
+                largura: *width,
+                modulos: modules.clone(),
+            });
+        }
         let Some(fase) = evento.fase() else {
             return Ok(());
         };
@@ -93,6 +159,7 @@ impl Vinculo {
             FaseQr::Concluido => {
                 // O pareamento terminou; o `done` é o último evento útil.
                 self.ativo = false;
+                self.qr = None;
                 if !self.situacao.conectar(&self.numero) {
                     return Err(RecusaVinculo::CanalNaoEscolhido);
                 }
@@ -100,8 +167,13 @@ impl Vinculo {
             FaseQr::Falhou { .. } => {
                 // Sem vínculo novo. Um vínculo anterior fica como estava.
                 self.ativo = false;
+                self.qr = None;
             }
-            FaseQr::Conectando | FaseQr::AguardandoQr { .. } | FaseQr::Autenticado => {}
+            FaseQr::Conectando | FaseQr::Autenticado => {
+                // Fora do QR não há matriz a desenhar.
+                self.qr = None;
+            }
+            FaseQr::AguardandoQr { .. } => {}
         }
         Ok(())
     }
@@ -117,6 +189,22 @@ impl Vinculo {
     /// Fase corrente do QR.
     pub fn fase(&self) -> &FaseQr {
         &self.fase
+    }
+
+    /// Snapshot para a tela do Setup: códigos estáveis + matriz do QR, se há.
+    pub fn vista(&self) -> Vista {
+        let codigo_falha = match &self.fase {
+            FaseQr::Falhou { code } => Some(code.clone()),
+            _ => None,
+        };
+        Vista {
+            fase: codigo_de_fase(&self.fase),
+            codigo_falha,
+            ativo: self.ativo,
+            numero: self.numero.clone(),
+            estado: codigo_de_estado(self.estado()),
+            qr: self.qr.clone(),
+        }
     }
 
     /// Há um pareamento em andamento?

@@ -186,3 +186,95 @@ fn situacao_pulado_recusa_o_vinculo() {
     );
     assert_eq!(v.estado(), Estado::NaoConfigurado);
 }
+
+// ── Vista para a tela do Setup (S89) ────────────────────────────────────────
+//
+// A tela desenha o QR a partir da MATRIZ e decide o passo pelos códigos
+// estáveis; nunca pelo texto. Enquanto o pareamento está ativo, o snapshot tem
+// de refletir a fase corrente; depois de concluir/cancelar, a matriz sai da
+// vista (não pode ficar um QR morto na tela).
+
+#[test]
+fn vista_ativa_traz_fase_qr_e_codigos() {
+    let mut v = Vinculo::novo(NUMERO).unwrap();
+    v.iniciar();
+    v.aplicar(&qr(2)).unwrap();
+    let vista = v.vista();
+    assert_eq!(vista.fase, "aguardando_qr");
+    assert_eq!(vista.estado, "pendente");
+    assert!(vista.ativo);
+    assert_eq!(vista.numero, v.numero());
+    assert_eq!(vista.codigo_falha, None);
+    let m = vista.qr.expect("QR ativo tem matriz");
+    assert_eq!((m.tentativa, m.max, m.largura), (2, 4, 33));
+    assert_eq!(m.modulos.len(), 33);
+}
+
+#[test]
+fn vista_apos_falha_traz_codigo_e_sem_matriz() {
+    let mut v = Vinculo::novo(NUMERO).unwrap();
+    v.iniciar();
+    v.aplicar(&qr(1)).unwrap();
+    v.aplicar(&EventoNdjson::Error {
+        code: "session_timeout".to_owned(),
+        message: Option::None,
+    })
+    .unwrap();
+    let vista = v.vista();
+    assert_eq!(vista.fase, "falhou");
+    assert_eq!(vista.codigo_falha.as_deref(), Some("session_timeout"));
+    assert!(vista.qr.is_none(), "QR morto não fica na tela");
+    assert!(!vista.ativo);
+    assert_eq!(vista.estado, "pendente");
+}
+
+#[test]
+fn vista_apos_done_esta_conectada_sem_matriz() {
+    let mut v = Vinculo::novo(NUMERO).unwrap();
+    v.iniciar();
+    v.aplicar(&qr(1)).unwrap();
+    v.aplicar(&status("done")).unwrap();
+    let vista = v.vista();
+    assert_eq!(vista.fase, "concluido");
+    assert_eq!(vista.estado, "conectado", "parear não é conversa aprovada");
+    assert!(vista.qr.is_none());
+    assert!(!vista.ativo);
+}
+
+#[test]
+fn vista_muda_de_fase_sem_qr_limpa_a_matriz() {
+    let mut v = Vinculo::novo(NUMERO).unwrap();
+    v.iniciar();
+    v.aplicar(&qr(1)).unwrap();
+    v.aplicar(&status("authenticated")).unwrap();
+    let vista = v.vista();
+    assert_eq!(vista.fase, "autenticado");
+    assert!(vista.qr.is_none(), "fora do QR não há matriz a desenhar");
+    assert!(vista.ativo, "sincronizar ainda é o mesmo pareamento");
+}
+
+#[test]
+fn vista_cancelada_limpa_matriz_e_preserva_numero() {
+    let mut v = Vinculo::novo(NUMERO).unwrap();
+    v.iniciar();
+    v.aplicar(&qr(1)).unwrap();
+    v.cancelar();
+    let vista = v.vista();
+    assert!(!vista.ativo);
+    assert!(vista.qr.is_none());
+    assert_eq!(vista.fase, "aguardando_qr", "a fase não regride sozinha");
+    assert_eq!(vista.numero, v.numero());
+}
+
+#[test]
+fn vista_serializa_com_codigos_estaveis() {
+    let mut v = Vinculo::novo(NUMERO).unwrap();
+    v.iniciar();
+    v.aplicar(&qr(1)).unwrap();
+    let json = serde_json::to_value(v.vista()).expect("serializa");
+    let obj = json.as_object().expect("objeto");
+    for chave in ["fase", "estado", "ativo", "numero", "codigo_falha", "qr"] {
+        assert!(obj.contains_key(chave), "campo {chave} ausente: {json}");
+    }
+    assert_eq!(obj["qr"]["tentativa"], 1);
+}

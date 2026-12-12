@@ -48,6 +48,7 @@ pub fn run() {
             // leem o estado gerenciado). A janela nasce DEPOIS do config copiado
             // abaixo, para a persona/modo terem um `config.yml` para escrever.
             app.manage(onboarding::OnboardingState::default());
+            app.manage(setup::SetupState::default());
 
             // Copy default config if not present.
             //
@@ -129,6 +130,10 @@ pub fn run() {
             // validar token/conversa entra na fatia seguinte.
             setup::setup_canais_opcoes,
             setup::setup_canais_resumo,
+            // #2091 (S89): pareamento do WhatsApp na tela do Setup.
+            setup::setup_canais_whatsapp_iniciar,
+            setup::setup_canais_whatsapp_cancelar,
+            setup::setup_canais_whatsapp_estado,
         ])
         .build(tauri::generate_context!())
         .expect("error while running garraia-desktop")
