@@ -17,6 +17,7 @@
 //!
 //! [`Acao::Rodar`]: super::aplicacao::Acao::Rodar
 
+use super::aplicacao::Acao;
 use super::passo_execucao::Executor;
 use std::path::Path;
 use std::process::Command;
@@ -58,6 +59,21 @@ impl Executor for ExecutorDoSistema {
         }
         Ok(())
     }
+}
+
+/// Executa a ação decidida usando o executor do sistema.
+///
+/// Atalho que a casca chama: nenhum argumento aqui escolhe elevação, destino
+/// alternativo ou shell. `Rodar { eleva: true }` devolve
+/// [`ErroPassoExecucao::ElevacaoNecessaria`] antes de qualquer chamada ao
+/// sistema, e a cópia usa o mesmo destino calculado por `destino_padrao`.
+pub fn executar_instalacao(
+    origem: &Path,
+    acao: &Acao,
+    destino: Option<&Path>,
+) -> Result<super::passo_execucao::Executado, super::passo_execucao::ErroPassoExecucao> {
+    let mut executor = ExecutorDoSistema;
+    super::passo_execucao::executar(origem, acao, destino, &mut executor)
 }
 
 #[cfg(unix)]

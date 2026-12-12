@@ -21,7 +21,8 @@ use super::aplicacao::Acao;
 use std::path::{Path, PathBuf};
 
 /// O que a casca mandou o sistema fazer, com o argv exato.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "tipo", rename_all = "snake_case")]
 pub enum Executado {
     /// Processo executado (instalador, gerenciador de pacote, `hdiutil`).
     Rodado {

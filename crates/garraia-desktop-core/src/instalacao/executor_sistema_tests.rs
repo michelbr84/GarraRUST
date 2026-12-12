@@ -166,3 +166,83 @@ fn copia_de_origem_ausente_nao_cria_destino_vazio() {
         "nao pode sobrar destino vazio"
     );
 }
+
+#[test]
+fn executar_instalacao_copia_de_verdade_para_o_destino_do_usuario() {
+    let area = Area::nova("executa-copia");
+    let origem = area.caminho("downloads/Garra_0.6.0_amd64.AppImage");
+    std::fs::create_dir_all(origem.parent().expect("pai")).expect("cria downloads");
+    std::fs::write(&origem, b"appimage-bytes").expect("escreve artefato");
+    let destino = area.caminho("config/garra/bin/Garra_0.6.0_amd64.AppImage");
+
+    let saida = super::executor_sistema::executar_instalacao(
+        &origem,
+        &super::aplicacao::Acao::Copiar { executavel: true },
+        Some(&destino),
+    )
+    .expect("executa a copia");
+
+    assert_eq!(
+        saida,
+        super::passo_execucao::Executado::Copiado {
+            destino: destino.clone(),
+            executavel: true,
+        }
+    );
+    assert_eq!(
+        std::fs::read(&destino).expect("le destino"),
+        b"appimage-bytes"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let modo = std::fs::metadata(&destino)
+            .expect("metadata")
+            .permissions()
+            .mode();
+        assert_ne!(modo & 0o111, 0, "instalado tem de ser executavel: {modo:o}");
+    }
+}
+
+#[test]
+fn executar_instalacao_recusa_elevacao_antes_de_chamar_o_sistema() {
+    let area = Area::nova("executa-eleva");
+    let origem = area.caminho("garra.deb");
+    std::fs::write(&origem, b"deb").expect("escreve");
+    let acao = super::aplicacao::Acao::Rodar {
+        programa: "/bin/false".into(),
+        argumentos: vec![],
+        eleva: true,
+    };
+    let erro = super::executor_sistema::executar_instalacao(&origem, &acao, None)
+        .expect_err("elevacao nao passa pelo executor comum");
+    assert_eq!(
+        erro,
+        super::passo_execucao::ErroPassoExecucao::ElevacaoNecessaria
+    );
+}
+
+#[test]
+fn a_acao_chega_da_tela_no_mesmo_formato_que_a_casca_serializa() {
+    // O contrato IPC do Setup usa `tipo` + snake_case. Se o comando aceitar um
+    // formato e a tela mandar outro, a execução nunca começa — e o teste de
+    // unidade do núcleo não cobriria isso porque o shell não compila no host.
+    let json = r#"{"tipo":"copiar","executavel":true}"#;
+    let acao: super::aplicacao::Acao = serde_json::from_str(json).expect("acao da tela");
+    assert_eq!(acao, super::aplicacao::Acao::Copiar { executavel: true });
+
+    let rodar =
+        r#"{"tipo":"rodar","programa":"dpkg","argumentos":["-i","/tmp/g.deb"],"eleva":true}"#;
+    let acao: super::aplicacao::Acao = serde_json::from_str(rodar).expect("rodar da tela");
+    assert!(acao.eleva(), "elevacao da tela tem de sobreviver ao parse");
+
+    let saida = super::passo_execucao::Executado::Rodado {
+        programa: "dpkg".into(),
+        argumentos: vec!["-i".into()],
+    };
+    let texto = serde_json::to_string(&saida).expect("saida serializavel");
+    assert!(
+        texto.contains("\"tipo\":\"rodado\""),
+        "saida para a tela: {texto}"
+    );
+}

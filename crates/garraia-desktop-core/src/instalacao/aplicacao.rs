@@ -35,7 +35,12 @@ pub enum Escopo {
 }
 
 /// O que a casca faz com o artefato já verificado.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// O `Deserialize` existe para o contrato IPC do Setup: a tela manda exatamente
+/// a forma que a casca serializa (`tipo` + `snake_case`), e o comando entrega a
+/// ação ao núcleo sem reimplementar a conversão.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "tipo", rename_all = "snake_case")]
 pub enum Acao {
     /// Executar um programa com argumentos literais.
     Rodar {

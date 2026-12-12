@@ -29,12 +29,14 @@ use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa
 use garraia_desktop_core::instalacao::download_casca::{
     self, ErroDownloadVista, Pedido, ProgressoDownload, VistaDownload,
 };
+use garraia_desktop_core::instalacao::executor_sistema;
 use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
 };
 use garraia_desktop_core::instalacao::nuvem::Autorizacao;
 use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
+use garraia_desktop_core::instalacao::passo_execucao::{self, Executado};
 use garraia_desktop_core::instalacao::passo_instalacao;
 use garraia_desktop_core::instalacao::resolver::{self, FonteRelease, PedidoOficial};
 use garraia_desktop_core::instalacao::sonda_host::{HostReal, LeitorHost, RaizesHost, sondar};
@@ -460,8 +462,35 @@ pub async fn setup_instalacao_preparar(
     preparar_instalacao(&asset, Path::new(&artefato), assinatura.as_deref())
 }
 
-// ── Garra Cloud (#2090, S07) ────────────────────────────────────────────────
+/// Comando da tela: executa a ação já preparada e autenticada (#2085, S100).
+///
+/// A elevação **não** acontece aqui: `Rodar { eleva: true }` volta como erro
+/// (`ElevacaoNecessaria`) e a tela conduz o passo aprovado. Quando a ação é
+/// cópia e a tela não informou destino, ele é derivado do artefato sob a base
+/// do produto — a mesma regra do núcleo, sem caminho alternativo na casca.
+#[tauri::command]
+pub fn setup_instalacao_executar(
+    artefato: String,
+    acao: Acao,
+    destino: Option<String>,
+    base: Option<String>,
+) -> Result<Executado, String> {
+    let origem = Path::new(&artefato);
+    let destino = match (&acao, destino, base) {
+        (_, Some(destino), _) => Some(PathBuf::from(destino)),
+        (Acao::Copiar { .. }, None, Some(base)) => Some(
+            passo_execucao::destino_padrao(origem, Path::new(&base)).map_err(|e| e.to_string())?,
+        ),
+        (Acao::Copiar { .. }, None, None) => {
+            return Err("copia sem destino: informe o destino ou a base do produto".to_owned());
+        }
+        _ => None,
+    };
+    executor_sistema::executar_instalacao(origem, &acao, destino.as_deref())
+        .map_err(|e| e.to_string())
+}
 
+// ── Garra Cloud (#2090, S07) ────────────────────────────────────────────────
 /// Uma sessão Cloud por processo: o fluxo é modal na janela do Setup, e duas
 /// conexões concorrentes na mesma instalação não têm significado.
 static SESSAO_NUVEM: std::sync::Mutex<Option<Sessao>> = std::sync::Mutex::new(None);
