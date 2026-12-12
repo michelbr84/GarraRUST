@@ -395,6 +395,8 @@ impl PreVoo {
 }
 
 #[cfg(test)]
+mod aplicacao_tests;
+#[cfg(test)]
 mod artefato_tests;
 #[cfg(test)]
 mod assinatura_tests;
@@ -463,6 +465,7 @@ mod verificacao_tests;
 #[cfg(test)]
 mod windows_tests;
 
+pub mod aplicacao;
 pub mod artefato;
 pub mod assinatura;
 pub mod atalhos;
