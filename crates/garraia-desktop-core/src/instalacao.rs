@@ -465,6 +465,9 @@ pub mod atalhos;
 pub mod atualizacao;
 pub mod callback;
 pub mod canais;
+pub mod canais_pareamento;
+#[cfg(test)]
+mod canais_pareamento_tests;
 pub mod canais_vista;
 pub mod catalogo;
 pub mod download;
