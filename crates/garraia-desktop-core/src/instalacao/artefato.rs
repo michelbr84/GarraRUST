@@ -65,6 +65,13 @@ pub enum ErroArtefato {
     /// O conteúdo baixado não corresponde ao hash publicado.
     #[error("checksum mismatch: expected {esperado}, got {calculado}")]
     DigestDivergente { esperado: String, calculado: String },
+    /// O manifesto da release não é o JSON esperado.
+    #[error("invalid release manifest: {detalhe}")]
+    ManifestoInvalido { detalhe: String },
+    /// O manifesto não informa (ou informa zero para) o tamanho do asset —
+    /// sem total não há progresso nem retomada, então não vira pedido.
+    #[error("release manifest has no usable size for {nome}")]
+    TamanhoAusente { nome: String },
 }
 
 /// Um asset como o manifesto da release o descreve.
