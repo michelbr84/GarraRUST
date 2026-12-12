@@ -136,15 +136,20 @@ pub struct Bot {
 }
 
 /// Por que o `getMe` não validou o token.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum FalhaTelegram {
+    #[error("o Telegram recusou o token do bot")]
     TokenInvalido,
     /// A conta que respondeu não é um bot.
+    #[error("a conta do token nao e um bot")]
     NaoEBot,
     /// Respondeu um bot que não é o do token digitado (proxy, interceptação).
+    #[error("quem respondeu nao e o bot do token digitado")]
     OutroBot,
     /// `200` sem o envelope esperado (proxy, página de captive portal).
+    #[error("resposta do getMe sem o envelope esperado")]
     RespostaInvalida,
+    #[error("o Telegram respondeu com erro de servidor")]
     Servidor,
 }
 
@@ -204,6 +209,83 @@ pub fn verificar_get_me(id_do_token: i64, status: u16, corpo: &str) -> Result<Bo
         .filter(|u| usuario_valido(u))
         .ok_or(FalhaTelegram::RespostaInvalida)?;
     Ok(Bot { id, usuario: nome })
+}
+
+// ---------------------------------------------------------------------------
+// getMe por HTTP: pedido e transporte (HTTP e da casca)
+// ---------------------------------------------------------------------------
+
+/// O `getMe` a enviar: a URL (que **carrega o token**) e o id que o token
+/// declara, para [`verificar_get_me`] amarrar a resposta ao bot certo.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PedidoGetMe {
+    id_do_token: i64,
+    url: String,
+}
+
+impl fmt::Debug for PedidoGetMe {
+    /// A URL contém o token: nunca sai em log, nem em mensagem de erro.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PedidoGetMe")
+            .field("id_do_token", &self.id_do_token)
+            .field("url", &"<redigido>")
+            .finish()
+    }
+}
+
+impl PedidoGetMe {
+    pub fn id_do_token(&self) -> i64 {
+        self.id_do_token
+    }
+
+    /// URL de destino, com o token embutido — só o transporte deve consumi-la.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+}
+
+/// Monta o `getMe` do token, recusando forma inválida **antes** de qualquer
+/// chamada: token malformado não gasta requisição nem toca a rede.
+pub fn pedido_get_me(token: &str) -> Result<PedidoGetMe, ErroToken> {
+    let token = token.trim();
+    let id_do_token = validar_token_bot(token)?;
+    Ok(PedidoGetMe {
+        id_do_token,
+        url: format!("https://api.telegram.org/bot{token}/getMe"),
+    })
+}
+
+/// HTTP de verdade é da casca; o core só pede o `GET`, o que deixa os
+/// caminhos de recusa testáveis sem rede.
+pub trait TransporteTelegram {
+    fn obter(&self, url: &str) -> Result<(u16, String), String>;
+}
+
+/// Por que a verificação do token do bot não passou.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ErroVerificacaoBot {
+    /// Forma do token recusada — nenhuma requisição foi enviada.
+    #[error(transparent)]
+    Token(#[from] ErroToken),
+    /// O transporte não completou (DNS, TLS, timeout, conexão recusada).
+    #[error("falha de rede ao consultar o Telegram: {0}")]
+    Rede(String),
+    /// O Telegram respondeu e não confirmou o bot do token.
+    #[error(transparent)]
+    Falha(#[from] FalhaTelegram),
+}
+
+/// Consulta o `getMe` e devolve o bot **só** quando a resposta é do bot do
+/// token digitado. O erro nunca repete o token: a URL fica no pedido redigido.
+pub fn verificar_bot<T: TransporteTelegram>(
+    token: &str,
+    transporte: &T,
+) -> Result<Bot, ErroVerificacaoBot> {
+    let pedido = pedido_get_me(token)?;
+    let (status, corpo) = transporte
+        .obter(pedido.url())
+        .map_err(ErroVerificacaoBot::Rede)?;
+    verificar_get_me(pedido.id_do_token(), status, &corpo).map_err(ErroVerificacaoBot::Falha)
 }
 
 // ---------------------------------------------------------------------------

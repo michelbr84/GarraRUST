@@ -403,6 +403,8 @@ mod atalhos_tests;
 #[cfg(test)]
 mod atualizacao_tests;
 #[cfg(test)]
+mod callback_tests;
+#[cfg(test)]
 mod canais_prova_tests;
 #[cfg(test)]
 mod canais_tests;
@@ -422,6 +424,8 @@ mod hardware_tests;
 mod macos_dmg_tests;
 #[cfg(test)]
 mod modelo_local_tests;
+#[cfg(test)]
+mod nuvem_fluxo_tests;
 #[cfg(test)]
 mod nuvem_tests;
 #[cfg(test)]
@@ -461,6 +465,7 @@ pub mod artefato;
 pub mod assinatura;
 pub mod atalhos;
 pub mod atualizacao;
+pub mod callback;
 pub mod canais;
 pub mod canais_vista;
 pub mod catalogo;
@@ -471,6 +476,7 @@ pub mod hardware;
 pub mod macos_dmg;
 pub mod modelo_local;
 pub mod nuvem;
+pub mod nuvem_fluxo;
 pub mod nuvem_sessao;
 pub mod nuvem_vista;
 pub mod oauth;

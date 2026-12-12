@@ -188,11 +188,19 @@ status que mentia). Por isso, antes de empurrar o tag, alguém com máquina e
 telefone executa a matriz abaixo **contra o candidato** e registra data, sistema
 e quem executou. Linha sem data = release não sai.
 
-**Onde o candidato existe — e onde ele NÃO existe.** O `release.yml` **não tem
-modo de teste**: seu `workflow_dispatch` aceita um `version`, mas o job `release`
-usa `softprops/action-gh-release` com `draft: false` — ele **cria o tag no commit
-do run e publica a Release de verdade**. Dispará-lo esperando artefato de teste
-publica a release sem querer. (Esta seção afirmava o contrário até 2026-09-28.)
+**Onde o candidato existe — e onde ele NÃO existe.** Até a v0.5.x o
+`release.yml` **não tinha modo de teste**: o `workflow_dispatch` aceitava só
+`version`, e o job `release` usava `softprops/action-gh-release` com
+`draft: false` — ele **criava o tag no commit do run e publicava a Release de
+verdade**. Dispará-lo esperando artefato de teste publicava a release sem
+querer. (Esta seção afirmava o contrário até 2026-09-28.)
+
+Desde a ligação do portão do Setup (#2096), o dispatch tem o input booleano
+**`publish`**, desmarcado por padrão: sem ele o run constrói, roda o portão do
+Setup e deixa os artefatos (incluindo `SHA256SUMS`, `latest.json` e a
+attestation) como artifacts do run, sem criar tag, Release ou mover o canal
+estável. O passo `Create Release` só executa em tag push ou com `publish`
+marcado; o portão continua incondicional nos dois caminhos.
 
 Fora dele, cada grupo de linhas tem uma origem de candidato diferente, e três
 delas **não precisam de tag nenhum**:
@@ -324,8 +332,8 @@ Runbook (exemplo `v0.4.10-rc1`):
    `ubuntu-latest`, falha se o `resumo.txt` disser FALHOU e sobe
    `dogfood/linux/**` como artifact. (O `workflow_dispatch` so aparece depois
    que `dogfood-linux.yml` esta na default branch.)
-7. **Tag por push** (nunca `workflow_dispatch` — ele publicaria a Release
-   mesmo, §1.5):
+7. **Tag por push** (nunca `workflow_dispatch` sem `publish` — sem o flag ele
+   só faz staging; com o flag, publica de verdade. §1.5):
 
    ```bash
    git fetch origin main

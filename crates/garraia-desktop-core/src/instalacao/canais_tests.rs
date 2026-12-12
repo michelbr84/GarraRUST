@@ -446,3 +446,103 @@ fn debug_nao_imprime_o_codigo_de_associacao() {
     assert!(texto.contains("<redigido>"));
     assert!(texto.contains("garra_teste_bot"), "o resto segue legivel");
 }
+
+// ---------------------------------------------------------------------------
+// getMe por HTTP (pedido + transporte)
+// ---------------------------------------------------------------------------
+
+use std::cell::Cell;
+
+/// Transporte falso: devolve o que o teste mandar e conta as chamadas, sem
+/// rede. A URL recebida fica guardada para conferir forma e redação.
+struct TransporteFalso {
+    resposta: Result<(u16, String), String>,
+    chamadas: Cell<u32>,
+    ultima_url: Cell<Option<String>>,
+}
+
+impl TransporteFalso {
+    fn ok(corpo: &str) -> Self {
+        Self {
+            resposta: Ok((200, corpo.to_owned())),
+            chamadas: Cell::new(0),
+            ultima_url: Cell::new(None),
+        }
+    }
+
+    fn com(resposta: Result<(u16, String), String>) -> Self {
+        Self {
+            resposta,
+            chamadas: Cell::new(0),
+            ultima_url: Cell::new(None),
+        }
+    }
+}
+
+impl TransporteTelegram for TransporteFalso {
+    fn obter(&self, url: &str) -> Result<(u16, String), String> {
+        self.chamadas.set(self.chamadas.get() + 1);
+        self.ultima_url.set(Some(url.to_owned()));
+        self.resposta.clone()
+    }
+}
+
+const TOKEN_OK: &str = "123456789:AAH-_segredo_de_teste_0123456789abcdefg";
+
+#[test]
+fn pedido_aponta_para_o_get_me_com_o_token_e_redige_no_debug() {
+    let pedido = pedido_get_me(TOKEN_OK).expect("token de forma valida");
+    assert_eq!(pedido.id_do_token(), ID_DO_BOT);
+    assert_eq!(
+        pedido.url(),
+        "https://api.telegram.org/bot123456789:AAH-_segredo_de_teste_0123456789abcdefg/getMe"
+    );
+    // O token viaja na URL; o Debug não pode copiá-lo para log.
+    let texto = format!("{pedido:?}");
+    assert!(!texto.contains("AAH-_segredo"), "{texto}");
+    assert!(texto.contains("<redigido>"), "{texto}");
+}
+
+#[test]
+fn pedido_recusa_token_malformado_sem_chamar_o_transporte() {
+    let transporte = TransporteFalso::ok(GET_ME_OK);
+    assert_eq!(
+        verificar_bot("nao-e-token", &transporte),
+        Err(ErroVerificacaoBot::Token(ErroToken::FormatoInvalido))
+    );
+    assert_eq!(transporte.chamadas.get(), 0, "nada e gasto antes da forma");
+}
+
+#[test]
+fn verificar_bot_envia_o_pedido_e_devolve_o_bot_do_token() {
+    let transporte = TransporteFalso::ok(GET_ME_OK);
+    let bot = verificar_bot(TOKEN_OK, &transporte).expect("getMe valido");
+    assert_eq!(bot.id, ID_DO_BOT);
+    assert_eq!(bot.usuario, "garra_teste_bot");
+    assert_eq!(transporte.chamadas.get(), 1);
+    let url = transporte.ultima_url.take().expect("url enviada");
+    assert!(url.ends_with("/getMe"), "{url}");
+}
+
+#[test]
+fn falha_do_get_me_nao_vira_sucesso_e_nao_expoe_o_token() {
+    let transporte = TransporteFalso::com(Ok((
+        401,
+        r#"{"ok":false,"error_code":401,"description":"Unauthorized"}"#.to_owned(),
+    )));
+    let erro = verificar_bot(TOKEN_OK, &transporte).expect_err("401 recusa");
+    assert_eq!(
+        erro,
+        ErroVerificacaoBot::Falha(FalhaTelegram::TokenInvalido)
+    );
+    let texto = format!("{erro}");
+    assert!(!texto.contains("AAH-_segredo"), "{texto}");
+}
+
+#[test]
+fn falha_de_rede_e_rede_e_nao_falha_de_token() {
+    let transporte = TransporteFalso::com(Err("timed out".to_owned()));
+    let erro = verificar_bot(TOKEN_OK, &transporte).expect_err("sem resposta");
+    assert!(matches!(erro, ErroVerificacaoBot::Rede(_)), "{erro:?}");
+    assert!(!format!("{erro}").contains("AAH-_segredo"));
+}

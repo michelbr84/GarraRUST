@@ -125,14 +125,17 @@ pub fn run() {
             setup::setup_nuvem_retorno,
             setup::setup_nuvem_vincular,
             setup::setup_nuvem_cancelar,
-            // #2091 (S08): picker e resumo da etapa de canais, sem rede —
-            // validar token/conversa entra na fatia seguinte.
+            // #2091 (S08): picker e resumo da etapa de canais, sem rede.
             setup::setup_canais_opcoes,
             setup::setup_canais_resumo,
             // #2085 (S02): download do artefato — o comando delega ao
             // transporte testado (`download_casca`) e emite `setup://download`.
             setup::setup_download_iniciar,
             setup::setup_download_cancelar,
+            setup::setup_canais_verificar_telegram,
+            // #2092 (S09): convite/validacao do teste de conversa real.
+            setup::setup_conversa_convidar,
+            setup::setup_conversa_validar,
         ])
         .build(tauri::generate_context!())
         .expect("error while running garraia-desktop")
