@@ -80,12 +80,25 @@ fn sem_retorno_no_prazo_vira_expirado_com_recomecar() {
     assert_eq!(sessao.vista().codigo, "desconectado");
 }
 
+/// A porta de retorno é local (`127.0.0.1:0`): se ela não abre, o problema é
+/// deste computador, não do Garra Cloud. Mandar a pessoa "esperar o serviço"
+/// seria a mesma confusão que `nuvem_vista` existe para evitar.
 #[test]
-fn porta_indisponivel_vira_indisponivel_com_tentar_de_novo() {
+fn porta_local_indisponivel_nao_culpa_o_servico() {
     let vista = vista_de_erro_fluxo(&ErroFluxo::Porta(ErroCallback::SemRetorno));
-    assert_eq!(vista.estado, Estado::Indisponivel);
-    assert_eq!(vista.codigo, "indisponivel");
+    assert_ne!(vista.estado, Estado::Indisponivel);
+    assert_eq!(vista.codigo, "porta_local_indisponivel");
     assert_eq!(vista.acao, Some("tentar_de_novo"));
+    assert!(
+        !vista.mensagem.contains("Garra Cloud está indisponível"),
+        "mensagem culpa o servico: {}",
+        vista.mensagem
+    );
+    assert!(
+        vista.mensagem.contains("neste computador"),
+        "mensagem precisa apontar o computador: {}",
+        vista.mensagem
+    );
 }
 
 #[test]
@@ -185,8 +198,51 @@ fn cancelar_durante_a_espera_descarta_o_retorno() {
     let vista = sessao
         .adotar_reservado(reserva, conexao)
         .expect_err("reserva cancelada nao adota");
-    assert_ne!(vista.estado, Estado::AguardandoConta);
-    assert_eq!(sessao.vista().estado, vista.estado);
+    assert_eq!(vista.estado, Estado::Cancelada, "vista: {vista:?}");
+    assert_eq!(sessao.vista().estado, Estado::Cancelada);
+}
+
+/// Enquanto o navegador não volta, a tela que reabre o estado vê o login em
+/// andamento — não "desconectado" com ação de conectar de novo.
+#[test]
+fn login_reservado_aparece_como_aguardando_navegador() {
+    let mut sessao = Sessao::nova();
+    let _reserva = sessao.reservar_login();
+    let vista = sessao.vista();
+    assert_eq!(vista.estado, Estado::Iniciada, "vista: {vista:?}");
+    assert_eq!(vista.codigo, "aguardando_navegador");
+}
+
+/// Cancelar um login que ainda espera o navegador é "cancelada", com a ação
+/// de recomeçar — não "desconectado", como se nada tivesse sido pedido.
+#[test]
+fn cancelar_login_em_espera_vira_cancelada() {
+    let mut sessao = Sessao::nova();
+    let _reserva = sessao.reservar_login();
+    let vista = sessao.cancelar();
+    assert_eq!(vista.estado, Estado::Cancelada, "vista: {vista:?}");
+    assert_eq!(vista.codigo, "cancelada");
+    assert_eq!(vista.acao, Some("recomecar"));
+}
+
+/// Login que falhou (prazo, navegador, porta) devolve a reserva: a sessão
+/// volta ao que era, sem ficar "aguardando navegador" para sempre.
+#[test]
+fn reserva_liberada_apos_falha_volta_ao_estado_anterior() {
+    let mut sessao = Sessao::nova();
+    let reserva = sessao.reservar_login();
+    sessao.liberar_reserva(reserva);
+    assert_eq!(sessao.vista().codigo, "desconectado");
+}
+
+/// Liberar uma reserva vencida não apaga o login mais novo em andamento.
+#[test]
+fn liberar_reserva_antiga_nao_toca_no_login_novo() {
+    let mut sessao = Sessao::nova();
+    let antiga = sessao.reservar_login();
+    let _nova = sessao.reservar_login();
+    sessao.liberar_reserva(antiga);
+    assert_eq!(sessao.vista().codigo, "aguardando_navegador");
 }
 
 /// Sem cancelar no meio, a reserva vale e o retorno entra como antes.

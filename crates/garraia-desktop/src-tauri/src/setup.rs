@@ -331,7 +331,14 @@ fn abrir_navegador(url: &str) -> std::io::Result<()> {
         c.args(["url.dll,FileProtocolHandler", url]);
         c
     };
-    comando.spawn().map(|_| ())
+    // O abridor (`xdg-open`/`open`/`rundll32`) termina logo depois de
+    // entregar a URL; sem `wait` ele ficaria zumbi a cada login no Linux/macOS.
+    // Uma thread curta colhe o processo sem prender o retorno do comando.
+    let mut filho = comando.spawn()?;
+    std::thread::spawn(move || {
+        let _ = filho.wait();
+    });
+    Ok(())
 }
 
 /// Login Cloud completo na casca: abre a porta de retorno, entrega a URL ao
@@ -348,15 +355,25 @@ pub async fn setup_nuvem_login(
         .map_err(|e| nuvem_login::vista_de_erro_fluxo(&e))?;
     // Reserva antes de esperar: "cancelar" (ou outro login) durante a espera
     // invalida a reserva, e o retorno que chegar depois é descartado.
+    // Toda saída sem retorno adotável devolve a reserva: sem isso a sessão
+    // ficaria "aguardando navegador" para sempre depois de uma falha.
     let reserva = com_sessao(|sessao| sessao.reservar_login());
-    let conexao = tauri::async_runtime::spawn_blocking(move || {
+    let espera = tauri::async_runtime::spawn_blocking(move || {
         nuvem_login::abrir_no_navegador(fluxo, abrir_navegador, PRAZO_LOGIN)
     })
-    .await
-    .map_err(|erro| {
-        eprintln!("[setup] login Cloud: a espera do navegador terminou sem resultado: {erro}");
-        Vista::de(nuvem::Estado::Desconectado, None)
-    })??;
+    .await;
+    let conexao = match espera {
+        Ok(Ok(conexao)) => conexao,
+        Ok(Err(vista)) => {
+            com_sessao(|sessao| sessao.liberar_reserva(reserva));
+            return Err(vista);
+        }
+        Err(erro) => {
+            eprintln!("[setup] login Cloud: a espera do navegador terminou sem resultado: {erro}");
+            com_sessao(|sessao| sessao.liberar_reserva(reserva));
+            return Err(Vista::de(nuvem::Estado::Desconectado, None));
+        }
+    };
     com_sessao(|sessao| sessao.adotar_reservado(reserva, conexao))
 }
 

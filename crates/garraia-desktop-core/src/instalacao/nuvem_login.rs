@@ -52,7 +52,8 @@ pub fn entrar(fluxo: Fluxo, sessao: &mut Sessao, prazo: Duration) -> Result<Vist
 
 /// Estado e ação que a tela mostra para cada falha do fluxo.
 ///
-/// Porta local indisponível é `Indisponivel` (tentar de novo resolve);
+/// Porta local indisponível é `porta_local_indisponivel` (problema deste
+/// computador, nunca "serviço fora do ar");
 /// material de PKCE recusado é `pedido_invalido` (o pedido é que estava
 /// errado, não o serviço); prazo vencido sem retorno é `expirado`; e erro de
 /// contrato mantém o estado que o próprio contrato definiu.
@@ -62,7 +63,15 @@ pub fn vista_de_erro_fluxo(erro: &ErroFluxo) -> Vista {
             Estado::Desconectado,
             Some(&super::nuvem::ErroNuvem::MaterialInvalido),
         ),
-        ErroFluxo::Porta(_) => Vista::de(Estado::Indisponivel, None),
+        // A porta é `127.0.0.1:0`, aberta neste computador: falhar aqui não
+        // diz nada sobre o serviço, então não é `Indisponivel`.
+        ErroFluxo::Porta(_) => Vista {
+            estado: Estado::Desconectado,
+            codigo: "porta_local_indisponivel",
+            mensagem: "Não foi possível abrir a porta local que recebe o retorno do login neste computador. Feche outros programas ou reinicie o aplicativo e tente de novo.".to_string(),
+            acao: Some("tentar_de_novo"),
+            contrato_cliente: super::nuvem::CONTRATO,
+        },
         ErroFluxo::SemRetorno(_) => Vista::de(Estado::Expirada, None),
         ErroFluxo::Navegador(_) => Vista {
             estado: Estado::Desconectado,

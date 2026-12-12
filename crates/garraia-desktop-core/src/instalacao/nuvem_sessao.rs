@@ -16,6 +16,13 @@ pub struct Sessao {
     /// Sobe a cada "cancelar" e a cada login reservado. Um login que esperou o
     /// navegador fora da trava só é adotado se nada disso aconteceu no meio.
     geracao: u64,
+    /// Geração do login reservado que ainda espera o navegador. Enquanto
+    /// existir, a tela vê "aguardando navegador" e "cancelar" vira
+    /// `Cancelada` — não `Desconectado`, como se nada tivesse sido pedido.
+    pendente: Option<u64>,
+    /// Último gesto foi cancelar um login que ainda não tinha conexão: a tela
+    /// que reabre continua vendo "cancelada" até um login novo começar.
+    cancelado_sem_conexao: bool,
 }
 
 /// Reserva de um login cuja espera acontece fora da trava da sessão.
@@ -71,7 +78,20 @@ impl Sessao {
     /// adotado.
     pub fn reservar_login(&mut self) -> ReservaLogin {
         self.geracao = self.geracao.wrapping_add(1);
+        self.pendente = Some(self.geracao);
+        self.cancelado_sem_conexao = false;
         ReservaLogin(self.geracao)
+    }
+
+    /// Devolve a reserva de um login que terminou sem retorno adotável
+    /// (prazo, navegador que não abriu, porta local, tarefa interrompida).
+    ///
+    /// Só libera se a reserva ainda é a pendente: um login mais novo em
+    /// andamento continua aparecendo como tal.
+    pub fn liberar_reserva(&mut self, reserva: ReservaLogin) {
+        if self.pendente == Some(reserva.0) {
+            self.pendente = None;
+        }
     }
 
     /// Adota o retorno de um login reservado, se a reserva ainda vale.
@@ -87,6 +107,7 @@ impl Sessao {
         if reserva != ReservaLogin(self.geracao) {
             return Err(self.vista());
         }
+        self.pendente = None;
         Ok(self.adotar(conexao))
     }
 
@@ -127,10 +148,15 @@ impl Sessao {
 
     pub fn cancelar(&mut self) -> Vista {
         self.geracao = self.geracao.wrapping_add(1);
+        let havia_login = self.pendente.take().is_some();
         match self.atual.as_mut() {
             Some(conexao) => {
                 conexao.cancelar();
                 Vista::de(conexao.estado(), None)
+            }
+            None if havia_login => {
+                self.cancelado_sem_conexao = true;
+                Vista::de(Estado::Cancelada, None)
             }
             None => Vista::de(Estado::Desconectado, None),
         }
@@ -138,6 +164,12 @@ impl Sessao {
 
     /// Estado atual para a tela abrir já sabendo onde parou.
     pub fn vista(&self) -> Vista {
+        if self.pendente.is_some() {
+            return Vista::de(Estado::Iniciada, None);
+        }
+        if self.atual.is_none() && self.cancelado_sem_conexao {
+            return Vista::de(Estado::Cancelada, None);
+        }
         match self.atual.as_ref() {
             Some(conexao) => Vista::de(conexao.estado(), None),
             None => Vista::de(Estado::Desconectado, None),
