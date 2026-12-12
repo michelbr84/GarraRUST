@@ -137,8 +137,20 @@ fn revisao_muda_com_cada_campo_das_escolhas() {
 
     let mut variantes: Vec<(&str, Escolhas)> = Vec::new();
     let mut e = base.clone();
+    e.versao += 1;
+    variantes.push(("versao", e));
+    let mut e = base.clone();
     e.intencao = Intencao::Atualizar;
     variantes.push(("intencao", e));
+    let mut e = base.clone();
+    e.destino.programa = e.destino.programa.with_file_name("prog-2");
+    variantes.push(("destino.programa", e));
+    let mut e = base.clone();
+    e.destino.dados = e.destino.dados.with_file_name("dados-2");
+    variantes.push(("destino.dados", e));
+    let mut e = base.clone();
+    e.canal = Canal::Whatsapp;
+    variantes.push(("canal", e));
     let mut e = base.clone();
     e.idioma = Idioma::En;
     variantes.push(("idioma", e));

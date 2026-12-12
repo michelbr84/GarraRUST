@@ -169,7 +169,7 @@ pub fn identidade_com(config_dir: &Path, candidato: &str) -> Result<String, Erro
 /// [`Destino`]: super::escolhas::Destino
 /// [`Identidade`]: super::escolhas::Identidade
 pub fn revisao_das_escolhas(escolhas: &Escolhas) -> String {
-    use super::escolhas::{Backend, Canal, Destino, Identidade};
+    use super::escolhas::{Backend, Canal, Destino, Identidade, Idioma};
     use crate::setup::Intencao;
 
     let Escolhas {
@@ -202,7 +202,16 @@ pub fn revisao_das_escolhas(escolhas: &Escolhas) -> String {
         Intencao::Reparar => b"reparar",
     };
     campo(&mut h, b"intencao", intencao);
-    campo(&mut h, b"idioma", idioma.codigo().as_bytes());
+    // `match` exaustivo, como Intencao/Canal: variante nova de `Idioma` nao
+    // compila sem decidir a etiqueta, e duas variantes nunca colidem por
+    // compartilhar o mesmo codigo BCP-47.
+    let idioma: &[u8] = match idioma {
+        Idioma::PtBr => b"pt-BR",
+        Idioma::En => b"en",
+        Idioma::Es => b"es",
+        Idioma::Fr => b"fr",
+    };
+    campo(&mut h, b"idioma", idioma);
     campo(&mut h, b"programa", programa.as_os_str().as_encoded_bytes());
     campo(&mut h, b"dados", dados.as_os_str().as_encoded_bytes());
     campo(&mut h, b"modelos", modelos.as_os_str().as_encoded_bytes());
