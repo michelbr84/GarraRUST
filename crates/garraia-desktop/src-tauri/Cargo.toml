@@ -40,5 +40,6 @@ tokio = { workspace = true }
 # (montagem do comando do sidecar, modo->config, persona, primeiro-uso) em
 # TODAS as plataformas, entao a dep saiu do bloco `cfg(windows)` — onde so o
 # Job Object (`KillOnCloseJob`) do gateway.rs a consumia — para as deps gerais.
+uuid = { workspace = true }
 garraia-desktop-core = { workspace = true }
 

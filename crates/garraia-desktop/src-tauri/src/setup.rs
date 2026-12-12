@@ -20,6 +20,7 @@
 use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_shell::ShellExt;
 
 use garraia_config::ConfigLoader;
 use garraia_desktop_core::instalacao::canais;
@@ -33,8 +34,10 @@ use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
 use garraia_desktop_core::instalacao::sonda_host::{HostReal, LeitorHost, RaizesHost, sondar};
 use garraia_desktop_core::setup::{
-    self, CheckpointSetup, Divergencia, Escolhas, Etapa, Observacao,
+    self, CheckpointSetup, Divergencia, Escolhas, EstadoEtapa, Etapa, Observacao, Setup,
 };
+use garraia_desktop_core::setup::{conversa, selo};
+use uuid::Uuid;
 
 /// Diretório de configuração/dados do produto, resolvido pelo mesmo loader do
 /// gateway e da CLI. Nunca uma cópia local da regra: as duas pontas têm de
@@ -295,6 +298,142 @@ pub fn setup_nuvem_vincular(
 #[tauri::command]
 pub fn setup_nuvem_cancelar() -> Vista {
     com_sessao(|sessao| sessao.cancelar())
+}
+
+// ── Teste de conversa (#2092, S09) ──────────────────────────────────────────
+
+/// Convites emitidos neste processo, por id. A prova vale uma vez; guardar o
+/// registro aqui (e nao no disco) significa que reiniciar o Setup exige um
+/// teste novo — resposta antiga nao conclui nada.
+static CONVITES: std::sync::Mutex<Option<conversa::RegistroConvites>> = std::sync::Mutex::new(None);
+
+fn convites<T>(f: impl FnOnce(&mut conversa::RegistroConvites) -> T) -> T {
+    let mut guard = CONVITES.lock().unwrap_or_else(|e| e.into_inner());
+    f(guard.get_or_insert_with(conversa::RegistroConvites::novo))
+}
+
+/// Convite de teste pronto para a tela: o id vai na mensagem que a pessoa
+/// envia ao Garra pelo canal escolhido.
+#[derive(Debug, serde::Serialize)]
+pub struct ConviteSetup {
+    /// Identificador do teste (prefixo + 32 hex).
+    pub id: String,
+    /// Quando foi emitido (segundos desde a epoch).
+    pub emitido_em: u64,
+}
+
+/// Emite um identificador de teste novo para o canal escolhido.
+///
+/// Recusa sem escolhas gravadas e sem canal externo: no chat do app a conversa
+/// e validada pelo proprio fluxo, nao por mensagem externa.
+pub fn conversa_iniciar_em(dir: &Path, agora: u64) -> Result<ConviteSetup, String> {
+    let escolhas = escolhas_ler_em(dir)?
+        .ok_or_else(|| "o Setup ainda nao tem escolhas gravadas".to_string())?;
+    if escolhas.canal == garraia_desktop_core::setup::Canal::Nenhum {
+        return Err("o Setup nao escolheu canal externo; use o chat do app".to_string());
+    }
+    // A entropia e da casca (uuid v4); o core so valida o formato.
+    let id = format!("{}{}", conversa::PREFIXO_ID, Uuid::new_v4().simple());
+    let convite = convites(|r| r.emitir(&id, agora))
+        .map_err(|e| format!("emitir o identificador do teste: {e:?}"))?;
+    Ok(ConviteSetup {
+        id: convite.id,
+        emitido_em: convite.emitido_em,
+    })
+}
+
+#[tauri::command]
+pub fn setup_conversa_convidar() -> Result<ConviteSetup, String> {
+    conversa_iniciar_em(&dir_do_produto(), agora_segundos())
+}
+
+/// Resultado do teste de conversa: o checkpoint ja com a etapa validada (ou o
+/// motivo tipado da recusa, sem gravar nada).
+#[derive(Debug, serde::Serialize)]
+pub struct ResultadoConversa {
+    /// Checkpoint persistido apos o aceite.
+    pub checkpoint: CheckpointSetup,
+    /// Canal provado.
+    pub canal: String,
+}
+
+/// Valida a evidencia do teste de conversa e persiste o checkpoint.
+///
+/// Regras que a casca **nao** decide: o core confere canal, chat autorizado,
+/// backend/modelo, versao, identidade da instalacao, revisao da configuracao,
+/// validade e eco do identificador (`conversa::verificar`). Aqui so se monta o
+/// contexto com fatos reais e se grava o checkpoint depois do aceite; recusa
+/// nao toca no disco. O convite e consumido apenas no sucesso (uso unico).
+pub fn conversa_validar_em(
+    dir: &Path,
+    ev: &conversa::EvidenciaConversa,
+    chat_autorizado: &str,
+    versao_programa: &str,
+    agora: u64,
+) -> Result<ResultadoConversa, String> {
+    let escolhas = escolhas_ler_em(dir)?
+        .ok_or_else(|| "o Setup ainda nao tem escolhas gravadas".to_string())?;
+    if chat_autorizado.trim().is_empty() {
+        return Err("o chat autorizado do canal nao foi informado".to_string());
+    }
+    let instalacao = selo::identidade_com(dir, &Uuid::new_v4().simple().to_string())
+        .map_err(|e| format!("identidade da instalacao: {e}"))?;
+    let ctx = conversa::contexto_para_teste(
+        &escolhas,
+        &instalacao,
+        versao_programa,
+        chat_autorizado,
+        agora,
+    );
+
+    let checkpoint = checkpoint_ler_em(dir)?;
+    let mut setup = match checkpoint {
+        Some(cp) => Setup::retomar(cp).map_err(|e| format!("retomar o checkpoint: {e}"))?,
+        None => Setup::novo(escolhas.intencao),
+    };
+    if matches!(
+        setup.estado(Etapa::TesteConversa),
+        EstadoEtapa::NaoIniciado | EstadoEtapa::Falhou | EstadoEtapa::Cancelado
+    ) {
+        setup
+            .iniciar(Etapa::TesteConversa)
+            .map_err(|e| format!("iniciar o teste de conversa: {e}"))?;
+    }
+    setup
+        .validar_teste_conversa(ev, &ctx)
+        .map_err(|e| format!("teste de conversa nao provado: {e}"))?;
+    // Uso unico: so consome depois de a evidencia valer.
+    convites(|r| r.consumir(&ev.id_teste, agora))
+        .map_err(|e| format!("consumir o identificador do teste: {e:?}"))?;
+    let novo = setup.checkpoint();
+    checkpoint_gravar_em(dir, &novo)?;
+    Ok(ResultadoConversa {
+        checkpoint: novo,
+        canal: format!("{:?}", ev.canal).to_lowercase(),
+    })
+}
+
+/// Comando da tela: valida a evidencia com a versao que o gateway reporta.
+///
+/// Versao desconhecida recusa: sem ela a evidencia nao se amarra ao programa
+/// que executou o teste, e "sem versao" nao pode passar por "mesma versao".
+#[tauri::command]
+pub async fn setup_conversa_validar(
+    evidencia: conversa::EvidenciaConversa,
+    chat_autorizado: String,
+) -> Result<ResultadoConversa, String> {
+    let saude = crate::onboarding::gateway_saude().await;
+    let versao = saude.versao.ok_or_else(|| {
+        "o gateway nao respondeu com a versao; teste de conversa recusado".to_string()
+    })?;
+    let dir = dir_do_produto();
+    conversa_validar_em(
+        &dir,
+        &evidencia,
+        &chat_autorizado,
+        &versao,
+        agora_segundos(),
+    )
 }
 
 // ── WhatsApp na tela de canais (#2091, S89) ─────────────────────────────────
