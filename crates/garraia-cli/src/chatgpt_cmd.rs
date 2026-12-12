@@ -27,9 +27,13 @@ fn armazem() -> ArmazemDeCredenciais {
 fn abrir_navegador(url: &str) -> bool {
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open").arg(url).status();
+    // Sem `cmd /C start`: o `cmd` trata `&` como separador de comando, e a
+    // URL de autorizacao OAuth sempre tem `&` na consulta. Ela chegava
+    // cortada no primeiro parametro e o resto rodava como comando. O
+    // `FileProtocolHandler` recebe a URL como argumento, sem shell.
     #[cfg(target_os = "windows")]
-    let r = std::process::Command::new("cmd")
-        .args(["/C", "start", "", url])
+    let r = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
         .status();
     #[cfg(all(unix, not(target_os = "macos")))]
     let r = std::process::Command::new("xdg-open").arg(url).status();

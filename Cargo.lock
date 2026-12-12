@@ -3348,6 +3348,7 @@ dependencies = [
  "tauri-plugin-shell",
  "tauri-plugin-updater",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
