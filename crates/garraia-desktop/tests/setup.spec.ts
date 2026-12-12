@@ -1054,3 +1054,159 @@ test.describe('#2086 — tela em EN/PT/ES/FR', () => {
       ]);
   });
 });
+
+/**
+ * Instalação do artefato baixado (#2085, S103).
+ *
+ * Depois do download verificado a tela oferece o passo de instalação:
+ *   1. preparar exige a assinatura publicada (`--sig`) e mostra a ação
+ *      autenticada — nunca executa nada nesse clique;
+ *   2. ação sem elevação ganha o botão de executar, que manda a MESMA ação
+ *      para `setup_instalacao_executar` com o artefato e a base escolhida;
+ *   3. ação com elevação NÃO ganha botão: a tela diz que falta o passo
+ *      aprovado e nada é executado;
+ *   4. recusa da assinatura vira erro acionável, sem botão de executar.
+ */
+test.describe('instalação do artefato (#2085)', () => {
+  const escolhas = {
+    versao: 1,
+    intencao: 'instalar',
+    idioma: 'pt_br',
+    destino: {
+      programa: '/opt/garra',
+      dados: '/home/u/.garraia',
+      modelos: '/home/u/.garraia/modelos',
+    },
+    backend: 'garra_cloud',
+    identidade: { nome: 'Garra', prompt: null },
+    canal: 'nenhum',
+    credencial_provedor: false,
+    credencial_canal: false,
+  };
+  const pedido = {
+    asset: 'garraia-linux-x86_64',
+    url: 'https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/garraia-linux-x86_64',
+    sha256: 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+    total: 2000,
+    assinatura_url:
+      'https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/garraia-linux-x86_64.sig',
+  };
+
+  async function baixarEAbrirInstalacao(page: Page, extras: Record<string, unknown[]>) {
+    await instalarTauriFalso(page);
+    await page.addInitScript(
+      (cfg) => {
+        (window as unknown as { __cfg: unknown }).__cfg = cfg;
+      },
+      {
+        porComando: {
+          // O carregamento da página já consome a primeira leitura (idioma).
+          setup_escolhas_ler: [escolhas, escolhas],
+          setup_download_resolver: [pedido],
+          setup_download_iniciar: [{ bytes: 2000, total: 2000, verificado: true }],
+          ...extras,
+        },
+      },
+    );
+    await page.goto(PAGE_URL);
+    await page.getByTestId('btn-download-resolver').click();
+    await expect(page.getByTestId('download-status')).toContainText('verificado');
+    await expect(page.getByTestId('btn-instalar-preparar')).toBeVisible();
+  }
+
+  test('preparar confere assinatura e executar manda a mesma ação', async ({ page }) => {
+    await baixarEAbrirInstalacao(page, {
+      setup_instalacao_preparar: [
+        {
+          tipo: 'rodar',
+          programa: '/opt/garra/garraia-linux-x86_64',
+          argumentos: ['--install', '--nao-interativo'],
+          eleva: false,
+        },
+      ],
+      setup_instalacao_executar: [
+        {
+          tipo: 'rodado',
+          programa: '/opt/garra/garraia-linux-x86_64',
+          argumentos: ['--install', '--nao-interativo'],
+        },
+      ],
+    });
+
+    await page.getByTestId('btn-instalar-preparar').click();
+    await expect(page.getByTestId('instalar-acao')).toBeVisible();
+    await expect(page.getByTestId('instalar-acao-texto')).toContainText(
+      '/opt/garra/garraia-linux-x86_64',
+    );
+    await expect(page.getByTestId('btn-instalar-executar')).toBeVisible();
+
+    const preparos = await page.evaluate(() =>
+      (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> }).__invokes.filter(
+        (i) => i.cmd === 'setup_instalacao_preparar',
+      ),
+    );
+    expect(preparos).toHaveLength(1);
+    expect(preparos[0].args).toEqual({
+      asset: 'garraia-linux-x86_64',
+      artefato: '/opt/garra/garraia-linux-x86_64',
+      assinaturaUrl: pedido.assinatura_url,
+    });
+
+    await page.getByTestId('btn-instalar-executar').click();
+    await expect(page.getByTestId('instalar-status')).toContainText('Instalador executado');
+    const execucoes = await page.evaluate(() =>
+      (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> }).__invokes.filter(
+        (i) => i.cmd === 'setup_instalacao_executar',
+      ),
+    );
+    expect(execucoes).toHaveLength(1);
+    expect(execucoes[0].args).toEqual({
+      artefato: '/opt/garra/garraia-linux-x86_64',
+      acao: {
+        tipo: 'rodar',
+        programa: '/opt/garra/garraia-linux-x86_64',
+        argumentos: ['--install', '--nao-interativo'],
+        eleva: false,
+      },
+      base: '/opt/garra',
+    });
+  });
+
+  test('ação com elevação não ganha botão e explica o passo aprovado', async ({ page }) => {
+    await baixarEAbrirInstalacao(page, {
+      setup_instalacao_preparar: [
+        {
+          tipo: 'rodar',
+          programa: 'msiexec.exe',
+          argumentos: ['/i', 'garraia.msi', '/quiet'],
+          eleva: true,
+        },
+      ],
+    });
+
+    await page.getByTestId('btn-instalar-preparar').click();
+    await expect(page.getByTestId('instalar-acao')).toBeVisible();
+    await expect(page.getByTestId('btn-instalar-executar')).toBeHidden();
+    await expect(page.getByTestId('instalar-status')).toContainText('eleva');
+
+    const execucoes = await page.evaluate(() =>
+      (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes.filter(
+        (i) => i.cmd === 'setup_instalacao_executar',
+      ),
+    );
+    expect(execucoes).toHaveLength(0);
+  });
+
+  test('assinatura ausente vira erro acionável, sem botão de executar', async ({ page }) => {
+    await baixarEAbrirInstalacao(page, {
+      setup_instalacao_preparar: [
+        { __rejeitar: 'a assinatura do artefato nao foi publicada para esta release' },
+      ],
+    });
+
+    await page.getByTestId('btn-instalar-preparar').click();
+    await expect(page.getByTestId('instalar-erro')).toBeVisible();
+    await expect(page.getByTestId('instalar-erro')).toContainText('assinatura');
+    await expect(page.getByTestId('btn-instalar-executar')).toBeHidden();
+  });
+});

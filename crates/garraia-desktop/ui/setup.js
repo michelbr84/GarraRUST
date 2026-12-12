@@ -707,6 +707,9 @@
       const partes = [t(vista && vista.verificado ? 'dl_ok_verificado' : 'dl_ok_concluido')];
       if (vista && vista.retomou) partes.push(t('dl_retomado'));
       texto($('download-status'), partes.join(' · '));
+      if (vista && vista.verificado && pedido && pedido.destino) {
+        liberarInstalacao(pedido);
+      }
     } catch (erro) {
       baixando = false;
       const vista = erro && typeof erro === 'object' ? erro : {};
@@ -777,6 +780,9 @@
         destino: caminhos.destino,
         total: pedido.total,
         sha256: pedido.sha256,
+        asset: asset,
+        assinaturaUrl: pedido.assinatura_url || null,
+        base: programa,
       });
     } catch (erro) {
       mostrarErroDownload(
@@ -802,6 +808,130 @@
   }
 
   window.addEventListener('DOMContentLoaded', ligarDownload);
+
+  // ---- Instalação do artefato baixado (#2085, S103) ----------------------
+  // Dois cliques, nunca um: `setup_instalacao_preparar` confere a assinatura
+  // publicada e devolve a ação autenticada; `setup_instalacao_executar` só é
+  // oferecido quando essa ação não exige elevação. Ação com elevação fica
+  // explicitamente pendente do passo aprovado — a tela não contorna o núcleo.
+
+  let artefatoVerificado = null;
+  let acaoPreparada = null;
+
+  function liberarInstalacao(pedido) {
+    artefatoVerificado = {
+      asset: pedido.asset || '',
+      artefato: pedido.destino,
+      assinaturaUrl: pedido.assinaturaUrl || null,
+      base: pedido.base || null,
+    };
+    acaoPreparada = null;
+    mostrar($('instalar-acao'), false);
+    mostrar($('instalar-erro'), false);
+    texto($('instalar-erro'), '');
+    texto($('instalar-status'), '');
+    mostrar($('instalar-status'), false);
+    mostrar($('btn-instalar-executar'), false);
+    mostrar($('btn-instalar-preparar'), true);
+  }
+
+  function descreverAcao(acao) {
+    if (!acao) return '';
+    const argumentos = Array.isArray(acao.argumentos) ? acao.argumentos.join(' ') : '';
+    if (acao.tipo === 'rodar') {
+      return t('inst_acao_rodar', { programa: acao.programa, argumentos: argumentos });
+    }
+    if (acao.tipo === 'copiar') return t('inst_acao_copiar');
+    if (acao.tipo === 'montar') {
+      return t('inst_acao_montar', { programa: acao.programa, argumentos: argumentos });
+    }
+    return '';
+  }
+
+  async function prepararInstalacao() {
+    const botao = $('btn-instalar-preparar');
+    botao.disabled = true;
+    mostrar($('instalar-erro'), false);
+    texto($('instalar-erro'), '');
+    try {
+      if (!artefatoVerificado) {
+        throw new Error(t('erro_sem_artefato'));
+      }
+      const invoke = ponte();
+      const acao = await invoke('setup_instalacao_preparar', {
+        asset: artefatoVerificado.asset,
+        artefato: artefatoVerificado.artefato,
+        assinaturaUrl: artefatoVerificado.assinaturaUrl,
+      });
+      acaoPreparada = acao || null;
+      texto($('instalar-acao-texto'), descreverAcao(acaoPreparada));
+      mostrar($('instalar-acao'), true);
+      if (acaoPreparada && acaoPreparada.eleva) {
+        texto($('instalar-status'), t('inst_eleva'));
+        mostrar($('instalar-status'), true);
+        mostrar($('btn-instalar-executar'), false);
+      } else {
+        texto($('instalar-status'), t('inst_preparado'));
+        mostrar($('instalar-status'), true);
+        mostrar($('btn-instalar-executar'), true);
+      }
+    } catch (erro) {
+      acaoPreparada = null;
+      mostrar($('instalar-acao'), false);
+      mostrar($('btn-instalar-executar'), false);
+      mostrar($('instalar-status'), false);
+      texto(
+        $('instalar-erro'),
+        t('erro_instalar', { msg: erro && erro.message ? erro.message : erro }),
+      );
+      mostrar($('instalar-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  async function executarInstalacao() {
+    const botao = $('btn-instalar-executar');
+    botao.disabled = true;
+    mostrar($('instalar-erro'), false);
+    texto($('instalar-erro'), '');
+    texto($('instalar-status'), t('inst_executando'));
+    mostrar($('instalar-status'), true);
+    try {
+      if (!artefatoVerificado || !acaoPreparada) {
+        throw new Error(t('erro_sem_artefato'));
+      }
+      const invoke = ponte();
+      const executado = await invoke('setup_instalacao_executar', {
+        artefato: artefatoVerificado.artefato,
+        acao: acaoPreparada,
+        base: artefatoVerificado.base,
+      });
+      const tipo = executado && executado.tipo;
+      if (tipo === 'copiado') {
+        texto($('instalar-status'), t('inst_ok_copiado', { destino: executado.destino || '' }));
+      } else if (tipo === 'montado') {
+        texto($('instalar-status'), t('inst_ok_montado'));
+      } else {
+        texto($('instalar-status'), t('inst_ok_rodado'));
+      }
+    } catch (erro) {
+      texto(
+        $('instalar-erro'),
+        t('erro_instalar', { msg: erro && erro.message ? erro.message : erro }),
+      );
+      mostrar($('instalar-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  function ligarInstalacao() {
+    $('btn-instalar-preparar').addEventListener('click', prepararInstalacao);
+    $('btn-instalar-executar').addEventListener('click', executarInstalacao);
+  }
+
+  window.addEventListener('DOMContentLoaded', ligarInstalacao);
   // ---- Repintura ao trocar de idioma (#2086/S03) --------------------------
   // Trocar a lingua repinta o que ja estava na tela, nunca apaga resultado.
   function repintar() {

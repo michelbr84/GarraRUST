@@ -101,6 +101,28 @@
     dl_ok_concluido: 'Download concluído',
     dl_retomado: 'retomado do parcial',
 
+    inst_titulo: 'Instalar',
+    inst_intro:
+      'A instalação só acontece com o artefato verificado e a assinatura ' +
+      'conferida; nada roda antes disso. Etapas que precisam de administrador ' +
+      'ficam para um passo aprovado, nunca escondidas num clique.',
+    btn_inst_preparar: 'Conferir a assinatura e preparar',
+    inst_acao: 'Ação autenticada',
+    btn_inst_executar: 'Instalar agora',
+    inst_acao_rodar: 'Executar {programa} {argumentos}',
+    inst_acao_copiar: 'Copiar o artefato para a pasta do programa',
+    inst_acao_montar: 'Montar a imagem com {programa} {argumentos}',
+    inst_eleva:
+      'Esta etapa precisa de administrador: nada foi executado. Ela espera o ' +
+      'passo de elevação aprovado.',
+    inst_preparado: 'Assinatura conferida. Pronto para instalar.',
+    inst_executando: 'Instalando…',
+    inst_ok_rodado: 'Instalador executado; siga o que ele mostrar.',
+    inst_ok_copiado: 'Instalado em {destino}.',
+    inst_ok_montado: 'Imagem montada para o próximo passo.',
+    erro_instalar: 'Não foi possível instalar: {msg}.',
+    erro_sem_artefato: 'baixe e verifique o artefato antes de instalar',
+
     canais_titulo: 'Canais',
     canais_intro:
       'O chat do aplicativo sempre funciona. Marque Telegram ou WhatsApp se ' +
@@ -239,6 +261,28 @@
     dl_ok_verificado: 'Download verified',
     dl_ok_concluido: 'Download finished',
     dl_retomado: 'resumed from the partial file',
+
+    inst_titulo: 'Install',
+    inst_intro:
+      'Installation only happens with the verified artifact and a checked ' +
+      'signature; nothing runs before that. Steps that need administrator ' +
+      'rights wait for an approved step, never hidden in a click.',
+    btn_inst_preparar: 'Check the signature and prepare',
+    inst_acao: 'Authenticated action',
+    btn_inst_executar: 'Install now',
+    inst_acao_rodar: 'Run {programa} {argumentos}',
+    inst_acao_copiar: 'Copy the artifact into the program folder',
+    inst_acao_montar: 'Mount the image with {programa} {argumentos}',
+    inst_eleva:
+      'This step needs administrator rights: nothing was run. It waits for ' +
+      'the approved elevation step.',
+    inst_preparado: 'Signature checked. Ready to install.',
+    inst_executando: 'Installing…',
+    inst_ok_rodado: 'Installer ran; follow what it shows.',
+    inst_ok_copiado: 'Installed at {destino}.',
+    inst_ok_montado: 'Image mounted for the next step.',
+    erro_instalar: 'Could not install: {msg}.',
+    erro_sem_artefato: 'download and verify the artifact before installing',
 
     canais_titulo: 'Channels',
     canais_intro:
@@ -379,6 +423,28 @@
     dl_ok_concluido: 'Descarga completada',
     dl_retomado: 'reanudado desde el parcial',
 
+    inst_titulo: 'Instalar',
+    inst_intro:
+      'La instalación solo ocurre con el artefacto verificado y la firma ' +
+      'comprobada; nada se ejecuta antes. Los pasos que necesitan ' +
+      'administrador esperan un paso aprobado, nunca ocultos en un clic.',
+    btn_inst_preparar: 'Comprobar la firma y preparar',
+    inst_acao: 'Acción autenticada',
+    btn_inst_executar: 'Instalar ahora',
+    inst_acao_rodar: 'Ejecutar {programa} {argumentos}',
+    inst_acao_copiar: 'Copiar el artefacto a la carpeta del programa',
+    inst_acao_montar: 'Montar la imagen con {programa} {argumentos}',
+    inst_eleva:
+      'Este paso necesita administrador: nada se ejecutó. Espera el paso de ' +
+      'elevación aprobado.',
+    inst_preparado: 'Firma comprobada. Listo para instalar.',
+    inst_executando: 'Instalando…',
+    inst_ok_rodado: 'Instalador ejecutado; sigue lo que muestre.',
+    inst_ok_copiado: 'Instalado en {destino}.',
+    inst_ok_montado: 'Imagen montada para el siguiente paso.',
+    erro_instalar: 'No se pudo instalar: {msg}.',
+    erro_sem_artefato: 'descarga y verifica el artefacto antes de instalar',
+
     canais_titulo: 'Canales',
     canais_intro:
       'El chat de la aplicación siempre funciona. Marca Telegram o WhatsApp si ' +
@@ -517,6 +583,28 @@
     dl_ok_verificado: 'Téléchargement vérifié',
     dl_ok_concluido: 'Téléchargement terminé',
     dl_retomado: 'repris depuis le fichier partiel',
+
+    inst_titulo: 'Installer',
+    inst_intro:
+      "L'installation n'a lieu qu'avec l'artefact vérifié et la signature " +
+      'contrôlée ; rien ne s’exécute avant. Les étapes qui demandent un ' +
+      'administrateur attendent une étape approuvée, jamais cachées dans un clic.',
+    btn_inst_preparar: 'Vérifier la signature et préparer',
+    inst_acao: 'Action authentifiée',
+    btn_inst_executar: 'Installer maintenant',
+    inst_acao_rodar: 'Exécuter {programa} {argumentos}',
+    inst_acao_copiar: "Copier l'artefact dans le dossier du programme",
+    inst_acao_montar: "Monter l'image avec {programa} {argumentos}",
+    inst_eleva:
+      'Cette étape demande un administrateur : rien n’a été exécuté. Elle ' +
+      "attend l'étape d'élévation approuvée.",
+    inst_preparado: 'Signature vérifiée. Prêt à installer.',
+    inst_executando: 'Installation…',
+    inst_ok_rodado: "Programme d'installation exécuté ; suivez ce qu'il affiche.",
+    inst_ok_copiado: 'Installé dans {destino}.',
+    inst_ok_montado: "Image montée pour l'étape suivante.",
+    erro_instalar: "Impossible d'installer : {msg}.",
+    erro_sem_artefato: "téléchargez et vérifiez l'artefact avant d'installer",
 
     canais_titulo: 'Canaux',
     canais_intro:

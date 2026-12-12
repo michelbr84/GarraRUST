@@ -243,6 +243,31 @@
       Cancelar download
     </button>
 
+    <h2 data-i18n="inst_titulo">Instalar</h2>
+    <p data-i18n="inst_intro">
+      A instalação só acontece com o artefato verificado e a assinatura
+      conferida; nada roda antes disso. Etapas que precisam de administrador
+      ficam para um passo aprovado, nunca escondidas num clique.
+    </p>
+
+    <button class="btn-primario hidden" id="btn-instalar-preparar" data-testid="btn-instalar-preparar" data-i18n="btn_inst_preparar">
+      Conferir a assinatura e preparar
+    </button>
+
+    <div class="cards hidden" id="instalar-acao" data-testid="instalar-acao" aria-live="polite">
+      <div class="card">
+        <span class="rotulo" data-i18n="inst_acao">Ação autenticada</span>
+        <span class="detalhe" id="instalar-acao-texto" data-testid="instalar-acao-texto"></span>
+      </div>
+    </div>
+
+    <button class="btn-primario hidden" id="btn-instalar-executar" data-testid="btn-instalar-executar" data-i18n="btn_inst_executar">
+      Instalar agora
+    </button>
+
+    <div class="status hidden" id="instalar-status" data-testid="instalar-status" role="status"></div>
+    <div class="erro hidden" id="instalar-erro" data-testid="instalar-erro" role="alert"></div>
+
     <h2 data-i18n="canais_titulo">Canais</h2>
     <p data-i18n="canais_intro">
       O chat do aplicativo sempre funciona. Marque Telegram ou WhatsApp se
