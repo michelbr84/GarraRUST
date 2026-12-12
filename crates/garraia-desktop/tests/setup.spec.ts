@@ -420,6 +420,80 @@ test('falha no resumo de canais mostra erro acionavel e reabilita o botao', asyn
   await expect(page.getByTestId('canais-resumo')).toBeHidden();
 });
 
+test.describe('#2091 — bot do Telegram verificado na tela', () => {
+  const TOKEN = '123456789:AAFakeTokenParaTeste_naoEhReal';
+
+  async function comTelegram(page: Page, respostas: Record<string, unknown[]> = {}) {
+    await comPicker(page, {
+      setup_canais_opcoes: [picker([
+        { id: 'chat_local', inicial: true },
+        { id: 'telegram', inicial: false },
+      ])],
+      ...respostas,
+    });
+  }
+
+  test('token verificado mostra @usuario do bot e nunca ecoa o token', async ({ page }) => {
+    await comTelegram(page, {
+      setup_canais_verificar_telegram: [{ id: 123456789, usuario: 'GarraDoMichel_bot' }],
+    });
+
+    await page.getByTestId('canais-telegram-token').fill(TOKEN);
+    await page.getByTestId('btn-canais-telegram-verificar').click();
+
+    await expect(page.getByTestId('canais-telegram-resultado')).toBeVisible();
+    await expect(page.getByTestId('canais-telegram-resultado')).toContainText('@GarraDoMichel_bot');
+    await expect(page.getByTestId('canais-telegram-erro')).toBeHidden();
+    await expect(page.getByTestId('btn-canais-telegram-verificar')).toBeEnabled();
+
+    const invokes = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string; args: { token?: string } }> })
+          .__invokes,
+    );
+    const chamada = invokes.filter((i) => i.cmd === 'setup_canais_verificar_telegram');
+    expect(chamada).toHaveLength(1);
+    expect(chamada[0].args.token).toBe(TOKEN);
+
+    const corpo = await page.locator('body').innerText();
+    expect(corpo).not.toContain(TOKEN);
+    expect(corpo).not.toContain('AAFakeToken');
+  });
+
+  test('falha da verificacao pede conferir o token sem repeti-lo na tela', async ({ page }) => {
+    await comTelegram(page, {
+      setup_canais_verificar_telegram: [
+        { __rejeitar: 'o token do bot não foi aceito pelo Telegram (401)' },
+      ],
+    });
+
+    await page.getByTestId('canais-telegram-token').fill(TOKEN);
+    await page.getByTestId('btn-canais-telegram-verificar').click();
+
+    await expect(page.getByTestId('canais-telegram-erro')).toBeVisible();
+    await expect(page.getByTestId('canais-telegram-erro')).toContainText('não foi aceito');
+    await expect(page.getByTestId('canais-telegram-resultado')).toBeHidden();
+    await expect(page.getByTestId('btn-canais-telegram-verificar')).toBeEnabled();
+
+    const corpo = await page.locator('body').innerText();
+    expect(corpo).not.toContain(TOKEN);
+  });
+
+  test('token vazio pede o token e nao chama o core', async ({ page }) => {
+    await comTelegram(page);
+
+    await page.getByTestId('btn-canais-telegram-verificar').click();
+
+    await expect(page.getByTestId('canais-telegram-erro')).toBeVisible();
+    await expect(page.getByTestId('canais-telegram-erro')).toContainText('Informe o token');
+
+    const invokes = await page.evaluate(
+      () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+    );
+    expect(invokes.filter((i) => i.cmd === 'setup_canais_verificar_telegram')).toHaveLength(0);
+  });
+});
+
 test.describe('#2090 — conexão Cloud na tela', () => {
   async function comVista(page: Page, vista: unknown, delayMs = 0) {
     await instalarTauriFalso(page);
@@ -498,6 +572,89 @@ test.describe('#2090 — conexão Cloud na tela', () => {
 });
 
 test.describe('#2086 — tela em EN/PT/ES/FR', () => {
+  test('os quatro idiomas tem exatamente as mesmas chaves', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.goto(PAGE_URL);
+    const chaves = await page.evaluate(() => {
+      const g = (window as unknown as {
+        GarraIdioma: { idiomas: string[]; chaves: (i: string) => string[] };
+      }).GarraIdioma;
+      return g.idiomas.map((i) => ({ idioma: i, chaves: g.chaves(i) }));
+    });
+    expect(chaves.map((c) => c.idioma)).toEqual(['pt_br', 'en', 'es', 'fr']);
+    expect(chaves[0].chaves.length).toBeGreaterThan(0);
+    for (const c of chaves.slice(1)) {
+      expect(c.chaves, `chaves de ${c.idioma}`).toEqual(chaves[0].chaves);
+    }
+  });
+
+  test('o bloco do bot do Telegram tambem troca de idioma, inclusive o resultado', async ({
+    page,
+  }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_canais_opcoes: [[{ id: 'chat_local', inicial: true }]],
+          setup_canais_verificar_telegram: [{ id: 1, usuario: 'GarraTeste_bot' }],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+    await page.getByTestId('canais-telegram-token').fill('123:abc');
+    await page.getByTestId('btn-canais-telegram-verificar').click();
+    await expect(page.getByTestId('canais-telegram-bot')).toHaveText('Bot @GarraTeste_bot confirmado.');
+
+    await page.getByTestId('setup-idioma').selectOption('en');
+    await expect(page.getByTestId('btn-canais-telegram-verificar')).toHaveText('Verify bot');
+    await expect(page.getByTestId('canais-telegram-bot')).toHaveText('Bot @GarraTeste_bot confirmed.');
+  });
+
+  test('trocar o idioma durante a leitura do core nao e desfeito pela resposta', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        delayMs: 600,
+        porComando: {
+          setup_escolhas_ler: [
+            {
+              versao: 1,
+              intencao: 'instalar',
+              idioma: 'pt_br',
+              destino: {
+                programa: '/opt/garra',
+                dados: '/home/u/.garraia',
+                modelos: '/home/u/.garraia/modelos',
+              },
+              backend: 'garra_cloud',
+              identidade: { nome: 'Garra', prompt: null },
+              canal: 'nenhum',
+              credencial_provedor: false,
+              credencial_canal: false,
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+    // A leitura do core ainda esta em voo (600 ms): a pessoa escolhe espanhol.
+    await page.getByTestId('setup-idioma').selectOption('es');
+    await expect(page.getByTestId('setup-idioma')).toHaveValue('es');
+
+    // Depois que a leitura volta, a escolha continua e chega ao core.
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> }).__invokes
+            .filter((i) => i.cmd === 'setup_escolhas_gravar')
+            .map((i) => (i.args as { escolhas: { idioma: string } }).escolhas.idioma),
+        ),
+      )
+      .toEqual(['es']);
+    await expect(page.getByTestId('setup-idioma')).toHaveValue('es');
+    expect(await page.locator('html').getAttribute('lang')).toBe('es');
+  });
+
   test('nasce em PT-BR e o seletor mostra os quatro idiomas', async ({ page }) => {
     await instalarTauriFalso(page);
     await page.goto(PAGE_URL);

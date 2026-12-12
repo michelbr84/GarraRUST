@@ -61,6 +61,9 @@
 
   const CHAVE_RASCUNHO = 'garra-setup-idioma';
   let escolhasLidas = null;
+  // A pessoa trocou o idioma no seletor antes da leitura do core voltar: a
+  // leitura em voo nao pode desfazer essa escolha (#2195, revisao).
+  let trocouManualmente = false;
 
   function idiomaValido(valor) {
     const lista = window.GarraIdioma ? window.GarraIdioma.idiomas : [];
@@ -85,7 +88,11 @@
       const escolhas = await invoke('setup_escolhas_ler');
       if (escolhas) {
         escolhasLidas = escolhas;
-        if (idiomaValido(escolhas.idioma)) {
+        if (trocouManualmente) {
+          // A escolha feita durante a leitura vence; grava-a agora que o
+          // objeto inteiro das escolhas e conhecido.
+          await gravarIdiomaNoCore($('setup-idioma').value);
+        } else if (idiomaValido(escolhas.idioma)) {
           aplicarIdioma(escolhas.idioma);
         }
       }
@@ -107,6 +114,7 @@
 
   function aoEscolherIdioma() {
     const idioma = $('setup-idioma').value;
+    trocouManualmente = true;
     aplicarIdioma(idioma);
     // A gravacao no core e cosmetica: falhar aqui nunca trava a tela.
     gravarIdiomaNoCore(idioma).catch(function (erro) {
@@ -451,6 +459,68 @@
     }
   }
 
+  // ---- Bot do Telegram (#2091, S86) --------------------------------------
+  // A tela nao valida o token: manda para `setup_canais_verificar_telegram`
+  // (getMe real na casca) e mostra o @usuario do bot confirmado. Regra travada
+  // pelos testes: o token digitado nunca volta para a tela — nem no sucesso,
+  // nem na mensagem de falha.
+
+  // Ultimo resultado exibido, para repintar no idioma novo sem refazer a
+  // consulta. Nunca guarda o token: so o @usuario confirmado ou a mensagem.
+  let ultimoBotTelegram = null;
+  let ultimoErroTelegram = null;
+
+  function pintarBotTelegram(bot) {
+    texto(
+      $('canais-telegram-bot'),
+      bot.usuario
+        ? t('telegram_bot_confirmado_usuario', { usuario: bot.usuario })
+        : t('telegram_bot_confirmado'),
+    );
+  }
+
+  function pintarErroTelegram(erro) {
+    texto(
+      $('canais-telegram-erro'),
+      erro.vazio ? t('erro_telegram_vazio') : t('erro_telegram', { msg: erro.msg }),
+    );
+  }
+
+  async function verificarBotDoTelegram() {
+    const botao = $('btn-canais-telegram-verificar');
+    const campo = $('canais-telegram-token');
+    const token = String(campo.value || '').trim();
+    mostrar($('canais-telegram-erro'), false);
+    texto($('canais-telegram-erro'), '');
+    mostrar($('canais-telegram-resultado'), false);
+    ultimoBotTelegram = null;
+    ultimoErroTelegram = null;
+    if (!token) {
+      ultimoErroTelegram = { vazio: true };
+      texto($('canais-telegram-erro'), t('erro_telegram_vazio'));
+      mostrar($('canais-telegram-erro'), true);
+      return;
+    }
+    botao.disabled = true;
+    try {
+      if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
+        throw new Error(t('erro_sem_ponte'));
+      }
+      const bot = await window.__TAURI__.core.invoke('setup_canais_verificar_telegram', {
+        token: token,
+      });
+      ultimoBotTelegram = { usuario: bot && bot.usuario ? String(bot.usuario) : '' };
+      pintarBotTelegram(ultimoBotTelegram);
+      mostrar($('canais-telegram-resultado'), true);
+    } catch (erro) {
+      ultimoErroTelegram = { msg: erro && erro.message ? erro.message : String(erro) };
+      pintarErroTelegram(ultimoErroTelegram);
+      mostrar($('canais-telegram-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
   // ---- Atualização (#2085, S02) ------------------------------------------
   // A tela não decide se a atualização é possível nem o que herdar: chama
   // `setup_atualizacao_preparar` (que lê escolhas/checkpoint e grava o novo
@@ -482,8 +552,8 @@
     const tipo = d && d.tipo;
     if (tipo === 'versao_diferente') {
       return t('div_versao', {
-        registrada: d.registrada || t('cap_desconhecida'),
-        encontrada: d.encontrada || t('cap_desconhecida'),
+        registrada: d.registrada || t('valor_desconhecido'),
+        encontrada: d.encontrada || t('valor_desconhecido'),
       });
     }
     if (tipo === 'destino_ausente') {
@@ -574,6 +644,8 @@
     if (ultimoPicker) renderizarOpcoes(ultimoPicker);
     if (ultimoResumo) pintarResumo(ultimoResumo);
     if (ultimaNuvem) pintarNuvem(ultimaNuvem);
+    if (ultimoBotTelegram) pintarBotTelegram(ultimoBotTelegram);
+    if (ultimoErroTelegram) pintarErroTelegram(ultimoErroTelegram);
   }
 
   function idiomaInicial() {
@@ -593,6 +665,7 @@
     $('btn-verificar').addEventListener('click', verificar);
     $('btn-preparar').addEventListener('click', preparar);
     $('btn-canais-resumo').addEventListener('click', resumoDosCanais);
+    $('btn-canais-telegram-verificar').addEventListener('click', verificarBotDoTelegram);
     $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);
     lerIdiomaDoCore();
     lerNuvem();

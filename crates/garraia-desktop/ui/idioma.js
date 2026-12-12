@@ -103,6 +103,19 @@
     resumo_nenhum: 'Nenhum canal externo escolhido.',
     erro_canais_listar: 'Não foi possível listar os canais: {msg}.',
     erro_canais_resumo: 'Não foi possível ler o resumo dos canais: {msg}.',
+    telegram_titulo: 'Bot do Telegram',
+    telegram_intro:
+      'Se quiser conversar por um bot seu no Telegram, cole aqui o token que o ' +
+      'BotFather entregou. A verificação consulta o próprio Telegram; o token ' +
+      'não é mostrado de volta na tela.',
+    telegram_rotulo_token: 'Token do bot',
+    btn_telegram_verificar: 'Verificar bot',
+    telegram_bot_verificado: 'Bot verificado',
+    telegram_bot_confirmado_usuario: 'Bot @{usuario} confirmado.',
+    telegram_bot_confirmado: 'Bot confirmado.',
+    erro_telegram_vazio: 'Informe o token do bot antes de verificar.',
+    erro_telegram: 'Não foi possível verificar o token: {msg}.',
+    valor_desconhecido: 'desconhecida',
 
     nuvem_titulo: 'Garra Cloud',
     nuvem_intro:
@@ -208,6 +221,19 @@
     resumo_nenhum: 'No external channel selected.',
     erro_canais_listar: 'The channels could not be listed: {msg}.',
     erro_canais_resumo: 'The channel summary could not be read: {msg}.',
+    telegram_titulo: 'Telegram bot',
+    telegram_intro:
+      'If you want to chat through your own Telegram bot, paste the token ' +
+      'BotFather gave you here. The check asks Telegram itself; the token is ' +
+      'never shown back on the screen.',
+    telegram_rotulo_token: 'Bot token',
+    btn_telegram_verificar: 'Verify bot',
+    telegram_bot_verificado: 'Bot verified',
+    telegram_bot_confirmado_usuario: 'Bot @{usuario} confirmed.',
+    telegram_bot_confirmado: 'Bot confirmed.',
+    erro_telegram_vazio: 'Enter the bot token before verifying.',
+    erro_telegram: 'The token could not be verified: {msg}.',
+    valor_desconhecido: 'unknown',
 
     nuvem_titulo: 'Garra Cloud',
     nuvem_intro:
@@ -313,6 +339,19 @@
     resumo_nenhum: 'Ningún canal externo elegido.',
     erro_canais_listar: 'No fue posible listar los canales: {msg}.',
     erro_canais_resumo: 'No fue posible leer el resumen de los canales: {msg}.',
+    telegram_titulo: 'Bot de Telegram',
+    telegram_intro:
+      'Si quieres conversar mediante tu propio bot de Telegram, pega aquí el ' +
+      'token que te dio BotFather. La verificación consulta al propio Telegram; ' +
+      'el token no se vuelve a mostrar en pantalla.',
+    telegram_rotulo_token: 'Token del bot',
+    btn_telegram_verificar: 'Verificar bot',
+    telegram_bot_verificado: 'Bot verificado',
+    telegram_bot_confirmado_usuario: 'Bot @{usuario} confirmado.',
+    telegram_bot_confirmado: 'Bot confirmado.',
+    erro_telegram_vazio: 'Introduce el token del bot antes de verificar.',
+    erro_telegram: 'No fue posible verificar el token: {msg}.',
+    valor_desconhecido: 'desconocida',
 
     nuvem_titulo: 'Garra Cloud',
     nuvem_intro:
@@ -418,6 +457,19 @@
     resumo_nenhum: 'Aucun canal externe choisi.',
     erro_canais_listar: 'Impossible de lister les canaux : {msg}.',
     erro_canais_resumo: 'Impossible de lire le résumé des canaux : {msg}.',
+    telegram_titulo: 'Bot Telegram',
+    telegram_intro:
+      'Pour discuter via votre propre bot Telegram, collez ici le jeton fourni ' +
+      'par BotFather. La vérification interroge Telegram lui-même ; le jeton ' +
+      'n’est jamais réaffiché à l’écran.',
+    telegram_rotulo_token: 'Jeton du bot',
+    btn_telegram_verificar: 'Vérifier le bot',
+    telegram_bot_verificado: 'Bot vérifié',
+    telegram_bot_confirmado_usuario: 'Bot @{usuario} confirmé.',
+    telegram_bot_confirmado: 'Bot confirmé.',
+    erro_telegram_vazio: 'Saisissez le jeton du bot avant de vérifier.',
+    erro_telegram: 'Impossible de vérifier le jeton : {msg}.',
+    valor_desconhecido: 'inconnue',
 
     nuvem_titulo: 'Garra Cloud',
     nuvem_intro:
@@ -491,6 +543,10 @@
       return atual;
     },
     idiomas: IDIOMAS.slice(),
+    /** Chaves de um idioma — a paridade entre idiomas e travada por teste. */
+    chaves: function (idioma) {
+      return Object.keys(TEXTOS[idioma] || {}).sort();
+    },
     aplicar: function (raiz) {
       aplicarRaiz(raiz);
     },

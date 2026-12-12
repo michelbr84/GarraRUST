@@ -115,6 +115,11 @@
     }
     .canais li input { accent-color: var(--garra-gold); }
     .canais li .detalhe { color: var(--garra-muted); font-size: 12px; }
+    .telegram-token { display: flex; flex-direction: column; gap: 6px; }
+    .telegram-token input {
+      background: var(--garra-surface); border: 1px solid var(--garra-border);
+      border-radius: 8px; padding: 8px 10px; color: var(--garra-text); font-size: 14px;
+    }
     ul.resumo { list-style: none; display: flex; flex-direction: column; gap: 6px; }
     ul.resumo li { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
     ul.resumo li .estado { color: var(--garra-cyan); }
@@ -230,6 +235,33 @@
         <span class="rotulo" data-i18n="card_etapa_canais">Etapa de canais</span>
         <ul class="resumo" id="canais-linhas" data-testid="canais-linhas"></ul>
         <p class="detalhe" id="canais-pendencia" data-testid="canais-pendencia"></p>
+      </div>
+    </div>
+
+    <h2 data-i18n="telegram_titulo">Bot do Telegram</h2>
+    <p data-i18n="telegram_intro">
+      Se quiser conversar por um bot seu no Telegram, cole aqui o token que o
+      BotFather entregou. A verificação consulta o próprio Telegram; o token
+      não é mostrado de volta na tela.
+    </p>
+
+    <label class="telegram-token">
+      <span class="rotulo" data-i18n="telegram_rotulo_token">Token do bot</span>
+      <input type="password" id="canais-telegram-token" data-testid="canais-telegram-token"
+             autocomplete="off" spellcheck="false" />
+    </label>
+
+    <div class="erro hidden" id="canais-telegram-erro" data-testid="canais-telegram-erro" role="alert"></div>
+
+    <button class="btn-primario" id="btn-canais-telegram-verificar" data-testid="btn-canais-telegram-verificar"
+            data-i18n="btn_telegram_verificar">
+      Verificar bot
+    </button>
+
+    <div class="cards hidden" id="canais-telegram-resultado" data-testid="canais-telegram-resultado" aria-live="polite">
+      <div class="card">
+        <span class="rotulo" data-i18n="telegram_bot_verificado">Bot verificado</span>
+        <span class="detalhe" id="canais-telegram-bot" data-testid="canais-telegram-bot"></span>
       </div>
     </div>
 
