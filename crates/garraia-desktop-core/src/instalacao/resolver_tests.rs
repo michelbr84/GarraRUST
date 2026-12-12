@@ -203,3 +203,99 @@ fn json_quebrado_ou_sem_tag_falha_como_manifesto_invalido() {
         );
     }
 }
+
+// ── Fonte de rede (S93): a casca entrega texto, o core decide ──────────────
+
+use std::cell::RefCell;
+
+/// Fonte falsa: registra as URLs pedidas e devolve o que o teste mandar.
+struct FonteFalsa {
+    manifesto: Result<String, String>,
+    checksum: Result<String, String>,
+    urls: RefCell<Vec<String>>,
+}
+
+impl FonteFalsa {
+    fn nova(manifesto: Result<String, String>, checksum: Result<String, String>) -> Self {
+        Self {
+            manifesto,
+            checksum,
+            urls: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl FonteRelease for FonteFalsa {
+    fn manifesto(&self) -> Result<String, String> {
+        self.urls.borrow_mut().push("manifesto".to_string());
+        self.manifesto.clone()
+    }
+
+    fn checksum(&self, url: &str) -> Result<String, String> {
+        self.urls.borrow_mut().push(url.to_string());
+        self.checksum.clone()
+    }
+}
+
+#[test]
+fn fonte_de_rede_entrega_o_mesmo_pedido_do_manifesto_local() {
+    let fonte = FonteFalsa::nova(Ok(manifesto_completo()), Ok(checksum_de(ASSET)));
+    let pedido = resolver_da_rede(&fonte, "linux", "x86_64").expect("manifesto oficial valido");
+    assert_eq!(
+        pedido,
+        resolver(
+            &manifesto_completo(),
+            &checksum_de(ASSET),
+            "linux",
+            "x86_64"
+        )
+        .expect("mesmo pedido pela via pura")
+    );
+    assert_eq!(
+        fonte.urls.borrow().as_slice(),
+        &[
+            "manifesto".to_string(),
+            url_do("garraia-linux-x86_64.sha256")
+        ],
+        "o checksum tem de ser o irmao canonico do asset, pedido uma unica vez"
+    );
+}
+
+#[test]
+fn manifesto_inacessivel_nomeia_etapa_e_nao_pede_checksum() {
+    let fonte = FonteFalsa::nova(Err("timeout do CDN".to_string()), Ok(checksum_de(ASSET)));
+    let erro = resolver_da_rede(&fonte, "linux", "x86_64").expect_err("manifesto inacessivel");
+    match erro {
+        ErroResolve::ManifestoInacessivel { detalhe } => assert_eq!(detalhe, "timeout do CDN"),
+        outro => panic!("esperado ManifestoInacessivel, veio {outro:?}"),
+    }
+    assert_eq!(
+        fonte.urls.borrow().as_slice(),
+        &["manifesto".to_string()],
+        "sem manifesto nao ha asset escolhido: nenhum checksum pode ser buscado"
+    );
+}
+
+#[test]
+fn checksum_inacessivel_nomeia_etapa() {
+    let fonte = FonteFalsa::nova(Ok(manifesto_completo()), Err("404 no .sha256".to_string()));
+    let erro = resolver_da_rede(&fonte, "linux", "x86_64").expect_err("checksum inacessivel");
+    match erro {
+        ErroResolve::ChecksumInacessivel { detalhe } => assert_eq!(detalhe, "404 no .sha256"),
+        outro => panic!("esperado ChecksumInacessivel, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn plataforma_nao_suportada_falha_sem_tocar_a_rede() {
+    let fonte = FonteFalsa::nova(Ok(manifesto_completo()), Ok(checksum_de(ASSET)));
+    let erro = resolver_da_rede(&fonte, "solaris", "sparc").expect_err("plataforma sem asset");
+    assert!(
+        matches!(
+            erro,
+            ErroResolve::Artefato(super::artefato::ErroArtefato::PlataformaNaoSuportada { .. })
+        ),
+        "esperado PlataformaNaoSuportada, veio {erro:?}"
+    );
+    assert!(fonte.urls.borrow().is_empty());
+}

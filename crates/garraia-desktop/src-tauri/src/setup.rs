@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use garraia_config::ConfigLoader;
+use garraia_desktop_core::instalacao::artefato;
 use garraia_desktop_core::instalacao::canais;
 use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa};
 use garraia_desktop_core::instalacao::download_casca::{
@@ -33,6 +34,7 @@ use garraia_desktop_core::instalacao::hardware::{
 use garraia_desktop_core::instalacao::nuvem::Autorizacao;
 use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
+use garraia_desktop_core::instalacao::resolver::{self, FonteRelease, PedidoOficial};
 use garraia_desktop_core::instalacao::sonda_host::{HostReal, LeitorHost, RaizesHost, sondar};
 use garraia_desktop_core::setup::{
     self, CheckpointSetup, Divergencia, Escolhas, EstadoEtapa, Etapa, Observacao, Setup,
@@ -282,6 +284,75 @@ pub async fn setup_download_iniciar(
 #[tauri::command]
 pub fn setup_download_cancelar() {
     CANCELAR_DOWNLOAD.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+// ── Resolução do artefato oficial (#2085, S93) ──────────────────────────────
+
+/// Transporte real do manifesto e do `.sha256` no GitHub. A escolha do asset,
+/// a validação da URL e do digest continuam no core; aqui só há rede, e a
+/// mensagem de erro nunca carrega o corpo da resposta.
+struct GithubReleaseHttp;
+
+impl GithubReleaseHttp {
+    fn get(&self, url: &str) -> Result<String, String> {
+        let cliente = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(20))
+            .user_agent(concat!("garra-desktop/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|_| "nao foi possivel preparar a consulta a release".to_owned())?;
+        let resposta = cliente.get(url).send().map_err(|e| {
+            if e.is_timeout() {
+                "a release oficial nao respondeu a tempo".to_owned()
+            } else if e.is_connect() {
+                "nao foi possivel conectar ao GitHub (rede/DNS/TLS)".to_owned()
+            } else {
+                "a consulta a release falhou antes da resposta".to_owned()
+            }
+        })?;
+        if !resposta.status().is_success() {
+            return Err(format!(
+                "a release oficial respondeu HTTP {}",
+                resposta.status().as_u16()
+            ));
+        }
+        resposta
+            .text()
+            .map_err(|_| "a resposta da release veio ilegivel".to_owned())
+    }
+}
+
+impl FonteRelease for GithubReleaseHttp {
+    fn manifesto(&self) -> Result<String, String> {
+        // `releases/latest` é a estável publicada: o Setup nunca oferece RC.
+        self.get(&format!(
+            "https://api.github.com/repos/{}/releases/latest",
+            artefato::REPOSITORIO
+        ))
+    }
+
+    fn checksum(&self, url: &str) -> Result<String, String> {
+        self.get(url)
+    }
+}
+
+/// Resolve o pedido do artefato oficial desta plataforma (#2085, S93).
+///
+/// Devolve asset, URL canônica, sha256 e total prontos para
+/// `setup_download_iniciar`. Nada é baixado nem gravado aqui; a tela decide
+/// onde salvar e chama o comando de download em seguida.
+#[tauri::command]
+pub async fn setup_download_resolver() -> Result<PedidoOficial, String> {
+    let tarefa = tauri::async_runtime::spawn_blocking(|| {
+        resolver::resolver_da_rede(
+            &GithubReleaseHttp,
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+        )
+    });
+    tarefa
+        .await
+        .map_err(|_| "a consulta a release foi interrompida".to_owned())?
+        .map_err(|e| e.to_string())
 }
 
 // ── Garra Cloud (#2090, S07) ────────────────────────────────────────────────

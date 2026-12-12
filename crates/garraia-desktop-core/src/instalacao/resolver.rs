@@ -20,10 +20,10 @@
 //! Não há rede nem disco: manifesto e checksum entram como dados.
 
 use super::artefato::{self, Asset, ErroArtefato};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// O pedido pronto para a casca.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PedidoOficial {
     /// Nome do asset (superfície de compatibilidade do `garra update`).
     pub asset: String,
@@ -63,22 +63,36 @@ pub fn resolver(
     arch: &str,
 ) -> Result<PedidoOficial, ErroArtefato> {
     let nome = artefato::nome_asset(os, arch)?;
+    let manifesto = ler_manifesto(manifesto_json)?;
+    pedido_de(&manifesto, checksum_texto, nome)
+}
 
-    let manifesto: Manifesto =
-        serde_json::from_str(manifesto_json).map_err(|e| ErroArtefato::ManifestoInvalido {
-            detalhe: e.to_string(),
-        })?;
+fn ler_manifesto(manifesto_json: &str) -> Result<Manifesto, ErroArtefato> {
+    serde_json::from_str(manifesto_json).map_err(|e| ErroArtefato::ManifestoInvalido {
+        detalhe: e.to_string(),
+    })
+}
 
-    let assets: Vec<Asset> = manifesto
+fn assets_do_manifesto(manifesto: &Manifesto) -> Vec<Asset> {
+    manifesto
         .assets
         .iter()
         .map(|a| Asset {
             name: a.name.clone(),
             url: a.browser_download_url.clone(),
         })
-        .collect();
+        .collect()
+}
 
-    let escolha = artefato::selecionar(&assets, &manifesto.tag_name, nome)?;
+/// Escolha (asset + `.sha256` irmão) e pedido final a partir de um manifesto
+/// já lido. Separado para a via de rede reaproveitar exatamente a mesma
+/// validação da via pura.
+fn pedido_de(
+    manifesto: &Manifesto,
+    checksum_texto: &str,
+    nome: &str,
+) -> Result<PedidoOficial, ErroArtefato> {
+    let escolha = artefato::selecionar(&assets_do_manifesto(manifesto), &manifesto.tag_name, nome)?;
     let sha256 = artefato::le_checksum(checksum_texto, nome)?;
 
     let total = manifesto
@@ -97,4 +111,54 @@ pub fn resolver(
         sha256,
         total,
     })
+}
+
+/// A rede que a casca fornece (#2085, S93).
+///
+/// O core não abre socket: ele pede o manifesto publicado e o texto do
+/// `.sha256` irmão do asset já escolhido. Quem implementa garante que a URL
+/// pedida é exatamente `url` — a escolha canônica é feita aqui, não lá.
+pub trait FonteRelease {
+    /// JSON do manifesto da release estável mais recente.
+    fn manifesto(&self) -> Result<String, String>;
+    /// Texto do `.sha256` na URL canônica informada.
+    fn checksum(&self, url: &str) -> Result<String, String>;
+}
+
+/// Falhas da resolução pela rede: a etapa que falhou fica nomeada, para a
+/// tela não tratar "CDN fora" igual a "release sem asset".
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ErroResolve {
+    /// O documento em si foi recusado (plataforma, manifesto, asset, URL, tamanho).
+    #[error(transparent)]
+    Artefato(#[from] ErroArtefato),
+    /// O manifesto não chegou.
+    #[error("release manifest could not be fetched: {detalhe}")]
+    ManifestoInacessivel { detalhe: String },
+    /// O `.sha256` não chegou. Sem ele não há integridade, então nada é baixado.
+    #[error("checksum file could not be fetched: {detalhe}")]
+    ChecksumInacessivel { detalhe: String },
+}
+
+/// Resolve o pedido consultando a rede pela [`FonteRelease`] injetada.
+///
+/// A plataforma é conferida antes de qualquer I/O: um host sem asset
+/// publicado não gasta rede. Depois do manifesto, o checksum é buscado na URL
+/// canônica do `.sha256` irmão que [`artefato::selecionar`] aprovou.
+pub fn resolver_da_rede(
+    fonte: &dyn FonteRelease,
+    os: &str,
+    arch: &str,
+) -> Result<PedidoOficial, ErroResolve> {
+    let nome = artefato::nome_asset(os, arch)?;
+    let manifesto_json = fonte
+        .manifesto()
+        .map_err(|detalhe| ErroResolve::ManifestoInacessivel { detalhe })?;
+    let manifesto = ler_manifesto(&manifesto_json)?;
+    let escolha =
+        artefato::selecionar(&assets_do_manifesto(&manifesto), &manifesto.tag_name, nome)?;
+    let checksum_texto = fonte
+        .checksum(&escolha.url_checksum)
+        .map_err(|detalhe| ErroResolve::ChecksumInacessivel { detalhe })?;
+    pedido_de(&manifesto, &checksum_texto, nome).map_err(ErroResolve::from)
 }
