@@ -679,3 +679,112 @@ test('falha do download preserva o parcial e mostra a acao sem terminal', async 
   await expect(page.getByTestId('download-texto')).toContainText('1.5 kB de 4.0 kB');
   await expect(page.getByTestId('btn-download-cancelar')).toBeEnabled();
 });
+
+/**
+ * Resolução do artefato oficial (#2085, S94) — o clique na tela pede à core o
+ * pedido da release da plataforma, decide destino e parcial a partir das
+ * escolhas gravadas e só então chama o download. Sem escolhas gravadas nada é
+ * baixado; falha da resolução mostra mensagem acionável e permite tentar de
+ * novo. A tela nunca monta URL nem checksum sozinha.
+ */
+async function instalarTauriComEscolhas(
+  page: Page,
+  escolhas: unknown,
+  resolverResposta: unknown,
+) {
+  await instalarTauriComDownloadControlado(page);
+  await page.addInitScript(
+    ([esc, pedido]) => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_escolhas_ler: [esc],
+          setup_download_resolver: [pedido],
+        },
+      };
+    },
+    [escolhas, resolverResposta] as const,
+  );
+}
+
+const ESCOLHAS_TESTE = {
+  destino: {
+    programa: '/opt/garra',
+    dados: '/home/u/.garra',
+    modelos: '/home/u/.garra/models',
+  },
+};
+
+const PEDIDO_RESOLVIDO = {
+  asset: 'garraia-linux-x86_64',
+  url: 'https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/garraia-linux-x86_64',
+  sha256: 'abcdef0123456789'.repeat(4),
+  total: 12345,
+};
+
+test('resolver decide destino e baixa o artefato oficial da plataforma', async ({ page }) => {
+  await instalarTauriComEscolhas(page, ESCOLHAS_TESTE, PEDIDO_RESOLVIDO);
+  await page.goto(PAGE_URL);
+
+  await page.getByTestId('btn-download-resolver').click();
+
+  await expect(page.getByTestId('download-artefato')).toContainText('garraia-linux-x86_64');
+  await expect(page.getByTestId('download-artefato')).toContainText('abcdef012345');
+
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+  );
+  expect(invokes.filter((i) => i.cmd === 'setup_download_resolver')).toHaveLength(1);
+
+  const pedido = await page.evaluate(
+    () => (window as unknown as { __dl: { pedido?: Record<string, unknown> } }).__dl.pedido,
+  );
+  expect(pedido).toMatchObject({
+    url: PEDIDO_RESOLVIDO.url,
+    parcial: '/opt/garra/garraia-linux-x86_64.part',
+    destino: '/opt/garra/garraia-linux-x86_64',
+    total: 12345,
+    sha256: PEDIDO_RESOLVIDO.sha256,
+  });
+});
+
+test('sem escolhas gravadas a tela nao consulta a release nem baixa', async ({ page }) => {
+  await instalarTauriComEscolhas(page, null, PEDIDO_RESOLVIDO);
+  await page.goto(PAGE_URL);
+
+  await page.getByTestId('btn-download-resolver').click();
+
+  await expect(page.getByTestId('download-erro')).toBeVisible();
+  await expect(page.getByTestId('download-erro')).toContainText('destino');
+
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+  );
+  expect(invokes.filter((i) => i.cmd === 'setup_download_resolver')).toHaveLength(0);
+  expect(invokes.filter((i) => i.cmd === 'setup_download_iniciar')).toHaveLength(0);
+});
+
+test('falha ao resolver a release nao baixa e permite tentar de novo', async ({ page }) => {
+  await instalarTauriComDownloadControlado(page);
+  await page.addInitScript(() => {
+    (window as unknown as { __cfg: unknown }).__cfg = {
+      porComando: {
+        setup_escolhas_ler: [
+          { destino: { programa: '/opt/garra', dados: '/home/u/.garra', modelos: '/home/u/.garra/models' } },
+        ],
+        setup_download_resolver: [{ __rejeitar: 'manifesto da release inacessivel' }],
+      },
+    };
+  });
+  await page.goto(PAGE_URL);
+
+  await page.getByTestId('btn-download-resolver').click();
+
+  await expect(page.getByTestId('download-erro')).toContainText('manifesto da release inacessivel');
+  await expect(page.getByTestId('download-erro')).toContainText('conexão');
+  await expect(page.getByTestId('btn-download-resolver')).toBeEnabled();
+
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+  );
+  expect(invokes.filter((i) => i.cmd === 'setup_download_iniciar')).toHaveLength(0);
+});

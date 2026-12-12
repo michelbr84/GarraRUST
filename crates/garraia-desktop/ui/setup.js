@@ -575,9 +575,74 @@
 
   window.setupDownloadIniciar = iniciarDownload;
 
+  // ---- Artefato oficial (#2085, S94) -------------------------------------
+  // A tela não monta URL nem checksum: pede o pedido da release ao core
+  // (`setup_download_resolver`) e decide SÓ onde salvar, a partir das escolhas
+  // gravadas. Sem destino escolhido nada vai para a rede; o download recebe o
+  // parcial ao lado do destino para retomar de onde parou.
+
+  function sha256Curto(sha) {
+    const s = String(sha || '').toLowerCase();
+    return s.length > 12 ? s.slice(0, 12) + '…' : s;
+  }
+
+  function caminhosDoArtefato(escolhas, asset) {
+    const programa = escolhas && escolhas.destino && escolhas.destino.programa;
+    if (!programa) {
+      throw new Error('o destino da instalação ainda não foi escolhido no Setup');
+    }
+    const raiz = String(programa).replace(/[\\/]+$/, '');
+    const destino = raiz + '/' + asset;
+    return { destino: destino, parcial: destino + '.part' };
+  }
+
+  async function resolverArtefato() {
+    const botao = $('btn-download-resolver');
+    botao.disabled = true;
+    mostrar($('download-erro'), false);
+    texto($('download-erro'), '');
+    try {
+      if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
+        throw new Error('interface sem a ponte do aplicativo');
+      }
+      const escolhas = await window.__TAURI__.core.invoke('setup_escolhas_ler');
+      const programa = escolhas && escolhas.destino && escolhas.destino.programa;
+      if (!programa) {
+        throw new Error('o destino da instalação ainda não foi escolhido no Setup');
+      }
+      const pedido = await window.__TAURI__.core.invoke('setup_download_resolver');
+      const asset = pedido && pedido.asset;
+      if (!asset) {
+        throw new Error('a release não informou o arquivo desta plataforma');
+      }
+      const caminhos = caminhosDoArtefato(escolhas, asset);
+      texto(
+        $('download-artefato-texto'),
+        asset + ' · ' + bytes(pedido.total) + ' · sha256 ' + sha256Curto(pedido.sha256),
+      );
+      mostrar($('download-artefato'), true);
+      await iniciarDownload({
+        url: pedido.url,
+        parcial: caminhos.parcial,
+        destino: caminhos.destino,
+        total: pedido.total,
+        sha256: pedido.sha256,
+      });
+    } catch (erro) {
+      mostrarErroDownload(
+        'Não foi possível obter o artefato oficial: ' +
+          (erro && erro.message ? erro.message : erro),
+        'verifique sua conexão e tente de novo',
+      );
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
   function ligarDownload() {
     const botao = $('btn-download-cancelar');
     botao.addEventListener('click', cancelarDownload);
+    $('btn-download-resolver').addEventListener('click', resolverArtefato);
     if (window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen) {
       window.__TAURI__.event.listen('setup://download', function (evento) {
         const p = (evento && evento.payload) || {};
