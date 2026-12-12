@@ -57,7 +57,53 @@ fn manifesto_oficial_vira_pedido_completo() {
             url: url_do(ASSET),
             sha256: HASH.to_string(),
             total: 12_345,
+            assinatura_url: None,
         }
+    );
+}
+
+#[test]
+fn pedido_carrega_a_url_da_assinatura_quando_a_release_publica() {
+    let sig = format!("{ASSET}.sig");
+    let com_sig = manifesto(&[
+        (ASSET, &url_do(ASSET), Some(12_345)),
+        (
+            "garraia-linux-x86_64.sha256",
+            &url_do("garraia-linux-x86_64.sha256"),
+            Some(80),
+        ),
+        (&sig, &url_do(&sig), Some(300)),
+    ]);
+    let pedido =
+        resolver(&com_sig, &checksum_de(ASSET), "linux", "x86_64").expect("assinatura publicada");
+    assert_eq!(
+        pedido.assinatura_url,
+        Some(url_do(&sig)),
+        "a casca precisa da URL canonica do .sig para baixa-lo junto do artefato"
+    );
+}
+
+#[test]
+fn assinatura_publicada_fora_da_release_oficial_falha() {
+    let sig = format!("{ASSET}.sig");
+    let adulterado = manifesto(&[
+        (ASSET, &url_do(ASSET), Some(12_345)),
+        (
+            "garraia-linux-x86_64.sha256",
+            &url_do("garraia-linux-x86_64.sha256"),
+            Some(80),
+        ),
+        (
+            &sig,
+            "https://evil.example/garraia-linux-x86_64.sig",
+            Some(300),
+        ),
+    ]);
+    let erro = resolver(&adulterado, &checksum_de(ASSET), "linux", "x86_64")
+        .expect_err("assinatura em host estranho");
+    assert!(
+        matches!(erro, super::artefato::ErroArtefato::UrlNaoOficial { .. }),
+        "{erro:?}"
     );
 }
 

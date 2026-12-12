@@ -33,6 +33,13 @@ pub struct PedidoOficial {
     pub sha256: String,
     /// Tamanho em bytes — positivo, senão não vira pedido.
     pub total: u64,
+    /// URL canônica do `.sig` Minisign, quando a release o publica.
+    ///
+    /// `None` significa que a release não traz assinatura para este asset: o
+    /// download ainda pode ser feito, mas a instalação será recusada pelo
+    /// passo autenticado até o pipeline publicá-la.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assinatura_url: Option<String>,
 }
 
 /// Campos do manifesto que interessam. `deny_unknown_fields` fica de fora de
@@ -94,6 +101,11 @@ fn pedido_de(
 ) -> Result<PedidoOficial, ErroArtefato> {
     let escolha = artefato::selecionar(&assets_do_manifesto(manifesto), &manifesto.tag_name, nome)?;
     let sha256 = artefato::le_checksum(checksum_texto, nome)?;
+    let assinatura_url = artefato::selecionar_assinatura(
+        &assets_do_manifesto(manifesto),
+        &manifesto.tag_name,
+        nome,
+    )?;
 
     let total = manifesto
         .assets
@@ -110,6 +122,7 @@ fn pedido_de(
         url: escolha.url_asset,
         sha256,
         total,
+        assinatura_url,
     })
 }
 
