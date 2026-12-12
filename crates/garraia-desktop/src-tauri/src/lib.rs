@@ -133,6 +133,7 @@ pub fn run() {
             setup::setup_download_iniciar,
             setup::setup_download_cancelar,
             setup::setup_download_resolver,
+            setup::setup_instalacao_preparar,
             setup::setup_canais_verificar_telegram,
             // #2092 (S09): convite/validacao do teste de conversa real.
             setup::setup_conversa_convidar,

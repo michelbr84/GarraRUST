@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use garraia_config::ConfigLoader;
+use garraia_desktop_core::instalacao::aplicacao::Acao;
 use garraia_desktop_core::instalacao::artefato;
 use garraia_desktop_core::instalacao::canais;
 use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa};
@@ -34,6 +35,7 @@ use garraia_desktop_core::instalacao::hardware::{
 use garraia_desktop_core::instalacao::nuvem::Autorizacao;
 use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
+use garraia_desktop_core::instalacao::passo_instalacao;
 use garraia_desktop_core::instalacao::resolver::{self, FonteRelease, PedidoOficial};
 use garraia_desktop_core::instalacao::sonda_host::{HostReal, LeitorHost, RaizesHost, sondar};
 use garraia_desktop_core::setup::{
@@ -353,6 +355,109 @@ pub async fn setup_download_resolver() -> Result<PedidoOficial, String> {
         .await
         .map_err(|_| "a consulta a release foi interrompida".to_owned())?
         .map_err(|e| e.to_string())
+}
+
+/// Ação de instalação pronta para a tela (#2085, S98).
+///
+/// Só descreve o que a casca fará depois — este comando **não** executa nem
+/// eleva nada. A execução ganha uma fatia própria (com o passo de elevação
+/// isolado), para que nenhum caminho desta tela rode pacote sem passar por aqui.
+#[derive(Debug, serde::Serialize)]
+#[serde(tag = "tipo", rename_all = "snake_case")]
+pub enum AcaoVista {
+    Rodar {
+        programa: String,
+        argumentos: Vec<String>,
+        eleva: bool,
+    },
+    Copiar {
+        executavel: bool,
+    },
+    Montar {
+        programa: String,
+        argumentos: Vec<String>,
+    },
+}
+
+impl AcaoVista {
+    fn de(acao: &Acao) -> Self {
+        match acao {
+            Acao::Rodar {
+                programa,
+                argumentos,
+                eleva,
+            } => AcaoVista::Rodar {
+                programa: programa.clone(),
+                argumentos: argumentos.clone(),
+                eleva: *eleva,
+            },
+            Acao::Copiar { executavel } => AcaoVista::Copiar {
+                executavel: *executavel,
+            },
+            Acao::Montar {
+                programa,
+                argumentos,
+            } => AcaoVista::Montar {
+                programa: programa.clone(),
+                argumentos: argumentos.clone(),
+            },
+        }
+    }
+}
+
+/// Prepara a instalação do artefato já baixado e assinado.
+///
+/// `assinatura` é o texto do `.sig` publicado; `None` (release sem `.sig`) é
+/// recusa explícita. Formato fora da convenção também recusa, antes de olhar a
+/// assinatura — assim a tela nunca exibe uma ação para um arquivo cujo
+/// procedimento é desconhecido.
+pub fn preparar_instalacao(
+    asset: &str,
+    artefato: &Path,
+    assinatura: Option<&str>,
+) -> Result<AcaoVista, String> {
+    passo_instalacao::preparar(asset, artefato, assinatura)
+        .map(|acao| AcaoVista::de(&acao))
+        .map_err(|e| e.to_string())
+}
+
+/// Comando da tela: busca o `.sig` quando o pedido traz a URL e devolve a ação
+/// autenticada. A recusa por assinatura ausente é a resposta correta — nunca um
+/// caminho alternativo.
+#[tauri::command]
+pub async fn setup_instalacao_preparar(
+    asset: String,
+    artefato: String,
+    assinatura_url: Option<String>,
+) -> Result<AcaoVista, String> {
+    let assinatura = match assinatura_url {
+        Some(url) => Some(
+            tauri::async_runtime::spawn_blocking(move || {
+                let cliente = reqwest::blocking::Client::builder()
+                    .timeout(std::time::Duration::from_secs(20))
+                    .user_agent(concat!("garra-desktop/", env!("CARGO_PKG_VERSION")))
+                    .build()
+                    .map_err(|_| "nao foi possivel preparar a consulta a assinatura".to_owned())?;
+                let resposta = cliente
+                    .get(&url)
+                    .send()
+                    .map_err(|_| "a assinatura oficial nao respondeu".to_owned())?;
+                if !resposta.status().is_success() {
+                    return Err(format!(
+                        "a assinatura oficial respondeu HTTP {}",
+                        resposta.status().as_u16()
+                    ));
+                }
+                resposta
+                    .text()
+                    .map_err(|_| "a assinatura veio ilegivel".to_owned())
+            })
+            .await
+            .map_err(|_| "a consulta a assinatura foi interrompida".to_owned())??,
+        ),
+        None => None,
+    };
+    preparar_instalacao(&asset, Path::new(&artefato), assinatura.as_deref())
 }
 
 // ── Garra Cloud (#2090, S07) ────────────────────────────────────────────────

@@ -27,7 +27,7 @@ use super::assinatura::{self, ErroAssinatura};
 use std::path::Path;
 
 /// Recusas do passo autenticado.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ErroInstalacao {
     /// O artefato não trouxe `.sig`: sem prova de autoria não se executa.
     #[error("assinatura ausente: o artefato nao prova quem o publicou; ele nao sera executado")]
