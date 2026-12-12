@@ -1,8 +1,1 @@
-### Setup: tela do QR do WhatsApp (#2091)
-
-- O contrato do vínculo agora expõe um snapshot serializável para a tela do Setup
-  (`fase`, `estado`, `codigo_falha`, `numero`, `ativo`, `qr`) com códigos estáveis;
-  a matriz do QR sai da vista ao concluir, falhar ou cancelar.
-- Casca: `setup_canais_whatsapp_iniciar/cancelar/estado` lançam o mesmo sidecar do
-  assistente (`garra whatsapp link --machine`), emitem `setup://wa-ndjson`,
-  `setup://wa-estado` e `setup://wa-fim`, e só rodam na janela do Setup.
+- **Garra Setup: a tela do WhatsApp consegue parear (#2091).** O contrato do vínculo ganhou um snapshot serializável para a interface (`fase`, `estado`, `codigo_falha`, `numero`, `ativo` e a matriz do QR), com códigos estáveis em snake_case; a matriz sai da vista ao concluir, falhar ou cancelar, e reparear o mesmo número preserva o vínculo já concluído até um novo `done`. Na casca Tauri, `setup_canais_whatsapp_iniciar`, `setup_canais_whatsapp_cancelar` e `setup_canais_whatsapp_estado` lançam o mesmo sidecar do assistente (`garra whatsapp link --machine`), só rodam na janela do Setup e emitem `setup://wa-ndjson`, `setup://wa-estado` e `setup://wa-fim`.
