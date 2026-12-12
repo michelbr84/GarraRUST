@@ -31,9 +31,20 @@ import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 CONTRATO = "garra-setup/v0.6.0"
 VERSAO_MINIMA = (0, 6, 0)
+
+# O escopo prometido vive num arquivo versionado do contrato (Junto ao repo).
+# As constantes abaixo sao os defaults usados pela matriz versionada; o portao
+# le o arquivo e reprova quando ele falta ou diverge. Constante nao e escopo
+# provado: o que vale e o contrato que acompanha o candidato.
+RAIZ_REPO = Path(__file__).resolve().parents[2]
+MATRIZ_PADRAO = RAIZ_REPO / "release-setup" / "matriz-v0.6.0.json"
+
+# Sentinela: "nao informado" usa a matriz do repo; `None` explicito reprova.
+_AUTO = object()
 
 # Formato grafico obrigatorio por plataforma/arquitetura prometida.
 FORMATOS_OBRIGATORIOS = {
@@ -108,6 +119,72 @@ def _eh_pre_release(versao: str) -> bool:
     return "-" in versao
 
 
+def carregar_matriz(caminho: Path | str | None) -> tuple[dict | None, Relatorio | None]:
+    """Le a matriz versionada do contrato.
+
+    Devolve `(matriz, None)` ou `(None, relatorio)` com o motivo. Matriz
+    ausente, ilegivel ou de outro contrato nao libera 0.6.0: escopo implicito
+    nunca equivale a escopo provado.
+    """
+    if caminho is None:
+        rel = Relatorio()
+        rel.adicionar("MATRIZ_AUSENTE", f"contrato {CONTRATO} exige matriz versionada")
+        return None, rel
+    p = Path(caminho)
+    if not p.is_file():
+        rel = Relatorio()
+        rel.adicionar("MATRIZ_AUSENTE", f"matriz '{p.name}' nao encontrada")
+        return None, rel
+    try:
+        dados = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        rel = Relatorio()
+        rel.adicionar("MATRIZ_INVALIDA", f"'{p.name}' nao e JSON legivel")
+        return None, rel
+    if not isinstance(dados, dict):
+        rel = Relatorio()
+        rel.adicionar("MATRIZ_INVALIDA", f"'{p.name}' nao e um objeto JSON")
+        return None, rel
+    if dados.get("contrato") != CONTRATO:
+        rel = Relatorio()
+        rel.adicionar(
+            "MATRIZ_INVALIDA",
+            f"contrato '{dados.get('contrato')}' nao e o do portao '{CONTRATO}'",
+        )
+        return None, rel
+    formatos = dados.get("formatos")
+    if not isinstance(formatos, list) or not formatos:
+        rel = Relatorio()
+        rel.adicionar("MATRIZ_INVALIDA", "matriz sem lista de formatos obrigatorios")
+        return None, rel
+    for entrada in formatos:
+        if (
+            not isinstance(entrada, dict)
+            or not entrada.get("plataforma")
+            or not entrada.get("arquitetura")
+            or not isinstance(entrada.get("formatos"), list)
+            or not entrada["formatos"]
+        ):
+            rel = Relatorio()
+            rel.adicionar("MATRIZ_INVALIDA", "entrada de formato incompleta na matriz")
+            return None, rel
+    atualizador = dados.get("atualizador")
+    if not isinstance(atualizador, dict) or not isinstance(atualizador.get("entradas"), list):
+        rel = Relatorio()
+        rel.adicionar("MATRIZ_INVALIDA", "matriz sem entradas do atualizador")
+        return None, rel
+    evidencias = dados.get("evidencias")
+    if (
+        not isinstance(evidencias, dict)
+        or not isinstance(evidencias.get("por_plataforma"), list)
+        or not isinstance(evidencias.get("gerais"), list)
+    ):
+        rel = Relatorio()
+        rel.adicionar("MATRIZ_INVALIDA", "matriz sem lista de evidencias exigidas")
+        return None, rel
+    return dados, None
+
+
 def _indice(artefatos: list[dict]) -> dict[tuple[str, str, str], dict]:
     idx: dict[tuple[str, str, str], dict] = {}
     for a in artefatos:
@@ -145,8 +222,22 @@ def avaliar(
     canal: str,
     artefatos_reais: dict[str, str],
     latest_estavel: str | None = None,
+    matriz: dict | None = None,
 ) -> Relatorio:
     rel = Relatorio()
+
+    if matriz is None:
+        matriz, erro = carregar_matriz(MATRIZ_PADRAO)
+        if erro is not None:
+            return erro
+    assert matriz is not None
+    formatos_obrigatorios = {
+        (e["plataforma"], e["arquitetura"]): tuple(e["formatos"])
+        for e in matriz["formatos"]
+    }
+    updater_alvos = tuple(matriz["atualizador"]["entradas"])
+    evidencias_por_plataforma = tuple(matriz["evidencias"]["por_plataforma"])
+    evidencias_gerais = tuple(matriz["evidencias"]["gerais"])
 
     if manifesto.get("contrato") != CONTRATO:
         rel.adicionar(
@@ -171,7 +262,7 @@ def avaliar(
     idx = _indice(artefatos)
     hashes_atuais = {a.get("sha256", "") for a in artefatos}
 
-    for (plataforma, arquitetura), formatos in FORMATOS_OBRIGATORIOS.items():
+    for (plataforma, arquitetura), formatos in formatos_obrigatorios.items():
         for formato in formatos:
             artefato = idx.get((plataforma, arquitetura, formato))
             alvo = f"{plataforma}/{arquitetura} {formato}"
@@ -192,7 +283,7 @@ def avaliar(
                 rel.adicionar("ASSINATURA_NAO_VERIFICADA", f"{alvo}: {motivo}")
 
     entradas = set((manifesto.get("atualizador") or {}).get("entradas") or [])
-    for alvo_updater in UPDATER_ALVOS:
+    for alvo_updater in updater_alvos:
         if alvo_updater not in entradas:
             rel.adicionar("UPDATER_INCOMPLETO", f"latest.json sem entrada '{alvo_updater}'")
 
@@ -201,9 +292,9 @@ def avaliar(
 
     exigidas: list[tuple[str, str | None]] = []
     for plataforma in ("windows", "linux", "macos"):
-        for tipo in EVIDENCIAS_POR_PLATAFORMA:
+        for tipo in evidencias_por_plataforma:
             exigidas.append((tipo, plataforma))
-    for tipo in EVIDENCIAS_GERAIS:
+    for tipo in evidencias_gerais:
         exigidas.append((tipo, None))
 
     for tipo, plataforma in exigidas:
@@ -249,6 +340,7 @@ def portao(
     canal: str,
     artefatos_reais: dict[str, str],
     latest_estavel: str | None = None,
+    matriz_path: Path | str | None | object = _AUTO,
 ) -> Relatorio:
     """Aplica o gate para `versao`; a serie 0.5.x mantem o proprio processo."""
     tupla = _tupla_versao(versao)
@@ -258,6 +350,16 @@ def portao(
         return rel
     if tupla < VERSAO_MINIMA:
         return Relatorio()
+
+    # A matriz versionada e exigida antes do manifesto: sem o contrato de
+    # escopo, um manifesto "completo" nao diz o que a release prometeu.
+    caminho_matriz = (
+        MATRIZ_PADRAO if matriz_path is _AUTO else cast("Path | str | None", matriz_path)
+    )
+    matriz, erro_matriz = carregar_matriz(caminho_matriz)
+    if erro_matriz is not None:
+        return erro_matriz
+    assert matriz is not None
 
     if manifesto_path is None:
         rel = Relatorio()
@@ -283,6 +385,7 @@ def portao(
         canal=canal,
         artefatos_reais=artefatos_reais,
         latest_estavel=latest_estavel,
+        matriz=matriz,
     )
     # Manifesto valido de OUTRA versao nao prova nada sobre esta.
     if str(manifesto.get("versao", "")) != _normalizar_versao(versao):
@@ -308,6 +411,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Portao de release do Garra Setup v0.6.0")
     ap.add_argument("--versao", required=True)
     ap.add_argument("--manifesto", default=None)
+    ap.add_argument(
+        "--matriz",
+        default=None,
+        help="matriz versionada do contrato (default: release-setup/matriz-v0.6.0.json)",
+    )
     ap.add_argument("--canal", default="stable", choices=("stable", "rc"))
     ap.add_argument("--artefatos", default=None, help="diretorio com os pacotes publicados")
     ap.add_argument("--latest-json", default=None)
@@ -335,6 +443,7 @@ def main(argv: list[str] | None = None) -> int:
         canal=args.canal,
         artefatos_reais=artefatos_reais,
         latest_estavel=latest_estavel,
+        matriz_path=_AUTO if args.matriz is None else args.matriz,
     )
     print(rel.render())
     return 0 if rel.ok else 1
