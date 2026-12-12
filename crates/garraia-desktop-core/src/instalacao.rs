@@ -421,6 +421,8 @@ mod download_tests;
 #[cfg(test)]
 mod execucao_tests;
 #[cfg(test)]
+mod executor_sistema_tests;
+#[cfg(test)]
 mod hardware_sondagem_tests;
 #[cfg(test)]
 mod hardware_tests;
@@ -484,6 +486,7 @@ pub mod catalogo;
 pub mod download;
 pub mod download_casca;
 pub mod execucao;
+pub mod executor_sistema;
 pub mod hardware;
 pub mod macos_dmg;
 pub mod modelo_local;
