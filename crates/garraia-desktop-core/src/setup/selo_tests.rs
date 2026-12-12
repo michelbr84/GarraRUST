@@ -127,3 +127,135 @@ fn contexto_do_teste_usa_a_revisao_e_a_identidade_atuais() {
     assert_eq!(ctx.revisao_config, revisao_das_escolhas(&e));
     assert_eq!(ctx.agora, 1_000);
 }
+
+/// Revisao recalculada a partir de cada campo das escolhas, para provar que
+/// nenhum deles e ignorado pela derivacao explicita.
+#[test]
+fn revisao_muda_com_cada_campo_das_escolhas() {
+    let base = escolhas();
+    let r = revisao_das_escolhas(&base);
+
+    let mut variantes: Vec<(&str, Escolhas)> = Vec::new();
+    let mut e = base.clone();
+    e.intencao = Intencao::Atualizar;
+    variantes.push(("intencao", e));
+    let mut e = base.clone();
+    e.idioma = Idioma::En;
+    variantes.push(("idioma", e));
+    let mut e = base.clone();
+    e.destino.modelos = e.destino.dados.join("modelos-2");
+    variantes.push(("destino.modelos", e));
+    let mut e = base.clone();
+    e.backend = Backend::Local {
+        modelo: "gpt-5".to_string(),
+    };
+    variantes.push(("backend local", e));
+    let mut e = base.clone();
+    e.identidade.nome = "Garrinha".to_string();
+    variantes.push(("identidade.nome", e));
+    let mut e = base.clone();
+    e.identidade.prompt = Some("seja breve".to_string());
+    variantes.push(("identidade.prompt", e));
+    let mut e = base.clone();
+    e.identidade.prompt_padrao = true;
+    variantes.push(("identidade.prompt_padrao", e));
+    let mut e = base.clone();
+    e.credencial_provedor = true;
+    variantes.push(("credencial_provedor", e));
+    let mut e = base.clone();
+    e.credencial_canal = true;
+    variantes.push(("credencial_canal", e));
+
+    for (campo, v) in &variantes {
+        assert_ne!(
+            r,
+            revisao_das_escolhas(v),
+            "trocar {campo} tem de mudar a revisao da configuracao"
+        );
+    }
+}
+
+/// O mesmo modelo em backends diferentes e outra configuracao: a fronteira
+/// entre os campos nao pode ser ambigua.
+#[test]
+fn revisao_distingue_backend_com_o_mesmo_modelo() {
+    let mut online = escolhas();
+    online.backend = Backend::Online {
+        modelo: "m".to_string(),
+    };
+    let mut local = online.clone();
+    local.backend = Backend::Local {
+        modelo: "m".to_string(),
+    };
+    assert_ne!(revisao_das_escolhas(&online), revisao_das_escolhas(&local));
+
+    // Nome "ab" sem prompt vs nome "a" com prompt "b": prefixo de tamanho
+    // impede que dois documentos diferentes produzam os mesmos bytes.
+    let mut a = escolhas();
+    a.identidade.nome = "ab".to_string();
+    let mut b = escolhas();
+    b.identidade.nome = "a".to_string();
+    b.identidade.prompt = Some("b".to_string());
+    assert_ne!(revisao_das_escolhas(&a), revisao_das_escolhas(&b));
+}
+
+/// Regressao da revisao do #2199: com `serde_json` + `unwrap_or_default`, um
+/// destino com bytes fora de UTF-8 (aceito por `Destino::validar` no Unix)
+/// fazia toda configuracao virar o hash do vazio, e `ConfiguracaoMovida`
+/// nunca disparava.
+#[cfg(unix)]
+#[test]
+fn revisao_com_destino_fora_de_utf8_ainda_distingue_configuracoes() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let raiz = std::path::Path::new(OsStr::from_bytes(b"/tmp/garra-\xff"));
+    let destino = Destino::novo(raiz.join("prog"), raiz.join("dados"), raiz.join("modelos"))
+        .expect("caminho absoluto fora de UTF-8 e destino valido no Unix");
+    let base = Escolhas::nova(Intencao::Instalar, destino);
+    base.validar().expect("escolhas validas");
+
+    let mut outro_modelo = base.clone();
+    outro_modelo.backend = Backend::Online {
+        modelo: "gpt-5".to_string(),
+    };
+    assert_ne!(
+        revisao_das_escolhas(&base),
+        revisao_das_escolhas(&outro_modelo),
+        "destino fora de UTF-8 nao pode apagar a diferenca entre configuracoes"
+    );
+
+    let vazio: String = {
+        let d = <sha2::Sha256 as sha2::Digest>::digest(b"");
+        d.iter().map(|b| format!("{b:02x}")).collect::<String>()[..32].to_string()
+    };
+    assert_ne!(
+        revisao_das_escolhas(&base),
+        vazio,
+        "a revisao nunca pode cair no hash do documento vazio"
+    );
+}
+
+/// Contrato do idioma (#2092, item 3 da revisao do #2199): o idioma nao
+/// reabre etapa do Setup, mas entra na revisao porque vira
+/// `agent.persona_lang`, e a persona muda o prompt que respondeu.
+#[test]
+fn idioma_nao_reabre_etapa_mas_muda_a_revisao() {
+    let base = escolhas();
+    let mut outro = base.clone();
+    outro.idioma = Idioma::Fr;
+    assert!(
+        outro.divergencias(&base).is_empty(),
+        "trocar so o idioma nao reabre etapa nenhuma"
+    );
+    assert_ne!(
+        outro.config_efetiva().idioma,
+        base.config_efetiva().idioma,
+        "o idioma chega ao config efetivo como persona_lang"
+    );
+    assert_ne!(
+        revisao_das_escolhas(&base),
+        revisao_das_escolhas(&outro),
+        "a prova coletada com outra persona nao descreve a configuracao atual"
+    );
+}
