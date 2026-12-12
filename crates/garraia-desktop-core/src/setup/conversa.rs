@@ -270,6 +270,31 @@ pub fn desfecho_de_prova(
     }
 }
 
+/// Monta o [`Contexto`] que a evidencia precisa descrever, a partir das
+/// escolhas efetivas, da identidade da instalacao ([`super::selo`]) e da
+/// versao do programa em execucao.
+///
+/// O `chat` autorizado vem de quem fez o pareamento do canal — o Setup o
+/// conhece antes do teste; usar o chat da propria evidencia seria circular e
+/// aceitaria resposta de qualquer conversa.
+pub fn contexto_para_teste(
+    escolhas: &super::escolhas::Escolhas,
+    instalacao: &str,
+    versao_programa: &str,
+    chat: &str,
+    agora: u64,
+) -> Contexto {
+    Contexto {
+        canal: escolhas.canal,
+        chat: chat.to_string(),
+        backend: escolhas.backend.clone(),
+        versao_programa: versao_programa.to_string(),
+        instalacao: instalacao.to_string(),
+        revisao_config: super::selo::revisao_das_escolhas(escolhas),
+        agora,
+    }
+}
+
 /// Um identificador de teste emitido e ainda nao consumido.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Convite {

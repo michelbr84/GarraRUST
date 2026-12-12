@@ -197,6 +197,7 @@
     $('btn-verificar').addEventListener('click', verificar);
     $('btn-preparar').addEventListener('click', preparar);
     $('btn-canais-resumo').addEventListener('click', resumoDosCanais);
+    $('btn-canais-telegram-verificar').addEventListener('click', verificarBotDoTelegram);
     $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);
     lerNuvem();
     carregarCanais();
@@ -336,6 +337,46 @@
         'Não foi possível ler o resumo dos canais: ' + (erro && erro.message ? erro.message : erro) + '.',
       );
       mostrar($('canais-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  // ---- Bot do Telegram (#2091, S86) --------------------------------------
+  // A tela nao valida o token: manda para `setup_canais_verificar_telegram`
+  // (getMe real na casca) e mostra o @usuario do bot confirmado. Regra travada
+  // pelos testes: o token digitado nunca volta para a tela — nem no sucesso,
+  // nem na mensagem de falha.
+
+  async function verificarBotDoTelegram() {
+    const botao = $('btn-canais-telegram-verificar');
+    const campo = $('canais-telegram-token');
+    const token = String(campo.value || '').trim();
+    mostrar($('canais-telegram-erro'), false);
+    texto($('canais-telegram-erro'), '');
+    mostrar($('canais-telegram-resultado'), false);
+    if (!token) {
+      texto($('canais-telegram-erro'), 'Informe o token do bot antes de verificar.');
+      mostrar($('canais-telegram-erro'), true);
+      return;
+    }
+    botao.disabled = true;
+    try {
+      if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
+        throw new Error('interface sem a ponte do aplicativo');
+      }
+      const bot = await window.__TAURI__.core.invoke('setup_canais_verificar_telegram', {
+        token: token,
+      });
+      const usuario = bot && bot.usuario ? String(bot.usuario) : '';
+      texto($('canais-telegram-bot'), usuario ? 'Bot @' + usuario + ' confirmado.' : 'Bot confirmado.');
+      mostrar($('canais-telegram-resultado'), true);
+    } catch (erro) {
+      texto(
+        $('canais-telegram-erro'),
+        'Não foi possível verificar o token: ' + (erro && erro.message ? erro.message : erro) + '.',
+      );
+      mostrar($('canais-telegram-erro'), true);
     } finally {
       botao.disabled = false;
     }
