@@ -19,10 +19,12 @@
 
 use std::path::{Path, PathBuf};
 
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_shell::ShellExt;
 
 use garraia_config::ConfigLoader;
 use garraia_desktop_core::instalacao::canais;
+use garraia_desktop_core::instalacao::canais_pareamento;
 use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa};
 use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
@@ -501,4 +503,173 @@ pub async fn setup_conversa_validar(
         &versao,
         agora_segundos(),
     )
+}
+
+// ── WhatsApp na tela de canais (#2091, S89) ─────────────────────────────────
+
+/// Evento com cada linha NDJSON crua do sidecar de pareamento.
+const EVENTO_WA_NDJSON: &str = "setup://wa-ndjson";
+/// Evento com o snapshot do vínculo (fase/códigos/QR) pronto para desenho.
+const EVENTO_WA_ESTADO: &str = "setup://wa-estado";
+/// Evento de fim do processo de pareamento (`code`).
+const EVENTO_WA_FIM: &str = "setup://wa-fim";
+
+/// Estado gerenciado do pareamento de canais no Setup.
+///
+/// O vínculo é do core (puro, testado no CI); aqui só ficam o processo vivo e
+/// o snapshot compartilhado com as chamadas seguintes da mesma janela.
+#[derive(Default)]
+pub struct SetupState {
+    pareamento: std::sync::Mutex<Option<tauri_plugin_shell::process::CommandChild>>,
+    vinculo: std::sync::Mutex<Option<canais_pareamento::Vinculo>>,
+}
+
+/// Só a janela do Setup pareia: no Tauri v2 todo comando do app vale para
+/// toda janela local, e parear a partir de outra tela abriria uma ponte com
+/// a sessão de outra conta (mesma revisão do #1821/#1824 no assistente).
+fn so_da_janela_do_setup(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() == LABEL {
+        Ok(())
+    } else {
+        Err("este comando só roda na tela do Garra Setup".to_string())
+    }
+}
+
+/// Snapshot atual do vínculo, para a tela se redesenhar ao reabrir. `None`
+/// quando nenhum pareamento foi iniciado neste processo.
+#[tauri::command]
+pub fn setup_canais_whatsapp_estado(app: AppHandle) -> Option<canais_pareamento::Vista> {
+    let st = app.state::<SetupState>();
+    let guard = st.vinculo.lock().unwrap_or_else(|e| e.into_inner());
+    guard.as_ref().map(|v| v.vista())
+}
+
+/// Inicia (ou reinicia) o pareamento do WhatsApp na tela do Setup.
+///
+/// Lança o mesmo sidecar do assistente (`garra whatsapp link --machine`) e
+/// mantém o processo e o vínculo no estado gerenciado. Cada linha é emitida
+/// como `setup://wa-ndjson` (texto/log e matriz) e o snapshot como
+/// `setup://wa-estado`; o fim chega em `setup://wa-fim`.
+#[tauri::command]
+pub async fn setup_canais_whatsapp_iniciar(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    numero: String,
+    confirmo_externo: Option<bool>,
+) -> Result<canais_pareamento::Vista, String> {
+    so_da_janela_do_setup(&window)?;
+    // Valida o número ANTES de lançar processo: um erro de digitação não pode
+    // abrir um pareamento órfão.
+    let mut vinculo =
+        canais_pareamento::Vinculo::novo(&numero).map_err(|e| format!("número inválido: {e}"))?;
+    let liberado = crate::onboarding::guardar_config_alheia(
+        confirmo_externo,
+        garraia_desktop_core::config_alheia::Passo::Pareamento,
+    )?;
+    let (mut rx, child) = app
+        .shell()
+        .sidecar("garraia")
+        .map_err(|e| format!("sidecar garraia ausente: {e}"))?
+        .args(garraia_desktop_core::onboarding::args_pareamento(&liberado))
+        .spawn()
+        .map_err(|e| format!("falha ao iniciar o pareamento: {e}"))?;
+    #[cfg(windows)]
+    crate::gateway::contain_in_kill_on_close_job(&child);
+
+    vinculo.iniciar();
+    let pid = child.pid();
+    let vista = {
+        let st = app.state::<SetupState>();
+        let mut proc = st.pareamento.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(antigo) = proc.replace(child) {
+            let _ = antigo.kill();
+        }
+        let mut vg = st.vinculo.lock().unwrap_or_else(|e| e.into_inner());
+        // Reparear o MESMO número preserva o vínculo já concluído até um novo
+        // `done` confirmar; trocar de número começa um vínculo novo.
+        let mesmo_numero = vg.as_ref().is_some_and(|a| a.numero() == vinculo.numero());
+        if mesmo_numero {
+            let atual = vg.as_mut().expect("checado acima");
+            atual.iniciar();
+            atual.vista()
+        } else {
+            let vista = vinculo.vista();
+            *vg = Some(vinculo);
+            vista
+        }
+    };
+
+    let app_ev = app.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            match event {
+                tauri_plugin_shell::process::CommandEvent::Stdout(bytes) => {
+                    let Ok(texto) = String::from_utf8(bytes) else {
+                        continue;
+                    };
+                    for linha in texto.split('\n') {
+                        let linha = linha.trim();
+                        if linha.is_empty() {
+                            continue;
+                        }
+                        let _ = app_ev.emit(EVENTO_WA_NDJSON, linha);
+                        let Ok(evento) = serde_json::from_str::<
+                            garraia_desktop_core::onboarding::EventoNdjson,
+                        >(linha) else {
+                            continue;
+                        };
+                        let st = app_ev.state::<SetupState>();
+                        let snapshot = {
+                            let mut vg = st.vinculo.lock().unwrap_or_else(|e| e.into_inner());
+                            match vg.as_mut() {
+                                Some(v) => match v.aplicar(&evento) {
+                                    Ok(()) => Some(v.vista()),
+                                    // Evento atrasado/canal pulado: sem efeito.
+                                    Err(_) => None,
+                                },
+                                None => None,
+                            }
+                        };
+                        if let Some(vista) = snapshot {
+                            let _ = app_ev.emit(EVENTO_WA_ESTADO, vista);
+                        }
+                    }
+                }
+                tauri_plugin_shell::process::CommandEvent::Terminated(payload) => {
+                    let _ = app_ev.emit(EVENTO_WA_FIM, payload.code);
+                    let st = app_ev.state::<SetupState>();
+                    let mut proc = st.pareamento.lock().unwrap_or_else(|e| e.into_inner());
+                    if proc.as_ref().map(|c| c.pid()) == Some(pid) {
+                        *proc = None;
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+    });
+    Ok(vista)
+}
+
+/// Cancela o pareamento em andamento matando o processo. O vínculo anterior
+/// (se já havia um `done`) permanece; a matriz do QR sai da vista.
+#[tauri::command]
+pub fn setup_canais_whatsapp_cancelar(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<Option<canais_pareamento::Vista>, String> {
+    so_da_janela_do_setup(&window)?;
+    let st = app.state::<SetupState>();
+    {
+        let mut proc = st.pareamento.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(child) = proc.take() {
+            let _ = child.kill();
+        }
+    }
+    let mut vg = st.vinculo.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(v) = vg.as_mut() {
+        v.cancelar();
+        return Ok(Some(v.vista()));
+    }
+    Ok(None)
 }
