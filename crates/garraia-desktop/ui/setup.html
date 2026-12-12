@@ -193,6 +193,27 @@
       Preparar atualização
     </button>
 
+    <h2>Baixar e instalar</h2>
+    <p>
+      O download pode ser retomado e cancelado; o que já veio fica guardado
+      para a próxima tentativa. Nada é executado antes do checksum conferir.
+    </p>
+
+    <div class="cards hidden" id="download" data-testid="download" aria-live="polite">
+      <div class="card">
+        <span class="rotulo">Download</span>
+        <span class="detalhe" id="download-texto" data-testid="download-texto"></span>
+        <progress id="download-barra" max="100" value="0" style="width: 100%"></progress>
+      </div>
+    </div>
+
+    <div class="status hidden" id="download-status" data-testid="download-status" role="status"></div>
+    <div class="erro hidden" id="download-erro" data-testid="download-erro" role="alert"></div>
+
+    <button class="btn-primario hidden" id="btn-download-cancelar" data-testid="btn-download-cancelar">
+      Cancelar download
+    </button>
+
     <h2>Canais</h2>
     <p>
       O chat do aplicativo sempre funciona. Marque Telegram ou WhatsApp se

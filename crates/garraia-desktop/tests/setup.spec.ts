@@ -570,3 +570,112 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     await expect(page.getByTestId('btn-nuvem-atualizar')).toBeEnabled();
   });
 });
+
+/**
+ * Download do artefato (#2085, S02) — progresso, cancelamento e falha
+ * acionável na própria janela do Setup. O comando `setup_download_iniciar`
+ * já existe; esta fatia é a tela que o chama, escuta `setup://download` e
+ * oferece cancelar sem terminal.
+ */
+async function instalarTauriComDownloadControlado(page: Page) {
+  await instalarTauriFalso(page);
+  await page.addInitScript(() => {
+    const w = window as unknown as {
+      __TAURI__: { core: { invoke: (c: string, a?: unknown) => Promise<unknown> }; event: unknown };
+      __ev: Record<string, (e: { payload: unknown }) => void>;
+      __dl: { resolver: (v: unknown) => void; rejeitar: (e: unknown) => void; pedido?: unknown };
+    };
+    w.__ev = {};
+    w.__dl = { resolver: () => {}, rejeitar: () => {} };
+    w.__TAURI__.event = {
+      listen(nome: string, cb: (e: { payload: unknown }) => void) {
+        w.__ev[nome] = cb;
+        return Promise.resolve(() => {});
+      },
+    };
+    const original = w.__TAURI__.core.invoke;
+    w.__TAURI__.core.invoke = (cmd: string, args?: unknown) => {
+      if (cmd === 'setup_download_iniciar') {
+        w.__dl.pedido = args;
+        return new Promise((resolver, rejeitar) => {
+          w.__dl.resolver = resolver;
+          w.__dl.rejeitar = rejeitar;
+        });
+      }
+      return original(cmd, args);
+    };
+  });
+}
+
+test('download mostra progresso, cancela uma vez e conclui verificado', async ({ page }) => {
+  await instalarTauriComDownloadControlado(page);
+  await page.goto(PAGE_URL);
+
+  await expect(page.getByTestId('download')).toBeHidden();
+  await page.evaluate(() => {
+    (window as unknown as { setupDownloadIniciar: (p: unknown) => void }).setupDownloadIniciar({
+      url: 'https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/garraia-linux-x86_64',
+      parcial: '/tmp/garraia.part',
+      destino: '/tmp/garraia',
+      total: 2000,
+    });
+  });
+
+  await expect(page.getByTestId('download')).toBeVisible();
+  await expect(page.getByTestId('download-status')).toBeVisible();
+
+  await page.evaluate(() => {
+    const w = window as unknown as { __ev: Record<string, (e: unknown) => void> };
+    w.__ev['setup://download']({ payload: { baixados: 500, total: 2000 } });
+  });
+  await expect(page.getByTestId('download-texto')).toContainText('500 B de 2.0 kB');
+  await expect(page.getByTestId('download-texto')).toContainText('25%');
+
+  await page.getByTestId('btn-download-cancelar').click();
+  await expect(page.getByTestId('download-status')).toContainText('Cancelando');
+  await expect(page.getByTestId('btn-download-cancelar')).toBeDisabled();
+
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+  );
+  expect(invokes.filter((i) => i.cmd === 'setup_download_cancelar')).toHaveLength(1);
+
+  await page.evaluate(() => {
+    const w = window as unknown as { __dl: { resolver: (v: unknown) => void } };
+    w.__dl.resolver({ codigo: 'baixado', bytes: 2000, total: 2000, retomou: true, verificado: true });
+  });
+  await expect(page.getByTestId('download-status')).toContainText('verificado');
+  await expect(page.getByTestId('download-status')).toContainText('retomado');
+  await expect(page.getByTestId('btn-download-cancelar')).toBeHidden();
+});
+
+test('falha do download preserva o parcial e mostra a acao sem terminal', async ({ page }) => {
+  await instalarTauriComDownloadControlado(page);
+  await page.goto(PAGE_URL);
+
+  await page.evaluate(() => {
+    (window as unknown as { setupDownloadIniciar: (p: unknown) => void }).setupDownloadIniciar({
+      url: 'https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/garraia-linux-x86_64',
+      parcial: '/tmp/garraia.part',
+      destino: '/tmp/garraia',
+      total: 4000,
+    });
+  });
+
+  await page.evaluate(() => {
+    const w = window as unknown as { __dl: { rejeitar: (e: unknown) => void } };
+    w.__dl.rejeitar({
+      codigo: 'sem_espaco',
+      mensagem: 'Precisa de 4000 bytes e só há 1000 livres',
+      acao: 'libere espaço em disco',
+      bytes: 1500,
+      total: 4000,
+    });
+  });
+
+  await expect(page.getByTestId('download-erro')).toBeVisible();
+  await expect(page.getByTestId('download-erro')).toContainText('Precisa de 4000 bytes');
+  await expect(page.getByTestId('download-erro')).toContainText('libere espaço em disco');
+  await expect(page.getByTestId('download-texto')).toContainText('1.5 kB de 4.0 kB');
+  await expect(page.getByTestId('btn-download-cancelar')).toBeEnabled();
+});

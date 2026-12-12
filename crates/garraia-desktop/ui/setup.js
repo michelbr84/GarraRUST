@@ -483,4 +483,108 @@
       botao.disabled = false;
     }
   }
+
+  // ---- Download do artefato (#2085, S02) ---------------------------------
+  // A tela não monta URL nem checksum: recebe o pedido do fluxo do Setup e
+  // chama `setup_download_iniciar`. O progresso chega pelo evento
+  // `setup://download`; cancelar usa `setup_download_cancelar` e deixa claro
+  // que o parcial fica para a próxima tentativa. Falha mostra a mensagem e a
+  // ação do core (ex.: liberar espaço), nunca um "erro inesperado".
+
+  let baixando = false;
+
+  function bytes(valor) {
+    const n = Number(valor) || 0;
+    if (n < 1000) return n + ' B';
+    if (n < 1e6) return (n / 1e3).toFixed(1) + ' kB';
+    if (n < 1e9) return (n / 1e6).toFixed(1) + ' MB';
+    return (n / 1e9).toFixed(1) + ' GB';
+  }
+
+  function pintarProgresso(baixados, total) {
+    const t = Number(total) || 0;
+    const b = Number(baixados) || 0;
+    const pct = t > 0 ? Math.min(100, Math.round((b * 100) / t)) : 0;
+    texto($('download-texto'), bytes(b) + ' de ' + bytes(t) + ' (' + pct + '%)');
+    $('download-barra').value = pct;
+  }
+
+  function mostrarErroDownload(mensagem, acao, baixados, total) {
+    texto(
+      $('download-erro'),
+      mensagem + (acao ? ' — ' + acao + '.' : '.'),
+    );
+    mostrar($('download-erro'), true);
+    if (baixados != null && total != null) pintarProgresso(baixados, total);
+  }
+
+  async function cancelarDownload() {
+    if (!baixando) return;
+    const botao = $('btn-download-cancelar');
+    botao.disabled = true;
+    texto($('download-status'), 'Cancelando o download; o que já veio fica para a próxima tentativa…');
+    mostrar($('download-status'), true);
+    try {
+      if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
+        throw new Error('interface sem a ponte do aplicativo');
+      }
+      await window.__TAURI__.core.invoke('setup_download_cancelar');
+    } catch (erro) {
+      mostrarErroDownload(
+        'Não foi possível cancelar: ' + (erro && erro.message ? erro.message : erro),
+        'feche a janela e abra o Garra de novo',
+      );
+    }
+  }
+
+  async function iniciarDownload(pedido) {
+    const botao = $('btn-download-cancelar');
+    baixando = true;
+    mostrar($('download'), true);
+    mostrar($('download-erro'), false);
+    texto($('download-erro'), '');
+    mostrar(botao, true);
+    botao.disabled = false;
+    pintarProgresso(0, (pedido && pedido.total) || 0);
+    texto($('download-status'), 'Baixando o artefato oficial…');
+    mostrar($('download-status'), true);
+    try {
+      if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
+        throw new Error('interface sem a ponte do aplicativo');
+      }
+      const vista = await window.__TAURI__.core.invoke('setup_download_iniciar', pedido || {});
+      baixando = false;
+      mostrar(botao, false);
+      pintarProgresso(vista && vista.bytes, vista && vista.total);
+      const partes = ['Download ' + (vista && vista.verificado ? 'verificado' : 'concluído')];
+      if (vista && vista.retomou) partes.push('retomado do parcial');
+      texto($('download-status'), partes.join(' · '));
+    } catch (erro) {
+      baixando = false;
+      const vista = erro && typeof erro === 'object' ? erro : {};
+      mostrarErroDownload(
+        'O download falhou: ' + (vista.mensagem || (erro && erro.message) || String(erro)),
+        vista.acao,
+        vista.bytes,
+        vista.total,
+      );
+      texto($('download-status'), 'Download interrompido.');
+      botao.disabled = false;
+    }
+  }
+
+  window.setupDownloadIniciar = iniciarDownload;
+
+  function ligarDownload() {
+    const botao = $('btn-download-cancelar');
+    botao.addEventListener('click', cancelarDownload);
+    if (window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen) {
+      window.__TAURI__.event.listen('setup://download', function (evento) {
+        const p = (evento && evento.payload) || {};
+        pintarProgresso(p.baixados, p.total);
+      });
+    }
+  }
+
+  window.addEventListener('DOMContentLoaded', ligarDownload);
 })();
