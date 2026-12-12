@@ -630,6 +630,308 @@
     }
   }
 
+  // ---- Download do artefato (#2085, S02) ---------------------------------
+  // A tela não monta URL nem checksum: recebe o pedido do fluxo do Setup e
+  // chama `setup_download_iniciar`. O progresso chega pelo evento
+  // `setup://download`; cancelar usa `setup_download_cancelar` e deixa claro
+  // que o parcial fica para a próxima tentativa. Falha mostra a mensagem e a
+  // ação do core (ex.: liberar espaço), nunca um "erro inesperado".
+
+  let baixando = false;
+
+  function bytes(valor) {
+    const n = Number(valor) || 0;
+    if (n < 1000) return n + ' B';
+    if (n < 1e6) return (n / 1e3).toFixed(1) + ' kB';
+    if (n < 1e9) return (n / 1e6).toFixed(1) + ' MB';
+    return (n / 1e9).toFixed(1) + ' GB';
+  }
+
+  function pintarProgresso(baixados, total) {
+    const tam = Number(total) || 0;
+    const b = Number(baixados) || 0;
+    const pct = tam > 0 ? Math.min(100, Math.round((b * 100) / tam)) : 0;
+    texto($('download-texto'), t('dl_progresso', { feito: bytes(b), total: bytes(tam), pct: pct }));
+    $('download-barra').value = pct;
+  }
+
+  function mostrarErroDownload(mensagem, acao, baixados, total) {
+    texto(
+      $('download-erro'),
+      mensagem + (acao ? ' — ' + acao + '.' : '.'),
+    );
+    mostrar($('download-erro'), true);
+    if (baixados != null && total != null) pintarProgresso(baixados, total);
+  }
+
+  async function cancelarDownload() {
+    if (!baixando) return;
+    const botao = $('btn-download-cancelar');
+    botao.disabled = true;
+    texto($('download-status'), t('dl_cancelando'));
+    mostrar($('download-status'), true);
+    try {
+      if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
+        throw new Error('interface sem a ponte do aplicativo');
+      }
+      await window.__TAURI__.core.invoke('setup_download_cancelar');
+    } catch (erro) {
+      mostrarErroDownload(
+        t('erro_cancelar_download', {
+          msg: erro && erro.message ? erro.message : erro,
+        }),
+        t('dl_acao_reabrir'),
+      );
+    }
+  }
+
+  async function iniciarDownload(pedido) {
+    const botao = $('btn-download-cancelar');
+    baixando = true;
+    mostrar($('download'), true);
+    mostrar($('download-erro'), false);
+    texto($('download-erro'), '');
+    mostrar(botao, true);
+    botao.disabled = false;
+    pintarProgresso(0, (pedido && pedido.total) || 0);
+    texto($('download-status'), t('dl_status'));
+    mostrar($('download-status'), true);
+    try {
+      if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
+        throw new Error('interface sem a ponte do aplicativo');
+      }
+      const vista = await window.__TAURI__.core.invoke('setup_download_iniciar', pedido || {});
+      baixando = false;
+      mostrar(botao, false);
+      pintarProgresso(vista && vista.bytes, vista && vista.total);
+      const partes = [t(vista && vista.verificado ? 'dl_ok_verificado' : 'dl_ok_concluido')];
+      if (vista && vista.retomou) partes.push(t('dl_retomado'));
+      texto($('download-status'), partes.join(' · '));
+      if (vista && vista.verificado && pedido && pedido.destino) {
+        liberarInstalacao(pedido);
+      }
+    } catch (erro) {
+      baixando = false;
+      const vista = erro && typeof erro === 'object' ? erro : {};
+      mostrarErroDownload(
+        t('erro_download', {
+          msg: vista.mensagem || (erro && erro.message) || String(erro),
+        }),
+        vista.acao,
+        vista.bytes,
+        vista.total,
+      );
+      texto($('download-status'), t('dl_interrompido'));
+      botao.disabled = false;
+    }
+  }
+
+  window.setupDownloadIniciar = iniciarDownload;
+
+  // ---- Artefato oficial (#2085, S94) -------------------------------------
+  // A tela não monta URL nem checksum: pede o pedido da release ao core
+  // (`setup_download_resolver`) e decide SÓ onde salvar, a partir das escolhas
+  // gravadas. Sem destino escolhido nada vai para a rede; o download recebe o
+  // parcial ao lado do destino para retomar de onde parou.
+
+  function sha256Curto(sha) {
+    const s = String(sha || '').toLowerCase();
+    return s.length > 12 ? s.slice(0, 12) + '…' : s;
+  }
+
+  function caminhosDoArtefato(escolhas, asset) {
+    const programa = escolhas && escolhas.destino && escolhas.destino.programa;
+    if (!programa) {
+      throw new Error('o destino da instalação ainda não foi escolhido no Setup');
+    }
+    const raiz = String(programa).replace(/[\\/]+$/, '');
+    const destino = raiz + '/' + asset;
+    return { destino: destino, parcial: destino + '.part' };
+  }
+
+  async function resolverArtefato() {
+    const botao = $('btn-download-resolver');
+    botao.disabled = true;
+    mostrar($('download-erro'), false);
+    texto($('download-erro'), '');
+    try {
+      if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
+        throw new Error('interface sem a ponte do aplicativo');
+      }
+      const escolhas = await window.__TAURI__.core.invoke('setup_escolhas_ler');
+      const programa = escolhas && escolhas.destino && escolhas.destino.programa;
+      if (!programa) {
+        throw new Error('o destino da instalação ainda não foi escolhido no Setup');
+      }
+      const pedido = await window.__TAURI__.core.invoke('setup_download_resolver');
+      const asset = pedido && pedido.asset;
+      if (!asset) {
+        throw new Error('a release não informou o arquivo desta plataforma');
+      }
+      const caminhos = caminhosDoArtefato(escolhas, asset);
+      texto(
+        $('download-artefato-texto'),
+        asset + ' · ' + bytes(pedido.total) + ' · sha256 ' + sha256Curto(pedido.sha256),
+      );
+      mostrar($('download-artefato'), true);
+      await iniciarDownload({
+        url: pedido.url,
+        parcial: caminhos.parcial,
+        destino: caminhos.destino,
+        total: pedido.total,
+        sha256: pedido.sha256,
+        asset: asset,
+        assinaturaUrl: pedido.assinatura_url || null,
+        base: programa,
+      });
+    } catch (erro) {
+      mostrarErroDownload(
+        'Não foi possível obter o artefato oficial: ' +
+          (erro && erro.message ? erro.message : erro),
+        'verifique sua conexão e tente de novo',
+      );
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  function ligarDownload() {
+    const botao = $('btn-download-cancelar');
+    botao.addEventListener('click', cancelarDownload);
+    $('btn-download-resolver').addEventListener('click', resolverArtefato);
+    if (window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen) {
+      window.__TAURI__.event.listen('setup://download', function (evento) {
+        const p = (evento && evento.payload) || {};
+        pintarProgresso(p.baixados, p.total);
+      });
+    }
+  }
+
+  window.addEventListener('DOMContentLoaded', ligarDownload);
+
+  // ---- Instalação do artefato baixado (#2085, S103) ----------------------
+  // Dois cliques, nunca um: `setup_instalacao_preparar` confere a assinatura
+  // publicada e devolve a ação autenticada; `setup_instalacao_executar` só é
+  // oferecido quando essa ação não exige elevação. Ação com elevação fica
+  // explicitamente pendente do passo aprovado — a tela não contorna o núcleo.
+
+  let artefatoVerificado = null;
+  let acaoPreparada = null;
+
+  function liberarInstalacao(pedido) {
+    artefatoVerificado = {
+      asset: pedido.asset || '',
+      artefato: pedido.destino,
+      assinaturaUrl: pedido.assinaturaUrl || null,
+      base: pedido.base || null,
+    };
+    acaoPreparada = null;
+    mostrar($('instalar-acao'), false);
+    mostrar($('instalar-erro'), false);
+    texto($('instalar-erro'), '');
+    texto($('instalar-status'), '');
+    mostrar($('instalar-status'), false);
+    mostrar($('btn-instalar-executar'), false);
+    mostrar($('btn-instalar-preparar'), true);
+  }
+
+  function descreverAcao(acao) {
+    if (!acao) return '';
+    const argumentos = Array.isArray(acao.argumentos) ? acao.argumentos.join(' ') : '';
+    if (acao.tipo === 'rodar') {
+      return t('inst_acao_rodar', { programa: acao.programa, argumentos: argumentos });
+    }
+    if (acao.tipo === 'copiar') return t('inst_acao_copiar');
+    if (acao.tipo === 'montar') {
+      return t('inst_acao_montar', { programa: acao.programa, argumentos: argumentos });
+    }
+    return '';
+  }
+
+  async function prepararInstalacao() {
+    const botao = $('btn-instalar-preparar');
+    botao.disabled = true;
+    mostrar($('instalar-erro'), false);
+    texto($('instalar-erro'), '');
+    try {
+      if (!artefatoVerificado) {
+        throw new Error(t('erro_sem_artefato'));
+      }
+      const invoke = ponte();
+      const acao = await invoke('setup_instalacao_preparar', {
+        asset: artefatoVerificado.asset,
+        artefato: artefatoVerificado.artefato,
+        assinaturaUrl: artefatoVerificado.assinaturaUrl,
+      });
+      acaoPreparada = acao || null;
+      texto($('instalar-acao-texto'), descreverAcao(acaoPreparada));
+      mostrar($('instalar-acao'), true);
+      if (acaoPreparada && acaoPreparada.eleva) {
+        texto($('instalar-status'), t('inst_eleva'));
+        mostrar($('instalar-status'), true);
+        mostrar($('btn-instalar-executar'), false);
+      } else {
+        texto($('instalar-status'), t('inst_preparado'));
+        mostrar($('instalar-status'), true);
+        mostrar($('btn-instalar-executar'), true);
+      }
+    } catch (erro) {
+      acaoPreparada = null;
+      mostrar($('instalar-acao'), false);
+      mostrar($('btn-instalar-executar'), false);
+      mostrar($('instalar-status'), false);
+      texto(
+        $('instalar-erro'),
+        t('erro_instalar', { msg: erro && erro.message ? erro.message : erro }),
+      );
+      mostrar($('instalar-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  async function executarInstalacao() {
+    const botao = $('btn-instalar-executar');
+    botao.disabled = true;
+    mostrar($('instalar-erro'), false);
+    texto($('instalar-erro'), '');
+    texto($('instalar-status'), t('inst_executando'));
+    mostrar($('instalar-status'), true);
+    try {
+      if (!artefatoVerificado || !acaoPreparada) {
+        throw new Error(t('erro_sem_artefato'));
+      }
+      const invoke = ponte();
+      const executado = await invoke('setup_instalacao_executar', {
+        artefato: artefatoVerificado.artefato,
+        acao: acaoPreparada,
+        base: artefatoVerificado.base,
+      });
+      const tipo = executado && executado.tipo;
+      if (tipo === 'copiado') {
+        texto($('instalar-status'), t('inst_ok_copiado', { destino: executado.destino || '' }));
+      } else if (tipo === 'montado') {
+        texto($('instalar-status'), t('inst_ok_montado'));
+      } else {
+        texto($('instalar-status'), t('inst_ok_rodado'));
+      }
+    } catch (erro) {
+      texto(
+        $('instalar-erro'),
+        t('erro_instalar', { msg: erro && erro.message ? erro.message : erro }),
+      );
+      mostrar($('instalar-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  function ligarInstalacao() {
+    $('btn-instalar-preparar').addEventListener('click', prepararInstalacao);
+    $('btn-instalar-executar').addEventListener('click', executarInstalacao);
+  }
+
+  window.addEventListener('DOMContentLoaded', ligarInstalacao);
   // ---- Repintura ao trocar de idioma (#2086/S03) --------------------------
   // Trocar a lingua repinta o que ja estava na tela, nunca apaga resultado.
   function repintar() {

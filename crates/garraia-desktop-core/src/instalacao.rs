@@ -395,6 +395,10 @@ impl PreVoo {
 }
 
 #[cfg(test)]
+mod aplicacao_autenticada_tests;
+#[cfg(test)]
+mod aplicacao_tests;
+#[cfg(test)]
 mod artefato_tests;
 #[cfg(test)]
 mod assinatura_tests;
@@ -411,9 +415,13 @@ mod canais_tests;
 #[cfg(test)]
 mod catalogo_tests;
 #[cfg(test)]
+mod download_casca_tests;
+#[cfg(test)]
 mod download_tests;
 #[cfg(test)]
 mod execucao_tests;
+#[cfg(test)]
+mod executor_sistema_tests;
 #[cfg(test)]
 mod hardware_sondagem_tests;
 #[cfg(test)]
@@ -437,6 +445,10 @@ mod ollama_tests;
 #[cfg(test)]
 mod pacotes_linux_tests;
 #[cfg(test)]
+mod passo_execucao_tests;
+#[cfg(test)]
+mod passo_instalacao_tests;
+#[cfg(test)]
 mod plano_tests;
 #[cfg(test)]
 mod preservacao_tests;
@@ -448,6 +460,8 @@ mod provedor_prova_tests;
 mod provedor_requisicao_tests;
 #[cfg(test)]
 mod recuperacao_tests;
+#[cfg(test)]
+mod resolver_tests;
 #[cfg(test)]
 mod sonda_host_tests;
 #[cfg(test)]
@@ -461,6 +475,8 @@ mod verificacao_tests;
 #[cfg(test)]
 mod windows_tests;
 
+pub mod aplicacao;
+pub mod aplicacao_autenticada;
 pub mod artefato;
 pub mod assinatura;
 pub mod atalhos;
@@ -473,7 +489,9 @@ mod canais_pareamento_tests;
 pub mod canais_vista;
 pub mod catalogo;
 pub mod download;
+pub mod download_casca;
 pub mod execucao;
+pub mod executor_sistema;
 pub mod hardware;
 pub mod macos_dmg;
 pub mod modelo_local;
@@ -485,12 +503,15 @@ pub mod nuvem_vista;
 pub mod oauth;
 pub mod ollama;
 pub mod pacotes_linux;
+pub mod passo_execucao;
+pub mod passo_instalacao;
 pub mod plano;
 pub mod preservacao;
 pub mod provedor_online;
 pub mod provedor_prova;
 pub mod provedor_requisicao;
 pub mod recuperacao;
+pub mod resolver;
 pub mod sonda;
 pub mod sonda_host;
 pub mod trava;

@@ -3355,6 +3355,7 @@ dependencies = [
 name = "garraia-desktop-core"
 version = "0.5.4"
 dependencies = [
+ "garraia-setup-transport",
  "libc",
  "minisign-verify",
  "serde",
@@ -3567,6 +3568,15 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-normalization",
+]
+
+[[package]]
+name = "garraia-setup-transport"
+version = "0.5.4"
+dependencies = [
+ "reqwest 0.12.28",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

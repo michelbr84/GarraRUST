@@ -65,6 +65,13 @@ pub enum ErroArtefato {
     /// O conteúdo baixado não corresponde ao hash publicado.
     #[error("checksum mismatch: expected {esperado}, got {calculado}")]
     DigestDivergente { esperado: String, calculado: String },
+    /// O manifesto da release não é o JSON esperado.
+    #[error("invalid release manifest: {detalhe}")]
+    ManifestoInvalido { detalhe: String },
+    /// O manifesto não informa (ou informa zero para) o tamanho do asset —
+    /// sem total não há progresso nem retomada, então não vira pedido.
+    #[error("release manifest has no usable size for {nome}")]
+    TamanhoAusente { nome: String },
 }
 
 /// Um asset como o manifesto da release o descreve.
@@ -114,6 +121,45 @@ pub fn nome_asset(os: &str, arch: &str) -> Result<&'static str, ErroArtefato> {
 /// Nome do `.sha256` irmão: o nome completo do asset + `.sha256`.
 pub fn nome_checksum(asset: &str) -> String {
     format!("{asset}.sha256")
+}
+
+/// Nome da assinatura Minisign irmã: o nome completo do asset + `.sig`.
+///
+/// É a convenção que o pipeline de release publica; o passo de instalação
+/// exige essa assinatura antes de executar qualquer coisa.
+pub fn nome_assinatura(asset: &str) -> String {
+    format!("{asset}.sig")
+}
+
+/// URL canônica do `.sig` publicado, se a release trouxer um.
+///
+/// Ausência **não** é erro aqui: o download pode ser decidido antes e a
+/// recusa de executar sem prova de autoria acontece no passo de instalação
+/// (`AssinaturaAusente`). Presença, porém, segue a mesma regra do `.sha256`:
+/// unicidade e URL exatamente canônica da release.
+pub fn selecionar_assinatura(
+    assets: &[Asset],
+    tag: &str,
+    asset: &str,
+) -> Result<Option<String>, ErroArtefato> {
+    let nome = nome_assinatura(asset);
+    let do_sig: Vec<&Asset> = assets.iter().filter(|a| a.name == nome).collect();
+    match do_sig.len() {
+        0 => Ok(None),
+        1 => {
+            let sig = do_sig[0];
+            if !url_oficial(&sig.url, tag, &nome) {
+                return Err(ErroArtefato::UrlNaoOficial {
+                    url: sig.url.clone(),
+                });
+            }
+            Ok(Some(sig.url.clone()))
+        }
+        n => Err(ErroArtefato::AssetAmbiguo {
+            nome,
+            ocorrencias: n,
+        }),
+    }
 }
 
 /// A tag é um identificador de versão simples?

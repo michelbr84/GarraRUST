@@ -130,6 +130,14 @@ pub fn run() {
             // #2091 (S08): picker e resumo da etapa de canais, sem rede.
             setup::setup_canais_opcoes,
             setup::setup_canais_resumo,
+            // #2085 (S02): download do artefato — o comando delega ao
+            // transporte testado (`download_casca`) e emite `setup://download`.
+            setup::setup_download_iniciar,
+            setup::setup_download_cancelar,
+            setup::setup_download_resolver,
+            setup::setup_instalacao_preparar,
+            // #2085 (S100): executa a ação já preparada — sem elevação implícita.
+            setup::setup_instalacao_executar,
             setup::setup_canais_verificar_telegram,
             // #2092 (S09): convite/validacao do teste de conversa real.
             setup::setup_conversa_convidar,

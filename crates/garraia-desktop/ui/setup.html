@@ -211,6 +211,63 @@
       Preparar atualização
     </button>
 
+    <h2 data-i18n="dl_titulo">Baixar e instalar</h2>
+    <p data-i18n="dl_intro">
+      O download pode ser retomado e cancelado; o que já veio fica guardado
+      para a próxima tentativa. Nada é executado antes do checksum conferir.
+    </p>
+
+    <div class="cards hidden" id="download-artefato" data-testid="download-artefato" aria-live="polite">
+      <div class="card">
+        <span class="rotulo" data-i18n="dl_artefato">Artefato oficial</span>
+        <span class="detalhe" id="download-artefato-texto" data-testid="download-artefato-texto"></span>
+      </div>
+    </div>
+
+    <button class="btn-primario" id="btn-download-resolver" data-testid="btn-download-resolver" data-i18n="btn_dl_resolver">
+      Obter o artefato oficial
+    </button>
+
+    <div class="cards hidden" id="download" data-testid="download" aria-live="polite">
+      <div class="card">
+        <span class="rotulo" data-i18n="dl_rotulo">Download</span>
+        <span class="detalhe" id="download-texto" data-testid="download-texto"></span>
+        <progress id="download-barra" max="100" value="0" style="width: 100%"></progress>
+      </div>
+    </div>
+
+    <div class="status hidden" id="download-status" data-testid="download-status" role="status"></div>
+    <div class="erro hidden" id="download-erro" data-testid="download-erro" role="alert"></div>
+
+    <button class="btn-primario hidden" id="btn-download-cancelar" data-testid="btn-download-cancelar" data-i18n="btn_dl_cancelar">
+      Cancelar download
+    </button>
+
+    <h2 data-i18n="inst_titulo">Instalar</h2>
+    <p data-i18n="inst_intro">
+      A instalação só acontece com o artefato verificado e a assinatura
+      conferida; nada roda antes disso. Etapas que precisam de administrador
+      ficam para um passo aprovado, nunca escondidas num clique.
+    </p>
+
+    <button class="btn-primario hidden" id="btn-instalar-preparar" data-testid="btn-instalar-preparar" data-i18n="btn_inst_preparar">
+      Conferir a assinatura e preparar
+    </button>
+
+    <div class="cards hidden" id="instalar-acao" data-testid="instalar-acao" aria-live="polite">
+      <div class="card">
+        <span class="rotulo" data-i18n="inst_acao">Ação autenticada</span>
+        <span class="detalhe" id="instalar-acao-texto" data-testid="instalar-acao-texto"></span>
+      </div>
+    </div>
+
+    <button class="btn-primario hidden" id="btn-instalar-executar" data-testid="btn-instalar-executar" data-i18n="btn_inst_executar">
+      Instalar agora
+    </button>
+
+    <div class="status hidden" id="instalar-status" data-testid="instalar-status" role="status"></div>
+    <div class="erro hidden" id="instalar-erro" data-testid="instalar-erro" role="alert"></div>
+
     <h2 data-i18n="canais_titulo">Canais</h2>
     <p data-i18n="canais_intro">
       O chat do aplicativo sempre funciona. Marque Telegram ou WhatsApp se

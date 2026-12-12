@@ -1,0 +1,1 @@
+65053a0b75eb06fd2cdf3fd0b93ace027b83953fd1328b7856953a40ea477889  crates/garraia-desktop-core/src/instalacao/passo_execucao_tests.rs

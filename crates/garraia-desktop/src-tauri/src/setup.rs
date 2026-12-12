@@ -23,15 +23,24 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_shell::ShellExt;
 
 use garraia_config::ConfigLoader;
+use garraia_desktop_core::instalacao::aplicacao::Acao;
+use garraia_desktop_core::instalacao::artefato;
 use garraia_desktop_core::instalacao::canais;
 use garraia_desktop_core::instalacao::canais_pareamento;
 use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa};
+use garraia_desktop_core::instalacao::download_casca::{
+    self, ErroDownloadVista, Pedido, ProgressoDownload, VistaDownload,
+};
+use garraia_desktop_core::instalacao::executor_sistema;
 use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
 };
 use garraia_desktop_core::instalacao::nuvem::{self, Autorizacao};
 use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
+use garraia_desktop_core::instalacao::passo_execucao::{self, Executado};
+use garraia_desktop_core::instalacao::passo_instalacao;
+use garraia_desktop_core::instalacao::resolver::{self, FonteRelease, PedidoOficial};
 use garraia_desktop_core::instalacao::sonda_host::{HostReal, LeitorHost, RaizesHost, sondar};
 use garraia_desktop_core::instalacao::{nuvem_fluxo, nuvem_login};
 use garraia_desktop_core::setup::{
@@ -239,8 +248,252 @@ pub async fn setup_verificar_computador() -> Result<Diagnostico, String> {
     }
 }
 
-// ── Garra Cloud (#2090, S07) ────────────────────────────────────────────────
+// ── Download do artefato (#2085, S02) ───────────────────────────────────────
 
+/// Cancelamento do download em curso. Um por processo: o Setup baixa um
+/// artefato por vez e um botão "cancelar" ambíguo seria pior que nenhum.
+static CANCELAR_DOWNLOAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Baixa (ou retoma) o artefato e reporta progresso para a janela.
+///
+/// Toda a matriz de falhas — espaço, permissão, Range, corpo curto, checksum,
+/// cancelamento — está em `download_casca`, que roda nos gates normais. Este
+/// comando é só o adaptador: monta o pedido, liga o progresso a um evento e
+/// devolve a vista.
+#[tauri::command]
+pub async fn setup_download_iniciar(
+    app: tauri::AppHandle,
+    url: String,
+    parcial: String,
+    destino: String,
+    total: u64,
+    sha256: Option<String>,
+    espaco_livre: Option<u64>,
+) -> Result<VistaDownload, ErroDownloadVista> {
+    use std::sync::atomic::Ordering;
+    use tauri::Emitter;
+
+    CANCELAR_DOWNLOAD.store(false, Ordering::Relaxed);
+    let mut pedido = Pedido::novo(url, parcial, destino, total);
+    pedido.sha256 = sha256;
+    pedido.espaco_livre = espaco_livre;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        download_casca::baixar(&pedido, &CANCELAR_DOWNLOAD, |baixados, total| {
+            let _ = app.emit("setup://download", ProgressoDownload { baixados, total });
+        })
+    })
+    .await
+    .map_err(|e| ErroDownloadVista::interna(format!("download interrompido: {e}")))?
+}
+
+/// Pede o cancelamento. O parcial fica no disco e a próxima tentativa retoma.
+#[tauri::command]
+pub fn setup_download_cancelar() {
+    CANCELAR_DOWNLOAD.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+// ── Resolução do artefato oficial (#2085, S93) ──────────────────────────────
+
+/// Transporte real do manifesto e do `.sha256` no GitHub. A escolha do asset,
+/// a validação da URL e do digest continuam no core; aqui só há rede, e a
+/// mensagem de erro nunca carrega o corpo da resposta.
+struct GithubReleaseHttp;
+
+impl GithubReleaseHttp {
+    fn get(&self, url: &str) -> Result<String, String> {
+        let cliente = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(20))
+            .user_agent(concat!("garra-desktop/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|_| "nao foi possivel preparar a consulta a release".to_owned())?;
+        let resposta = cliente.get(url).send().map_err(|e| {
+            if e.is_timeout() {
+                "a release oficial nao respondeu a tempo".to_owned()
+            } else if e.is_connect() {
+                "nao foi possivel conectar ao GitHub (rede/DNS/TLS)".to_owned()
+            } else {
+                "a consulta a release falhou antes da resposta".to_owned()
+            }
+        })?;
+        if !resposta.status().is_success() {
+            return Err(format!(
+                "a release oficial respondeu HTTP {}",
+                resposta.status().as_u16()
+            ));
+        }
+        resposta
+            .text()
+            .map_err(|_| "a resposta da release veio ilegivel".to_owned())
+    }
+}
+
+impl FonteRelease for GithubReleaseHttp {
+    fn manifesto(&self) -> Result<String, String> {
+        // `releases/latest` é a estável publicada: o Setup nunca oferece RC.
+        self.get(&format!(
+            "https://api.github.com/repos/{}/releases/latest",
+            artefato::REPOSITORIO
+        ))
+    }
+
+    fn checksum(&self, url: &str) -> Result<String, String> {
+        self.get(url)
+    }
+}
+
+/// Resolve o pedido do artefato oficial desta plataforma (#2085, S93).
+///
+/// Devolve asset, URL canônica, sha256 e total prontos para
+/// `setup_download_iniciar`. Nada é baixado nem gravado aqui; a tela decide
+/// onde salvar e chama o comando de download em seguida.
+#[tauri::command]
+pub async fn setup_download_resolver() -> Result<PedidoOficial, String> {
+    let tarefa = tauri::async_runtime::spawn_blocking(|| {
+        resolver::resolver_da_rede(
+            &GithubReleaseHttp,
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+        )
+    });
+    tarefa
+        .await
+        .map_err(|_| "a consulta a release foi interrompida".to_owned())?
+        .map_err(|e| e.to_string())
+}
+
+/// Ação de instalação pronta para a tela (#2085, S98).
+///
+/// Só descreve o que a casca fará depois — este comando **não** executa nem
+/// eleva nada. A execução ganha uma fatia própria (com o passo de elevação
+/// isolado), para que nenhum caminho desta tela rode pacote sem passar por aqui.
+#[derive(Debug, serde::Serialize)]
+#[serde(tag = "tipo", rename_all = "snake_case")]
+pub enum AcaoVista {
+    Rodar {
+        programa: String,
+        argumentos: Vec<String>,
+        eleva: bool,
+    },
+    Copiar {
+        executavel: bool,
+    },
+    Montar {
+        programa: String,
+        argumentos: Vec<String>,
+    },
+}
+
+impl AcaoVista {
+    fn de(acao: &Acao) -> Self {
+        match acao {
+            Acao::Rodar {
+                programa,
+                argumentos,
+                eleva,
+            } => AcaoVista::Rodar {
+                programa: programa.clone(),
+                argumentos: argumentos.clone(),
+                eleva: *eleva,
+            },
+            Acao::Copiar { executavel } => AcaoVista::Copiar {
+                executavel: *executavel,
+            },
+            Acao::Montar {
+                programa,
+                argumentos,
+            } => AcaoVista::Montar {
+                programa: programa.clone(),
+                argumentos: argumentos.clone(),
+            },
+        }
+    }
+}
+
+/// Prepara a instalação do artefato já baixado e assinado.
+///
+/// `assinatura` é o texto do `.sig` publicado; `None` (release sem `.sig`) é
+/// recusa explícita. Formato fora da convenção também recusa, antes de olhar a
+/// assinatura — assim a tela nunca exibe uma ação para um arquivo cujo
+/// procedimento é desconhecido.
+pub fn preparar_instalacao(
+    asset: &str,
+    artefato: &Path,
+    assinatura: Option<&str>,
+) -> Result<AcaoVista, String> {
+    passo_instalacao::preparar(asset, artefato, assinatura)
+        .map(|acao| AcaoVista::de(&acao))
+        .map_err(|e| e.to_string())
+}
+
+/// Comando da tela: busca o `.sig` quando o pedido traz a URL e devolve a ação
+/// autenticada. A recusa por assinatura ausente é a resposta correta — nunca um
+/// caminho alternativo.
+#[tauri::command]
+pub async fn setup_instalacao_preparar(
+    asset: String,
+    artefato: String,
+    assinatura_url: Option<String>,
+) -> Result<AcaoVista, String> {
+    let assinatura = match assinatura_url {
+        Some(url) => Some(
+            tauri::async_runtime::spawn_blocking(move || {
+                let cliente = reqwest::blocking::Client::builder()
+                    .timeout(std::time::Duration::from_secs(20))
+                    .user_agent(concat!("garra-desktop/", env!("CARGO_PKG_VERSION")))
+                    .build()
+                    .map_err(|_| "nao foi possivel preparar a consulta a assinatura".to_owned())?;
+                let resposta = cliente
+                    .get(&url)
+                    .send()
+                    .map_err(|_| "a assinatura oficial nao respondeu".to_owned())?;
+                if !resposta.status().is_success() {
+                    return Err(format!(
+                        "a assinatura oficial respondeu HTTP {}",
+                        resposta.status().as_u16()
+                    ));
+                }
+                resposta
+                    .text()
+                    .map_err(|_| "a assinatura veio ilegivel".to_owned())
+            })
+            .await
+            .map_err(|_| "a consulta a assinatura foi interrompida".to_owned())??,
+        ),
+        None => None,
+    };
+    preparar_instalacao(&asset, Path::new(&artefato), assinatura.as_deref())
+}
+
+/// Comando da tela: executa a ação já preparada e autenticada (#2085, S100).
+///
+/// A elevação **não** acontece aqui: `Rodar { eleva: true }` volta como erro
+/// (`ElevacaoNecessaria`) e a tela conduz o passo aprovado. Quando a ação é
+/// cópia e a tela não informou destino, ele é derivado do artefato sob a base
+/// do produto — a mesma regra do núcleo, sem caminho alternativo na casca.
+#[tauri::command]
+pub fn setup_instalacao_executar(
+    artefato: String,
+    acao: Acao,
+    destino: Option<String>,
+    base: Option<String>,
+) -> Result<Executado, String> {
+    let origem = Path::new(&artefato);
+    let destino = match (&acao, destino, base) {
+        (_, Some(destino), _) => Some(PathBuf::from(destino)),
+        (Acao::Copiar { .. }, None, Some(base)) => Some(
+            passo_execucao::destino_padrao(origem, Path::new(&base)).map_err(|e| e.to_string())?,
+        ),
+        (Acao::Copiar { .. }, None, None) => {
+            return Err("copia sem destino: informe o destino ou a base do produto".to_owned());
+        }
+        _ => None,
+    };
+    executor_sistema::executar_instalacao(origem, &acao, destino.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+// ── Garra Cloud (#2090, S07) ────────────────────────────────────────────────
 /// Uma sessão Cloud por processo: o fluxo é modal na janela do Setup, e duas
 /// conexões concorrentes na mesma instalação não têm significado.
 static SESSAO_NUVEM: std::sync::Mutex<Option<Sessao>> = std::sync::Mutex::new(None);
