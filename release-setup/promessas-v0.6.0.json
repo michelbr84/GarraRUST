@@ -1,0 +1,7 @@
+{
+  "contrato": "garra-setup/v0.6.0",
+  "descricao": "Promessas do Garra Setup completo (epico #2083). O manifesto de release repete estas listas e o portao setup_gate.py exige evidencia com cobertura de cada item: encurtar uma lista aqui reduz a promessa e precisa de decisao registrada do dono.",
+  "idiomas": ["pt", "en", "es", "fr"],
+  "modalidades": ["local", "online", "cloud"],
+  "canais": ["telegram", "whatsapp"]
+}

@@ -433,6 +433,8 @@ mod modelo_local_tests;
 #[cfg(test)]
 mod nuvem_fluxo_tests;
 #[cfg(test)]
+mod nuvem_login_tests;
+#[cfg(test)]
 mod nuvem_tests;
 #[cfg(test)]
 mod nuvem_vista_tests;
@@ -481,6 +483,9 @@ pub mod atalhos;
 pub mod atualizacao;
 pub mod callback;
 pub mod canais;
+pub mod canais_pareamento;
+#[cfg(test)]
+mod canais_pareamento_tests;
 pub mod canais_vista;
 pub mod catalogo;
 pub mod download;
@@ -492,6 +497,7 @@ pub mod macos_dmg;
 pub mod modelo_local;
 pub mod nuvem;
 pub mod nuvem_fluxo;
+pub mod nuvem_login;
 pub mod nuvem_sessao;
 pub mod nuvem_vista;
 pub mod oauth;

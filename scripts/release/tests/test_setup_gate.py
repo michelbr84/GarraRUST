@@ -289,6 +289,82 @@ class PortaoSetupTest(unittest.TestCase):
         texto = rel.render()
         self.assertNotIn("abc123", texto)
 
+    # --- matriz versionada do contrato (#2096) ---------------------------
+    # O escopo prometido (plataformas, formatos, alvos do updater, evidencias)
+    # mora num arquivo versionado do contrato, nao numa constante do codigo.
+    # Sem a matriz, 0.6.0 nao passa: escopo implicito nao e escopo provado.
+
+    def _portao_com_matriz(self, matriz_path, manifesto=None, versao="0.6.0"):
+        m = manifesto or manifesto_valido()
+        with tempfile.TemporaryDirectory() as td:
+            caminho = Path(td) / "setup-0.6.0.json"
+            caminho.write_text(json.dumps(m), encoding="utf-8")
+            return setup_gate.portao(
+                versao, caminho, canal="stable",
+                artefatos_reais=hashes_reais(m),
+                matriz_path=matriz_path,
+            )
+
+    def test_matriz_ausente_bloqueia_060(self):
+        rel = self._portao_com_matriz(None)
+        self.assertIn("MATRIZ_AUSENTE", codigos(rel))
+
+    def test_matriz_ilegivel_ou_de_outro_contrato_bloqueia(self):
+        with tempfile.TemporaryDirectory() as td:
+            raiz = Path(td)
+            quebrada = raiz / "quebrada.json"
+            quebrada.write_text("{nao-e-json", encoding="utf-8")
+            outro = raiz / "outro.json"
+            outro.write_text(json.dumps({"contrato": "garra-setup/v0.5"}), encoding="utf-8")
+            for alvo in (quebrada, outro):
+                rel = self._portao_com_matriz(alvo)
+                self.assertIn("MATRIZ_INVALIDA", codigos(rel), alvo.name)
+            ausente = self._portao_com_matriz(raiz / "nao-existe.json")
+            self.assertIn("MATRIZ_AUSENTE", codigos(ausente))
+
+    def test_matriz_e_a_fonte_do_escopo(self):
+        # Matriz sem rpm: o gate nao exige rpm (escopo vem do contrato
+        # versionado, nao de constante escondida no codigo).
+        m = manifesto_valido()
+        m["artefatos"] = [a for a in m["artefatos"] if a["formato"] != "rpm"]
+        vivos = {a["sha256"] for a in m["artefatos"]}
+        for ev in m["evidencias"]:
+            ev["artefatos_sha256"] = [h for h in ev["artefatos_sha256"] if h in vivos]
+        matriz = {
+            "contrato": "garra-setup/v0.6.0",
+            "formatos": [
+                {"plataforma": p, "arquitetura": a, "formatos": f}
+                for (p, a), f in setup_gate.FORMATOS_OBRIGATORIOS.items()
+                if "rpm" not in f
+            ],
+            "atualizador": {"entradas": list(setup_gate.UPDATER_ALVOS)},
+            "evidencias": {
+                "por_plataforma": list(setup_gate.EVIDENCIAS_POR_PLATAFORMA),
+                "gerais": list(setup_gate.EVIDENCIAS_GERAIS),
+            },
+        }
+        with tempfile.TemporaryDirectory() as td:
+            caminho = Path(td) / "matriz.json"
+            caminho.write_text(json.dumps(matriz), encoding="utf-8")
+            rel = self._portao_com_matriz(caminho, manifesto=m)
+        self.assertNotIn("ESCOPO_INCOMPLETO", codigos(rel))
+        self.assertTrue(rel.ok, [f.codigo for f in rel.falhas])
+
+    def test_matriz_versionada_do_repo_mantem_a_promessa_completa(self):
+        # A matriz que vai junto no repositorio nao pode encolher a promessa:
+        # todo formato documentado da v0.6.0 continua exigido.
+        matriz, erro = setup_gate.carregar_matriz(setup_gate.MATRIZ_PADRAO)
+        self.assertIsNone(erro, erro.render() if erro else None)
+        self.assertEqual(matriz["contrato"], setup_gate.CONTRATO)
+        exigidos = {
+            (e["plataforma"], e["arquitetura"], f)
+            for e in matriz["formatos"] for f in e["formatos"]
+        }
+        for (plataforma, arquitetura), formatos in setup_gate.FORMATOS_OBRIGATORIOS.items():
+            for formato in formatos:
+                self.assertIn((plataforma, arquitetura, formato), exigidos)
+        self.assertTrue(set(setup_gate.UPDATER_ALVOS).issubset(set(matriz["atualizador"]["entradas"])))
+
 
 if __name__ == "__main__":
     unittest.main()
