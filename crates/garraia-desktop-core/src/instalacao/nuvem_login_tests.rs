@@ -1,0 +1,276 @@
+//! #2090 (última milha): o retorno aceito entra na sessão que a tela desenha
+//! e cada falha do fluxo chega com estado próprio — nunca como "conectado".
+//!
+//! A casca Tauri abre o navegador e empresta o relógio; a ordem (porta antes
+//! da URL, retorno antes de consumir, falha em vez de conexão parcial) mora
+//! aqui, onde os gates normais rodam.
+
+use std::io::Write;
+use std::net::TcpStream;
+use std::time::Duration;
+
+use super::callback::ErroCallback;
+use super::nuvem::{Conexao, Estado};
+use super::nuvem_fluxo::{ErroFluxo, preparar};
+use super::nuvem_login::{abrir_no_navegador, aguardar, entrar, vista_de_erro_fluxo};
+use super::nuvem_sessao::Sessao;
+use super::oauth::ErroOauth;
+
+const BASE: &str = "https://cloud.garra.invalid";
+const STATE: &str = "estado-de-teste-123";
+const VERIFIER: &str = "verifier-de-teste-0123456789-abcdefghijklmnop";
+
+fn agora_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn navegador_volta(porta: u16, query: &str) {
+    let mut fluxo = TcpStream::connect(("127.0.0.1", porta)).expect("conectar na porta do retorno");
+    let pedido = format!("GET /callback?{query} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+    fluxo.write_all(pedido.as_bytes()).expect("enviar pedido");
+}
+
+#[test]
+fn retorno_aceito_entra_na_sessao_como_aguardando_conta() {
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let porta = fluxo.porta();
+    let espera =
+        std::thread::spawn(move || navegador_volta(porta, &format!("code=abc123&state={STATE}")));
+
+    let mut sessao = Sessao::nova();
+    let vista = entrar(fluxo, &mut sessao, Duration::from_secs(5)).expect("retorno aceito");
+    espera.join().expect("thread do navegador");
+
+    assert_eq!(vista.codigo, "aguardando_conta", "vista: {vista:?}");
+    assert!(!vista.conectada(), "login sozinho nao e conexao");
+    assert_eq!(sessao.vista().codigo, "aguardando_conta");
+}
+
+#[test]
+fn state_divergente_chega_a_tela_e_a_sessao_nao_conecta() {
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let porta = fluxo.porta();
+    let espera = std::thread::spawn(move || navegador_volta(porta, "code=abc123&state=outro"));
+
+    let mut sessao = Sessao::nova();
+    let erro = entrar(fluxo, &mut sessao, Duration::from_secs(5)).expect_err("retorno recusado");
+    espera.join().expect("thread do navegador");
+
+    assert_eq!(erro.codigo, "state_divergente", "vista: {erro:?}");
+    assert_eq!(erro.acao, Some("recomecar"));
+    assert_eq!(
+        sessao.vista().codigo,
+        "desconectado",
+        "sessao nao pode conectar"
+    );
+}
+
+#[test]
+fn sem_retorno_no_prazo_vira_expirado_com_recomecar() {
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let mut sessao = Sessao::nova();
+
+    let erro = entrar(fluxo, &mut sessao, Duration::from_millis(150)).expect_err("sem retorno");
+
+    assert_eq!(erro.codigo, "expirado", "vista: {erro:?}");
+    assert_eq!(erro.acao, Some("recomecar"));
+    assert_eq!(sessao.vista().codigo, "desconectado");
+}
+
+/// A porta de retorno é local (`127.0.0.1:0`): se ela não abre, o problema é
+/// deste computador, não do Garra Cloud. Mandar a pessoa "esperar o serviço"
+/// seria a mesma confusão que `nuvem_vista` existe para evitar.
+#[test]
+fn porta_local_indisponivel_nao_culpa_o_servico() {
+    let vista = vista_de_erro_fluxo(&ErroFluxo::Porta(ErroCallback::SemRetorno));
+    assert_ne!(vista.estado, Estado::Indisponivel);
+    assert_eq!(vista.codigo, "porta_local_indisponivel");
+    assert_eq!(vista.acao, Some("tentar_de_novo"));
+    assert!(
+        !vista.mensagem.contains("Garra Cloud está indisponível"),
+        "mensagem culpa o servico: {}",
+        vista.mensagem
+    );
+    assert!(
+        vista.mensagem.contains("neste computador"),
+        "mensagem precisa apontar o computador: {}",
+        vista.mensagem
+    );
+}
+
+#[test]
+fn verifier_recusado_vira_pedido_invalido_e_nao_culpa_o_servico() {
+    let vista = vista_de_erro_fluxo(&ErroFluxo::Verifier(ErroOauth::VerifierInvalido));
+    assert_eq!(vista.codigo, "pedido_invalido", "vista: {vista:?}");
+    assert_eq!(vista.acao, Some("recomecar"));
+    assert_ne!(vista.estado, Estado::Indisponivel);
+}
+
+#[test]
+fn adotar_substitui_a_conexao_anterior_sem_conectar() {
+    let primeira =
+        Conexao::iniciar(BASE, STATE, "desafio", agora_unix()).expect("primeira conexao");
+    let segunda =
+        Conexao::iniciar(BASE, "outro-estado-123", "desafio", agora_unix()).expect("segunda");
+
+    let mut sessao = Sessao::nova();
+    let vista = sessao.adotar(primeira);
+    assert_eq!(vista.codigo, "aguardando_navegador");
+    let vista = sessao.adotar(segunda);
+    assert_eq!(vista.codigo, "aguardando_navegador");
+    assert!(
+        !vista.conectada(),
+        "adotar pedido em andamento nunca conecta"
+    );
+}
+
+#[test]
+fn aguardar_devolve_a_conexao_para_a_casca_adotar_depois() {
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let porta = fluxo.porta();
+    let espera =
+        std::thread::spawn(move || navegador_volta(porta, &format!("code=abc123&state={STATE}")));
+
+    // A casca espera fora do mutex da sessao; so depois adota.
+    let conexao = aguardar(fluxo, Duration::from_secs(5)).expect("retorno aceito");
+    espera.join().expect("thread do navegador");
+
+    assert_eq!(conexao.estado(), Estado::AguardandoConta);
+    let mut sessao = Sessao::nova();
+    assert_eq!(sessao.adotar(conexao).codigo, "aguardando_conta");
+}
+
+#[test]
+fn abrir_no_navegador_espera_o_retorno_pelo_socket_real() {
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let abrir = |url: &str| -> std::io::Result<()> {
+        let porta: u16 = url
+            .split("127.0.0.1%3A")
+            .nth(1)
+            .and_then(|resto| resto.split("%2F").next())
+            .and_then(|p| p.parse().ok())
+            .expect("url com retorno loopback");
+        navegador_volta(porta, &format!("code=abc123&state={STATE}"));
+        Ok(())
+    };
+
+    let conexao = abrir_no_navegador(fluxo, abrir, Duration::from_secs(5)).expect("retorno aceito");
+
+    assert_eq!(conexao.estado(), Estado::AguardandoConta);
+}
+
+#[test]
+fn navegador_que_nao_abre_vira_acao_de_abrir_o_link_sem_esperar_prazo() {
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let abrir = |_: &str| -> std::io::Result<()> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "sem gerenciador de janelas",
+        ))
+    };
+
+    let vista =
+        abrir_no_navegador(fluxo, abrir, Duration::from_secs(30)).expect_err("navegador nao abriu");
+
+    assert_eq!(vista.codigo, "navegador_indisponivel", "vista: {vista:?}");
+    assert_eq!(vista.acao, Some("abrir_link"));
+    assert!(!vista.conectada());
+}
+
+/// Cancelar durante a espera do navegador (fora da trava) vence: o retorno
+/// que chega depois não é adotado e a sessão continua onde o usuário a deixou.
+#[test]
+fn cancelar_durante_a_espera_descarta_o_retorno() {
+    let mut sessao = Sessao::nova();
+    let reserva = sessao.reservar_login();
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let porta = fluxo.porta();
+    let espera = std::thread::spawn(move || aguardar(fluxo, Duration::from_secs(5)));
+    sessao.cancelar();
+    navegador_volta(porta, &format!("code=codigo-1&state={STATE}"));
+    let conexao = espera
+        .join()
+        .expect("thread")
+        .expect("retorno aceito pelo fluxo");
+    let vista = sessao
+        .adotar_reservado(reserva, conexao)
+        .expect_err("reserva cancelada nao adota");
+    assert_eq!(vista.estado, Estado::Cancelada, "vista: {vista:?}");
+    assert_eq!(sessao.vista().estado, Estado::Cancelada);
+}
+
+/// Enquanto o navegador não volta, a tela que reabre o estado vê o login em
+/// andamento — não "desconectado" com ação de conectar de novo.
+#[test]
+fn login_reservado_aparece_como_aguardando_navegador() {
+    let mut sessao = Sessao::nova();
+    let _reserva = sessao.reservar_login();
+    let vista = sessao.vista();
+    assert_eq!(vista.estado, Estado::Iniciada, "vista: {vista:?}");
+    assert_eq!(vista.codigo, "aguardando_navegador");
+}
+
+/// Cancelar um login que ainda espera o navegador é "cancelada", com a ação
+/// de recomeçar — não "desconectado", como se nada tivesse sido pedido.
+#[test]
+fn cancelar_login_em_espera_vira_cancelada() {
+    let mut sessao = Sessao::nova();
+    let _reserva = sessao.reservar_login();
+    let vista = sessao.cancelar();
+    assert_eq!(vista.estado, Estado::Cancelada, "vista: {vista:?}");
+    assert_eq!(vista.codigo, "cancelada");
+    assert_eq!(vista.acao, Some("recomecar"));
+}
+
+/// Login que falhou (prazo, navegador, porta) devolve a reserva: a sessão
+/// volta ao que era, sem ficar "aguardando navegador" para sempre.
+#[test]
+fn reserva_liberada_apos_falha_volta_ao_estado_anterior() {
+    let mut sessao = Sessao::nova();
+    let reserva = sessao.reservar_login();
+    sessao.liberar_reserva(reserva);
+    assert_eq!(sessao.vista().codigo, "desconectado");
+}
+
+/// Liberar uma reserva vencida não apaga o login mais novo em andamento.
+#[test]
+fn liberar_reserva_antiga_nao_toca_no_login_novo() {
+    let mut sessao = Sessao::nova();
+    let antiga = sessao.reservar_login();
+    let _nova = sessao.reservar_login();
+    sessao.liberar_reserva(antiga);
+    assert_eq!(sessao.vista().codigo, "aguardando_navegador");
+}
+
+/// Sem cancelar no meio, a reserva vale e o retorno entra como antes.
+#[test]
+fn reserva_valida_adota_o_retorno() {
+    let mut sessao = Sessao::nova();
+    let reserva = sessao.reservar_login();
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let porta = fluxo.porta();
+    let espera = std::thread::spawn(move || aguardar(fluxo, Duration::from_secs(5)));
+    navegador_volta(porta, &format!("code=codigo-1&state={STATE}"));
+    let conexao = espera.join().expect("thread").expect("retorno aceito");
+    let vista = sessao
+        .adotar_reservado(reserva, conexao)
+        .expect("reserva valida");
+    assert_eq!(vista.estado, Estado::AguardandoConta);
+}
+
+/// Um segundo login reservado invalida o primeiro: só o mais recente adota.
+#[test]
+fn login_mais_recente_invalida_o_anterior() {
+    let mut sessao = Sessao::nova();
+    let antiga = sessao.reservar_login();
+    let _nova = sessao.reservar_login();
+    let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let porta = fluxo.porta();
+    let espera = std::thread::spawn(move || aguardar(fluxo, Duration::from_secs(5)));
+    navegador_volta(porta, &format!("code=codigo-1&state={STATE}"));
+    let conexao = espera.join().expect("thread").expect("retorno aceito");
+    assert!(sessao.adotar_reservado(antiga, conexao).is_err());
+}

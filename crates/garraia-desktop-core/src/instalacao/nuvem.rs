@@ -152,15 +152,23 @@ fn material_de_url(valor: &str) -> bool {
 
 /// `https://host[:porta][/caminho]`, sem userinfo, consulta, fragmento, espaço
 /// ou caractere de controle. `https://garra.cloud@evil.example` levaria o
-/// navegador (e o `state`) para `evil.example`.
+/// navegador (e o `state`) para `evil.example`. Também recusa não-ASCII e os
+/// metacaracteres de shell (`& | ^ < > " ' % \``): a URL termina entregue a
+/// um processo do sistema para abrir o navegador, e nada legítimo numa base
+/// de serviço precisa deles.
 fn base_segura(base: &str) -> bool {
     let Some(resto) = base.strip_prefix("https://") else {
         return false;
     };
-    if base
-        .chars()
-        .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#' | '\\'))
-    {
+    if base.chars().any(|c| {
+        c.is_whitespace()
+            || c.is_control()
+            || !c.is_ascii()
+            || matches!(
+                c,
+                '?' | '#' | '\\' | '&' | '|' | '^' | '<' | '>' | '"' | '\'' | '`' | '%'
+            )
+    }) {
         return false;
     }
     let host = resto.split('/').next().unwrap_or("");

@@ -26,6 +26,8 @@ pub enum ErroFluxo {
     Contrato(#[from] ErroNuvem),
     #[error("o navegador nao voltou para o aplicativo: {0}")]
     SemRetorno(#[source] ErroCallback),
+    #[error("o navegador do sistema nao pode ser aberto: {0}")]
+    Navegador(#[source] std::io::Error),
 }
 
 /// Pedido de autorização pronto para ir ao navegador.

@@ -29,10 +29,11 @@ use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa
 use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
 };
-use garraia_desktop_core::instalacao::nuvem::Autorizacao;
+use garraia_desktop_core::instalacao::nuvem::{self, Autorizacao};
 use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
 use garraia_desktop_core::instalacao::sonda_host::{HostReal, LeitorHost, RaizesHost, sondar};
+use garraia_desktop_core::instalacao::{nuvem_fluxo, nuvem_login};
 use garraia_desktop_core::setup::{
     self, CheckpointSetup, Divergencia, Escolhas, EstadoEtapa, Etapa, Observacao, Setup,
 };
@@ -298,6 +299,84 @@ pub fn setup_nuvem_vincular(
 #[tauri::command]
 pub fn setup_nuvem_cancelar() -> Vista {
     com_sessao(|sessao| sessao.cancelar())
+}
+
+/// Prazo do retorno do navegador. Curto o bastante para o usuário ver a falha
+/// e recomeçar; longo o bastante para senha, 2FA e troca de conta.
+const PRAZO_LOGIN: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Abre a URL no navegador do sistema, sem esperar o processo terminar.
+///
+/// Não usa o plugin de shell: a URL é do retorno local e não precisa de
+/// permissão de execução na webview. Falha aqui vira `navegador_indisponivel`
+/// no core, com ação de abrir o link à mão.
+fn abrir_navegador(url: &str) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    let mut comando = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut comando = {
+        let mut c = std::process::Command::new("open");
+        c.arg(url);
+        c
+    };
+    // Sem `cmd /C start`: o `cmd` interpreta `&` como separador de comando,
+    // e a URL de autorização sempre tem `&` na consulta — ela chegaria cortada
+    // ao navegador, e o resto viraria comando. O `FileProtocolHandler` recebe
+    // a URL como argumento, sem shell no caminho.
+    #[cfg(target_os = "windows")]
+    let mut comando = {
+        let mut c = std::process::Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", url]);
+        c
+    };
+    // O abridor (`xdg-open`/`open`/`rundll32`) termina logo depois de
+    // entregar a URL; sem `wait` ele ficaria zumbi a cada login no Linux/macOS.
+    // Uma thread curta colhe o processo sem prender o retorno do comando.
+    let mut filho = comando.spawn()?;
+    std::thread::spawn(move || {
+        let _ = filho.wait();
+    });
+    Ok(())
+}
+
+/// Login Cloud completo na casca: abre a porta de retorno, entrega a URL ao
+/// navegador e espera o retorno **fora** do mutex da sessão, para o botão
+/// "cancelar" continuar respondendo. O retorno aceito chega como
+/// `AguardandoConta`; conectar exige a troca do código e a prova de sessão.
+#[tauri::command]
+pub async fn setup_nuvem_login(
+    base: String,
+    state: String,
+    verifier: String,
+) -> Result<Vista, Vista> {
+    let fluxo = nuvem_fluxo::preparar(&base, &state, &verifier, agora_segundos())
+        .map_err(|e| nuvem_login::vista_de_erro_fluxo(&e))?;
+    // Reserva antes de esperar: "cancelar" (ou outro login) durante a espera
+    // invalida a reserva, e o retorno que chegar depois é descartado.
+    // Toda saída sem retorno adotável devolve a reserva: sem isso a sessão
+    // ficaria "aguardando navegador" para sempre depois de uma falha.
+    let reserva = com_sessao(|sessao| sessao.reservar_login());
+    let espera = tauri::async_runtime::spawn_blocking(move || {
+        nuvem_login::abrir_no_navegador(fluxo, abrir_navegador, PRAZO_LOGIN)
+    })
+    .await;
+    let conexao = match espera {
+        Ok(Ok(conexao)) => conexao,
+        Ok(Err(vista)) => {
+            com_sessao(|sessao| sessao.liberar_reserva(reserva));
+            return Err(vista);
+        }
+        Err(erro) => {
+            eprintln!("[setup] login Cloud: a espera do navegador terminou sem resultado: {erro}");
+            com_sessao(|sessao| sessao.liberar_reserva(reserva));
+            return Err(Vista::de(nuvem::Estado::Desconectado, None));
+        }
+    };
+    com_sessao(|sessao| sessao.adotar_reservado(reserva, conexao))
 }
 
 // ---------------------------------------------------------------------------

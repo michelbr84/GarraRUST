@@ -1,0 +1,1 @@
+- Login do Garra Cloud no Setup: porta local de retorno que nao abre vira `porta_local_indisponivel` (problema deste computador), nao mais "Garra Cloud indisponivel"; o login em espera aparece como `aguardando_navegador`, cancelar durante a espera vira `cancelada`, a reserva e devolvida em toda falha, e o processo que abre o navegador e colhido em vez de ficar zumbi (#2090).
