@@ -28,6 +28,7 @@
 //! `a_chave_oficial_e_a_do_updater` fixa esse vínculo.
 
 use minisign_verify::{Error as ErroMinisign, PublicKey, Signature};
+use std::path::Path;
 use thiserror::Error;
 
 /// Chave pública Minisign do produto (segunda linha do `minisign.pub`,
@@ -52,6 +53,9 @@ pub enum ErroAssinatura {
     /// A assinatura não corresponde a estes bytes.
     #[error("assinatura nao corresponde ao conteudo baixado")]
     NaoConfere,
+    /// O artefato não pôde ser lido para a verificação em disco.
+    #[error("nao foi possivel ler o artefato para conferir a assinatura: {detalhe}")]
+    Io { detalhe: String },
 }
 
 /// Chave pública do produto, já decodificada.
@@ -76,6 +80,39 @@ impl ChavePublica {
         let sig = decodificar_assinatura(assinatura)?;
         // `allow_legacy = false`: ver a regra no cabeçalho do módulo.
         self.interna.verify(conteudo, &sig, false).map_err(traduzir)
+    }
+
+    /// Verifica a assinatura sobre o **arquivo em disco**, sem carregá-lo
+    /// inteiro na memória.
+    ///
+    /// O instalador baixa artefatos de centenas de megabytes; ler tudo para
+    /// hashear seria pico de memória desnecessário. A assinatura pré-hasheada
+    /// é verificada em streaming (BLAKE2b incremental), com a mesma chave e a
+    /// mesma recusa de modo legado da via em memória.
+    pub fn verificar_arquivo(
+        &self,
+        caminho: &Path,
+        assinatura: &str,
+    ) -> Result<(), ErroAssinatura> {
+        use std::io::Read;
+
+        let sig = decodificar_assinatura(assinatura)?;
+        let mut verificador = self.interna.verify_stream(&sig).map_err(traduzir)?;
+        let arquivo = std::fs::File::open(caminho).map_err(|e| ErroAssinatura::Io {
+            detalhe: format!("{}: {e}", caminho.display()),
+        })?;
+        let mut leitor = std::io::BufReader::with_capacity(64 * 1024, arquivo);
+        let mut bloco = [0u8; 64 * 1024];
+        loop {
+            let lidos = leitor.read(&mut bloco).map_err(|e| ErroAssinatura::Io {
+                detalhe: format!("{}: {e}", caminho.display()),
+            })?;
+            if lidos == 0 {
+                break;
+            }
+            verificador.update(&bloco[..lidos]);
+        }
+        verificador.finalize().map_err(traduzir)
     }
 }
 
@@ -104,6 +141,23 @@ pub fn verificar_com_chave(
     ChavePublica::from_base64(chave_b64)?.verificar(conteudo, assinatura)
 }
 
+/// Verifica a assinatura de um arquivo em disco com a chave do **produto**.
+///
+/// É a porta que a casca usa antes de executar ou elevar o artefato.
+pub fn verificar_arquivo(caminho: &Path, assinatura: &str) -> Result<(), ErroAssinatura> {
+    ChavePublica::default().verificar_arquivo(caminho, assinatura)
+}
+
+/// Verifica a assinatura de um arquivo em disco com uma chave arbitrária.
+/// Existe para teste; a via de produto é [`verificar_arquivo`].
+pub fn verificar_arquivo_com_chave(
+    chave_b64: &str,
+    caminho: &Path,
+    assinatura: &str,
+) -> Result<(), ErroAssinatura> {
+    ChavePublica::from_base64(chave_b64)?.verificar_arquivo(caminho, assinatura)
+}
+
 /// Um `.sig` válido tem exatamente quatro linhas: comentário, base64 da
 /// assinatura, comentário confiável e base64 da assinatura global.
 fn decodificar_assinatura(assinatura: &str) -> Result<Signature, ErroAssinatura> {
@@ -126,7 +180,9 @@ fn decodificar_assinatura(assinatura: &str) -> Result<Signature, ErroAssinatura>
 fn traduzir(e: ErroMinisign) -> ErroAssinatura {
     match e {
         ErroMinisign::UnexpectedKeyId => ErroAssinatura::ChaveDiferente,
-        ErroMinisign::UnexpectedAlgorithm => ErroAssinatura::LegadoNaoAceito,
+        ErroMinisign::UnexpectedAlgorithm | ErroMinisign::UnsupportedLegacyMode => {
+            ErroAssinatura::LegadoNaoAceito
+        }
         ErroMinisign::InvalidSignature => ErroAssinatura::NaoConfere,
         outro => ErroAssinatura::Formato {
             detalhe: outro.to_string(),
