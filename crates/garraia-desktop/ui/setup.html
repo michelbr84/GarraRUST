@@ -47,6 +47,15 @@
     }
     .marca { font-size: 13px; color: var(--garra-muted); letter-spacing: .4px; }
     .marca b { color: var(--garra-gold); }
+    .idioma-escolha {
+      display: flex; align-items: center; gap: 10px;
+      font-size: 13px; color: var(--garra-muted);
+    }
+    .idioma-escolha select {
+      font: inherit; color: var(--garra-text);
+      background: var(--garra-surface); border: 1px solid var(--garra-border);
+      border-radius: 8px; padding: 6px 10px;
+    }
     h1 { font-size: 23px; line-height: 1.25; }
     p { color: var(--garra-muted); font-size: 14px; line-height: 1.5; }
     .spacer { flex: 1; }
@@ -120,39 +129,48 @@
 <body>
   <div class="wrap">
     <div class="marca"><b>Garra</b> · Setup</div>
-    <h1>Verificar meu computador</h1>
-    <p>
+    <label class="idioma-escolha">
+      <span data-i18n="idioma_rotulo">Idioma</span>
+      <select id="setup-idioma" data-testid="setup-idioma">
+        <option value="pt_br" selected>Português (BR)</option>
+        <option value="en">English</option>
+        <option value="es">Español</option>
+        <option value="fr">Français</option>
+      </select>
+    </label>
+    <h1 data-i18n="verificar_titulo">Verificar meu computador</h1>
+    <p data-i18n="verificar_intro">
       Vamos ler memória, placa de vídeo e disco livre deste computador e dizer
       qual modelo local cabe aqui. Nada é baixado nesta etapa.
     </p>
 
     <div class="status hidden" id="verificar-status" data-testid="verificar-status" role="status">
-      Sondando o computador…
+      <span data-i18n="verificar_status">Sondando o computador…</span>
     </div>
 
     <div class="cards hidden" id="diagnostico" data-testid="diagnostico" aria-live="polite">
       <div class="card" id="card-cpu" data-testid="diag-cpu">
-        <span class="rotulo">Processador</span>
+        <span class="rotulo" data-i18n="card_proc">Processador</span>
         <span class="valor" id="diag-cpu-valor" data-testid="diag-cpu-valor"></span>
         <span class="detalhe" id="diag-cpu-detalhe" data-testid="diag-cpu-detalhe"></span>
       </div>
       <div class="card" id="card-gpu" data-testid="diag-gpu">
-        <span class="rotulo">Placa de vídeo</span>
+        <span class="rotulo" data-i18n="card_gpu">Placa de vídeo</span>
         <span class="valor" id="diag-gpu-valor" data-testid="diag-gpu-valor"></span>
         <span class="detalhe" id="diag-gpu-detalhe" data-testid="diag-gpu-detalhe"></span>
       </div>
       <div class="card" id="card-disco" data-testid="diag-disco">
-        <span class="rotulo">Disco livre</span>
+        <span class="rotulo" data-i18n="card_disco">Disco livre</span>
         <span class="valor" id="diag-disco-valor" data-testid="diag-disco-valor"></span>
         <span class="detalhe" id="diag-disco-detalhe" data-testid="diag-disco-detalhe"></span>
       </div>
       <div class="card" id="card-memoria" data-testid="diag-memoria">
-        <span class="rotulo">Memória para o modelo</span>
+        <span class="rotulo" data-i18n="card_mem">Memória para o modelo</span>
         <span class="valor" id="diag-memoria-valor" data-testid="diag-memoria-valor"></span>
         <span class="detalhe" id="diag-memoria-detalhe" data-testid="diag-memoria-detalhe"></span>
       </div>
       <div class="card recomendacao" id="card-recomendacao" data-testid="diag-recomendacao">
-        <span class="rotulo">Modelo sugerido</span>
+        <span class="rotulo" data-i18n="card_modelo">Modelo sugerido</span>
         <span class="valor" id="diag-recomendacao-valor" data-testid="diag-recomendacao-valor"></span>
         <span class="detalhe" id="diag-recomendacao-detalhe" data-testid="diag-recomendacao-detalhe"></span>
         <ul class="motivos" id="diag-motivos" data-testid="diag-motivos"></ul>
@@ -161,27 +179,27 @@
 
     <div class="erro hidden" id="verificar-erro" data-testid="verificar-erro" role="alert"></div>
 
-    <button class="btn-primario" id="btn-verificar" data-testid="btn-verificar">
+    <button class="btn-primario" id="btn-verificar" data-testid="btn-verificar" data-i18n="btn_verificar">
       Verificar meu computador
     </button>
 
-    <h2>Atualizar o Garra</h2>
-    <p>
+    <h2 data-i18n="atualizar_titulo">Atualizar o Garra</h2>
+    <p data-i18n="atualizar_intro">
       Se o Garra já está instalado, esta etapa lê o que a instalação anterior
       deixou pronto — sem repetir idioma, destino nem nome. Nada é trocado aqui.
     </p>
 
     <div class="status hidden" id="preparar-status" data-testid="preparar-status" role="status">
-      Lendo o que a instalação anterior deixou pronto…
+      <span data-i18n="preparar_status">Lendo o que a instalação anterior deixou pronto…</span>
     </div>
 
     <div class="cards hidden" id="preparo" data-testid="preparo" aria-live="polite">
       <div class="card" id="card-herdadas" data-testid="card-herdadas">
-        <span class="rotulo">Já herdado da instalação anterior</span>
+        <span class="rotulo" data-i18n="card_herdadas">Já herdado da instalação anterior</span>
         <ul class="herdadas" id="preparo-herdadas" data-testid="preparo-herdadas"></ul>
       </div>
       <div class="card aviso hidden" id="card-divergencias" data-testid="card-divergencias">
-        <span class="rotulo">Mudou desde a última vez</span>
+        <span class="rotulo" data-i18n="card_mudou">Mudou desde a última vez</span>
         <ul class="divergencias" id="preparo-divergencias" data-testid="preparo-divergencias"></ul>
       </div>
       <p class="resumo" id="preparo-resumo" data-testid="preparo-resumo"></p>
@@ -189,87 +207,89 @@
 
     <div class="erro hidden" id="preparar-erro" data-testid="preparar-erro" role="alert"></div>
 
-    <button class="btn-primario" id="btn-preparar" data-testid="btn-preparar">
+    <button class="btn-primario" id="btn-preparar" data-testid="btn-preparar" data-i18n="btn_preparar">
       Preparar atualização
     </button>
 
-    <h2>Canais</h2>
-    <p>
+    <h2 data-i18n="canais_titulo">Canais</h2>
+    <p data-i18n="canais_intro">
       O chat do aplicativo sempre funciona. Marque Telegram ou WhatsApp se
       quiser conversar por lá; canal marcado fica pendente até conectar, e só
       uma conversa de verdade aprova a etapa.
     </p>
 
     <div class="status hidden" id="canais-status" data-testid="canais-status" role="status">
-      Lendo os canais disponíveis…
+      <span data-i18n="canais_status">Lendo os canais disponíveis…</span>
     </div>
 
     <ul class="canais hidden" id="canais-opcoes" data-testid="canais-opcoes"></ul>
 
     <div class="erro hidden" id="canais-erro" data-testid="canais-erro" role="alert"></div>
 
-    <button class="btn-primario" id="btn-canais-resumo" data-testid="btn-canais-resumo">
+    <button class="btn-primario" id="btn-canais-resumo" data-testid="btn-canais-resumo" data-i18n="btn_canais_resumo">
       Ver resumo dos canais
     </button>
 
     <div class="cards hidden" id="canais-resumo" data-testid="canais-resumo" aria-live="polite">
       <div class="card">
-        <span class="rotulo">Etapa de canais</span>
+        <span class="rotulo" data-i18n="card_etapa_canais">Etapa de canais</span>
         <ul class="resumo" id="canais-linhas" data-testid="canais-linhas"></ul>
         <p class="detalhe" id="canais-pendencia" data-testid="canais-pendencia"></p>
       </div>
     </div>
 
-    <h2>Bot do Telegram</h2>
-    <p>
+    <h2 data-i18n="telegram_titulo">Bot do Telegram</h2>
+    <p data-i18n="telegram_intro">
       Se quiser conversar por um bot seu no Telegram, cole aqui o token que o
       BotFather entregou. A verificação consulta o próprio Telegram; o token
       não é mostrado de volta na tela.
     </p>
 
     <label class="telegram-token">
-      <span class="rotulo">Token do bot</span>
+      <span class="rotulo" data-i18n="telegram_rotulo_token">Token do bot</span>
       <input type="password" id="canais-telegram-token" data-testid="canais-telegram-token"
              autocomplete="off" spellcheck="false" />
     </label>
 
     <div class="erro hidden" id="canais-telegram-erro" data-testid="canais-telegram-erro" role="alert"></div>
 
-    <button class="btn-primario" id="btn-canais-telegram-verificar" data-testid="btn-canais-telegram-verificar">
+    <button class="btn-primario" id="btn-canais-telegram-verificar" data-testid="btn-canais-telegram-verificar"
+            data-i18n="btn_telegram_verificar">
       Verificar bot
     </button>
 
     <div class="cards hidden" id="canais-telegram-resultado" data-testid="canais-telegram-resultado" aria-live="polite">
       <div class="card">
-        <span class="rotulo">Bot verificado</span>
+        <span class="rotulo" data-i18n="telegram_bot_verificado">Bot verificado</span>
         <span class="detalhe" id="canais-telegram-bot" data-testid="canais-telegram-bot"></span>
       </div>
     </div>
 
-    <h2>Garra Cloud</h2>
-    <p>
+    <h2 data-i18n="nuvem_titulo">Garra Cloud</h2>
+    <p data-i18n="nuvem_intro">
       A conexão com o Garra Cloud só vale com a conta, a instância e o modelo
       autorizados. Esta tela mostra o estado que o aplicativo conhece.
     </p>
 
     <div class="card" id="nuvem-card" data-testid="nuvem-card">
-      <span class="rotulo">Conexão</span>
+      <span class="rotulo" data-i18n="card_conexao">Conexão</span>
       <span class="valor" id="nuvem-valor" data-testid="nuvem-valor"></span>
       <span class="detalhe" id="nuvem-mensagem" data-testid="nuvem-mensagem"></span>
       <span class="detalhe hidden" id="nuvem-atualizar" data-testid="nuvem-atualizar">
-        Atualize o aplicativo para falar com a versão atual do serviço.
+        <span data-i18n="nuvem_atualizar_texto">Atualize o aplicativo para falar com a versão atual do serviço.</span>
       </span>
     </div>
 
     <div class="erro hidden" id="nuvem-erro" data-testid="nuvem-erro" role="alert"></div>
 
-    <button class="btn-primario" id="btn-nuvem-atualizar" data-testid="btn-nuvem-atualizar">
+    <button class="btn-primario" id="btn-nuvem-atualizar" data-testid="btn-nuvem-atualizar" data-i18n="btn_nuvem_ler">
       Ler estado da conexão
     </button>
 
     <div class="spacer"></div>
   </div>
 
+  <script src="idioma.js"></script>
   <script src="setup.js"></script>
 </body>
 </html>

@@ -9,6 +9,11 @@
  *   2. falha do comando vira mensagem acionavel com o botao de novo disponivel
  *      — a tela nunca fica em "Sondando…" para sempre.
  *
+ * #2086/S03: TODA a copia da tela vem de `idioma.js` (EN, PT-BR, ES, FR) e o
+ * idioma escolhido mora em `Escolhas.idioma` no core — a tela so le/grava por
+ * `setup_escolhas_ler`/`setup_escolhas_gravar`. Trocar a lingua NAO apaga o
+ * resultado ja exibido: o que estava na tela e repintado com os rotulos novos.
+ *
  * Script externo por causa da CSP `script-src 'self'` do app (#1636 F3).
  */
 (function () {
@@ -16,19 +21,9 @@
 
   const GIB = 1024 * 1024 * 1024;
 
-  const ROTULO_CAPACIDADE = {
-    ok: 'OK',
-    ausente: 'Não encontrado',
-    insuficiente: 'Insuficiente',
-    desconhecida: 'Não foi possível medir',
-  };
-
-  const ROTULO_NIVEL = {
-    recomendado: 'Recomendado',
-    possivel: 'Possível, com pouca margem',
-    insuficiente: 'Não cabe neste computador',
-    desconhecido: 'Não foi possível concluir',
-  };
+  function t(chave, valores) {
+    return window.GarraIdioma ? window.GarraIdioma.t(chave, valores) : chave;
+  }
 
   function $(id) {
     const el = document.getElementById(id);
@@ -48,6 +43,113 @@
     return (Number(bytes) / GIB).toFixed(1) + ' GiB';
   }
 
+  function ponte() {
+    if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
+      throw new Error(t('erro_sem_ponte'));
+    }
+    return window.__TAURI__.core.invoke;
+  }
+
+  function mensagem(erro) {
+    return erro && erro.message ? erro.message : String(erro);
+  }
+
+  // ---- Idioma (#2086/S03) ---------------------------------------------------
+  // O core e a fonte da verdade: `Escolhas.idioma`. O rascunho em localStorage
+  // so evita o "flash" no idioma errado antes do IPC responder, e nunca
+  // sobrescreve o que o core ja respondeu.
+
+  const CHAVE_RASCUNHO = 'garra-setup-idioma';
+  let escolhasLidas = null;
+  // A pessoa trocou o idioma no seletor antes da leitura do core voltar: a
+  // leitura em voo nao pode desfazer essa escolha (#2195, revisao).
+  let trocouManualmente = false;
+
+  function idiomaValido(valor) {
+    const lista = window.GarraIdioma ? window.GarraIdioma.idiomas : [];
+    return lista.indexOf(valor) >= 0;
+  }
+
+  function aplicarIdioma(idioma) {
+    if (!window.GarraIdioma) return;
+    if (!idiomaValido(idioma)) idioma = 'pt_br';
+    $('setup-idioma').value = idioma;
+    window.GarraIdioma.definir(idioma, document);
+    try {
+      window.localStorage.setItem(CHAVE_RASCUNHO, idioma);
+    } catch (_) {
+      // localStorage bloqueado nao impede a tela de funcionar.
+    }
+  }
+
+  async function lerIdiomaDoCore() {
+    try {
+      const invoke = ponte();
+      const escolhas = await invoke('setup_escolhas_ler');
+      if (escolhas) {
+        escolhasLidas = escolhas;
+        if (trocouManualmente) {
+          // A escolha feita durante a leitura vence; grava-a agora que o
+          // objeto inteiro das escolhas e conhecido.
+          await gravarIdiomaNoCore($('setup-idioma').value);
+        } else if (idiomaValido(escolhas.idioma)) {
+          aplicarIdioma(escolhas.idioma);
+        }
+      }
+    } catch (_) {
+      // Sem escolhas gravadas (Setup nunca abriu) ou casca ausente: fica o
+      // idioma do rascunho local.
+    }
+  }
+
+  async function gravarIdiomaNoCore(idioma) {
+    if (!escolhasLidas) return false;
+    const novas = Object.assign({}, escolhasLidas, { idioma: idioma });
+    if (novas.idioma === escolhasLidas.idioma) return false;
+    const invoke = ponte();
+    await invoke('setup_escolhas_gravar', { escolhas: novas });
+    escolhasLidas = novas;
+    return true;
+  }
+
+  function aoEscolherIdioma() {
+    const idioma = $('setup-idioma').value;
+    trocouManualmente = true;
+    aplicarIdioma(idioma);
+    // A gravacao no core e cosmetica: falhar aqui nunca trava a tela.
+    gravarIdiomaNoCore(idioma).catch(function (erro) {
+      console.error('setup.js: nao gravou o idioma nas escolhas', erro);
+    });
+  }
+
+  // ---- Verificar computador (#2088/S05) ------------------------------------
+
+  function rotuloCapacidade(estado) {
+    switch (estado) {
+      case 'ok':
+        return t('cap_ok');
+      case 'ausente':
+        return t('cap_ausente');
+      case 'insuficiente':
+        return t('cap_insuficiente');
+      default:
+        return t('cap_desconhecida');
+    }
+  }
+
+  function rotuloNivel(nivel) {
+    switch (nivel) {
+      case 'recomendado':
+        return t('nivel_recomendado');
+      case 'possivel':
+        return t('nivel_possivel');
+      case 'insuficiente':
+        return t('nivel_insuficiente');
+      default:
+        return t('nivel_desconhecido');
+    }
+  }
+
   /** Pinta um card de dimensão (cpu/gpu/disco) com rótulo + detalhe do core. */
   function pintarCampo(nome, campo) {
     const card = $('card-' + nome);
@@ -56,7 +158,7 @@
       'estado-ok', 'estado-ausente', 'estado-insuficiente', 'estado-desconhecida',
     );
     card.classList.add('estado-' + estado);
-    texto($('diag-' + nome + '-valor'), ROTULO_CAPACIDADE[estado] || ROTULO_CAPACIDADE.desconhecida);
+    texto($('diag-' + nome + '-valor'), rotuloCapacidade(estado));
     const detalhe = campo && campo.detalhe ? campo.detalhe : '';
     texto($('diag-' + nome + '-detalhe'), detalhe);
     mostrar($('diag-' + nome + '-detalhe'), detalhe !== '');
@@ -68,27 +170,27 @@
     const bytes = diag.memoria_bytes;
     if (typeof bytes === 'number' && bytes > 0) {
       texto(valor, gib(bytes));
-      texto(detalhe, 'limite usado para escolher o modelo');
+      texto(detalhe, t('mem_detalhe_ok'));
     } else {
-      texto(valor, ROTULO_CAPACIDADE.desconhecida);
-      texto(detalhe, 'memória não informada pela sonda');
+      texto(valor, t('cap_desconhecida'));
+      texto(detalhe, t('mem_detalhe_ausente'));
     }
   }
 
   function pintarRecomendacao(diag) {
     const rec = diag.recomendacao;
     if (!rec || !rec.modelo) {
-      texto($('diag-recomendacao-valor'), 'Nenhum modelo do catálogo cabe neste computador.');
-      texto($('diag-recomendacao-detalhe'), 'As dimensões acima explicam o motivo.');
+      texto($('diag-recomendacao-valor'), t('rec_nenhum'));
+      texto($('diag-recomendacao-detalhe'), t('rec_nenhum_detalhe'));
       $('diag-motivos').replaceChildren();
       return;
     }
     texto($('diag-recomendacao-valor'), rec.modelo.nome);
-    const nivel = ROTULO_NIVEL[rec.nivel] || ROTULO_NIVEL.desconhecido;
+    const nivel = rotuloNivel(rec.nivel);
     texto(
       $('diag-recomendacao-detalhe'),
-      nivel + ' · ~' + gib(rec.modelo.tamanho_bytes) + ' para baixar · ' +
-        rec.modelo.contexto_tokens + ' tokens de contexto · ' + rec.modelo.licenca,
+      nivel + ' · ~' + gib(rec.modelo.tamanho_bytes) + ' ' + t('rec_detalhe_baixar') + ' · ' +
+        rec.modelo.contexto_tokens + ' ' + t('rec_detalhe_contexto') + ' · ' + rec.modelo.licenca,
     );
     const lista = $('diag-motivos');
     lista.replaceChildren();
@@ -98,6 +200,9 @@
       lista.appendChild(li);
     }
   }
+
+  let ultimoDiagnostico = null;
+  let ultimoErroVerificar = null;
 
   function pintar(diag) {
     pintarCampo('cpu', diag.cpu);
@@ -118,21 +223,19 @@
     const botao = $('btn-verificar');
     const status = $('verificar-status');
     limpar();
+    ultimoDiagnostico = null;
+    ultimoErroVerificar = null;
     botao.disabled = true;
     mostrar(status, true);
     try {
-      if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
-        throw new Error('interface sem a ponte do aplicativo');
-      }
-      const diag = await window.__TAURI__.core.invoke('setup_verificar_computador');
-      pintar(diag || {});
-      botao.textContent = 'Verificar de novo';
+      const invoke = ponte();
+      const diag = await invoke('setup_verificar_computador');
+      ultimoDiagnostico = diag || {};
+      pintar(ultimoDiagnostico);
+      botao.textContent = t('btn_verificar_novo');
     } catch (erro) {
-      texto(
-        $('verificar-erro'),
-        'Não foi possível verificar este computador: ' + (erro && erro.message ? erro.message : erro) +
-          '. Tente de novo; se continuar, abra o Garra da linha de comando.',
-      );
+      ultimoErroVerificar = mensagem(erro);
+      texto($('verificar-erro'), t('erro_verificar', { msg: ultimoErroVerificar }));
       mostrar($('verificar-erro'), true);
     } finally {
       mostrar(status, false);
@@ -140,29 +243,43 @@
     }
   }
 
-
   // ---- Garra Cloud (#2090, S07) -------------------------------------------
   // A tela não decide compatibilidade: recebe a vista do core e desenha.
   // Regra que os testes travam: "contrato incompatível" aparece com o texto de
   // atualizar o aplicativo e NUNCA como "Conectado" — tentar de novo não
   // resolve contrato velho, e o usuário não pode ficar num laço de reconexão.
 
-  const ROTULO_NUVEM = {
-    desconectado: 'Sem conexão',
-    aguardando_navegador: 'Aguardando o navegador',
-    aguardando_conta: 'Aguardando confirmação da conta',
-    conectada: 'Conectado',
-    expirado: 'Conexão expirada',
-    cancelada: 'Conexão cancelada',
-    indisponivel: 'Serviço indisponível',
-    contrato_incompativel: 'Atualização necessária',
-  };
+  function rotuloNuvem(codigo) {
+    switch (codigo) {
+      case 'desconectado':
+        return t('nuvem_desconectado');
+      case 'aguardando_navegador':
+        return t('nuvem_aguardando_navegador');
+      case 'aguardando_conta':
+        return t('nuvem_aguardando_conta');
+      case 'conectada':
+        return t('nuvem_conectada');
+      case 'expirado':
+        return t('nuvem_expirado');
+      case 'cancelada':
+        return t('nuvem_cancelada');
+      case 'indisponivel':
+        return t('nuvem_indisponivel');
+      case 'contrato_incompativel':
+        return t('nuvem_contrato');
+      default:
+        return t('nuvem_desconhecido');
+    }
+  }
+
+  let ultimaNuvem = null;
 
   function pintarNuvem(vista) {
     const v = vista || {};
     const codigo = v.codigo || 'desconectado';
-    const rotulo = ROTULO_NUVEM[codigo] || 'Estado desconhecido';
-    texto($('nuvem-valor'), rotulo);
+    texto($('nuvem-valor'), rotuloNuvem(codigo));
+    // A mensagem do core vem no idioma gravado nas escolhas; nao traduzimos
+    // texto de diagnostico alheio (evita inventar traducao de erro tecnico).
     texto($('nuvem-mensagem'), v.mensagem || '');
     const card = $('nuvem-card');
     card.classList.toggle('estado-ok', codigo === 'conectada');
@@ -177,31 +294,17 @@
     texto($('nuvem-erro'), '');
     botao.disabled = true;
     try {
-      if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
-        throw new Error('interface sem a ponte do aplicativo');
-      }
-      const vista = await window.__TAURI__.core.invoke('setup_nuvem_estado');
-      pintarNuvem(vista);
+      const invoke = ponte();
+      const vista = await invoke('setup_nuvem_estado');
+      ultimaNuvem = vista || {};
+      pintarNuvem(ultimaNuvem);
     } catch (erro) {
-      texto(
-        $('nuvem-erro'),
-        'Não foi possível ler o estado da conexão: ' + (erro && erro.message ? erro.message : erro) + '.',
-      );
+      texto($('nuvem-erro'), t('erro_nuvem', { msg: mensagem(erro) }));
       mostrar($('nuvem-erro'), true);
     } finally {
       botao.disabled = false;
     }
   }
-
-  window.addEventListener('DOMContentLoaded', function () {
-    $('btn-verificar').addEventListener('click', verificar);
-    $('btn-preparar').addEventListener('click', preparar);
-    $('btn-canais-resumo').addEventListener('click', resumoDosCanais);
-    $('btn-canais-telegram-verificar').addEventListener('click', verificarBotDoTelegram);
-    $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);
-    lerNuvem();
-    carregarCanais();
-  });
 
   // ---- Canais (#2091, S08) -----------------------------------------------
   // A tela nao decide canal nem estado: pede o picker ao core
@@ -213,28 +316,48 @@
   //      aprovada": escolher nao e conectar, e conectar nao e aprovar;
   //   3. falha do comando vira mensagem acionavel e o botao volta a funcionar.
 
-  const ROTULO_CANAL = {
-    chat_local: 'Chat do aplicativo',
-    telegram: 'Telegram',
-    whatsapp: 'WhatsApp',
-  };
-
-  const DETALHE_CANAL = {
-    chat_local: 'Sempre disponível, não precisa de conta.',
-    telegram: 'Precisa de um bot seu no Telegram.',
-    whatsapp: 'Precisa parear um número.',
-  };
-
-  const ROTULO_ESTADO_CANAL = {
-    nao_configurado: 'Não configurado',
-    pendente: 'Pendente',
-    conectado: 'Conectado, falta a conversa',
-    conversa_aprovada: 'Conversa aprovada',
-  };
-
   function rotuloCanal(id) {
-    return ROTULO_CANAL[id] || String(id);
+    switch (id) {
+      case 'chat_local':
+        return t('canal_chat_local');
+      case 'telegram':
+        return t('canal_telegram');
+      case 'whatsapp':
+        return t('canal_whatsapp');
+      default:
+        return String(id);
+    }
   }
+
+  function detalheCanal(id) {
+    switch (id) {
+      case 'chat_local':
+        return t('canal_det_chat');
+      case 'telegram':
+        return t('canal_det_telegram');
+      case 'whatsapp':
+        return t('canal_det_whatsapp');
+      default:
+        return '';
+    }
+  }
+
+  function rotuloEstadoCanal(estado) {
+    switch (estado) {
+      case 'nao_configurado':
+        return t('est_nao_config');
+      case 'pendente':
+        return t('est_pendente');
+      case 'conectado':
+        return t('est_conectado');
+      case 'conversa_aprovada':
+        return t('est_aprovada');
+      default:
+        return String(estado);
+    }
+  }
+
+  let ultimoPicker = null;
 
   function renderizarOpcoes(picker) {
     const lista = $('canais-opcoes');
@@ -253,7 +376,7 @@
       nome.textContent = rotuloCanal(opcao.id);
       const detalhe = document.createElement('span');
       detalhe.className = 'detalhe';
-      detalhe.textContent = DETALHE_CANAL[opcao.id] || '';
+      detalhe.textContent = detalheCanal(opcao.id);
       label.append(caixa, nome, detalhe);
       li.appendChild(label);
       lista.appendChild(li);
@@ -270,6 +393,8 @@
     return ids;
   }
 
+  let ultimoResumo = null;
+
   function pintarResumo(resumo) {
     const linhas = (resumo && resumo.linhas) || [];
     const lista = $('canais-linhas');
@@ -281,19 +406,19 @@
       const estado = document.createElement('span');
       estado.className = linha.estado === 'pendente' ? 'estado estado-pendente' : 'estado';
       estado.dataset.estado = linha.estado;
-      estado.textContent = ROTULO_ESTADO_CANAL[linha.estado] || String(linha.estado);
+      estado.textContent = rotuloEstadoCanal(linha.estado);
       li.append(nome, estado);
       lista.appendChild(li);
     }
-    let mensagem;
+    let mensagemFinal;
     if (resumo && resumo.so_chat_local) {
-      mensagem = 'Tudo pronto: o Garra fica só no chat do aplicativo.';
+      mensagemFinal = t('resumo_so_chat');
     } else if (resumo && resumo.tem_pendencia) {
-      mensagem = 'Ainda falta conectar os canais marcados antes de aprovar esta etapa.';
+      mensagemFinal = t('resumo_pendencia');
     } else {
-      mensagem = 'Nenhum canal externo escolhido.';
+      mensagemFinal = t('resumo_nenhum');
     }
-    texto($('canais-pendencia'), mensagem);
+    texto($('canais-pendencia'), mensagemFinal);
     mostrar($('canais-resumo'), true);
   }
 
@@ -301,16 +426,12 @@
     const status = $('canais-status');
     mostrar(status, true);
     try {
-      if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
-        throw new Error('interface sem a ponte do aplicativo');
-      }
-      const picker = await window.__TAURI__.core.invoke('setup_canais_opcoes');
-      renderizarOpcoes(picker || {});
+      const invoke = ponte();
+      const picker = await invoke('setup_canais_opcoes');
+      ultimoPicker = picker || {};
+      renderizarOpcoes(ultimoPicker);
     } catch (erro) {
-      texto(
-        $('canais-erro'),
-        'Não foi possível listar os canais: ' + (erro && erro.message ? erro.message : erro) + '.',
-      );
+      texto($('canais-erro'), t('erro_canais_listar', { msg: mensagem(erro) }));
       mostrar($('canais-erro'), true);
     } finally {
       mostrar(status, false);
@@ -324,18 +445,14 @@
     mostrar($('canais-resumo'), false);
     botao.disabled = true;
     try {
-      if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
-        throw new Error('interface sem a ponte do aplicativo');
-      }
-      const resumo = await window.__TAURI__.core.invoke('setup_canais_resumo', {
+      const invoke = ponte();
+      const resumo = await invoke('setup_canais_resumo', {
         escolhidos: selecionados(),
       });
-      pintarResumo(resumo || {});
+      ultimoResumo = resumo || {};
+      pintarResumo(ultimoResumo);
     } catch (erro) {
-      texto(
-        $('canais-erro'),
-        'Não foi possível ler o resumo dos canais: ' + (erro && erro.message ? erro.message : erro) + '.',
-      );
+      texto($('canais-erro'), t('erro_canais_resumo', { msg: mensagem(erro) }));
       mostrar($('canais-erro'), true);
     } finally {
       botao.disabled = false;
@@ -348,6 +465,27 @@
   // pelos testes: o token digitado nunca volta para a tela — nem no sucesso,
   // nem na mensagem de falha.
 
+  // Ultimo resultado exibido, para repintar no idioma novo sem refazer a
+  // consulta. Nunca guarda o token: so o @usuario confirmado ou a mensagem.
+  let ultimoBotTelegram = null;
+  let ultimoErroTelegram = null;
+
+  function pintarBotTelegram(bot) {
+    texto(
+      $('canais-telegram-bot'),
+      bot.usuario
+        ? t('telegram_bot_confirmado_usuario', { usuario: bot.usuario })
+        : t('telegram_bot_confirmado'),
+    );
+  }
+
+  function pintarErroTelegram(erro) {
+    texto(
+      $('canais-telegram-erro'),
+      erro.vazio ? t('erro_telegram_vazio') : t('erro_telegram', { msg: erro.msg }),
+    );
+  }
+
   async function verificarBotDoTelegram() {
     const botao = $('btn-canais-telegram-verificar');
     const campo = $('canais-telegram-token');
@@ -355,27 +493,28 @@
     mostrar($('canais-telegram-erro'), false);
     texto($('canais-telegram-erro'), '');
     mostrar($('canais-telegram-resultado'), false);
+    ultimoBotTelegram = null;
+    ultimoErroTelegram = null;
     if (!token) {
-      texto($('canais-telegram-erro'), 'Informe o token do bot antes de verificar.');
+      ultimoErroTelegram = { vazio: true };
+      texto($('canais-telegram-erro'), t('erro_telegram_vazio'));
       mostrar($('canais-telegram-erro'), true);
       return;
     }
     botao.disabled = true;
     try {
       if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
-        throw new Error('interface sem a ponte do aplicativo');
+        throw new Error(t('erro_sem_ponte'));
       }
       const bot = await window.__TAURI__.core.invoke('setup_canais_verificar_telegram', {
         token: token,
       });
-      const usuario = bot && bot.usuario ? String(bot.usuario) : '';
-      texto($('canais-telegram-bot'), usuario ? 'Bot @' + usuario + ' confirmado.' : 'Bot confirmado.');
+      ultimoBotTelegram = { usuario: bot && bot.usuario ? String(bot.usuario) : '' };
+      pintarBotTelegram(ultimoBotTelegram);
       mostrar($('canais-telegram-resultado'), true);
     } catch (erro) {
-      texto(
-        $('canais-telegram-erro'),
-        'Não foi possível verificar o token: ' + (erro && erro.message ? erro.message : erro) + '.',
-      );
+      ultimoErroTelegram = { msg: erro && erro.message ? erro.message : String(erro) };
+      pintarErroTelegram(ultimoErroTelegram);
       mostrar($('canais-telegram-erro'), true);
     } finally {
       botao.disabled = false;
@@ -388,39 +527,48 @@
   // checkpoint) e exibe `herdadas`, `divergencias` e o resumo. Segunda chamada
   // é idempotente (herdadas vazias), então "nada herdado" não é erro.
 
-  const ROTULO_ETAPA = {
-    idioma: 'Idioma',
-    destino: 'Destino',
-    preparacao: 'Preparação',
-    inteligencia: 'Inteligência',
-    identidade: 'Identidade',
-    canal: 'Canal',
-    teste_conversa: 'Teste de conversa',
-  };
-
   function rotuloEtapa(etapa) {
-    return ROTULO_ETAPA[etapa] || String(etapa);
+    switch (etapa) {
+      case 'idioma':
+        return t('etapa_idioma');
+      case 'destino':
+        return t('etapa_destino');
+      case 'preparacao':
+        return t('etapa_preparacao');
+      case 'inteligencia':
+        return t('etapa_inteligencia');
+      case 'identidade':
+        return t('etapa_identidade');
+      case 'canal':
+        return t('etapa_canal');
+      case 'teste_conversa':
+        return t('etapa_teste');
+      default:
+        return String(etapa);
+    }
   }
 
   function textoDivergencia(d) {
     const tipo = d && d.tipo;
     if (tipo === 'versao_diferente') {
-      return (
-        'A instalação registrada é ' + (d.registrada || 'desconhecida') +
-        ' e a encontrada agora é ' + (d.encontrada || 'desconhecida') + '.'
-      );
+      return t('div_versao', {
+        registrada: d.registrada || t('valor_desconhecido'),
+        encontrada: d.encontrada || t('valor_desconhecido'),
+      });
     }
     if (tipo === 'destino_ausente') {
-      return 'A pasta do programa não está mais no disco.';
+      return t('div_destino');
     }
     if (tipo === 'config_ausente') {
-      return 'A configuração não foi encontrada no destino.';
+      return t('div_config');
     }
     if (tipo === 'processo_em_execucao') {
-      return 'O Garra já está rodando: feche-o antes de atualizar.';
+      return t('div_processo');
     }
-    return 'Mudança não reconhecida: ' + String(tipo);
+    return t('div_outro', { tipo: String(tipo) });
   }
+
+  let ultimoPreparo = null;
 
   function pintarPreparo(preparo) {
     const herdadas = (preparo && preparo.herdadas) || [];
@@ -447,8 +595,10 @@
     texto(
       $('preparo-resumo'),
       herdadas.length > 0
-        ? 'Pronto: a atualização não vai pedir ' + herdadas.map(rotuloEtapa).join(', ').toLowerCase() + ' de novo.'
-        : 'A atualização já estava preparada; nada mudou desde a última leitura.',
+        ? t('preparo_resumo_ok', {
+            itens: herdadas.map(rotuloEtapa).join(', ').toLowerCase(),
+          })
+        : t('preparo_resumo_nada'),
     );
     mostrar($('preparo'), true);
   }
@@ -463,24 +613,62 @@
     const botao = $('btn-preparar');
     const status = $('preparar-status');
     limparPreparo();
+    ultimoPreparo = null;
     botao.disabled = true;
     mostrar(status, true);
     try {
-      if (!window.__TAURI__ || !window.__TAURI__.core || !window.__TAURI__.core.invoke) {
-        throw new Error('interface sem a ponte do aplicativo');
-      }
-      const resultado = await window.__TAURI__.core.invoke('setup_atualizacao_preparar');
-      pintarPreparo(resultado || {});
+      const invoke = ponte();
+      const resultado = await invoke('setup_atualizacao_preparar');
+      ultimoPreparo = resultado || {};
+      pintarPreparo(ultimoPreparo);
     } catch (erro) {
-      texto(
-        $('preparar-erro'),
-        'Não foi possível preparar a atualização: ' + (erro && erro.message ? erro.message : erro) +
-          '. Tente de novo; se continuar, use o Garra da linha de comando.',
-      );
+      texto($('preparar-erro'), t('erro_preparar', { msg: mensagem(erro) }));
       mostrar($('preparar-erro'), true);
     } finally {
       mostrar(status, false);
       botao.disabled = false;
     }
   }
+
+  // ---- Repintura ao trocar de idioma (#2086/S03) --------------------------
+  // Trocar a lingua repinta o que ja estava na tela, nunca apaga resultado.
+  function repintar() {
+    if (ultimoDiagnostico) {
+      pintar(ultimoDiagnostico);
+      $('btn-verificar').textContent = t('btn_verificar_novo');
+    }
+    if (ultimoErroVerificar) {
+      texto($('verificar-erro'), t('erro_verificar', { msg: ultimoErroVerificar }));
+    }
+    if (ultimoPreparo) pintarPreparo(ultimoPreparo);
+    if (ultimoPicker) renderizarOpcoes(ultimoPicker);
+    if (ultimoResumo) pintarResumo(ultimoResumo);
+    if (ultimaNuvem) pintarNuvem(ultimaNuvem);
+    if (ultimoBotTelegram) pintarBotTelegram(ultimoBotTelegram);
+    if (ultimoErroTelegram) pintarErroTelegram(ultimoErroTelegram);
+  }
+
+  function idiomaInicial() {
+    try {
+      const rascunho = window.localStorage.getItem(CHAVE_RASCUNHO);
+      if (idiomaValido(rascunho)) return rascunho;
+    } catch (_) {
+      // sem localStorage
+    }
+    return 'pt_br';
+  }
+
+  window.addEventListener('DOMContentLoaded', function () {
+    aplicarIdioma(idiomaInicial());
+    window.GarraIdioma.aoTrocar(repintar);
+    $('setup-idioma').addEventListener('change', aoEscolherIdioma);
+    $('btn-verificar').addEventListener('click', verificar);
+    $('btn-preparar').addEventListener('click', preparar);
+    $('btn-canais-resumo').addEventListener('click', resumoDosCanais);
+    $('btn-canais-telegram-verificar').addEventListener('click', verificarBotDoTelegram);
+    $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);
+    lerIdiomaDoCore();
+    lerNuvem();
+    carregarCanais();
+  });
 })();
