@@ -18,8 +18,11 @@
 //! [`Escolhas::divergencias`] compara duas versoes das escolhas e devolve so
 //! as [`Mudanca`]s reais, em ordem fixa; [`Escolhas::aplicar`] entrega isso ao
 //! [`crate::setup::Setup`], que reabre a etapa afetada e apenas os seus
-//! dependentes. O idioma nao invalida evidencia nenhuma (trocar a lingua das
-//! telas nao desmente uma instalacao nem um teste de conversa).
+//! dependentes. O idioma nao reabre etapa nenhuma (trocar a lingua das telas
+//! nao desmente uma instalacao), mas entra na revisao da configuracao
+//! ([`crate::setup::selo::revisao_das_escolhas`]): ele vira
+//! `agent.persona_lang`, e uma prova de conversa coletada com outra persona
+//! deixa de descrever a configuracao atual.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -388,7 +391,10 @@ pub struct Escolhas {
     pub versao: u32,
     /// Instalar, atualizar ou reparar.
     pub intencao: Intencao,
-    /// Idioma da interface. Nao invalida evidencia nenhuma.
+    /// Idioma da interface e da persona (`agent.persona_lang`). Nao reabre
+    /// etapa do Setup ([`Escolhas::divergencias`]), mas muda a revisao da
+    /// configuracao ([`crate::setup::selo::revisao_das_escolhas`]): a prova de
+    /// conversa coletada com outra persona deixa de valer.
     pub idioma: Idioma,
     /// Diretorios do programa, dados e modelos.
     pub destino: Destino,

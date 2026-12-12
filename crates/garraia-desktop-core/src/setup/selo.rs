@@ -149,14 +149,118 @@ pub fn identidade_com(config_dir: &Path, candidato: &str) -> Result<String, Erro
 ///
 /// Estavel para a mesma configuracao e diferente para qualquer campo que a
 /// evidencia precisa amarrar (canal, backend/modelo, identidade, destino,
-/// intencao, idioma). Trocar o idioma da interface tambem muda a revisao: o
-/// prompt efetivo pode mudar junto, e recusar cedo e mais honesto que aceitar
-/// uma prova coletada com outra persona.
+/// intencao, idioma, presenca de credencial). Trocar o idioma da interface
+/// tambem muda a revisao: ele vira `agent.persona_lang`
+/// ([`Escolhas::config_efetiva`]), a persona muda o prompt que respondeu, e
+/// recusar cedo e mais honesto que aceitar uma prova coletada com outra
+/// persona. (O idioma continua fora de [`Escolhas::divergencias`]: nao reabre
+/// etapa nenhuma do Setup, so deixa de valer a prova antiga.)
+///
+/// # Derivada de campos explicitos, sem caminho de erro
+///
+/// Cada campo entra com etiqueta e prefixo de tamanho, entao dois documentos
+/// diferentes nunca produzem os mesmos bytes. Os structs sao desestruturados
+/// por inteiro: um campo novo em [`Escolhas`], [`Destino`] ou [`Identidade`]
+/// nao compila ate alguem decidir se ele entra na revisao. Caminhos entram
+/// pelos bytes do proprio `OsStr` — um destino fora de UTF-8 (valido no Unix)
+/// nao pode fazer toda configuracao colapsar no hash do vazio, que era o que
+/// a serializacao JSON com fallback para vazio fazia.
+///
+/// [`Destino`]: super::escolhas::Destino
+/// [`Identidade`]: super::escolhas::Identidade
 pub fn revisao_das_escolhas(escolhas: &Escolhas) -> String {
-    // As escolhas sao serializaveis por contrato; o `serde_json` aqui nao
-    // falha para este tipo (sem mapas com chave nao textual).
-    let bytes = serde_json::to_vec(escolhas).unwrap_or_default();
-    let digest = Sha256::digest(&bytes);
+    use super::escolhas::{Backend, Canal, Destino, Identidade, Idioma};
+    use crate::setup::Intencao;
+
+    let Escolhas {
+        versao,
+        intencao,
+        idioma,
+        destino,
+        backend,
+        identidade,
+        canal,
+        credencial_provedor,
+        credencial_canal,
+    } = escolhas;
+    let Destino {
+        programa,
+        dados,
+        modelos,
+    } = destino;
+    let Identidade {
+        nome,
+        prompt,
+        prompt_padrao,
+    } = identidade;
+
+    let mut h = Sha256::new();
+    campo(&mut h, b"versao", &versao.to_be_bytes());
+    let intencao: &[u8] = match intencao {
+        Intencao::Instalar => b"instalar",
+        Intencao::Atualizar => b"atualizar",
+        Intencao::Reparar => b"reparar",
+    };
+    campo(&mut h, b"intencao", intencao);
+    // `match` exaustivo, como Intencao/Canal: variante nova de `Idioma` nao
+    // compila sem decidir a etiqueta, e duas variantes nunca colidem por
+    // compartilhar o mesmo codigo BCP-47.
+    let idioma: &[u8] = match idioma {
+        Idioma::PtBr => b"pt-BR",
+        Idioma::En => b"en",
+        Idioma::Es => b"es",
+        Idioma::Fr => b"fr",
+    };
+    campo(&mut h, b"idioma", idioma);
+    campo(&mut h, b"programa", programa.as_os_str().as_encoded_bytes());
+    campo(&mut h, b"dados", dados.as_os_str().as_encoded_bytes());
+    campo(&mut h, b"modelos", modelos.as_os_str().as_encoded_bytes());
+    let (tipo, modelo): (&[u8], Option<&str>) = match backend {
+        Backend::GarraCloud => (b"garra_cloud", None),
+        Backend::Online { modelo } => (b"online", Some(modelo)),
+        Backend::Local { modelo } => (b"local", Some(modelo)),
+    };
+    campo(&mut h, b"backend", tipo);
+    opcional(&mut h, b"modelo", modelo);
+    campo(&mut h, b"nome", nome.as_bytes());
+    opcional(&mut h, b"prompt", prompt.as_deref());
+    campo(&mut h, b"prompt_padrao", &[u8::from(*prompt_padrao)]);
+    let canal: &[u8] = match canal {
+        Canal::Nenhum => b"nenhum",
+        Canal::Telegram => b"telegram",
+        Canal::Whatsapp => b"whatsapp",
+        Canal::Ambos => b"ambos",
+    };
+    campo(&mut h, b"canal", canal);
+    campo(
+        &mut h,
+        b"credencial_provedor",
+        &[u8::from(*credencial_provedor)],
+    );
+    campo(&mut h, b"credencial_canal", &[u8::from(*credencial_canal)]);
+
+    let digest = h.finalize();
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     hex[..32].to_string()
+}
+
+/// Um campo da revisao: etiqueta e valor, ambos com prefixo de tamanho.
+fn campo(h: &mut Sha256, etiqueta: &[u8], valor: &[u8]) {
+    for parte in [etiqueta, valor] {
+        h.update((parte.len() as u64).to_be_bytes());
+        h.update(parte);
+    }
+}
+
+/// Campo opcional: ausente e presente-vazio nunca se confundem.
+fn opcional(h: &mut Sha256, etiqueta: &[u8], valor: Option<&str>) {
+    match valor {
+        None => campo(h, etiqueta, &[0]),
+        Some(v) => {
+            let mut bytes = Vec::with_capacity(v.len() + 1);
+            bytes.push(1);
+            bytes.extend_from_slice(v.as_bytes());
+            campo(h, etiqueta, &bytes);
+        }
+    }
 }
