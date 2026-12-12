@@ -18,6 +18,25 @@ use super::aplicacao::Acao;
 use super::passo_execucao::*;
 use std::path::{Path, PathBuf};
 
+/// Raiz absoluta da plataforma em que o teste roda.
+///
+/// `/` só é absoluto no Unix: no Windows um caminho sem letra de unidade não é
+/// absoluto, e a recusa viria do lugar errado (foi isso que reprovou
+/// `Unit tests (windows-latest)` em S99, com destino e base POSIX fixos).
+fn raiz_do_sistema() -> &'static Path {
+    if cfg!(windows) {
+        Path::new(r"C:\")
+    } else {
+        Path::new("/")
+    }
+}
+
+/// Caminho absoluto derivado do diretório temporário do host, preservando a
+/// estrutura relativa pedida (espaço, acento e nome do artefato intactos).
+fn absoluto(rel: &str) -> PathBuf {
+    std::env::temp_dir().join(rel)
+}
+
 /// Executor falso: registra o que a casca mandaria fazer, sem executar nada.
 #[derive(Default)]
 struct Fake {
@@ -93,13 +112,13 @@ fn nsis_roda_com_caminho_com_espaco_e_unicode_como_um_argumento() {
 
 #[test]
 fn appimage_copia_para_o_destino_pedido_marcando_executavel() {
-    let artefato = Path::new("/tmp/downloads/Garra_0.6.0_amd64.AppImage");
-    let destino = Path::new("/home/michel/.local/bin/Garra_0.6.0_amd64.AppImage");
+    let artefato = absoluto("downloads/Garra_0.6.0_amd64.AppImage");
+    let destino = absoluto(".local/bin/Garra_0.6.0_amd64.AppImage");
     let mut fake = Fake::default();
     let saida = executar(
-        artefato,
+        &artefato,
         &Acao::Copiar { executavel: true },
-        Some(destino),
+        Some(&destino),
         &mut fake,
     )
     .expect("copia appimage");
@@ -132,11 +151,14 @@ fn copia_sem_destino_recusa_antes_de_tocar_em_arquivo() {
 
 #[test]
 fn copia_para_destino_relativo_ou_sem_nome_recusa() {
-    let artefato = Path::new("/tmp/garra.AppImage");
-    for destino in ["relativo/garra.AppImage", "/"] {
+    let artefato = absoluto("garra.AppImage");
+    let relativos = ["relativo/garra.AppImage".to_string()];
+    for destino in relativos.iter().map(String::as_str).chain(std::iter::once(
+        raiz_do_sistema().to_str().expect("raiz utf8"),
+    )) {
         let mut fake = Fake::default();
         let erro = executar(
-            artefato,
+            &artefato,
             &Acao::Copiar { executavel: true },
             Some(Path::new(destino)),
             &mut fake,
@@ -195,24 +217,32 @@ fn falha_do_executor_nao_vira_sucesso() {
 fn destino_padrao_preserva_o_nome_do_artefato_e_um_argumento_so() {
     // A base é o diretório do produto; o nome vem do artefato oficial, com
     // espaço/acento intactos. Renomear perderia a identidade do pacote.
-    let base = Path::new("/home/michel/.config/garra/bin");
-    let artefato = Path::new("/tmp/Área de downloads/Garra 0.6.0.AppImage");
-    let destino = destino_padrao(artefato, base).expect("destino padrao");
-    assert_eq!(
-        destino,
-        Path::new("/home/michel/.config/garra/bin/Garra 0.6.0.AppImage")
-    );
+    let base = absoluto(".config/garra/bin");
+    let artefato = absoluto("Área de downloads/Garra 0.6.0.AppImage");
+    let destino = destino_padrao(&artefato, &base).expect("destino padrao");
+    assert_eq!(destino, base.join("Garra 0.6.0.AppImage"));
 }
 
 #[test]
 fn destino_padrao_recusa_base_relativa_e_artefato_sem_nome() {
-    let artefato = Path::new("/tmp/garra.AppImage");
+    let base = absoluto(".config/garra/bin");
+    let artefato = absoluto("garra.AppImage");
     assert!(matches!(
-        destino_padrao(artefato, Path::new("bin")),
+        destino_padrao(&artefato, Path::new("bin")),
         Err(ErroPassoExecucao::DestinoInvalido(_))
     ));
     assert!(matches!(
-        destino_padrao(Path::new("/"), Path::new("/home/michel/.config/garra/bin")),
+        destino_padrao(raiz_do_sistema(), &base),
         Err(ErroPassoExecucao::DestinoInvalido(_))
     ));
+}
+
+#[test]
+fn caminhos_dos_testes_sao_absolutos_na_plataforma_atual() {
+    // Guarda de portabilidade: o CI roda estas mesmas asserções em Windows e
+    // macOS. Se alguém voltar a fixar `/home/...` num teste de destino, estes
+    // caminhos deixam de ser absolutos no Windows e a recusa aponta o motivo
+    // errado — o que reprovou o job em S99.
+    assert!(absoluto("x/y").is_absolute());
+    assert!(raiz_do_sistema().is_absolute());
 }
