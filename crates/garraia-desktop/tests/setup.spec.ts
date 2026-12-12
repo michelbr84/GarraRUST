@@ -420,6 +420,80 @@ test('falha no resumo de canais mostra erro acionavel e reabilita o botao', asyn
   await expect(page.getByTestId('canais-resumo')).toBeHidden();
 });
 
+test.describe('#2091 — bot do Telegram verificado na tela', () => {
+  const TOKEN = '123456789:AAFakeTokenParaTeste_naoEhReal';
+
+  async function comTelegram(page: Page, respostas: Record<string, unknown[]> = {}) {
+    await comPicker(page, {
+      setup_canais_opcoes: [picker([
+        { id: 'chat_local', inicial: true },
+        { id: 'telegram', inicial: false },
+      ])],
+      ...respostas,
+    });
+  }
+
+  test('token verificado mostra @usuario do bot e nunca ecoa o token', async ({ page }) => {
+    await comTelegram(page, {
+      setup_canais_verificar_telegram: [{ id: 123456789, usuario: 'GarraDoMichel_bot' }],
+    });
+
+    await page.getByTestId('canais-telegram-token').fill(TOKEN);
+    await page.getByTestId('btn-canais-telegram-verificar').click();
+
+    await expect(page.getByTestId('canais-telegram-resultado')).toBeVisible();
+    await expect(page.getByTestId('canais-telegram-resultado')).toContainText('@GarraDoMichel_bot');
+    await expect(page.getByTestId('canais-telegram-erro')).toBeHidden();
+    await expect(page.getByTestId('btn-canais-telegram-verificar')).toBeEnabled();
+
+    const invokes = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string; args: { token?: string } }> })
+          .__invokes,
+    );
+    const chamada = invokes.filter((i) => i.cmd === 'setup_canais_verificar_telegram');
+    expect(chamada).toHaveLength(1);
+    expect(chamada[0].args.token).toBe(TOKEN);
+
+    const corpo = await page.locator('body').innerText();
+    expect(corpo).not.toContain(TOKEN);
+    expect(corpo).not.toContain('AAFakeToken');
+  });
+
+  test('falha da verificacao pede conferir o token sem repeti-lo na tela', async ({ page }) => {
+    await comTelegram(page, {
+      setup_canais_verificar_telegram: [
+        { __rejeitar: 'o token do bot não foi aceito pelo Telegram (401)' },
+      ],
+    });
+
+    await page.getByTestId('canais-telegram-token').fill(TOKEN);
+    await page.getByTestId('btn-canais-telegram-verificar').click();
+
+    await expect(page.getByTestId('canais-telegram-erro')).toBeVisible();
+    await expect(page.getByTestId('canais-telegram-erro')).toContainText('não foi aceito');
+    await expect(page.getByTestId('canais-telegram-resultado')).toBeHidden();
+    await expect(page.getByTestId('btn-canais-telegram-verificar')).toBeEnabled();
+
+    const corpo = await page.locator('body').innerText();
+    expect(corpo).not.toContain(TOKEN);
+  });
+
+  test('token vazio pede o token e nao chama o core', async ({ page }) => {
+    await comTelegram(page);
+
+    await page.getByTestId('btn-canais-telegram-verificar').click();
+
+    await expect(page.getByTestId('canais-telegram-erro')).toBeVisible();
+    await expect(page.getByTestId('canais-telegram-erro')).toContainText('Informe o token');
+
+    const invokes = await page.evaluate(
+      () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+    );
+    expect(invokes.filter((i) => i.cmd === 'setup_canais_verificar_telegram')).toHaveLength(0);
+  });
+});
+
 test.describe('#2090 — conexão Cloud na tela', () => {
   async function comVista(page: Page, vista: unknown, delayMs = 0) {
     await instalarTauriFalso(page);

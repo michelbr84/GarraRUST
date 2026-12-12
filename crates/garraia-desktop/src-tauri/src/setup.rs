@@ -298,6 +298,75 @@ pub fn setup_nuvem_cancelar() -> Vista {
     com_sessao(|sessao| sessao.cancelar())
 }
 
+// ---------------------------------------------------------------------------
+// Canais: validação real do token do bot do Telegram (#2091, S08)
+// ---------------------------------------------------------------------------
+
+/// Transporte real do `getMe`. A decisão do que a resposta prova continua no
+/// core ([`canais::verificar_bot`]); aqui só há rede e a garantia de que a
+/// mensagem de erro **não** carrega a URL — a URL do `getMe` contém o token.
+struct TelegramHttp;
+
+impl TelegramHttp {
+    /// Mensagem fixa por classe de falha: nunca `Error::to_string()`, que
+    /// inclui a URL com o token.
+    fn sem_token(erro: &reqwest::Error) -> String {
+        if erro.is_timeout() {
+            "o Telegram nao respondeu a tempo".to_owned()
+        } else if erro.is_connect() {
+            "nao foi possivel conectar ao Telegram (rede/DNS/TLS)".to_owned()
+        } else {
+            "a consulta ao Telegram falhou antes da resposta".to_owned()
+        }
+    }
+}
+
+impl canais::TransporteTelegram for TelegramHttp {
+    fn obter(&self, url: &str) -> Result<(u16, String), String> {
+        let cliente = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(15))
+            .user_agent(concat!("garra-desktop/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|_| "nao foi possivel preparar a consulta ao Telegram".to_owned())?;
+        let resposta = cliente
+            .get(url)
+            .send()
+            .map_err(|e| TelegramHttp::sem_token(&e))?;
+        let status = resposta.status().as_u16();
+        let corpo = resposta
+            .text()
+            .map_err(|_| "a resposta do Telegram veio ilegivel".to_owned())?;
+        Ok((status, corpo))
+    }
+}
+
+/// O bot confirmado pelo `getMe`, como a tela precisa exibir.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct BotDoToken {
+    pub id: i64,
+    /// `username` sem `@`.
+    pub usuario: String,
+}
+
+/// Valida o token digitado contra o `getMe` real (#2091, S08).
+///
+/// Só devolve o bot quando a resposta é do **mesmo** bot que o token declara
+/// — proxy ou bot de terceiro não passam. Nenhum token é gravado aqui.
+#[tauri::command]
+pub async fn setup_canais_verificar_telegram(token: String) -> Result<BotDoToken, String> {
+    let tarefa =
+        tauri::async_runtime::spawn_blocking(move || canais::verificar_bot(&token, &TelegramHttp));
+    let resultado = tarefa
+        .await
+        .map_err(|_| "a verificacao do token foi interrompida".to_owned())?;
+    resultado
+        .map(|bot| BotDoToken {
+            id: bot.id,
+            usuario: bot.usuario,
+        })
+        .map_err(|e| e.to_string())
+}
+
 // ── Teste de conversa (#2092, S09) ──────────────────────────────────────────
 
 /// Convites emitidos neste processo, por id. A prova vale uma vez; guardar o
