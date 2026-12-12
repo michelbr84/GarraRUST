@@ -12,7 +12,18 @@ use super::Origem;
 use super::aplicacao::*;
 use std::path::Path;
 
+// Absoluto na plataforma em que o teste roda: no Windows `/tmp/...` nao tem
+// unidade e `Path::is_absolute` o recusa, o que derrubaria todos os casos
+// pelo motivo errado (`ArtefatoInvalido`) em vez de testar a origem.
+#[cfg(not(windows))]
 const ARTEFATO: &str = "/tmp/baixados/garraia_0.6.0_amd64.deb";
+#[cfg(windows)]
+const ARTEFATO: &str = r"C:\baixados\garraia_0.6.0_amd64.deb";
+
+#[cfg(not(windows))]
+const COM_ESPACO: &str = "/home/an a/Programas/Garra Setup/garraia.deb";
+#[cfg(windows)]
+const COM_ESPACO: &str = r"C:\Users\an a\Programas\Garra Setup\garraia.deb";
 
 fn caminho() -> &'static Path {
     Path::new(ARTEFATO)
@@ -183,15 +194,12 @@ fn artefato_vazio_ou_relativo_e_recusado_antes_de_qualquer_decisao() {
 #[test]
 fn espacos_e_unicode_no_caminho_nao_separam_argumentos() {
     // A casca executa argv, nao uma linha de shell: o caminho e um elemento so.
-    let com_espaco = Path::new("/home/an a/Programas/Garra Setup/garraia.deb");
+    let com_espaco = Path::new(COM_ESPACO);
     let acao = comando_de_instalacao(Origem::Deb, com_espaco, Escopo::Sistema).expect("deb");
     match acao {
         Acao::Rodar { argumentos, .. } => {
             assert_eq!(argumentos.len(), 2);
-            assert_eq!(
-                argumentos[1],
-                "/home/an a/Programas/Garra Setup/garraia.deb"
-            );
+            assert_eq!(argumentos[1], COM_ESPACO);
         }
         outra => panic!("esperado Rodar, veio {outra:?}"),
     }
