@@ -697,7 +697,8 @@ async function instalarTauriComEscolhas(
     ([esc, pedido]) => {
       (window as unknown as { __cfg: unknown }).__cfg = {
         porComando: {
-          setup_escolhas_ler: [esc],
+          // Duas leituras: a do idioma ao abrir a tela (#2086) e a do resolver.
+          setup_escolhas_ler: [esc, esc],
           setup_download_resolver: [pedido],
         },
       };
@@ -768,7 +769,9 @@ test('falha ao resolver a release nao baixa e permite tentar de novo', async ({ 
   await page.addInitScript(() => {
     (window as unknown as { __cfg: unknown }).__cfg = {
       porComando: {
+        // Duas leituras: a do idioma ao abrir a tela (#2086) e a do resolver.
         setup_escolhas_ler: [
+          { destino: { programa: '/opt/garra', dados: '/home/u/.garra', modelos: '/home/u/.garra/models' } },
           { destino: { programa: '/opt/garra', dados: '/home/u/.garra', modelos: '/home/u/.garra/models' } },
         ],
         setup_download_resolver: [{ __rejeitar: 'manifesto da release inacessivel' }],
