@@ -63,6 +63,7 @@ mod assistente;
 pub use assistente::{Assistente, Resumo, Textos};
 
 pub mod conversa;
+pub mod selo;
 
 mod escolhas;
 pub use escolhas::{
@@ -1112,3 +1113,7 @@ mod assistente_tests;
 #[cfg(test)]
 #[path = "setup/conversa_tests.rs"]
 mod conversa_tests;
+
+#[cfg(test)]
+#[path = "setup/selo_tests.rs"]
+mod selo_tests;
