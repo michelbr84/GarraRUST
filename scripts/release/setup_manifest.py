@@ -67,6 +67,11 @@ _PADROES: tuple[tuple[re.Pattern[str], str, str, str], ...] = (
     (re.compile(r"^garraia-desktop-linux-x86_64\.AppImage$"), "linux", "x86_64", "appimage"),
     (re.compile(r"^garraia-desktop-linux-x86_64\.deb$"), "linux", "x86_64", "deb"),
     (re.compile(r"^garraia-desktop-linux-x86_64\.rpm$"), "linux", "x86_64", "rpm"),
+    # DMGs com o nome ESTAVEL do staging do macOS (#2095): o bundler Tauri usa
+    # `garraia-desktop_<ver>_<arch>.dmg`, que muda a cada versao e nao serve a
+    # URL permanente; o job de build publica com este nome fixo.
+    (re.compile(r"^garraia-desktop-macos-x86_64\.dmg$"), "macos", "x86_64", "dmg"),
+    (re.compile(r"^garraia-desktop-macos-aarch64\.dmg$"), "macos", "aarch64", "dmg"),
 )
 
 # Pacotes da CLI (assets `garraia-linux-*`, `garraia-windows-*`,

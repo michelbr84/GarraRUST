@@ -27,14 +27,21 @@ cd "$root"
 host_triple="$(rustc -vV | sed -n 's/^host: //p')"
 arch="${host_triple%%-*}"
 
-# #1636 (fatia C): o runtime Node privado hoje so e montado para arm64 no macOS
-# (fatia B so vendoriza o alvo darwin-arm64; os runners de desktop sao
-# macos-latest = Apple Silicon). Falha alto num host diferente em vez de
+# #2095 (S12): o host decide o alvo do runtime Node e o nome estavel do pacote.
+# Intel (x86_64) e Apple Silicon (arm64) tem alvo oficial no nodejs.org; o mapa
+# vive em scripts/desktop/macos-arch-map.sh para ser testado sem cargo/tauri.
+# Falha alto num host diferente (ex.: cross em host nao-macOS) em vez de
 # empacotar um app sem a ponte.
-case "$arch" in
-  arm64|aarch64) node_platform="darwin-arm64" ;;
-  *) echo "ERRO: bundle do Node privado (#1636) so suporta arm64 no macOS hoje; host=$arch" >&2; exit 1 ;;
-esac
+# shellcheck source=desktop/macos-arch-map.sh
+. "$root/scripts/desktop/macos-arch-map.sh"
+node_platform="$(node_platform_for_arch "$arch")" || {
+  echo "ERRO: arquitetura de host sem alvo do Node privado (#2095): host=$arch" >&2
+  exit 1
+}
+stage_arch="$(stage_arch_for_host "$arch")" || {
+  echo "ERRO: arquitetura de host sem sufixo estavel de pacote: host=$arch" >&2
+  exit 1
+}
 
 # gpg e exigido por build-node-runtime.sh (verificacao de procedencia do Node) e
 # pode faltar no macOS; instala sob demanda, como o node-runtime.yml.
@@ -91,7 +98,11 @@ fi
 staging="${STAGE_DIR:-}"
 if [ -n "$staging" ]; then
   mkdir -p "$staging"
-  cp "${dmgs[@]}" "$staging/"
+  # #2095: nome ESTAVEL do DMG (garraia-desktop-macos-<arch>.dmg), o mesmo que
+  # docs/installation.md anuncia e que o manifesto da release (#2096) classifica.
+  # O nome cru do bundler (garraia-desktop_<ver>_<arch>.dmg) muda a cada versao e
+  # nao serve a URL /releases/latest/download/.
+  cp "${dmgs[0]}" "$staging/$(dmg_stage_name "$stage_arch")"
   # O .app tambem sobe como artefacto (util para inspecao/manual install).
   if [ ${#apps[@]} -gt 0 ]; then
     cp -R "${apps[@]}" "$staging/"
@@ -101,9 +112,9 @@ if [ -n "$staging" ]; then
   # arquitetura. Condicionais: sem TAURI_SIGNING_PRIVATE_KEY o bundler nao
   # emite, e o DMG continua sendo o pacote de distribuicao.
   if [ ${#app_tar[@]} -gt 0 ] && [ -f "${app_tar[0]}.sig" ]; then
-    cp "${app_tar[0]}" "$staging/garraia-desktop-macos-$arch.app.tar.gz"
-    cp "${app_tar[0]}.sig" "$staging/garraia-desktop-macos-$arch.app.tar.gz.sig"
-    echo "    Staged: garraia-desktop-macos-$arch.app.tar.gz + .sig (updater)"
+    cp "${app_tar[0]}" "$staging/garraia-desktop-macos-$stage_arch.app.tar.gz"
+    cp "${app_tar[0]}.sig" "$staging/garraia-desktop-macos-$stage_arch.app.tar.gz.sig"
+    echo "    Staged: garraia-desktop-macos-$stage_arch.app.tar.gz + .sig (updater)"
   else
     echo "    AVISO: .app.tar.gz de updater ausente em $bundle_root/macos/ — latest.json vai omitir darwin" >&2
   fi
@@ -114,4 +125,4 @@ else
   ls -l "${dmgs[@]}"
 fi
 
-echo "OK: DMG macOS gerado (arquitetura $arch)"
+echo "OK: DMG macOS gerado (arquitetura do host $arch -> stage $stage_arch)"
