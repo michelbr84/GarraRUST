@@ -57,6 +57,27 @@ _PADROES: tuple[tuple[re.Pattern[str], str, str, str], ...] = (
     (re.compile(r"[-]1\.x86_64\.rpm$"), "linux", "x86_64", "rpm"),
     (re.compile(r"_aarch64\.dmg$"), "macos", "aarch64", "dmg"),
     (re.compile(r"_x64\.dmg$"), "macos", "x86_64", "dmg"),
+    # Nomes ESTAVEIS do staging do desktop (build-installer.ps1 /
+    # build-desktop-linux.sh): o release.yml copia para release/ com o nome sem
+    # versao para a URL /releases/latest/download/ ser permanente, e o
+    # manifesto e gerado sobre release/. Sem estas linhas todo pacote real da
+    # release levantava ErroManifesto e o corte 0.6.0 morria na geracao.
+    (re.compile(r"^garraia-desktop-windows-x86_64-setup\.exe$"), "windows", "x86_64", "exe-nsis"),
+    (re.compile(r"^garraia-desktop-windows-x86_64\.msi$"), "windows", "x86_64", "msi"),
+    (re.compile(r"^garraia-desktop-linux-x86_64\.AppImage$"), "linux", "x86_64", "appimage"),
+    (re.compile(r"^garraia-desktop-linux-x86_64\.deb$"), "linux", "x86_64", "deb"),
+    (re.compile(r"^garraia-desktop-linux-x86_64\.rpm$"), "linux", "x86_64", "rpm"),
+)
+
+# Pacotes da CLI (assets `garraia-linux-*`, `garraia-windows-*`,
+# `garraia-macos-*`): NAO sao o Setup grafico, mesmo no mesmo formato da
+# matriz (#2094/#2136). Conferido antes da tabela de formatos porque o nome da
+# CLI tambem termina em .deb/.rpm/.AppImage — aceitar poria a CLI no lugar do
+# produto que o portao promete.
+_PADROES_CLI: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^garraia-linux-[^/]+\.(deb|rpm|AppImage)$"),
+    re.compile(r"^garraia-windows-[^/]+\.exe$"),
+    re.compile(r"^garraia-macos-[^/]+$"),
 )
 
 
@@ -66,6 +87,12 @@ def classificar(nome: str) -> tuple[str, str, str]:
     Nome desconhecido levanta `ErroManifesto`: inferir plataforma de um arquivo
     que ninguem reconhece e como inventar escopo.
     """
+    for regex in _PADROES_CLI:
+        if regex.search(nome):
+            raise ErroManifesto(
+                f"'{nome}' e um pacote da CLI, nao o Setup grafico da matriz "
+                "(#2094); o portao exige o pacote do desktop"
+            )
     for regex, plataforma, arquitetura, formato in _PADROES:
         if regex.search(nome):
             return plataforma, arquitetura, formato
