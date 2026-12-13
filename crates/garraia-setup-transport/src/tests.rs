@@ -167,6 +167,21 @@ where
     }
 }
 
+/// Pedidos não vazios que o servidor de teste registrou.
+///
+/// Cada conexão aceita vira uma entrada. O runner Windows às vezes entrega uma
+/// conexão que fecha sem enviar nada antes da conexão real (sonda local do
+/// runner, não do cliente); a propriedade que interessa — o que o cliente pediu
+/// — vale para todos os pedidos que chegaram, não só para o primeiro.
+fn pedidos_reais(servidor: &Servidor) -> Vec<String> {
+    servidor
+        .pedidos()
+        .into_iter()
+        .map(|p| p.to_lowercase())
+        .filter(|p| !p.trim().is_empty())
+        .collect()
+}
+
 fn dir(nome: &str) -> PathBuf {
     let base = std::env::temp_dir().join(format!(
         "garra-transporte-{}-{}-{}",
@@ -223,7 +238,9 @@ fn integral_verifica_checksum_e_renomeia() {
         "parcial sai do caminho apos o checksum"
     );
     assert!(
-        !servidor.pedidos()[0].contains("Range:"),
+        pedidos_reais(&servidor)
+            .iter()
+            .all(|p| !p.contains("range:")),
         "primeiro pedido nao pede range"
     );
 }
@@ -249,10 +266,11 @@ fn retoma_do_parcial_com_range() {
 
     assert!(baixado.retomou);
     assert_eq!(std::fs::read(&pedido.destino).unwrap(), corpo);
-    let pedido_txt = servidor.pedidos().remove(0).to_lowercase();
+    let pedidos = pedidos_reais(&servidor);
+    assert!(!pedidos.is_empty(), "o servidor registrou algum pedido");
     assert!(
-        pedido_txt.contains("range: bytes=400-"),
-        "retoma pede o byte exato; veio: {pedido_txt}"
+        pedidos.iter().all(|p| p.contains("range: bytes=400-")),
+        "retoma pede o byte exato; veio: {pedidos:?}"
     );
 }
 
@@ -349,7 +367,9 @@ fn parcial_maior_que_o_total_recomeca() {
     assert!(!baixado.retomou);
     assert_eq!(std::fs::read(&pedido.destino).unwrap(), corpo);
     assert!(
-        !servidor.pedidos()[0].contains("Range:"),
+        pedidos_reais(&servidor)
+            .iter()
+            .all(|p| !p.contains("range:")),
         "nao retoma lixo de outra release"
     );
 }
