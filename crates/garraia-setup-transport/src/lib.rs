@@ -56,6 +56,8 @@ pub enum ErroTransporte {
     ChecksumInvalido { esperado: String, obtido: String },
     #[error("download cancelado")]
     Cancelado,
+    #[error("resposta 206 fora da faixa pedida: esperava começar em {esperado}, veio {faixa}")]
+    FaixaInvalida { esperado: u64, faixa: String },
     #[error("erro de disco: {0}")]
     Io(String),
 }
@@ -255,7 +257,29 @@ fn transferir(
     // 206 continua de onde parou; 200 só é aceitável quando nada foi baixado
     // (servidor sem Range) — nesse caso recomeça do zero em vez de duplicar.
     let mut escrito = match status {
-        206 => baixado,
+        206 => {
+            // 206 só é retomada quando a faixa começa exatamente no byte que o
+            // parcial já tem. Servidor/proxy que ignora o Range devolve o
+            // começo do arquivo; escrever isso no offset pedido duplicaria
+            // bytes, e sem checksum o resultado iria para o destino como se
+            // fosse sucesso.
+            let faixa = resposta
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+                .unwrap_or_default();
+            match inicio_da_faixa(&faixa) {
+                Some(inicio) if inicio == baixado => baixado,
+                _ => {
+                    arquivo.flush().map_err(|e| io_de(&pedido.parcial, e))?;
+                    return Err(ErroTransporte::FaixaInvalida {
+                        esperado: baixado,
+                        faixa,
+                    });
+                }
+            }
+        }
         200 => {
             arquivo.set_len(0).map_err(|e| io_de(&pedido.parcial, e))?;
             0
@@ -311,6 +335,17 @@ fn transferir(
         });
     }
     Ok(escrito)
+}
+
+/// Início da faixa em `Content-Range: bytes 400-999/1000`.
+///
+/// `None` cobre cabeçalho ausente ou malformado: uma resposta 206 sem faixa
+/// legível não prova de onde o corpo começa.
+fn inicio_da_faixa(valor: &str) -> Option<u64> {
+    let resto = valor.trim().strip_prefix("bytes ")?;
+    let (faixa, _total) = resto.split_once('/')?;
+    let (inicio, _fim) = faixa.split_once('-')?;
+    inicio.trim().parse().ok()
 }
 
 fn sha256_hex(caminho: &Path) -> Result<String, ErroTransporte> {

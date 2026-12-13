@@ -29,13 +29,16 @@ impl Resposta {
             cabecalhos: vec![],
         }
     }
-    fn parcial(corpo: &[u8]) -> Self {
+    /// 206 com o `Content-Range` que o protocolo exige: `inicio` é o byte em
+    /// que o corpo começa e `total` o tamanho do artefato inteiro.
+    fn parcial_de(inicio: u64, total: u64, corpo: &[u8]) -> Self {
+        let fim = inicio + corpo.len() as u64 - 1;
         Self {
             status: 206,
             corpo: corpo.to_vec(),
             cortar: false,
             silenciar: false,
-            cabecalhos: vec![],
+            cabecalhos: vec![format!("Content-Range: bytes {inicio}-{fim}/{total}")],
         }
     }
     fn erro(status: u16) -> Self {
@@ -230,7 +233,7 @@ fn retoma_do_parcial_com_range() {
     let corpo: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
     let servidor = Servidor::novo({
         let corpo = corpo.clone();
-        move |_| Resposta::parcial(&corpo[400..])
+        move |_| Resposta::parcial_de(400, corpo.len() as u64, &corpo[400..])
     });
     let base = dir("retoma");
     let parcial = base.join("artefato.part");
@@ -251,6 +254,41 @@ fn retoma_do_parcial_com_range() {
         pedido_txt.contains("range: bytes=400-"),
         "retoma pede o byte exato; veio: {pedido_txt}"
     );
+}
+
+#[test]
+fn retomada_com_faixa_fora_do_byte_pedido_nao_corrompe() {
+    // Servidor/proxy que responde 206 mas começa a faixa no byte 0: escrever
+    // esse corpo no offset 400 duplicaria os primeiros bytes. Como o pedido
+    // não traz checksum, o arquivo corrompido seria renomeado como sucesso.
+    let corpo: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+    let servidor = Servidor::novo({
+        let corpo = corpo.clone();
+        move |_| Resposta::parcial_de(0, corpo.len() as u64, &corpo[0..600])
+    });
+    let base = dir("faixa-errada");
+    let parcial = base.join("artefato.part");
+    std::fs::write(&parcial, &corpo[..400]).unwrap();
+    let pedido = Pedido::novo(
+        servidor.url.clone(),
+        &parcial,
+        base.join("artefato"),
+        corpo.len() as u64,
+    );
+
+    let erro =
+        baixar(&pedido, &sem_cancelar()).expect_err("206 fora da faixa pedida nao e retomada");
+
+    match erro {
+        ErroTransporte::FaixaInvalida { esperado, .. } => assert_eq!(esperado, 400),
+        outro => panic!("esperava FaixaInvalida, veio {outro:?}"),
+    }
+    assert_eq!(
+        std::fs::read(&parcial).unwrap(),
+        &corpo[..400],
+        "o parcial fica como estava"
+    );
+    assert!(!pedido.destino.exists(), "nada e renomeado");
 }
 
 #[test]
@@ -523,7 +561,7 @@ fn progresso_de_retomada_comeca_no_byte_existente() {
                 .find_map(|l| l.strip_prefix("range: bytes=").map(str::to_string))
                 .and_then(|v| v.trim_end_matches('-').trim().parse::<usize>().ok())
                 .unwrap_or(0);
-            Resposta::parcial(&corpo[de..])
+            Resposta::parcial_de(de as u64, corpo.len() as u64, &corpo[de..])
         }
     });
     let base = dir("progresso-retomada");

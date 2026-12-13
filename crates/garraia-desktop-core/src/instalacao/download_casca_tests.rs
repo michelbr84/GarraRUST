@@ -161,8 +161,11 @@ fn sem_permissao_manda_escolher_outra_pasta() {
 #[test]
 fn erro_transitorio_oferece_tentar_de_novo_preservando_o_parcial() {
     let corpo: Vec<u8> = (0..2000u32).map(|i| (i % 251) as u8).collect();
-    // Servidor que manda 300 bytes e corta: rede caindo no meio.
-    let servidor = Servidor::novo(corpo[..300].to_vec(), 206, true);
+    // Servidor que manda 300 bytes e corta: rede caindo no meio. Primeira
+    // tentativa não pede Range, então a resposta é 200; um 206 aqui seria
+    // resposta de retomada sem faixa e o transporte a recusa (ver teste da
+    // faixa inválida).
+    let servidor = Servidor::novo(corpo[..300].to_vec(), 200, true);
     let base = dir("curto");
     let pedido = Pedido::novo(
         servidor.url.clone(),
@@ -179,6 +182,27 @@ fn erro_transitorio_oferece_tentar_de_novo_preservando_o_parcial() {
     assert!(erro.bytes > 0, "a vista informa o que ja chegou");
     assert!(pedido.parcial.exists(), "retomar depende do parcial");
     assert!(!pedido.destino.exists(), "nada e entregue pela metade");
+}
+
+#[test]
+fn faixa_de_retomada_invalida_pede_tentar_de_novo_e_informa_o_parcial() {
+    // O transporte recusou um 206 que começava fora do byte pedido. Para a
+    // tela isso é transporte, não checksum: nada foi entregue e o parcial
+    // continua no disco com os bytes que já tinha.
+    let erro = ErroDownloadVista::de(
+        &ErroTransporte::FaixaInvalida {
+            esperado: 400,
+            faixa: "bytes 0-599/1000".to_string(),
+        },
+        1000,
+    );
+    assert_eq!(erro.codigo, "faixa_invalida");
+    assert_eq!(erro.acao, Some(ACAO_TENTAR_DE_NOVO));
+    assert_eq!(
+        erro.bytes, 400,
+        "a vista informa o que ja estava no parcial"
+    );
+    assert_eq!(erro.total, 1000);
 }
 
 #[test]

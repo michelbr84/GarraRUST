@@ -90,6 +90,7 @@ impl ErroDownloadVista {
             ErroTransporte::ChecksumInvalido { .. } => {
                 ("checksum_invalido", Some(ACAO_TENTAR_DE_NOVO))
             }
+            ErroTransporte::FaixaInvalida { .. } => ("faixa_invalida", Some(ACAO_TENTAR_DE_NOVO)),
             ErroTransporte::Cancelado => ("cancelado", None),
             // Rede, HTTP de erro, corpo curto e excesso são transitórios do
             // ponto de vista de quem instala: o parcial sobrevive e retomar
@@ -117,6 +118,9 @@ fn progresso_no_disco(erro: &ErroTransporte) -> u64 {
         ErroTransporte::Curto { recebido, .. } | ErroTransporte::Excedeu { recebido, .. } => {
             *recebido
         }
+        // O parcial não foi tocado: `esperado` é o byte em que a faixa deveria
+        // ter começado, ou seja, o que já está no disco.
+        ErroTransporte::FaixaInvalida { esperado, .. } => *esperado,
         _ => 0,
     }
 }
