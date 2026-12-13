@@ -286,6 +286,47 @@
       Ler estado da conexão
     </button>
 
+    <h2 data-i18n="provedor_titulo">Provedor online</h2>
+    <p data-i18n="provedor_intro">
+      Escolha quem responde e teste o modelo de verdade: só a resposta completa
+      do modelo escolhido conta. Chave salva ou primeiro token não bastam.
+    </p>
+
+    <div class="telegram-token">
+      <span data-i18n="provedor_servico_rotulo">Serviço</span>
+      <select id="provedor-servico" data-testid="provedor-servico"></select>
+    </div>
+    <div class="telegram-token">
+      <span data-i18n="provedor_metodo_rotulo">Autenticação</span>
+      <select id="provedor-metodo" data-testid="provedor-metodo"></select>
+    </div>
+    <div class="telegram-token">
+      <span data-i18n="provedor_modelo_rotulo">Modelo</span>
+      <input id="provedor-modelo" data-testid="provedor-modelo" autocomplete="off" />
+    </div>
+    <div class="telegram-token" id="provedor-chave-campo" data-testid="provedor-chave-campo">
+      <span data-i18n="provedor_chave_rotulo">Chave de API</span>
+      <input type="password" id="provedor-chave" data-testid="provedor-chave" autocomplete="off" />
+    </div>
+
+    <div class="erro hidden" id="provedor-erro" data-testid="provedor-erro" role="alert"></div>
+    <p class="detalhe hidden" id="provedor-aviso" data-testid="provedor-aviso"></p>
+
+    <button class="btn-primario" id="btn-provedor-testar" data-testid="btn-provedor-testar"
+      data-i18n="btn_provedor_testar">Testar o modelo</button>
+    <div class="status hidden" id="provedor-status" data-testid="provedor-status" role="status">
+      Testando o modelo escolhido…
+    </div>
+
+    <div class="cards hidden" id="provedor-resultado" data-testid="provedor-resultado" aria-live="polite">
+      <div class="card" id="provedor-veredito-card">
+        <span class="rotulo" data-i18n="provedor_resultado_rotulo">Teste do modelo</span>
+        <span class="valor" id="provedor-veredito" data-testid="provedor-veredito"></span>
+        <span class="detalhe" id="provedor-resposta" data-testid="provedor-resposta"></span>
+      </div>
+      <ul class="motivos" id="provedor-etapas" data-testid="provedor-etapas"></ul>
+    </div>
+
     <div class="spacer"></div>
   </div>
 
