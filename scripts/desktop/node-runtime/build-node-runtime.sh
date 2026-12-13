@@ -7,7 +7,7 @@
 # pre-construido da ponte do WhatsApp (bridge/whatsapp). Para uma plataforma por
 # vez, roda nativamente no runner da plataforma alvo (sem cross-install):
 #
-#   build-node-runtime.sh --platform win-x64|linux-x64|darwin-arm64 --out <dir>
+#   build-node-runtime.sh --platform win-x64|linux-x64|darwin-arm64|darwin-x64 --out <dir>
 #
 # O que ele garante, nesta ordem:
 #   a. baixa os artefatos OFICIAIS de https://nodejs.org/dist/v<versao>/
@@ -53,7 +53,7 @@ usage() {
   cat >&2 <<'USAGE'
 uso: build-node-runtime.sh --platform <p> --out <dir> [opcoes]
 
-  --platform <p>        win-x64 | linux-x64 | darwin-arm64  (obrigatorio)
+  --platform <p>        win-x64 | linux-x64 | darwin-arm64 | darwin-x64  (obrigatorio)
   --out <dir>           diretorio de saida do bundle          (obrigatorio)
   --node-version <v>    sobrepoe node-version.txt (ex.: 24.22.1)
   --dist-base-url <u>   base do mirror (default https://nodejs.org/dist;
@@ -132,7 +132,11 @@ case "$PLATFORM" in
     NODE_TAG="darwin-arm64"; ARCHIVE_EXT="tar.gz"
     OUT_NODE_REL="node/bin/node"; TOOL_NODE_REL="bin/node"
     TOOL_NPM_REL="lib/node_modules/npm/bin/npm-cli.js" ;;
-  *) die "plataforma invalida: $PLATFORM (use win-x64 | linux-x64 | darwin-arm64)" ;;
+  darwin-x64)
+    NODE_TAG="darwin-x64"; ARCHIVE_EXT="tar.gz"
+    OUT_NODE_REL="node/bin/node"; TOOL_NODE_REL="bin/node"
+    TOOL_NPM_REL="lib/node_modules/npm/bin/npm-cli.js" ;;
+  *) die "plataforma invalida: $PLATFORM (use win-x64 | linux-x64 | darwin-arm64 | darwin-x64)" ;;
 esac
 
 ARCHIVE_DIRNAME="node-v${NODE_VERSION}-${NODE_TAG}"
