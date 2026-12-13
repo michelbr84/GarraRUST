@@ -1114,7 +1114,7 @@ jobs:
 
           # Pacotes Linux do desktop (job best-effort build-linux-desktop) —
           # mesmo tratamento condicional do MSI acima.
-          for pkg in garraia-desktop-linux-x86_64.deb garraia-desktop-linux-x86_64.AppImage; do
+          for pkg in garraia-desktop-linux-x86_64.deb garraia-desktop-linux-x86_64.rpm garraia-desktop-linux-x86_64.AppImage; do
             if [ -f "artifacts/garraia-desktop-linux/${pkg}" ]; then
               cp "artifacts/garraia-desktop-linux/${pkg}" release/
             else
