@@ -335,7 +335,7 @@ jobs:
   # quebrá-lo. ubuntu-22.04 fixado pela mesma razão do build-linux-x86_64
   # do release.yml — baseline glibc 2.35 (Ubuntu 22.04+/Debian 12+).
   build-linux-bundles:
-    name: Build Linux .deb + AppImage (ubuntu-22.04)
+    name: Build Linux .deb + .rpm + AppImage (ubuntu-22.04)
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     permissions:
@@ -350,7 +350,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
-            patchelf libgtk-3-dev libfuse2
+            patchelf libgtk-3-dev libfuse2 rpm
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -366,13 +366,13 @@ jobs:
         shell: bash
         run: bash scripts/ci/ephemeral-updater-key.sh
 
-      - name: Build .deb + AppImage
+      - name: Build .deb + .rpm + AppImage
         run: STAGE_DIR="${RUNNER_TEMP}/bundles" ./scripts/build-desktop-linux.sh
 
-      - name: Verify the bundles are non-empty and the deb owns the binaries
+      - name: Verify the bundles are non-empty and the deb/rpm own the binaries
         run: |
           set -euo pipefail
-          for f in garraia-desktop-linux-x86_64.deb garraia-desktop-linux-x86_64.AppImage; do
+          for f in garraia-desktop-linux-x86_64.deb garraia-desktop-linux-x86_64.rpm garraia-desktop-linux-x86_64.AppImage; do
             [ -s "${RUNNER_TEMP}/bundles/$f" ] || { echo "::error ::$f missing or empty"; exit 1; }
             echo "$f size: $(stat -c%s "${RUNNER_TEMP}/bundles/$f") bytes"
           done
@@ -381,6 +381,13 @@ jobs:
           contents=$(dpkg-deb --contents "${RUNNER_TEMP}/bundles/garraia-desktop-linux-x86_64.deb")
           echo "$contents" | grep -E 'usr/bin/garraia-desktop$' || { echo "::error ::deb sem usr/bin/garraia-desktop"; exit 1; }
           echo "$contents" | grep -E 'usr/bin/garraia$' || { echo "::error ::deb sem o sidecar usr/bin/garraia"; exit 1; }
+          # #2094: o .rpm grafico e outro produto que o .rpm da CLI — precisa
+          # carregar o app, o sidecar e o runtime Node no MESMO layout do deb,
+          # senao o assistente nao abre numa distro rpm.
+          rpm_contents=$(rpm -qlp "${RUNNER_TEMP}/bundles/garraia-desktop-linux-x86_64.rpm")
+          echo "$rpm_contents" | grep -E '^/usr/bin/garraia-desktop$' || { echo "::error ::rpm sem /usr/bin/garraia-desktop"; exit 1; }
+          echo "$rpm_contents" | grep -E '^/usr/bin/garraia$' || { echo "::error ::rpm sem o sidecar /usr/bin/garraia"; exit 1; }
+          echo "$rpm_contents" | grep -E '^/usr/lib/garraia-desktop/node/bin/node$' || { echo "::error ::rpm sem o runtime Node privado"; exit 1; }
 
       - name: Upload bundles
         uses: actions/upload-artifact@v7

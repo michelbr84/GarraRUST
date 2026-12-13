@@ -30,8 +30,8 @@ confere os nomes de job/artefato citados aqui contra os workflows reais.
 | SO | Arquitetura | Artefatos | Estado | Evidência |
 | --- | --- | --- | --- | --- |
 | Windows | x86_64 | `.msi` (WiX, `pt-BR`) + `.exe` NSIS | publicado, instalação/upgrade testados | `desktop.yml` `Build MSI + NSIS (windows-latest)`; `Update/Uninstall Windows (MSI v0.4.9 -> 0.4.10)` |
-| Linux | x86_64 | `.deb` + `.AppImage` | publicado, smoke real | `Build Linux .deb + AppImage (ubuntu-22.04)`; `Smoke Linux`, `Smoke real do AppImage do desktop` |
-| Linux | x86_64 | `.rpm` | **pendente (S11/#2094)** | `bundle.linux.rpm` existe no `tauri.conf.json`, mas nenhum job empacota o desktop em `.rpm` hoje |
+| Linux | x86_64 | `.deb` + `.AppImage` | publicado, smoke real | `Build Linux .deb + .rpm + AppImage (ubuntu-22.04)`; `Smoke Linux`, `Smoke real do AppImage do desktop` |
+| Linux | x86_64 | `.rpm` | **empacotado, instalação pendente (S11/#2094)** | `Build Linux .deb + .rpm + AppImage (ubuntu-22.04)` gera o `.rpm` e confere o conteúdo (`rpm -qlp`); falta instalar e abrir numa distro rpm limpa |
 | macOS | aarch64 (Apple Silicon) | `garraia-desktop-macos-aarch64.dmg` | publicado, smoke real | `Build macOS .dmg (macos-latest)`; `Smoke macOS` |
 | macOS | x86_64 (Intel) | `.dmg` | **pendente (S12/#2095)** | não há job Intel; ver limite de runner abaixo |
 | Windows | aarch64 | `.msi`/NSIS | **fora da promessa** | issue #2084: só entra quando houver artefato e teste próprio |
