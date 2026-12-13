@@ -225,3 +225,7 @@ audit/
 /docs/legal/
 /docs/business/
 /docs/src/pricing.md
+
+# Evidencia local de sessoes de agente (sha antes/depois, copias pre-mutante):
+# nunca vai para o repositorio.
+/evid/
