@@ -170,6 +170,38 @@ class TestClassificacao(Base):
         with self.assertRaises(setup_manifest.ErroManifesto):
             setup_manifest.classificar("pacote-desconhecido.zip")
 
+    def test_nomes_publicados_pela_release_sao_classificados(self):
+        # Estes sao os nomes ESTAVEIS que o release.yml copia para release/:
+        # o staging dos scripts build-desktop-* renomeia o bundle Tauri para o
+        # nome sem versao (URL /releases/latest/download/ permanente). O
+        # manifesto e gerado sobre release/, entao o classificador precisa
+        # reconhecer exatamente estes nomes — antes desta correcao todos
+        # levantavam ErroManifesto e o corte 0.6.0 morria na geracao.
+        esperado = {
+            "garraia-desktop-windows-x86_64-setup.exe": ("windows", "x86_64", "exe-nsis"),
+            "garraia-desktop-windows-x86_64.msi": ("windows", "x86_64", "msi"),
+            "garraia-desktop-linux-x86_64.AppImage": ("linux", "x86_64", "appimage"),
+            "garraia-desktop-linux-x86_64.deb": ("linux", "x86_64", "deb"),
+            "garraia-desktop-linux-x86_64.rpm": ("linux", "x86_64", "rpm"),
+        }
+        for nome, tripla in esperado.items():
+            self.assertEqual(setup_manifest.classificar(nome), tripla, nome)
+
+    def test_pacote_da_cli_nao_vale_como_setup_grafico(self):
+        # #2094/#2136: o .rpm/.deb/.AppImage da CLI nao e o Setup grafico.
+        # Aceitar esses nomes deixaria o portao passar com a CLI no lugar do
+        # produto que a matriz promete.
+        for nome in (
+            "garraia-linux-x86_64.deb",
+            "garraia-linux-x86_64.rpm",
+            "garraia-linux-x86_64.AppImage",
+            "garraia-windows-x86_64.exe",
+            "garraia-macos-x86_64",
+        ):
+            with self.assertRaises(setup_manifest.ErroManifesto, msg=nome) as ctx:
+                setup_manifest.classificar(nome)
+            self.assertIn("CLI", str(ctx.exception), nome)
+
 
 class TestConstrucao(Base):
     def test_hashes_sao_medidos_dos_arquivos(self):
