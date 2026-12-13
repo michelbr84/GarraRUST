@@ -590,3 +590,89 @@ fn progresso_de_retomada_comeca_no_byte_existente() {
         "abre no byte que ja existia"
     );
 }
+
+/// Diretório num filesystem diferente do temporário, quando existe um.
+///
+/// A instalação real baixa para um cache e grava em outro destino (tmpfs,
+/// disco externo, partição separada). `rename` entre filesystems devolve
+/// `EXDEV`; sem tratamento o usuário vê "Invalid cross-device link" depois de
+/// um download verificado.
+fn dir_em_outro_filesystem(nome: &str) -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let temp = std::env::temp_dir();
+        let outro_base = PathBuf::from("/dev/shm");
+        let (Ok(a), Ok(b)) = (std::fs::metadata(&temp), std::fs::metadata(&outro_base)) else {
+            return None;
+        };
+        if a.dev() == b.dev() {
+            return None;
+        }
+        let base = outro_base.join(format!(
+            "garra-transporte-{}-{}-{}",
+            nome,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&base).ok()?;
+        Some(base)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = nome;
+        None
+    }
+}
+
+#[test]
+fn publica_entre_filesystems_diferentes() {
+    let Some(origem_dir) = dir_em_outro_filesystem("publica-xdev") else {
+        // Sem dois filesystems disponíveis o caso não é representável aqui.
+        return;
+    };
+    let corpo: Vec<u8> = (0..50_000u32).map(|i| (i % 239) as u8).collect();
+    let servidor = Servidor::novo({
+        let corpo = corpo.clone();
+        move |_| Resposta::ok(&corpo)
+    });
+    let destino_dir = dir("publica-xdev-destino");
+    let parcial = origem_dir.join("artefato.part");
+    let mut pedido = Pedido::novo(
+        servidor.url.clone(),
+        parcial.clone(),
+        destino_dir.join("artefato"),
+        corpo.len() as u64,
+    );
+    pedido.sha256 = Some(sha(&corpo));
+
+    let baixado = baixar(&pedido, &sem_cancelar()).expect("download entre filesystems");
+
+    assert_eq!(
+        baixado,
+        Baixado {
+            bytes: corpo.len() as u64,
+            retomou: false,
+            verificado: true
+        }
+    );
+    assert_eq!(
+        std::fs::read(&pedido.destino).unwrap(),
+        corpo,
+        "bytes integros no destino"
+    );
+    assert!(!parcial.exists(), "parcial sai do caminho apos publicar");
+    let sobras: Vec<_> = std::fs::read_dir(&destino_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|n| n != "artefato")
+        .collect();
+    assert!(
+        sobras.is_empty(),
+        "copia temporaria nao fica no destino: {sobras:?}"
+    );
+    let _ = std::fs::remove_dir_all(&origem_dir);
+}

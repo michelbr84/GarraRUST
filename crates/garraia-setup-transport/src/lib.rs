@@ -199,12 +199,76 @@ pub fn baixar_observando(
         None => false,
     };
 
-    std::fs::rename(&pedido.parcial, &pedido.destino).map_err(|e| io_de(&pedido.destino, e))?;
+    publicar(&pedido.parcial, &pedido.destino)?;
     Ok(Baixado {
         bytes: baixado,
         retomou,
         verificado,
     })
+}
+
+/// Move o parcial verificado para o nome final.
+///
+/// `rename` é atômico no mesmo filesystem, mas devolve `EXDEV` quando o
+/// parcial e o destino estão em volumes diferentes — cache em tmpfs com
+/// instalação no disco, disco externo, partição separada. O usuário veria
+/// "Invalid cross-device link" **depois** de um download inteiro conferido.
+///
+/// Nesse caso o arquivo é copiado para um temporário no diretório do destino,
+/// sincronizado e só então renomeado (atômico, mesmo volume). O parcial só sai
+/// depois que o destino existe; erro no meio remove o temporário e deixa o
+/// parcial intacto para a próxima tentativa.
+fn publicar(parcial: &Path, destino: &Path) -> Result<(), ErroTransporte> {
+    match std::fs::rename(parcial, destino) {
+        Ok(()) => Ok(()),
+        Err(e) if e.raw_os_error() == Some(errno_exdev()) => copiar_e_publicar(parcial, destino),
+        Err(e) => Err(io_de(destino, e)),
+    }
+}
+
+/// `EXDEV` no host: 18 em Linux/macOS, 17 (`ERROR_NOT_SAME_DEVICE`) no Windows.
+const fn errno_exdev() -> i32 {
+    if cfg!(windows) { 17 } else { 18 }
+}
+
+fn copiar_e_publicar(parcial: &Path, destino: &Path) -> Result<(), ErroTransporte> {
+    let nome = destino
+        .file_name()
+        .ok_or_else(|| ErroTransporte::Io(format!("destino sem nome: {}", destino.display())))?;
+    let temporario = destino.with_file_name(format!(
+        "{}.copia-{}",
+        nome.to_string_lossy(),
+        std::process::id()
+    ));
+
+    let copiar = || -> std::io::Result<()> {
+        let mut origem = File::open(parcial)?;
+        let mut saida = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporario)?;
+        std::io::copy(&mut origem, &mut saida)?;
+        saida.sync_all()?;
+        drop(saida);
+        std::fs::rename(&temporario, destino)
+    };
+    // Espaço para a cópia é exigido de novo: o destino pode estar em volume
+    // cheio mesmo com o download concluído no cache.
+    if let Err(e) = copiar() {
+        let _ = std::fs::remove_file(&temporario);
+        if e.raw_os_error() == Some(28) {
+            let tamanho = std::fs::metadata(parcial).map(|m| m.len()).unwrap_or(0);
+            return Err(ErroTransporte::SemEspaco {
+                precisa: tamanho,
+                livre: 0,
+            });
+        }
+        return Err(io_de(destino, e));
+    }
+    // Destino já publicado: falha ao remover o parcial não invalida o
+    // resultado.
+    let _ = std::fs::remove_file(parcial);
+    Ok(())
 }
 
 /// Copia do socket para o parcial, retomando de `baixado`.
