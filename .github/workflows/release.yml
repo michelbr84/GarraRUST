@@ -727,6 +727,51 @@ jobs:
           name: garraia-desktop-macos
           path: ${{ runner.temp }}/bundles/
 
+  # #2095 (S12): DMG para Intel. A matriz (release-setup/matriz-v0.6.0.json) e
+  # o setup_gate.py exigem `dmg` para macos/x86_64; sem este job o portao
+  # reprovava o corte por um artefato que ninguem produzia. macos-15-intel e o
+  # runner Intel suportado (macos-13 foi retirado). Best-effort no `needs:` do
+  # release, fora do `if:`, sem `continue-on-error` — igual ao irmao arm64.
+  build-macos-intel-desktop:
+    needs: [verify-release-commit]
+    name: Build macOS Desktop Intel (.dmg)
+    runs-on: macos-15-intel
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "=2.13.0" --locked
+
+      - name: Build .dmg
+        env:
+          # Chave do updater so neste step (environment `release`).
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: STAGE_DIR="${RUNNER_TEMP}/bundles" ./scripts/build-desktop-macos.sh
+
+      - name: Verify the Intel DMG is non-empty
+        run: |
+          set -euo pipefail
+          dmg="${RUNNER_TEMP}/bundles/garraia-desktop-macos-x86_64.dmg"
+          if [ ! -s "$dmg" ]; then
+            echo "::error ::DMG Intel missing or empty at $dmg"
+            exit 1
+          fi
+          echo "DMG Intel size: $(stat -f%z "$dmg") bytes"
+          ls -l "${RUNNER_TEMP}/bundles/"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: garraia-desktop-macos-intel
+          path: ${{ runner.temp }}/bundles/
+
   # Best-effort by design: in the `release` job's `needs:` but deliberately
   # NOT in its `if:` — the same treatment as build-linux-arm64 and
   # build-windows-installer (sem `continue-on-error`, que o projeto proíbe).
@@ -995,6 +1040,7 @@ jobs:
       - build-windows-installer
       - build-linux-desktop
       - build-macos-desktop
+      - build-macos-intel-desktop
       - package-linux
       - smoke-appimages-linux
     if: |
@@ -1132,6 +1178,21 @@ jobs:
             echo "::warning ::macOS desktop DMG not built; release ships without the macOS desktop app."
           fi
           for pkg in artifacts/garraia-desktop-macos/*.app.tar.gz artifacts/garraia-desktop-macos/*.app.tar.gz.sig; do
+            if [ -f "$pkg" ]; then
+              cp "$pkg" release/
+            fi
+          done
+
+          # DMG Intel (#2095): job best-effort build-macos-intel-desktop. Mesmo
+          # tratamento condicional do irmao arm64; sobe o DMG com nome estavel e,
+          # quando o bundler assinou, o .app.tar.gz + .sig do updater
+          # (latest.json resolve darwin-x86_64 por esse nome).
+          if compgen -G "artifacts/garraia-desktop-macos-intel/*.dmg" > /dev/null; then
+            cp artifacts/garraia-desktop-macos-intel/*.dmg release/
+          else
+            echo "::warning ::macOS Intel DMG not built; the release ships without the Intel desktop app (matrix macos/x86_64 unsatisfied)."
+          fi
+          for pkg in artifacts/garraia-desktop-macos-intel/*.app.tar.gz artifacts/garraia-desktop-macos-intel/*.app.tar.gz.sig; do
             if [ -f "$pkg" ]; then
               cp "$pkg" release/
             fi

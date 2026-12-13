@@ -31,6 +31,8 @@ on:
       - 'scripts/build-installer.ps1'
       - 'scripts/build-desktop-linux.sh'
       - 'scripts/build-desktop-macos.sh'
+      - 'scripts/desktop/node-runtime/**'
+      - 'scripts/desktop/macos-arch-map.sh'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
 
@@ -431,6 +433,52 @@ jobs:
           name: garraia-desktop-macos-pr
           path: ${{ runner.temp }}/bundles/
 
+  # #2095 (S12): a matriz promete DMG para Intel E Apple Silicon; antes deste
+  # job o `macos/x86_64` da matriz existia so no papel (`setup_gate.py` exige,
+  # nenhum job produz). macos-15-intel e o runner Intel suportado (macos-13 foi
+  # retirado pelo GitHub — ver o comentario do build-macos-x86_64 no
+  # release.yml), entao o runtime Node darwin-x64 e o bundler Tauri correm na
+  # arquitetura alvo, sem cross-install.
+  build-macos-intel-bundles:
+    name: Build macOS Intel .dmg (macos-15-intel)
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "=2.13.0" --locked
+
+      - name: Ephemeral updater signing key (never the release key)
+        shell: bash
+        run: bash scripts/ci/ephemeral-updater-key.sh
+
+      - name: Build .dmg
+        run: STAGE_DIR="${RUNNER_TEMP}/bundles" ./scripts/build-desktop-macos.sh
+
+      - name: Verify the Intel DMG is non-empty
+        run: |
+          set -euo pipefail
+          dmg="${RUNNER_TEMP}/bundles/garraia-desktop-macos-x86_64.dmg"
+          if [ ! -s "$dmg" ]; then
+            echo "::error ::DMG Intel ausente ou vazio em $dmg"
+            exit 1
+          fi
+          echo "DMG Intel size: $(stat -f%z "$dmg") bytes"
+          ls -l "${RUNNER_TEMP}/bundles/"
+
+      - name: Upload bundles
+        uses: actions/upload-artifact@v7
+        with:
+          name: garraia-desktop-macos-intel-pr
+          path: ${{ runner.temp }}/bundles/
+
   # ---------------------------------------------------------------------------
   # Smoke dos instaladores (#1636, fatia C): NAO basta compilar. Cada job pega o
   # instalador que o build gerou (artifact), extrai a arvore de instalacao num
@@ -740,6 +788,71 @@ jobs:
             || { echo "::error ::self-test nao satisfez origin=privado + ok + baileys/pino/sharp"; exit 1; }
           echo "node $(echo "$out" | tail -1 | jq -r '.node_version') (origin=privado)"
           echo "SMOKE MACOS OK: origin=privado, self_test=ok, deps baileys/pino/sharp, caminho com espaco"
+
+  # #2095: o smoke Intel roda o .app do DMG Intel em runner Intel — e o que
+  # prova instalacao de verdade na arquitetura que o build produziu, em vez de
+  # confiar que o mesmo codigo portado para x86_64 se monta igual.
+  smoke-macos-intel:
+    name: Smoke macOS Intel (.app do DMG, caminho com espaco, sem Node global)
+    needs: build-macos-intel-bundles
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Download macOS Intel bundles
+        uses: actions/download-artifact@v8
+        with:
+          name: garraia-desktop-macos-intel-pr
+          path: bundles
+
+      - name: Monta o DMG Intel, copia o .app para caminho com espaco + self-test sem Node global
+        run: |
+          set -euo pipefail
+          dmg="$(find bundles -maxdepth 1 -name '*.dmg' | head -1)"
+          [ -n "$dmg" ] || { echo "::error ::DMG Intel nao encontrado no artifact"; exit 1; }
+          echo "TAMANHO DMG INTEL: $(stat -f%z "$dmg") bytes"
+
+          mnt="/tmp/gi mnt intel"
+          mkdir -p "$mnt"
+          hdiutil attach "$dmg" -nobrowse -mountpoint "$mnt"
+          app="$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)"
+          [ -n "$app" ] || { hdiutil detach "$mnt" || true; echo "::error ::.app nao encontrado no DMG Intel"; exit 1; }
+          dest="/tmp/gi smoke intel"
+          mkdir -p "$dest"
+          cp -R "$app" "$dest/"
+          hdiutil detach "$mnt" || true
+          appcopy="$dest/$(basename "$app")"
+
+          sidecar="$appcopy/Contents/MacOS/garraia"
+          node="$appcopy/Contents/Resources/node/bin/node"
+          [ -x "$sidecar" ] || { echo "::error ::sidecar ausente em $sidecar"; exit 1; }
+          [ -x "$node" ] || { echo "::error ::node privado ausente em $node (layout nao bate com o contrato)"; exit 1; }
+          [ -d "$appcopy/Contents/Resources/bridge-whatsapp/node_modules" ] || { echo "::error ::bridge-whatsapp/node_modules ausente no .app"; exit 1; }
+          [ -f "$appcopy/Contents/Resources/THIRD_PARTY_NOTICES.txt" ] || { echo "::error ::THIRD_PARTY_NOTICES.txt ausente no .app"; exit 1; }
+          echo "LAYOUT .app INTEL OK (node em ../Resources relativo ao sidecar Contents/MacOS/garraia)"
+
+          # Ambiente limpo: PATH sem node.
+          cleanpath=""
+          IFS=':'
+          for p in $PATH; do
+            [ -n "$p" ] || continue
+            [ -x "$p/node" ] && continue
+            cleanpath="${cleanpath:+$cleanpath:}$p"
+          done
+          unset IFS
+          if PATH="$cleanpath" command -v node >/dev/null 2>&1; then
+            echo "::error ::Node global ainda no PATH limpo"; exit 1
+          fi
+          out="$(PATH="$cleanpath" GARRAIA_NODE_BIN="" "$sidecar" whatsapp self-test --json || true)"
+          echo "self-test: $out"
+          echo "$out" | tail -1 | jq -e '.self_test=="ok" and .node_origin=="privado" and (.deps|has("@whiskeysockets/baileys")) and (.deps|has("pino")) and (.deps|has("sharp"))' >/dev/null \
+            || { echo "::error ::self-test Intel nao satisfez origin=privado + ok + baileys/pino/sharp"; exit 1; }
+          echo "node $(echo "$out" | tail -1 | jq -r '.node_version') (origin=privado)"
+          echo "SMOKE MACOS INTEL OK: origin=privado, self_test=ok, deps baileys/pino/sharp, caminho com espaco"
 
   # ---------------------------------------------------------------------------
   # Atualizacao + desinstalacao (#1636, fatia C): instala o instalador PUBLICADO

@@ -324,6 +324,10 @@ for macOS, built best-effort by the Tauri bundler:
 - `garraia-desktop-macos-x86_64.dmg` — open the DMG and drag to Applications
 - `garraia-desktop-macos-aarch64.dmg` — Apple Silicon, same install path
 
+Both DMGs are built natively: the Apple Silicon one on a `macos-latest` runner and
+the Intel one on a `macos-15-intel` runner, each with its own private Node runtime
+(`darwin-arm64` / `darwin-x64`). Neither is a cross-build.
+
 Like the Linux and Windows desktop packages, the macOS app bundles the CLI as a
 sidecar; it is a **different distribution from the CLI binaries**
 (`garraia-macos-x86_64`), which install only the terminal command. Pick one:
