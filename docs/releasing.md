@@ -411,7 +411,7 @@ Assets da `release.yml`, em detalhe:
 | `garraia-linux-{x86_64,aarch64}.deb` / `.rpm` | job `package-linux` (nfpm pinado, ADR 0015) | **best-effort**; aarch64 depende do binário aarch64 |
 | `garraia-linux-x86_64.AppImage` | job `package-linux` (appimagetool pinado) | **best-effort** |
 | `install.sh`, `install.ps1` | copiados do repo | sim |
-| `garraia-desktop-windows-x86_64.msi`, `…-setup.exe` | job `build-windows-installer` | **best-effort** |
+| `garraia-desktop-windows-x86_64.msi`, `…-setup.exe` | job `build-windows-installer` | **best-effort** na série 0.5.x; **obrigatório** para a v0.6.0 (gate S13; o build falha sem o NSIS desde #2093) |
 | `garraia-desktop-linux-x86_64.deb` / `.rpm` / `.AppImage` | job `build-linux-desktop` (bundler do Tauri via `scripts/build-desktop-linux.sh`) | **best-effort**; AppImage ~80-100MB (embute webkit2gtk) |
 | `garraia-mobile-android.apk` | job `build-android-apk` (Flutter, `apps/garraia-mobile`) | **best-effort**; assinado com os secrets `ANDROID_KEYSTORE_*` quando existem, senão com a keystore de debug do runner (o job avisa) |
 | `SHA256SUMS` + um `<asset>.sha256` por asset | step `Generate checksums` | sim |

@@ -1271,9 +1271,7 @@ fn validar_generico_segue_valendo_nas_demais_etapas() {
 /// Evidencia correlacionada com a configuracao pedida, para o teste de
 /// conversa (S09). `agora` fica dentro da validade.
 pub(crate) fn conversa_ok() -> (conversa::EvidenciaConversa, conversa::Contexto) {
-    let backend = Backend::Online {
-        modelo: "modelo-x".to_string(),
-    };
+    let backend = Backend::online("modelo-x").unwrap();
     let canal = Canal::Telegram;
     let chat = "chat-123".to_string();
     let id = "garra-setup-0123456789abcdef".to_string();

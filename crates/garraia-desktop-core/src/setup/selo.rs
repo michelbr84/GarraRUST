@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::escolhas::Escolhas;
+use crate::instalacao::provedor_online::{Metodo as MetodoOficial, Provedor as Servico};
 
 /// Nome do arquivo do selo no diretorio de configuracao do produto.
 pub const ARQUIVO_SELO: &str = "setup-instalacao.json";
@@ -215,13 +216,34 @@ pub fn revisao_das_escolhas(escolhas: &Escolhas) -> String {
     campo(&mut h, b"programa", programa.as_os_str().as_encoded_bytes());
     campo(&mut h, b"dados", dados.as_os_str().as_encoded_bytes());
     campo(&mut h, b"modelos", modelos.as_os_str().as_encoded_bytes());
-    let (tipo, modelo): (&[u8], Option<&str>) = match backend {
-        Backend::GarraCloud => (b"garra_cloud", None),
-        Backend::Online { modelo } => (b"online", Some(modelo)),
-        Backend::Local { modelo } => (b"local", Some(modelo)),
+    let (tipo, modelo, servico, autenticacao): (&[u8], Option<&str>, &[u8], &[u8]) = match backend {
+        Backend::GarraCloud => (b"garra_cloud", None, b"", b""),
+        Backend::Online {
+            provedor,
+            autenticacao,
+            modelo,
+        } => {
+            // Servico e metodo entram na revisao: trocar OpenAI por Claude,
+            // ou chave por navegador, e outra configuracao e invalida a
+            // evidencia que estava ligada a anterior (#2089/#2092).
+            let servico: &[u8] = match provedor {
+                Servico::ChatGpt => b"chatgpt",
+                Servico::OpenAi => b"openai",
+                Servico::Claude => b"claude",
+                Servico::OpenRouter => b"openrouter",
+            };
+            let metodo: &[u8] = match autenticacao {
+                MetodoOficial::NavegadorOficial => b"navegador_oficial",
+                MetodoOficial::ChaveApi => b"chave_api",
+            };
+            (b"online", Some(modelo), servico, metodo)
+        }
+        Backend::Local { modelo } => (b"local", Some(modelo), b"", b""),
     };
     campo(&mut h, b"backend", tipo);
     opcional(&mut h, b"modelo", modelo);
+    campo(&mut h, b"servico", servico);
+    campo(&mut h, b"autenticacao", autenticacao);
     campo(&mut h, b"nome", nome.as_bytes());
     opcional(&mut h, b"prompt", prompt.as_deref());
     campo(&mut h, b"prompt_padrao", &[u8::from(*prompt_padrao)]);

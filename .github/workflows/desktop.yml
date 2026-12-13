@@ -295,6 +295,11 @@ jobs:
           msi="${RUNNER_TEMP}/bundles/garraia-desktop-windows-x86_64.msi"
           [ -s "$msi" ] || { echo "::error ::MSI missing or empty at $msi"; exit 1; }
           echo "MSI size: $(stat -c%s "$msi") bytes"
+          # #2093: o pacote prometido e ".exe NSIS E .msi". O setup_gate.py exige
+          # `exe-nsis`; sem esta asercao a ausencia do NSIS so aparecia na tag.
+          exe="${RUNNER_TEMP}/bundles/garraia-desktop-windows-x86_64-setup.exe"
+          [ -s "$exe" ] || { echo "::error::NSIS setup.exe missing or empty at $exe"; exit 1; }
+          echo "NSIS size: $(stat -c%s "$exe") bytes"
           ls -l "${RUNNER_TEMP}/bundles/"
 
       # The sidecar filename must match the externalBin basename in

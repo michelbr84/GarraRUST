@@ -46,6 +46,10 @@ pub enum Provedor {
     Openrouter,
     /// Modelo local em `127.0.0.1:11434`, sem chave (`llm.ollama`).
     Ollama,
+    /// API da OpenAI com chave (`llm.openai`, #2089).
+    Openai,
+    /// API Anthropic com chave (`llm.anthropic`, #2089).
+    Anthropic,
 }
 
 impl Provedor {
@@ -55,11 +59,14 @@ impl Provedor {
         match self {
             Provedor::Openrouter => "openrouter",
             Provedor::Ollama => "ollama",
+            // Mesmos rotulos de `garraia-config::provider_keys`.
+            Provedor::Openai => "openai",
+            Provedor::Anthropic => "anthropic",
         }
     }
 
     pub fn precisa_de_chave(self) -> bool {
-        matches!(self, Provedor::Openrouter)
+        !matches!(self, Provedor::Ollama)
     }
 }
 
@@ -147,7 +154,13 @@ pub fn validar_escolha(
     let chave = chave.map(str::trim).filter(|c| !c.is_empty());
     let chave = match (provedor.precisa_de_chave(), chave) {
         (true, None) => {
-            return Err("Cole a chave do OpenRouter (comeca com sk-or-).".to_string());
+            let provedor_nome = match provedor {
+                Provedor::Openrouter => "OpenRouter (comeca com sk-or-)",
+                Provedor::Openai => "OpenAI (comeca com sk-)",
+                Provedor::Anthropic => "Anthropic (comeca com sk-ant-)",
+                Provedor::Ollama => "provedor",
+            };
+            return Err(format!("Cole a chave do {provedor_nome}."));
         }
         (true, Some(c)) => {
             if c.len() > CHAVE_MAX || c.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
@@ -685,5 +698,38 @@ mod tests {
             .port();
         assert_eq!(get_loopback(porta, "/", Duration::from_millis(300)), None);
         assert_eq!(gateway_na_porta(porta, Duration::from_millis(300)), None);
+    }
+
+    #[test]
+    fn openai_e_anthropic_gravam_o_rotulo_que_a_cli_le_e_exigem_chave() {
+        // #2089: os dois provedores por API sao filhos legítimos do
+        // `set-routing`; o rotulo tem de casar com `provider_keys.rs` da CLI.
+        assert_eq!(Provedor::Openai.como_cli(), "openai");
+        assert_eq!(Provedor::Anthropic.como_cli(), "anthropic");
+        assert!(Provedor::Openai.precisa_de_chave());
+        assert!(Provedor::Anthropic.precisa_de_chave());
+        assert!(!Provedor::Ollama.precisa_de_chave());
+
+        // Sem chave, nenhum dos dois valida — nao ha rota silenciosa.
+        assert!(validar_escolha(Provedor::Openai, "gpt-4.1-mini", None).is_err());
+        assert!(validar_escolha(Provedor::Anthropic, "claude-sonnet-4-5", None).is_err());
+
+        let e = validar_escolha(
+            Provedor::Anthropic,
+            " claude-sonnet-4-5 ",
+            Some(" sk-ant-teste "),
+        )
+        .unwrap();
+        let args = e.args_set_routing(&Liberado::para_teste(Passo::Provedor));
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--primary-provider", "anthropic"]),
+            "{args:?}"
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--primary-model" && w[1] == "claude-sonnet-4-5")
+        );
+        assert!(!format!("{e:?}").contains("sk-ant"), "nem no Debug");
     }
 }
