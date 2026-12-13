@@ -68,7 +68,7 @@ class GeradorNoWorkflow(unittest.TestCase):
         for esperado in (
             '--versao "$VERSION"',
             "--commit",
-            "--artefatos release",
+            '--artefatos release-setup/artefatos',
             "--latest-json release/latest.json",
             '--promessas "release-setup/promessas-${VERSION}.json"',
             '--saida "release-setup/setup-${VERSION}.json"',
