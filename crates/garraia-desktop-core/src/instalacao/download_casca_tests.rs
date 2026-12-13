@@ -13,6 +13,7 @@ use garraia_setup_transport::{ErroTransporte, Pedido};
 
 use super::download_casca::{
     ACAO_ESCOLHER_PASTA, ACAO_LIBERAR_ESPACO, ACAO_TENTAR_DE_NOVO, ErroDownloadVista, baixar,
+    baixar_da_release,
 };
 
 fn dir(nome: &str) -> std::path::PathBuf {
@@ -269,5 +270,28 @@ fn http_de_erro_nao_entrega_arquivo_nem_esconde_o_status() {
 
     assert_eq!(erro.codigo, "transporte");
     assert!(erro.mensagem.contains("503"), "{}", erro.mensagem);
+    assert!(!pedido.destino.exists());
+}
+
+/// Revisão de segurança do #2191: a URL do comando vem da tela. Fora da
+/// release oficial nada é baixado — nem do servidor local que responderia.
+#[test]
+fn url_fora_da_release_oficial_e_recusada_antes_do_socket() {
+    let servidor = Servidor::novo(b"qualquer coisa".to_vec(), 200, false);
+    let base = dir("fora-da-release");
+    let pedido = Pedido::novo(
+        servidor.url.clone(),
+        base.join("a.part"),
+        base.join("a"),
+        14,
+    );
+    let erro = baixar_da_release(&pedido, &AtomicBool::new(false), |_, _| {})
+        .expect_err("loopback nao e a release oficial");
+    assert_eq!(erro.codigo, "url_invalida");
+    assert!(
+        servidor.pedidos().is_empty(),
+        "nenhum pedido chegou ao servidor"
+    );
+    assert!(!pedido.parcial.exists());
     assert!(!pedido.destino.exists());
 }

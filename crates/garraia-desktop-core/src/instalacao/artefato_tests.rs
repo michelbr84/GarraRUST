@@ -6,7 +6,8 @@
 
 use super::artefato::{
     Asset, ErroArtefato, conferir_integridade, le_checksum, nome_asset, nome_assinatura,
-    nome_checksum, selecionar, selecionar_assinatura, tag_valida, url_oficial,
+    nome_checksum, selecionar, selecionar_assinatura, tag_valida, url_de_release_oficial,
+    url_oficial,
 };
 
 const TAG: &str = "v0.6.0";
@@ -325,4 +326,27 @@ fn conferir_integridade_aceita_igual_e_recusa_diferente() {
             if esperado == &hex && calculado == &"b".repeat(64)),
         "{erro}"
     );
+}
+
+#[test]
+fn url_de_release_oficial_aceita_so_asset_da_release() {
+    // Revisão de segurança do #2191: url e assinatura_url chegam pela tela.
+    assert!(url_de_release_oficial(&url(TAG, ASSET)));
+    assert!(url_de_release_oficial(&url(TAG, &format!("{ASSET}.sig"))));
+    for u in [
+        "https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0".to_string(),
+        "https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/".to_string(),
+        "https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/a/b".to_string(),
+        "https://github.com/michelbr84/GarraRUST/releases/download/../x/a".to_string(),
+        "https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/..".to_string(),
+        "https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/a?x=1".to_string(),
+        "https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/a#f".to_string(),
+        "https://github.com/michelbr84/GarraRUST.evil/releases/download/v0.6.0/a".to_string(),
+        "https://evil@github.com/michelbr84/GarraRUST/releases/download/v0.6.0/a".to_string(),
+        "http://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/a".to_string(),
+        "https://169.254.169.254/latest/meta-data".to_string(),
+        String::new(),
+    ] {
+        assert!(!url_de_release_oficial(&u), "{u} nao e oficial");
+    }
 }

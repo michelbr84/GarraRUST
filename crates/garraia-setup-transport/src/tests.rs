@@ -696,3 +696,145 @@ fn publica_entre_filesystems_diferentes() {
     );
     let _ = std::fs::remove_dir_all(&origem_dir);
 }
+
+/// Servidor que redireciona `/artefato` para `destino` e serve `corpo` em
+/// `/final` (para o redirect que fica no loopback).
+fn servidor_que_redireciona(destino: String, corpo: Vec<u8>) -> Servidor {
+    Servidor::novo(move |pedido| {
+        if pedido.starts_with("GET /final") {
+            return Resposta::ok(&corpo);
+        }
+        Resposta {
+            status: 302,
+            corpo: vec![],
+            cortar: false,
+            silenciar: false,
+            cabecalhos: vec![
+                format!("Location: {destino}"),
+                "Content-Length: 0".to_string(),
+            ],
+        }
+    })
+}
+
+/// Revisão de segurança do #2191 (regra 14): o gate de esquema rodava só na
+/// URL inicial e o cliente seguia qualquer redirect. `302 -> metadados da
+/// nuvem` era seguido e gravado no parcial.
+#[test]
+fn redirect_para_endereco_interno_e_recusado() {
+    let servidor = servidor_que_redireciona(
+        "http://169.254.169.254/latest/meta-data".to_string(),
+        vec![],
+    );
+    let base = dir("redirect-interno");
+    let pedido = Pedido::novo(
+        servidor.url.clone(),
+        base.join("a.part"),
+        base.join("a"),
+        10,
+    );
+    match baixar(&pedido, &sem_cancelar()) {
+        Err(ErroTransporte::RedirectRecusado(alvo)) => {
+            assert!(alvo.contains("169.254.169.254"), "{alvo}");
+        }
+        outro => panic!("esperava redirect recusado, veio {outro:?}"),
+    }
+    assert!(!pedido.destino.exists());
+}
+
+#[test]
+fn redirect_para_http_fora_de_loopback_e_recusado() {
+    let servidor = servidor_que_redireciona("http://example.com/artefato".to_string(), vec![]);
+    let base = dir("redirect-http");
+    let pedido = Pedido::novo(
+        servidor.url.clone(),
+        base.join("a.part"),
+        base.join("a"),
+        10,
+    );
+    match baixar(&pedido, &sem_cancelar()) {
+        Err(ErroTransporte::RedirectRecusado(_)) => {}
+        outro => panic!("esperava redirect recusado, veio {outro:?}"),
+    }
+    assert!(!pedido.destino.exists());
+}
+
+#[test]
+fn redirect_dentro_do_loopback_segue() {
+    let corpo = b"artefato depois do redirect".to_vec();
+    // O alvo precisa da porta do proprio servidor: monta em duas etapas.
+    let alvo = Arc::new(Mutex::new(String::new()));
+    let servidor = Servidor::novo({
+        let alvo = Arc::clone(&alvo);
+        let corpo = corpo.clone();
+        move |pedido| {
+            if pedido.starts_with("GET /final") {
+                return Resposta::ok(&corpo);
+            }
+            Resposta {
+                status: 302,
+                corpo: vec![],
+                cortar: false,
+                silenciar: false,
+                cabecalhos: vec![
+                    format!("Location: {}", alvo.lock().unwrap()),
+                    "Content-Length: 0".to_string(),
+                ],
+            }
+        }
+    });
+    *alvo.lock().unwrap() = servidor.url.replace("/artefato", "/final");
+    let base = dir("redirect-loopback");
+    let pedido = Pedido::novo(
+        servidor.url.clone(),
+        base.join("a.part"),
+        base.join("a"),
+        corpo.len() as u64,
+    );
+    baixar(&pedido, &sem_cancelar()).expect("redirect no loopback segue");
+    assert_eq!(std::fs::read(&pedido.destino).expect("destino"), corpo);
+}
+
+#[test]
+fn redirect_permitido_so_para_https_publico() {
+    let https = reqwest::Url::parse("https://github.com/x").unwrap();
+    let origem_publica = reqwest::Url::parse("https://github.com/a").unwrap();
+    let origem_loopback = reqwest::Url::parse("http://127.0.0.1:9/a").unwrap();
+    assert!(redirect_permitido(&origem_publica, &https));
+    assert!(redirect_permitido(
+        &origem_publica,
+        &reqwest::Url::parse("https://objects.githubusercontent.com/y").unwrap()
+    ));
+    for interno in [
+        "https://127.0.0.1/x",
+        "https://localhost/x",
+        "https://10.0.0.1/x",
+        "https://192.168.1.1/x",
+        "https://172.16.0.1/x",
+        "https://169.254.169.254/x",
+        "https://100.64.0.1/x",
+        "https://0.0.0.0/x",
+        "https://[::1]/x",
+        "https://[fe80::1]/x",
+        "https://[fc00::1]/x",
+        "https://[::ffff:169.254.169.254]/x",
+        "http://github.com/x",
+        "ftp://github.com/x",
+    ] {
+        let alvo = reqwest::Url::parse(interno).unwrap();
+        assert!(
+            !redirect_permitido(&origem_publica, &alvo),
+            "origem publica nao pode ir para {interno}"
+        );
+    }
+    // Origem no loopback (teste/local) pode ficar no loopback, mas nao sair
+    // para rede interna.
+    assert!(redirect_permitido(
+        &origem_loopback,
+        &reqwest::Url::parse("http://127.0.0.1:9/b").unwrap()
+    ));
+    assert!(!redirect_permitido(
+        &origem_loopback,
+        &reqwest::Url::parse("http://10.0.0.1/b").unwrap()
+    ));
+}

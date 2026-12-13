@@ -40,6 +40,10 @@ pub enum ErroTransporte {
     UrlInvalida(String),
     #[error("http sem tls so e aceito em loopback: {0}")]
     EsquemaInseguro(String),
+    /// Redirect para esquema sem TLS ou para endereço interno (revisão de
+    /// segurança do #2191, regra 14): nada é baixado desse alvo.
+    #[error("redirect recusado para {0}")]
+    RedirectRecusado(String),
     #[error("falha de rede: {0}")]
     Rede(String),
     #[error("servidor respondeu http {0}")]
@@ -127,10 +131,7 @@ pub fn baixar_observando(
     }
     let url =
         reqwest::Url::parse(&pedido.url).map_err(|e| ErroTransporte::UrlInvalida(e.to_string()))?;
-    let loopback = matches!(
-        url.host_str(),
-        Some("127.0.0.1") | Some("localhost") | Some("[::1]")
-    );
+    let loopback = eh_loopback(&url);
     if url.scheme() != "https" && !(url.scheme() == "http" && loopback) {
         return Err(ErroTransporte::EsquemaInseguro(pedido.url.clone()));
     }
@@ -271,6 +272,104 @@ fn copiar_e_publicar(parcial: &Path, destino: &Path) -> Result<(), ErroTransport
     Ok(())
 }
 
+/// Saltos de redirect aceitos (o GitHub usa um).
+const MAX_REDIRECTS: usize = 5;
+
+/// Alvo recusado pela política de redirect, carregado no erro do reqwest.
+#[derive(Debug)]
+struct RedirectRecusadoPara(String);
+
+impl std::fmt::Display for RedirectRecusadoPara {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "redirect recusado para {}", self.0)
+    }
+}
+
+impl std::error::Error for RedirectRecusadoPara {}
+
+fn erro_de_redirect(e: &reqwest::Error) -> ErroTransporte {
+    let mut fonte = std::error::Error::source(e);
+    while let Some(atual) = fonte {
+        if let Some(recusa) = atual.downcast_ref::<RedirectRecusadoPara>() {
+            return ErroTransporte::RedirectRecusado(recusa.0.clone());
+        }
+        fonte = atual.source();
+    }
+    ErroTransporte::RedirectRecusado(
+        e.url()
+            .map(|u| u.to_string())
+            .unwrap_or_else(|| "alvo desconhecido".to_string()),
+    )
+}
+
+/// Host da URL como IP, quando é um literal (IPv6 vem entre colchetes).
+fn ip_do_host(url: &reqwest::Url) -> Option<std::net::IpAddr> {
+    let host = url.host_str()?;
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse()
+        .ok()
+}
+
+fn eh_loopback(url: &reqwest::Url) -> bool {
+    match ip_do_host(url) {
+        Some(ip) => ip.is_loopback(),
+        None => url
+            .host_str()
+            .is_some_and(|d| d.eq_ignore_ascii_case("localhost")),
+    }
+}
+
+/// Endereço que não é internet pública: loopback, privado, link-local
+/// (metadados da nuvem), CGNAT, multicast, não especificado.
+fn eh_interno(url: &reqwest::Url) -> bool {
+    use std::net::{IpAddr, Ipv4Addr};
+    fn v4_interno(ip: Ipv4Addr) -> bool {
+        let [a, b, ..] = ip.octets();
+        ip.is_loopback()
+            || ip.is_private()
+            || ip.is_link_local()
+            || ip.is_unspecified()
+            || ip.is_multicast()
+            || ip.is_broadcast()
+            || a == 0
+            || (a == 100 && (64..128).contains(&b))
+    }
+    let Some(host) = url.host_str() else {
+        return true;
+    };
+    let Some(ip) = ip_do_host(url) else {
+        let d = host.trim_end_matches('.').to_ascii_lowercase();
+        return d == "localhost" || d.ends_with(".localhost");
+    };
+    match ip {
+        IpAddr::V4(v4) => v4_interno(v4),
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return v4_interno(v4);
+            }
+            let primeiro = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (primeiro & 0xfe00) == 0xfc00
+                || (primeiro & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// Um salto de redirect a partir de `origem` pode ir para `alvo`?
+///
+/// Origem pública: só `https` para host que não seja interno. Origem no
+/// loopback (teste, servidor local): pode continuar no loopback, nunca sair
+/// para outra rede interna nem rebaixar fora dele.
+fn redirect_permitido(origem: &reqwest::Url, alvo: &reqwest::Url) -> bool {
+    if eh_loopback(origem) && eh_loopback(alvo) {
+        return matches!(alvo.scheme(), "http" | "https");
+    }
+    alvo.scheme() == "https" && !eh_interno(alvo)
+}
+
 /// Copia do socket para o parcial, retomando de `baixado`.
 fn transferir(
     pedido: &Pedido,
@@ -279,7 +378,22 @@ fn transferir(
     cancelado: &AtomicBool,
     ao_progredir: &mut dyn FnMut(u64, u64),
 ) -> Result<u64, ErroTransporte> {
+    let origem =
+        reqwest::Url::parse(&pedido.url).map_err(|e| ErroTransporte::UrlInvalida(e.to_string()))?;
     let cliente = reqwest::blocking::Client::builder()
+        // O gate de esquema da URL inicial vale para cada salto: o GitHub
+        // redireciona o asset para o CDN (https público), mas um redirect não
+        // pode rebaixar para http nem levar a rede interna/metadados.
+        .redirect(reqwest::redirect::Policy::custom(move |tentativa| {
+            if tentativa.previous().len() >= MAX_REDIRECTS {
+                tentativa.error("redirects demais")
+            } else if redirect_permitido(&origem, tentativa.url()) {
+                tentativa.follow()
+            } else {
+                let alvo = tentativa.url().to_string();
+                tentativa.error(RedirectRecusadoPara(alvo))
+            }
+        }))
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(600))
         .build()
@@ -305,6 +419,7 @@ fn transferir(
                 resposta = Some(r);
                 break;
             }
+            Err(e) if e.is_redirect() => return Err(erro_de_redirect(&e)),
             Err(e) if e.is_connect() || e.is_request() => {
                 ultimo_erro = Some(e.to_string());
                 if tentativa + 1 < TENTATIVAS_DE_CONEXAO {

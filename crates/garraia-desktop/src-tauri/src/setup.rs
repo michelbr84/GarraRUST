@@ -369,7 +369,7 @@ pub async fn setup_download_iniciar(
     pedido.espaco_livre = espaco_livre;
 
     tauri::async_runtime::spawn_blocking(move || {
-        download_casca::baixar(&pedido, &CANCELAR_DOWNLOAD, |baixados, total| {
+        download_casca::baixar_da_release(&pedido, &CANCELAR_DOWNLOAD, |baixados, total| {
             let _ = app.emit("setup://download", ProgressoDownload { baixados, total });
         })
     })
@@ -547,6 +547,16 @@ pub async fn setup_instalacao_preparar(
     artefato: String,
     assinatura_url: Option<String>,
 ) -> Result<PreparoVista, String> {
+    // A URL vem da tela: só o `.sig` de um asset da release oficial (revisão
+    // de segurança do #2191). A verificação usa a chave do produto de
+    // qualquer forma; isto impede a tela de apontar a consulta para outro host.
+    if let Some(url) = &assinatura_url
+        && !(url.ends_with(".sig") && artefato::url_de_release_oficial(url))
+    {
+        return Err(
+            "a assinatura nao vem da release oficial; obtenha o artefato de novo".to_owned(),
+        );
+    }
     let assinatura = match assinatura_url {
         Some(url) => Some(
             tauri::async_runtime::spawn_blocking(move || {

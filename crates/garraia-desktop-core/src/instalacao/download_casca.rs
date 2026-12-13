@@ -85,6 +85,7 @@ impl ErroDownloadVista {
             ErroTransporte::TotalInvalido => ("total_invalido", None),
             ErroTransporte::UrlInvalida(_) => ("url_invalida", None),
             ErroTransporte::EsquemaInseguro(_) => ("esquema_inseguro", None),
+            ErroTransporte::RedirectRecusado(_) => ("redirect_recusado", None),
             ErroTransporte::SemEspaco { .. } => ("sem_espaco", Some(ACAO_LIBERAR_ESPACO)),
             ErroTransporte::Permissao(_) => ("sem_permissao", Some(ACAO_ESCOLHER_PASTA)),
             ErroTransporte::ChecksumInvalido { .. } => {
@@ -138,4 +139,24 @@ pub fn baixar(
         |erro| Err(ErroDownloadVista::de(&erro, pedido.total)),
         |baixado| Ok(baixado.into()),
     )
+}
+
+/// Mesmo download, para a URL que chega pela tela: só asset da release
+/// oficial (revisão de segurança do #2191). A tela não escolhe de que host os
+/// bytes vêm; URL fora da release é recusada antes do socket.
+pub fn baixar_da_release(
+    pedido: &Pedido,
+    cancelado: &AtomicBool,
+    ao_progredir: impl FnMut(u64, u64),
+) -> Result<VistaDownload, ErroDownloadVista> {
+    if !super::artefato::url_de_release_oficial(&pedido.url) {
+        return Err(ErroDownloadVista::de(
+            &ErroTransporte::UrlInvalida(format!(
+                "{} nao e um asset da release oficial",
+                pedido.url
+            )),
+            pedido.total,
+        ));
+    }
+    baixar(pedido, cancelado, ao_progredir)
 }

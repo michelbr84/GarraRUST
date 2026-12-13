@@ -183,6 +183,22 @@ pub fn url_oficial(url: &str, tag: &str, asset: &str) -> bool {
     tag_valida(tag) && url == format!("{PREFIXO}/{tag}/{asset}")
 }
 
+/// A URL é de um asset da release oficial, com tag e nome de asset simples?
+///
+/// Para URL que chega pela tela (IPC) sem a tag em mãos: decompõe a URL em
+/// `PREFIXO/<tag>/<asset>` e reaplica [`url_oficial`] — mesma comparação por
+/// igualdade, então userinfo, query, fragmento, `..` e host parecido ficam
+/// fora (revisão de segurança do #2191).
+pub fn url_de_release_oficial(url: &str) -> bool {
+    let Some(resto) = url.strip_prefix(PREFIXO).and_then(|r| r.strip_prefix('/')) else {
+        return false;
+    };
+    let Some((tag, asset)) = resto.split_once('/') else {
+        return false;
+    };
+    tag_valida(asset) && url_oficial(url, tag, asset)
+}
+
 /// Escolhe o artefato da plataforma e o seu checksum, exigindo unicidade e
 /// URL oficial dos dois.
 ///
