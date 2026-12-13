@@ -1363,3 +1363,42 @@ fn evidencia_correlacionada_valida_o_teste_e_permite_concluir() {
     s.concluir().unwrap();
     assert!(s.concluido());
 }
+
+#[test]
+fn reteste_com_evidencia_nova_atualiza_etapa_ja_validada() {
+    // Reabrir o teste na tela (diagnostico, troca de modelo) coleta uma
+    // evidencia nova; a etapa ja validada aceita a prova fresca em vez de
+    // responder EstadoInvalido e travar o fluxo (#2092, revisao da #2199).
+    let mut s = ate_teste_de_conversa();
+    let (ev, ctx) = conversa_ok();
+    s.validar_teste_conversa(&ev, &ctx).unwrap();
+    assert_eq!(s.estado(Etapa::TesteConversa), EstadoEtapa::Validado);
+
+    let (mut ev2, mut ctx2) = conversa_ok();
+    ev2.id_teste = "garra-setup-0123456789abcdef0123".to_string();
+    ev2.desfecho = conversa::Desfecho::Entregue {
+        eco_do_id: Some(ev2.id_teste.clone()),
+        resposta_vazia: false,
+    };
+    ev2.coletada_em += 30;
+    ctx2.agora += 30;
+    s.validar_teste_conversa(&ev2, &ctx2).unwrap();
+    assert_eq!(s.estado(Etapa::TesteConversa), EstadoEtapa::Validado);
+    assert!(!s.concluido());
+
+    // Prova que falha nao derruba a validacao anterior nem mente sobre ela.
+    let (mut ev3, mut ctx3) = conversa_ok();
+    ev3.chat = "chat-de-outra-pessoa".to_string();
+    ctx3.agora += 60;
+    assert_eq!(
+        s.validar_teste_conversa(&ev3, &ctx3),
+        Err(ErroTransicao::ConversaNaoProvada {
+            etapa: Etapa::TesteConversa,
+            recusa: conversa::Recusa::ChatDiferente {
+                esperado: "chat-123".to_string(),
+                recebido: "chat-de-outra-pessoa".to_string(),
+            },
+        })
+    );
+    assert_eq!(s.estado(Etapa::TesteConversa), EstadoEtapa::Validado);
+}

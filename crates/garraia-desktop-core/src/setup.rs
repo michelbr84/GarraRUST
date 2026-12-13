@@ -676,6 +676,11 @@ impl Setup {
     /// configuracao atuais, dentro da validade, com o identificador do teste
     /// ecoado na resposta. Sem isso a etapa continua como estava e o aceite
     /// final segue recusado.
+    ///
+    /// Etapa ja validada aceita **reteste**: a tela reabre o teste para
+    /// diagnostico ou depois de trocar a configuracao e coleta evidencia nova.
+    /// A prova fresca substitui a anterior; recusa nao derruba a validacao
+    /// existente nem conclui com prova antiga.
     pub fn validar_teste_conversa(
         &mut self,
         ev: &conversa::EvidenciaConversa,
@@ -684,7 +689,11 @@ impl Setup {
         let etapa = Etapa::TesteConversa;
         self.exigir(
             etapa,
-            &[EstadoEtapa::EmAndamento, EstadoEtapa::AguardandoAcao],
+            &[
+                EstadoEtapa::EmAndamento,
+                EstadoEtapa::AguardandoAcao,
+                EstadoEtapa::Validado,
+            ],
         )?;
         conversa::verificar(ev, ctx)
             .map_err(|recusa| ErroTransicao::ConversaNaoProvada { etapa, recusa })?;
