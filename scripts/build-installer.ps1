@@ -1,6 +1,7 @@
 # build-installer.ps1
 # Gera os instaladores do Garra Desktop (gateway + overlay num unico pacote):
-# MSI (WiX) e, quando o bundler produz, o setup NSIS.
+# MSI (WiX) e setup NSIS. Os dois sao obrigatorios (#2093, S10): o portao da
+# v0.6.0 exige `exe-nsis` e `msi` para windows/x86_64.
 #
 # Uso:
 #   .\scripts\build-installer.ps1
@@ -73,14 +74,15 @@ if (-not $msi) {
 }
 Write-Host "    MSI:  $($msi.FullName)" -ForegroundColor Green
 
-# O NSIS e opcional: nem toda combinacao de toolchain o produz, e o MSI ja e
-# um instalador completo. Ausencia vira aviso, nao erro.
+# O NSIS NAO e opcional (#2093): a promessa S10 e ".exe NSIS e .msi", e o
+# `setup_gate.py` exige `exe-nsis` para windows/x86_64. A versao anterior so
+# avisava e seguia verde, publicando um pacote que o portao reprova para
+# sempre sem log util. Falha alto de proposito, igual ao MSI acima.
 $nsis = Get-ChildItem "target\release\bundle\nsis\*-setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($nsis) {
-    Write-Host "    NSIS: $($nsis.FullName)" -ForegroundColor Green
-} else {
-    Write-Host "    NSIS: nao produzido (opcional)" -ForegroundColor Yellow
+if (-not $nsis) {
+    throw "nenhum NSIS encontrado em target\release\bundle\nsis\ apos o build (alvo 'all' deveria produzir o -setup.exe)"
 }
+Write-Host "    NSIS: $($nsis.FullName)" -ForegroundColor Green
 
 if ($StageDir) {
     New-Item -ItemType Directory -Force -Path $StageDir | Out-Null

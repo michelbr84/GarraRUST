@@ -1110,6 +1110,11 @@ jobs:
           fi
           if [ -f artifacts/garraia-desktop-windows/garraia-desktop-windows-x86_64-setup.exe ]; then
             cp artifacts/garraia-desktop-windows/garraia-desktop-windows-x86_64-setup.exe release/
+          else
+            # #2093: sem `else` o asset sumia do log. O gate da v0.6.0 exige
+            # `exe-nsis`; aqui a falha e visivel sem bloquear a serie 0.5.x
+            # (esses jobs seguem best-effort por decisao de projeto).
+            echo "::error::Windows desktop NSIS setup.exe not built. The release ships WITHOUT garraia-desktop-windows-x86_64-setup.exe and the v0.6.0 setup gate will reject this candidate."
           fi
 
           # Pacotes Linux do desktop (job best-effort build-linux-desktop) —
