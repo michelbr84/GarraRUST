@@ -65,6 +65,12 @@ pub use assistente::{Assistente, Resumo, Textos};
 pub mod conversa;
 pub mod selo;
 
+mod vinculo;
+pub use vinculo::{
+    ARQUIVO_VINCULO, CHAT_MAX_CHARS, ErroVinculo, ErroVinculoDisco, VERSAO_VINCULO, VinculoGravado,
+    arquivo_vinculo, gravar_vinculo, ler_vinculo,
+};
+
 mod escolhas;
 pub use escolhas::{
     ARQUIVO_ESCOLHAS, Backend, Campo, Canal, ConfigEfetiva, Destino, ErroEscolha,
@@ -1126,3 +1132,7 @@ mod conversa_tests;
 #[cfg(test)]
 #[path = "setup/selo_tests.rs"]
 mod selo_tests;
+
+#[cfg(test)]
+#[path = "setup/vinculo_tests.rs"]
+mod vinculo_tests;

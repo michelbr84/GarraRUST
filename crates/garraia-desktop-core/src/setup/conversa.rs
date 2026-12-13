@@ -362,6 +362,31 @@ pub fn contexto_para_teste_do_vinculo(
     Ok(ctx)
 }
 
+/// Contexto do teste de conversa a partir do vinculo **persistido** do Setup.
+///
+/// O chat autorizado vem do arquivo que a casca gravou depois do pareamento
+/// (WhatsApp) ou do `/start` do dono (Telegram), nunca de um parametro da
+/// tela (#2092, item 1 da revisao da #2199). Sem arquivo, com canal sem
+/// vinculo proprio ou com chat invalido nao ha contexto: o teste de conversa
+/// recusa em vez de aceitar um chat informado de fora.
+pub fn contexto_para_teste_do_vinculo_gravado(
+    escolhas: &super::escolhas::Escolhas,
+    vinculo: &super::VinculoGravado,
+    instalacao: &str,
+    versao_programa: &str,
+    agora: u64,
+) -> Result<Contexto, Recusa> {
+    use crate::instalacao::canais::{Situacao, TELEGRAM, WHATSAPP};
+
+    let canal = match vinculo.canal {
+        Canal::Telegram => TELEGRAM,
+        Canal::Whatsapp => WHATSAPP,
+        Canal::Nenhum | Canal::Ambos => return Err(Recusa::SemVinculo),
+    };
+    let situacao = Situacao::de_vinculo(canal, &vinculo.chat).ok_or(Recusa::SemVinculo)?;
+    contexto_para_teste_do_vinculo(escolhas, &situacao, instalacao, versao_programa, agora)
+}
+
 /// Um identificador de teste emitido e ainda nao consumido.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Convite {
