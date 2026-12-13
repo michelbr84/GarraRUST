@@ -1,7 +1,6 @@
-Tela do Setup ganha a etapa "Provedor online": o catálogo de serviços e
-métodos sai do contrato do core (`provedor_online::catalogo`), e a prova do
-modelo escolhido é a mesma do core, executada pela casca com HTTP real.
-
+- Tela do Setup ganha a etapa "Provedor online": o catálogo de serviços e
+  métodos sai do contrato do core (`provedor_online::catalogo`), e a prova do
+  modelo escolhido é a mesma do core, executada pela casca com HTTP real.
 - `OpcaoProvedor`/`catalogo()` no core: lista ChatGPT (só navegador), OpenAI,
   Claude (só API) e OpenRouter (chave e navegador), sempre pelos métodos que
   `garantir_metodo` aceita; teste garante que a tela não inventa provedor.
