@@ -656,8 +656,10 @@ Download from [GitHub Releases](https://github.com/michelbr84/GarraRUST/releases
 
 Plus, on Windows only, the desktop installers
 `garraia-desktop-windows-x86_64.msi` and
-`garraia-desktop-windows-x86_64-setup.exe` (both best-effort -- a release may
-ship without them).
+`garraia-desktop-windows-x86_64-setup.exe` (NSIS). From `v0.6.0` both are
+required — the setup gate rejects a release missing either — and the build
+script fails when the bundler produces only the MSI (#2093). Releases in the
+0.5.x series stay best-effort.
 
 ### Linux packages (`.deb` / `.rpm` / AppImage)
 
