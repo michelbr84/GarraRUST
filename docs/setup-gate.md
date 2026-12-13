@@ -115,10 +115,46 @@ Saída `0` quando passa; `1` listando um bloqueio por linha, no formato
 `CODIGO: detalhe`. O relatório imprime códigos e alvos — nunca identidade de
 assinatura, token ou caminho privado.
 
+## Como registrar a evidência real
+
+As evidências por plataforma (`instalacao-limpa`, `atualizacao`) e as gerais
+(`idiomas`, `modalidades`, `canais`, `retomada`) vêm de **execuções reais** em
+máquina/VM limpa. Job de build do CI não produz instalação: um `cargo tauri
+build` verde não instala nada, então nenhum job de build grava esse relatório.
+
+Quem executa o teste de aceite grava o relatório com o emissor — sem editar
+JSON à mão e já validado contra a matriz:
+
+```bash
+python3 scripts/release/setup_evidence_report.py \
+  --commit <sha40> \
+  --matriz release-setup/matriz-v0.6.0.json \
+  --artefatos release-setup/artefatos \
+  --saida evidencias-brutos/windows-instalacao.json \
+  --tipo instalacao-limpa --plataforma windows --status success \
+  --artefato Garra_0.6.0_x64-setup.exe \
+  --detalhe "VM limpa Windows 11 23H2; wizard completo"
+```
+
+O emissor recusa, **antes de gravar**: SHA que não é o inteiro de 40 hex,
+tipo fora da matriz para aquela plataforma (ou tipo de plataforma sem
+`--plataforma`), artefato citado que não existe no diretório encenado,
+`idiomas`/`modalidades`/`canais` sem `--cobertura`, e `--status` fora de
+`success`/`failure`/`skipped`. O status é o resultado **real**: uma falha é
+gravada como falha e quem reprova é o gerador/portão — o emissor não converte
+falha em sucesso. Saída `0` grava; `1` entrada não sustenta a evidência;
+`2` ambiente (matriz/diretório) ilegível.
+
+Depois, `setup_evidence.py` compõe `evidencias-<versao>.json` a partir desses
+relatórios medindo o sha256 dos pacotes no staging encenado.
+
 ## Estado da implementação
 
-Esta entrega contém o módulo, os testes e este documento. O passo de **chamar
-o gate no `release.yml` antes da publicação** é o restante da S13 e depende da
-matriz real das etapas S10–S12; até lá, o gate é executado pelos testes de
-`scripts/release/tests` no CI. Nenhuma tag ou publicação é autorizada por este
-documento.
+O módulo do gate, o `setup_manifest.py`, o `stage_setup_artifacts.py`, a
+geração de evidências (`setup_evidence.py`) e o emissor de relatórios
+(`setup_evidence_report.py`) estão entregues com testes. O `release.yml`
+chama staging → manifesto → gate antes da publicação para versões `>= 0.6.0`.
+O que **não** está entregue é a evidência física (assinatura Windows/Apple,
+instalação em máquina limpa e upgrade real em cada plataforma): sem esses
+relatórios o gerador reprova e a 0.6.0 não publica — por desenho. Nenhuma tag
+ou publicação é autorizada por este documento.
