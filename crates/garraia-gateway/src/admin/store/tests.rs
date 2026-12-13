@@ -802,3 +802,25 @@ fn kdf_params_never_reports_a_damaged_row_as_absent() {
     let err = store.kdf_params().expect_err("blob no lugar de texto");
     assert!(err.contains("cannot be read"), "{err}");
 }
+
+/// #2227: dois gateways do mesmo processo abrem o mesmo `admin.db` no boot,
+/// em paralelo (o harness de teste sobe dois servidores ao mesmo tempo). A
+/// troca para WAL exige lock exclusivo e uma das aberturas falhava com
+/// `database is locked`, recusando o boot. Abrir tem que serializar, nao
+/// falhar.
+#[test]
+fn aberturas_concorrentes_do_mesmo_banco_nao_falham() {
+    for rodada in 0..20 {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("admin.db");
+        let segundo = path.clone();
+        let a = std::thread::spawn(move || AdminStore::open(&path).err());
+        let b = std::thread::spawn(move || AdminStore::open(&segundo).err());
+        let erro_a = a.join().expect("a thread A terminou");
+        let erro_b = b.join().expect("a thread B terminou");
+        assert!(
+            erro_a.is_none() && erro_b.is_none(),
+            "rodada {rodada}: abertura concorrente falhou: A={erro_a:?} B={erro_b:?}"
+        );
+    }
+}

@@ -100,8 +100,52 @@ pub struct AdminStore {
     conn: Connection,
 }
 
+/// Troca o arquivo para WAL esperando o lock exclusivo que a troca exige.
+///
+/// `PRAGMA journal_mode=WAL` devolve `SQLITE_BUSY` na hora quando outra
+/// conexao esta com o banco (dois gateways do harness, dois processos do
+/// mesmo operador) — mesmo depois do `busy_timeout`, a troca nao entra no
+/// laco de espera em toda versao do SQLite. Uma abertura que chega nesse
+/// instante recusava o boot com `database is locked` (#2227); aqui ela
+/// tenta de novo por alguns instantes. Se o banco ja esta em WAL a troca
+/// responde `wal` direto, sem lock.
+fn trocar_para_wal(conn: &Connection) -> Result<(), String> {
+    const TENTATIVAS: usize = 3;
+    let mut ultimo = String::new();
+    for tentativa in 0..TENTATIVAS {
+        match conn.query_row("PRAGMA journal_mode=WAL", [], |linha| {
+            linha.get::<_, String>(0)
+        }) {
+            Ok(modo) if modo.eq_ignore_ascii_case("wal") => return Ok(()),
+            Ok(modo) => {
+                return Err(format!(
+                    "failed to set pragmas: journal_mode ficou {modo}, esperado wal"
+                ));
+            }
+            Err(e) => {
+                let texto = e.to_string();
+                let ocupado = texto.contains("locked") || texto.contains("busy");
+                ultimo = texto;
+                if !ocupado || tentativa + 1 == TENTATIVAS {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+    }
+    Err(format!("failed to set pragmas: {ultimo}"))
+}
+
 impl AdminStore {
     pub fn open(db_path: &Path) -> Result<Self, String> {
+        // Aberturas concorrentes do mesmo arquivo no MESMO processo (dois
+        // `GatewayServer` do harness de teste sobem em paralelo) disputavam a
+        // troca para WAL, que exige lock exclusivo: uma delas recebia
+        // `database is locked` e o boot era recusado (#2227). A trava so
+        // serializa a abertura — depois de aberto, cada conexao segue livre.
+        static ABERTURA: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _serializada = ABERTURA.lock().unwrap_or_else(|e| e.into_inner());
+
         let conn =
             Connection::open(db_path).map_err(|e| format!("failed to open admin db: {e}"))?;
 
@@ -109,10 +153,11 @@ impl AdminStore {
         // (ALTER TABLE das colunas de 2FA) e sem ele um segundo processo com o
         // arquivo aberto devolve SQLITE_BUSY na hora, em vez de esperar. A
         // consequencia la na frente e grave — ver `ensure_totp_columns`.
-        conn.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;",
-        )
-        .map_err(|e| format!("failed to set pragmas: {e}"))?;
+        // Ele vem ANTES da troca para WAL: e a troca que precisa esperar o
+        // lock exclusivo, e com o timeout aplicado depois ela falhava na hora.
+        conn.execute_batch("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;")
+            .map_err(|e| format!("failed to set pragmas: {e}"))?;
+        trocar_para_wal(&conn)?;
 
         let store = Self { conn };
         store.run_migrations()?;
