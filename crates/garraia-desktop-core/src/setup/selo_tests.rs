@@ -98,9 +98,7 @@ fn revisao_da_configuracao_muda_com_as_escolhas_e_e_estavel() {
     assert!(r1.bytes().all(|b| b.is_ascii_hexdigit()));
 
     let mut outro_modelo = base.clone();
-    outro_modelo.backend = Backend::Online {
-        modelo: "gpt-5".to_string(),
-    };
+    outro_modelo.backend = Backend::online("gpt-5").unwrap();
     assert_ne!(
         r1,
         revisao_das_escolhas(&outro_modelo),
@@ -192,9 +190,7 @@ fn revisao_muda_com_cada_campo_das_escolhas() {
 #[test]
 fn revisao_distingue_backend_com_o_mesmo_modelo() {
     let mut online = escolhas();
-    online.backend = Backend::Online {
-        modelo: "m".to_string(),
-    };
+    online.backend = Backend::online("m").unwrap();
     let mut local = online.clone();
     local.backend = Backend::Local {
         modelo: "m".to_string(),
@@ -228,9 +224,7 @@ fn revisao_com_destino_fora_de_utf8_ainda_distingue_configuracoes() {
     base.validar().expect("escolhas validas");
 
     let mut outro_modelo = base.clone();
-    outro_modelo.backend = Backend::Online {
-        modelo: "gpt-5".to_string(),
-    };
+    outro_modelo.backend = Backend::online("gpt-5").unwrap();
     assert_ne!(
         revisao_das_escolhas(&base),
         revisao_das_escolhas(&outro_modelo),
