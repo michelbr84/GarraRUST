@@ -39,7 +39,7 @@ use garraia_desktop_core::instalacao::nuvem::{self, Autorizacao};
 use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
 use garraia_desktop_core::instalacao::passo_execucao::{self, Executado};
-use garraia_desktop_core::instalacao::passo_instalacao;
+use garraia_desktop_core::instalacao::preparo::RegistroPreparos;
 use garraia_desktop_core::instalacao::provedor_online;
 use garraia_desktop_core::instalacao::provedor_prova;
 use garraia_desktop_core::instalacao::provedor_requisicao;
@@ -500,19 +500,41 @@ impl AcaoVista {
     }
 }
 
+/// Preparos de instalação pendentes, do lado do Rust (#2085, revisão do
+/// #2191). A tela recebe só o identificador; a `Acao` nunca volta da webview.
+static PREPAROS: std::sync::Mutex<Option<RegistroPreparos>> = std::sync::Mutex::new(None);
+
+/// Envenenar o mutex não pode derrubar a tela: o pior caso é preparar de novo.
+fn com_preparos<T>(f: impl FnOnce(&mut RegistroPreparos) -> T) -> T {
+    let mut guard = PREPAROS.lock().unwrap_or_else(|e| e.into_inner());
+    f(guard.get_or_insert_with(RegistroPreparos::default))
+}
+
+/// Ação preparada, pronta para a tela: o identificador que
+/// `setup_instalacao_executar` aceita e a descrição do que ele fará.
+#[derive(Debug, serde::Serialize)]
+pub struct PreparoVista {
+    pub preparo: String,
+    #[serde(flatten)]
+    pub acao: AcaoVista,
+}
+
 /// Prepara a instalação do artefato já baixado e assinado.
 ///
 /// `assinatura` é o texto do `.sig` publicado; `None` (release sem `.sig`) é
 /// recusa explícita. Formato fora da convenção também recusa, antes de olhar a
 /// assinatura — assim a tela nunca exibe uma ação para um arquivo cujo
-/// procedimento é desconhecido.
+/// procedimento é desconhecido. O preparo aceito fica guardado no Rust.
 pub fn preparar_instalacao(
     asset: &str,
     artefato: &Path,
     assinatura: Option<&str>,
-) -> Result<AcaoVista, String> {
-    passo_instalacao::preparar(asset, artefato, assinatura)
-        .map(|acao| AcaoVista::de(&acao))
+) -> Result<PreparoVista, String> {
+    com_preparos(|registro| registro.preparar(asset, artefato, assinatura))
+        .map(|(preparo, acao)| PreparoVista {
+            preparo,
+            acao: AcaoVista::de(&acao),
+        })
         .map_err(|e| e.to_string())
 }
 
@@ -524,7 +546,7 @@ pub async fn setup_instalacao_preparar(
     asset: String,
     artefato: String,
     assinatura_url: Option<String>,
-) -> Result<AcaoVista, String> {
+) -> Result<PreparoVista, String> {
     let assinatura = match assinatura_url {
         Some(url) => Some(
             tauri::async_runtime::spawn_blocking(move || {
@@ -557,19 +579,26 @@ pub async fn setup_instalacao_preparar(
 
 /// Comando da tela: executa a ação já preparada e autenticada (#2085, S100).
 ///
+/// A tela entrega só o identificador devolvido por `setup_instalacao_preparar`
+/// — nunca programa nem argumentos (revisão de segurança do #2191: a `Acao`
+/// vinda da webview permitia `/bin/sh -c …`). O preparo é de uso único e a
+/// assinatura é reverificada sobre os bytes em disco antes de executar.
+///
 /// A elevação **não** acontece aqui: `Rodar { eleva: true }` volta como erro
 /// (`ElevacaoNecessaria`) e a tela conduz o passo aprovado. Quando a ação é
 /// cópia e a tela não informou destino, ele é derivado do artefato sob a base
 /// do produto — a mesma regra do núcleo, sem caminho alternativo na casca.
 #[tauri::command]
 pub fn setup_instalacao_executar(
-    artefato: String,
-    acao: Acao,
+    preparo: String,
     destino: Option<String>,
     base: Option<String>,
 ) -> Result<Executado, String> {
-    let origem = Path::new(&artefato);
-    let destino = match (&acao, destino, base) {
+    let liberado =
+        com_preparos(|registro| registro.liberar(&preparo)).map_err(|e| e.to_string())?;
+    let origem = liberado.artefato.as_path();
+    let acao = &liberado.acao;
+    let destino = match (acao, destino, base) {
         (_, Some(destino), _) => Some(PathBuf::from(destino)),
         (Acao::Copiar { .. }, None, Some(base)) => Some(
             passo_execucao::destino_padrao(origem, Path::new(&base)).map_err(|e| e.to_string())?,
@@ -579,7 +608,7 @@ pub fn setup_instalacao_executar(
         }
         _ => None,
     };
-    executor_sistema::executar_instalacao(origem, &acao, destino.as_deref())
+    executor_sistema::executar_instalacao(origem, acao, destino.as_deref())
         .map_err(|e| e.to_string())
 }
 

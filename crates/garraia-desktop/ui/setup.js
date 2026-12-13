@@ -811,8 +811,10 @@
 
   // ---- Instalação do artefato baixado (#2085, S103) ----------------------
   // Dois cliques, nunca um: `setup_instalacao_preparar` confere a assinatura
-  // publicada e devolve a ação autenticada; `setup_instalacao_executar` só é
-  // oferecido quando essa ação não exige elevação. Ação com elevação fica
+  // publicada e devolve a ação autenticada com o identificador do preparo que
+  // o Rust guardou; `setup_instalacao_executar` recebe só esse identificador
+  // (nunca programa/argumentos) e só é oferecido quando a ação não exige
+  // elevação. O preparo é de uso único: depois de executar, prepara de novo. Ação com elevação fica
   // explicitamente pendente do passo aprovado — a tela não contorna o núcleo.
 
   let artefatoVerificado = null;
@@ -902,9 +904,12 @@
         throw new Error(t('erro_sem_artefato'));
       }
       const invoke = ponte();
+      const preparo = acaoPreparada.preparo;
+      // Uso único no Rust: a mesma prova não executa duas vezes.
+      acaoPreparada = null;
+      mostrar(botao, false);
       const executado = await invoke('setup_instalacao_executar', {
-        artefato: artefatoVerificado.artefato,
-        acao: acaoPreparada,
+        preparo: preparo,
         base: artefatoVerificado.base,
       });
       const tipo = executado && executado.tipo;

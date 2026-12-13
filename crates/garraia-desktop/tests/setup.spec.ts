@@ -1061,8 +1061,10 @@ test.describe('#2086 — tela em EN/PT/ES/FR', () => {
  * Depois do download verificado a tela oferece o passo de instalação:
  *   1. preparar exige a assinatura publicada (`--sig`) e mostra a ação
  *      autenticada — nunca executa nada nesse clique;
- *   2. ação sem elevação ganha o botão de executar, que manda a MESMA ação
- *      para `setup_instalacao_executar` com o artefato e a base escolhida;
+ *   2. ação sem elevação ganha o botão de executar, que manda SÓ o
+ *      identificador do preparo (nunca programa/argumentos — revisão de
+ *      segurança do #2191) para `setup_instalacao_executar` com a base
+ *      escolhida; o preparo é de uso único e o botão some depois;
  *   3. ação com elevação NÃO ganha botão: a tela diz que falta o passo
  *      aprovado e nada é executado;
  *   4. recusa da assinatura vira erro acionável, sem botão de executar.
@@ -1114,10 +1116,11 @@ test.describe('instalação do artefato (#2085)', () => {
     await expect(page.getByTestId('btn-instalar-preparar')).toBeVisible();
   }
 
-  test('preparar confere assinatura e executar manda a mesma ação', async ({ page }) => {
+  test('preparar confere assinatura e executar manda só o preparo', async ({ page }) => {
     await baixarEAbrirInstalacao(page, {
       setup_instalacao_preparar: [
         {
+          preparo: 'preparo-7',
           tipo: 'rodar',
           programa: '/opt/garra/garraia-linux-x86_64',
           argumentos: ['--install', '--nao-interativo'],
@@ -1161,21 +1164,18 @@ test.describe('instalação do artefato (#2085)', () => {
     );
     expect(execucoes).toHaveLength(1);
     expect(execucoes[0].args).toEqual({
-      artefato: '/opt/garra/garraia-linux-x86_64',
-      acao: {
-        tipo: 'rodar',
-        programa: '/opt/garra/garraia-linux-x86_64',
-        argumentos: ['--install', '--nao-interativo'],
-        eleva: false,
-      },
+      preparo: 'preparo-7',
       base: '/opt/garra',
     });
+    // Uso único: sem preparar de novo não há segundo clique de executar.
+    await expect(page.getByTestId('btn-instalar-executar')).toBeHidden();
   });
 
   test('ação com elevação não ganha botão e explica o passo aprovado', async ({ page }) => {
     await baixarEAbrirInstalacao(page, {
       setup_instalacao_preparar: [
         {
+          preparo: 'preparo-8',
           tipo: 'rodar',
           programa: 'msiexec.exe',
           argumentos: ['/i', 'garraia.msi', '/quiet'],

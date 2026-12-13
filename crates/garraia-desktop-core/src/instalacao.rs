@@ -451,6 +451,8 @@ mod passo_instalacao_tests;
 #[cfg(test)]
 mod plano_tests;
 #[cfg(test)]
+mod preparo_tests;
+#[cfg(test)]
 mod preservacao_tests;
 #[cfg(test)]
 mod provedor_online_tests;
@@ -506,6 +508,7 @@ pub mod pacotes_linux;
 pub mod passo_execucao;
 pub mod passo_instalacao;
 pub mod plano;
+pub mod preparo;
 pub mod preservacao;
 pub mod provedor_online;
 pub mod provedor_prova;
