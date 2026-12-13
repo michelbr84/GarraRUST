@@ -15,20 +15,31 @@
 use serde::Deserialize;
 
 /// Provedor oferecido no Setup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Provedor {
+    /// Login oficial "Continuar com ChatGPT" (navegador, sem chave).
+    #[serde(rename = "chatgpt")]
     ChatGpt,
+    /// API da OpenAI com chave.
+    #[serde(rename = "openai")]
     OpenAi,
+    /// API Anthropic com chave (`claude.ai` não tem integração oficial).
+    #[serde(rename = "claude")]
     Claude,
+    /// OpenRouter, por chave ou navegador (OAuth PKCE).
+    #[serde(rename = "openrouter")]
     OpenRouter,
 }
 
 /// Método de autenticação oficialmente suportado.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Metodo {
     /// Protocolo oficial no navegador do sistema (OAuth/PKCE).
     NavegadorOficial,
     /// Chave de API criada pelo usuário no provedor.
+    #[default]
     ChaveApi,
 }
 

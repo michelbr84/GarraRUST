@@ -202,6 +202,157 @@ fn backend_mapeia_para_os_provedores_da_cli() {
 }
 
 #[test]
+fn backend_online_api_mapeia_cada_servico_para_o_rotulo_do_set_routing() {
+    use crate::instalacao::provedor_online::{Metodo as MetodoOficial, Provedor as Servico};
+
+    let claude = Backend::online_api(
+        Servico::Claude,
+        MetodoOficial::ChaveApi,
+        "claude-sonnet-4-5",
+    )
+    .expect("claude por chave e um metodo oficial");
+    assert_eq!(claude.provedor(), Some(Provedor::Anthropic));
+    assert_eq!(claude.provedor().map(Provedor::como_cli), Some("anthropic"));
+
+    let openai = Backend::online_api(Servico::OpenAi, MetodoOficial::ChaveApi, "gpt-4.1-mini")
+        .expect("openai por chave e um metodo oficial");
+    assert_eq!(openai.provedor().map(Provedor::como_cli), Some("openai"));
+
+    let por_chave = Backend::online_api(
+        Servico::OpenRouter,
+        MetodoOficial::ChaveApi,
+        "z-ai/glm-5.3-flash",
+    )
+    .expect("openrouter por chave");
+    assert_eq!(por_chave.provedor(), Some(Provedor::Openrouter));
+
+    // ChatGPT e login no navegador: a rota e do login, nao do set-routing —
+    // a mesma regra do Garra Cloud (`provedor == None`). O modelo escolhido
+    // continua visivel para a tela e para o teste real.
+    let chatgpt = Backend::online_api(Servico::ChatGpt, MetodoOficial::NavegadorOficial, "gpt-5.1")
+        .expect("chatgpt usa o navegador oficial");
+    assert_eq!(chatgpt.provedor(), None);
+    assert_eq!(chatgpt.modelo(), Some("gpt-5.1"));
+
+    // A escolha alimenta o mesmo `set-routing` que a CLI ja entende.
+    let mut e = base();
+    e.backend = claude;
+    assert_eq!(e.config_efetiva().provedor, Some("anthropic"));
+    assert_eq!(
+        e.config_efetiva().modelo.as_deref(),
+        Some("claude-sonnet-4-5")
+    );
+
+    // Modelo vazio continua recusado em qualquer servico.
+    assert_eq!(
+        Backend::online_api(Servico::OpenAi, MetodoOficial::ChaveApi, "  ").unwrap_err(),
+        ErroEscolha::ModeloVazio
+    );
+}
+
+#[test]
+fn online_api_recusa_metodo_que_o_provedor_nao_oferece() {
+    use crate::instalacao::provedor_online::{Metodo as MetodoOficial, Provedor as Servico};
+
+    // Claude.ai segue sem integracao oficial: nem navegador nem cookie.
+    assert_eq!(
+        Backend::online_api(
+            Servico::Claude,
+            MetodoOficial::NavegadorOficial,
+            "claude-sonnet-4-5"
+        )
+        .unwrap_err(),
+        ErroEscolha::MetodoNaoSuportadoServico
+    );
+    // ChatGPT por chave de API nao e o fluxo publicado.
+    assert_eq!(
+        Backend::online_api(Servico::ChatGpt, MetodoOficial::ChaveApi, "gpt-5.1").unwrap_err(),
+        ErroEscolha::MetodoNaoSuportadoServico
+    );
+}
+
+#[test]
+fn escolhas_v1_antigas_carregam_como_openrouter_por_chave() {
+    use crate::instalacao::provedor_online::{Metodo as MetodoOficial, Provedor as Servico};
+
+    // O formato gravado antes da #2089 nao tinha provedor/metodo; ler tem de
+    // continuar valendo e apontar para o mesmo `llm.openrouter` de antes.
+    let mut valor = serde_json::to_value(base()).unwrap();
+    valor["backend"] = serde_json::json!({"tipo": "online", "modelo": "z-ai/glm-5.3-flash"});
+    let e: Escolhas = serde_json::from_value(valor).unwrap();
+    e.validar().unwrap();
+    assert_eq!(e.backend.provedor(), Some(Provedor::Openrouter));
+
+    // O que a casca grava hoje carrega servico e metodo e volta igual.
+    let mut novo = base();
+    novo.backend = Backend::online_api(
+        Servico::Claude,
+        MetodoOficial::ChaveApi,
+        "claude-sonnet-4-5",
+    )
+    .unwrap();
+    let texto = serde_json::to_string(&novo).unwrap();
+    let volta: Escolhas = serde_json::from_str(&texto).unwrap();
+    assert_eq!(volta.backend, novo.backend);
+    assert_eq!(volta.backend.provedor(), Some(Provedor::Anthropic));
+}
+
+#[test]
+fn arquivo_com_metodo_incompativel_e_recusado_na_leitura() {
+    // Edicao manual/arquivo velho nao contorna a matriz de metodos: Claude por
+    // navegador no disco e recusado, nao aceito "porque estava escrito".
+    let mut valor = serde_json::to_value(base()).unwrap();
+    valor["backend"] = serde_json::json!({
+        "tipo": "online",
+        "provedor": "claude",
+        "autenticacao": "navegador_oficial",
+        "modelo": "claude-sonnet-4-5"
+    });
+    let e: Escolhas = serde_json::from_value(valor).unwrap();
+    assert_eq!(
+        e.validar().unwrap_err(),
+        ErroEscolha::MetodoNaoSuportadoServico
+    );
+}
+
+#[test]
+fn divergencias_tratam_login_e_metodo_como_troca_de_provedor() {
+    use crate::instalacao::provedor_online::{Metodo as MetodoOficial, Provedor as Servico};
+
+    // Cloud -> ChatGPT continua sendo troca de provedor mesmo quando nenhum
+    // dos dois tem rotulo no `set-routing`: o login muda para outro servico.
+    let cloud = base();
+    let mut e = base();
+    e.backend =
+        Backend::online_api(Servico::ChatGpt, MetodoOficial::NavegadorOficial, "gpt-5.1").unwrap();
+    assert_eq!(
+        e.divergencias(&cloud),
+        vec![Mudanca::Provedor, Mudanca::Modelo]
+    );
+
+    // Mesmo servico e modelo, autenticacao diferente: reabre o provedor.
+    let chave = Backend::online_api(Servico::OpenRouter, MetodoOficial::ChaveApi, "z-ai/glm")
+        .expect("openrouter por chave");
+    let navegador = Backend::online_api(
+        Servico::OpenRouter,
+        MetodoOficial::NavegadorOficial,
+        "z-ai/glm",
+    )
+    .expect("openrouter aceita navegador oficial");
+    let mut antes = base();
+    antes.backend = chave;
+    let mut depois = antes.clone();
+    depois.backend = navegador;
+    assert_eq!(depois.divergencias(&antes), vec![Mudanca::Provedor]);
+
+    // Servico diferente com o mesmo modelo: so provedor (nao invalida por
+    // modelo, que nao mudou).
+    depois.backend =
+        Backend::online_api(Servico::OpenAi, MetodoOficial::ChaveApi, "z-ai/glm").unwrap();
+    assert_eq!(depois.divergencias(&antes), vec![Mudanca::Provedor]);
+}
+
+#[test]
 fn escolhas_novas_sao_validas_e_versionadas() {
     let e = base();
     assert_eq!(e.versao, VERSAO_ESCOLHAS);
