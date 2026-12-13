@@ -121,6 +121,9 @@ pub fn run() {
             // #2088 (S05): "Verificar meu computador" — sonda do host com
             // recomendacao de modelo local e motivo.
             setup::setup_verificar_computador,
+            // #2089 (S06): catalogo e prova real do provedor/modelo escolhido.
+            setup::setup_provedor_opcoes,
+            setup::setup_provedor_testar,
             setup::setup_nuvem_estado,
             setup::setup_nuvem_iniciar,
             setup::setup_nuvem_retorno,

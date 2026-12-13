@@ -630,6 +630,144 @@
     }
   }
 
+  // ---- Provedor online (#2089/S06) -----------------------------------------
+  // A tela não inventa serviço nem método: o catálogo e a classificação vêm
+  // do core pela casca. Só a resposta completa do modelo escolhido aparece
+  // como sucesso; qualquer outro desfecho mostra o motivo.
+  let ultimoCatalogo = null;
+  let ultimoRelatorio = null;
+
+  function rotuloServico(id) {
+    return t('provedor_' + id);
+  }
+
+  function rotuloMetodo(id) {
+    return id === 'navegador_oficial' ? t('metodo_navegador') : t('metodo_chave');
+  }
+
+  function opcaoAtual() {
+    if (!Array.isArray(ultimoCatalogo)) return null;
+    const id = $('provedor-servico').value;
+    return ultimoCatalogo.find(function (o) { return o.provedor === id; }) || null;
+  }
+
+  function preencherSelect(el, itens, rotulo, valorAtual) {
+    el.innerHTML = '';
+    itens.forEach(function (id) {
+      const op = document.createElement('option');
+      op.value = id;
+      op.textContent = rotulo(id);
+      if (id === valorAtual) op.selected = true;
+      el.appendChild(op);
+    });
+  }
+
+  function pintarMetodos() {
+    const opcao = opcaoAtual();
+    const metodo = $('provedor-metodo');
+    if (!opcao) { metodo.innerHTML = ''; return; }
+    const atual = metodo.value && opcao.metodos.indexOf(metodo.value) >= 0
+      ? metodo.value
+      : opcao.metodos[0];
+    preencherSelect(metodo, opcao.metodos, rotuloMetodo, atual);
+    const aceitaChave = opcao.metodos.indexOf('chave_api') >= 0;
+    const metodoAtual = metodo.value;
+    const mostraChave = metodoAtual === 'chave_api';
+    mostrar($('provedor-chave-campo'), mostraChave);
+    const aviso = $('provedor-aviso');
+    texto(aviso, mostraChave ? '' : t('provedor_navegador_indisponivel'));
+    mostrar(aviso, !mostraChave);
+    $('btn-provedor-testar').disabled = !mostraChave || !aceitaChave;
+  }
+
+  function renderizarCatalogo(catalogo, valorServico, valorMetodo) {
+    ultimoCatalogo = Array.isArray(catalogo) ? catalogo : [];
+    const servico = $('provedor-servico');
+    const ids = ultimoCatalogo.map(function (o) { return o.provedor; });
+    if (!ids.length) return;
+    const atual = ids.indexOf(valorServico) >= 0 ? valorServico : ids[0];
+    preencherSelect(servico, ids, rotuloServico, atual);
+    $('provedor-metodo').value = valorMetodo || '';
+    pintarMetodos();
+  }
+
+  async function carregarProvedores() {
+    try {
+      const catalogo = await invoke('setup_provedor_opcoes');
+      renderizarCatalogo(catalogo, $('provedor-servico').value, $('provedor-metodo').value);
+    } catch (erro) {
+      texto($('provedor-erro'), t('provedor_catalogo_falhou', { msg: mensagem(erro) }));
+      mostrar($('provedor-erro'), true);
+    }
+  }
+
+  function pintarRelatorio(relatorio) {
+    ultimoRelatorio = relatorio;
+    mostrar($('provedor-status'), false);
+    mostrar($('provedor-resultado'), true);
+    texto($('provedor-veredito'), relatorio.proved ? t('provedor_ok') : t('provedor_falhou'));
+    $('provedor-veredito-card').classList.toggle('estado-ok', !!relatorio.proved);
+    $('provedor-veredito-card').classList.toggle('estado-insuficiente', !relatorio.proved);
+    const resposta = relatorio.conteudo
+      ? t('provedor_resposta', { texto: relatorio.conteudo })
+      : (relatorio.motivo || '');
+    texto($('provedor-resposta'), resposta);
+    const etapas = $('provedor-etapas');
+    etapas.innerHTML = '';
+    [
+      ['credencial', 'provedor_etapa_credencial'],
+      ['acesso', 'provedor_etapa_acesso'],
+      ['inferencia', 'provedor_etapa_inferencia'],
+    ].forEach(function (par) {
+      const li = document.createElement('li');
+      li.textContent = (relatorio[par[0]] ? '✓ ' : '✗ ') + t(par[1]);
+      li.style.color = relatorio[par[0]] ? 'var(--garra-ok)' : 'var(--garra-warn)';
+      etapas.appendChild(li);
+    });
+  }
+
+  async function testarProvedor() {
+    const opcao = opcaoAtual();
+    if (!opcao) return;
+    const modelo = $('provedor-modelo').value.trim();
+    const autenticacao = $('provedor-metodo').value;
+    const chave = $('provedor-chave').value;
+    mostrar($('provedor-erro'), false);
+    if (!modelo) {
+      texto($('provedor-erro'), t('provedor_modelo_vazio'));
+      mostrar($('provedor-erro'), true);
+      return;
+    }
+    if (autenticacao === 'chave_api' && !chave.trim()) {
+      texto($('provedor-erro'), t('provedor_chave_vazia'));
+      mostrar($('provedor-erro'), true);
+      return;
+    }
+    // `ultimaEscolha` não é usada: a escolha vai direto no invoke abaixo.
+    const botao = $('btn-provedor-testar');
+    botao.disabled = true;
+    mostrar($('provedor-resultado'), false);
+    texto($('provedor-status'), t('provedor_status'));
+    mostrar($('provedor-status'), true);
+    try {
+      const relatorio = await invoke('setup_provedor_testar', {
+        provedor: opcao.provedor,
+        autenticacao: autenticacao,
+        modelo: modelo,
+        chave: chave,
+      });
+      pintarRelatorio(relatorio || { proved: false, motivo: '' });
+    } catch (erro) {
+      mostrar($('provedor-status'), false);
+      texto($('provedor-erro'), t('erro_provedor', { msg: mensagem(erro) }));
+      mostrar($('provedor-erro'), true);
+    } finally {
+      $('provedor-chave').value = '';
+      botao.disabled = false;
+      pintarMetodos();
+    }
+  }
+
   // ---- Repintura ao trocar de idioma (#2086/S03) --------------------------
   // Trocar a lingua repinta o que ja estava na tela, nunca apaga resultado.
   function repintar() {
@@ -646,6 +784,10 @@
     if (ultimaNuvem) pintarNuvem(ultimaNuvem);
     if (ultimoBotTelegram) pintarBotTelegram(ultimoBotTelegram);
     if (ultimoErroTelegram) pintarErroTelegram(ultimoErroTelegram);
+    if (ultimoCatalogo) {
+      renderizarCatalogo(ultimoCatalogo, $('provedor-servico').value, $('provedor-metodo').value);
+    }
+    if (ultimoRelatorio) pintarRelatorio(ultimoRelatorio);
   }
 
   function idiomaInicial() {
@@ -667,8 +809,12 @@
     $('btn-canais-resumo').addEventListener('click', resumoDosCanais);
     $('btn-canais-telegram-verificar').addEventListener('click', verificarBotDoTelegram);
     $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);
+    $('provedor-servico').addEventListener('change', pintarMetodos);
+    $('provedor-metodo').addEventListener('change', pintarMetodos);
+    $('btn-provedor-testar').addEventListener('click', testarProvedor);
     lerIdiomaDoCore();
     lerNuvem();
     carregarCanais();
+    carregarProvedores();
   });
 })();
