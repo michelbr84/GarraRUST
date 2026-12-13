@@ -213,3 +213,74 @@ fn acesso_de_outro_modelo_nao_autoriza_o_modelo_escolhido() {
         "modelo diferente do escolhido nao valida"
     );
 }
+
+// ── Catálogo da tela (#2089, S06) ──────────────────────────────────────────
+
+#[test]
+fn catalogo_oferece_os_quatro_servicos_na_ordem_da_tela() {
+    let c = catalogo();
+    let ordem: Vec<Provedor> = c.iter().map(|o| o.provedor).collect();
+    assert_eq!(
+        ordem,
+        vec![
+            Provedor::ChatGpt,
+            Provedor::OpenAi,
+            Provedor::Claude,
+            Provedor::OpenRouter
+        ],
+        "catalogo tem de listar exatamente os servicos oferecidos, sem inventar"
+    );
+}
+
+#[test]
+fn catalogo_so_lista_metodos_que_o_contrato_aceita() {
+    for opcao in catalogo() {
+        assert!(
+            !opcao.metodos.is_empty(),
+            "{:?} sem metodo nenhum nao pode ir para a tela",
+            opcao.provedor
+        );
+        for metodo in &opcao.metodos {
+            assert_eq!(
+                garantir_metodo(opcao.provedor, *metodo),
+                Ok(()),
+                "{:?} listado com metodo recusado pelo contrato",
+                opcao.provedor
+            );
+        }
+    }
+}
+
+#[test]
+fn chatgpt_e_so_navegador_e_claude_e_so_api() {
+    let c = catalogo();
+    let chatgpt = c.iter().find(|o| o.provedor == Provedor::ChatGpt).unwrap();
+    assert_eq!(chatgpt.metodos, vec![Metodo::NavegadorOficial]);
+    assert!(
+        !chatgpt.aceita_chave(),
+        "chave de API nao substitui o login"
+    );
+
+    let claude = c.iter().find(|o| o.provedor == Provedor::Claude).unwrap();
+    assert_eq!(claude.metodos, vec![Metodo::ChaveApi]);
+    assert!(claude.aceita_chave());
+    assert!(
+        !claude.metodos.contains(&Metodo::NavegadorOficial),
+        "Claude.ai nao tem integracao oficial e nao pode aparecer na tela"
+    );
+}
+
+#[test]
+fn openrouter_oferece_chave_e_navegador_e_openai_so_chave() {
+    let c = catalogo();
+    let openrouter = c
+        .iter()
+        .find(|o| o.provedor == Provedor::OpenRouter)
+        .unwrap();
+    assert_eq!(
+        openrouter.metodos,
+        vec![Metodo::ChaveApi, Metodo::NavegadorOficial]
+    );
+    let openai = c.iter().find(|o| o.provedor == Provedor::OpenAi).unwrap();
+    assert_eq!(openai.metodos, vec![Metodo::ChaveApi]);
+}

@@ -18,8 +18,11 @@
 //! [`Escolhas::divergencias`] compara duas versoes das escolhas e devolve so
 //! as [`Mudanca`]s reais, em ordem fixa; [`Escolhas::aplicar`] entrega isso ao
 //! [`crate::setup::Setup`], que reabre a etapa afetada e apenas os seus
-//! dependentes. O idioma nao invalida evidencia nenhuma (trocar a lingua das
-//! telas nao desmente uma instalacao nem um teste de conversa).
+//! dependentes. O idioma nao reabre etapa nenhuma (trocar a lingua das telas
+//! nao desmente uma instalacao), mas entra na revisao da configuracao
+//! ([`crate::setup::selo::revisao_das_escolhas`]): ele vira
+//! `agent.persona_lang`, e uma prova de conversa coletada com outra persona
+//! deixa de descrever a configuracao atual.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -28,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::onboarding::{NOME_MAX_CHARS, OnboardingPersistido};
 
 mod identidade;
+use crate::instalacao::provedor_online::{self, Metodo as MetodoOficial, Provedor as Servico};
 use crate::provedor::Provedor;
 use crate::setup::{Etapa, Intencao, Mudanca, Setup};
 pub use identidade::{Identidade, PromptEfetivo};
@@ -113,6 +117,10 @@ pub enum ErroEscolha {
     /// Backend local/online sem modelo.
     #[error("escolha um modelo para o backend selecionado")]
     ModeloVazio,
+    /// Metodo de autenticacao que o servico nao oferece (#2089): so a matriz
+    /// de `instalacao::provedor_online` decide, nunca a tela nem o arquivo.
+    #[error("este provedor nao oferece esse metodo de autenticacao")]
+    MetodoNaoSuportadoServico,
     /// Modelo acima de [`MODELO_MAX_CHARS`].
     #[error("o nome do modelo passa de {MODELO_MAX_CHARS} caracteres")]
     ModeloLongo,
@@ -280,8 +288,19 @@ pub enum Backend {
     /// Garra Cloud (obrigatorio para o Setup completo). O login e o fluxo
     /// dele; nao ha chave a gravar pelo `set-routing`.
     GarraCloud,
-    /// Provedor online (hoje o OpenRouter, `llm.openrouter`).
+    /// Provedor online com metodo de autenticacao explicito (#2089).
+    ///
+    /// `provedor` e `autenticacao` sao **opcionais na leitura**: documentos
+    /// gravados antes da #2089 so tinham `modelo`, e o contrato deles era o
+    /// OpenRouter por chave — o mesmo `llm.openrouter` que o `set-routing`
+    /// grava. Sem o default, um arquivo valido de ontem viraria erro hoje.
     Online {
+        /// Servico consultado ([`Servico`]).
+        #[serde(default = "openrouter_padrao")]
+        provedor: Servico,
+        /// Como a conta e autenticada ([`MetodoOficial`]).
+        #[serde(default)]
+        autenticacao: MetodoOficial,
         /// Modelo escolhido.
         modelo: String,
     },
@@ -292,11 +311,31 @@ pub enum Backend {
     },
 }
 
+/// Default do campo `provedor` para documentos anteriores a #2089.
+fn openrouter_padrao() -> Servico {
+    Servico::OpenRouter
+}
+
 impl Backend {
-    /// Provedor online, ja validado.
+    /// Provedor online por chave, ja validado: o formato pre-#2089
+    /// (OpenRouter por chave).
     pub fn online(modelo: &str) -> Result<Self, ErroEscolha> {
+        Self::online_api(Servico::OpenRouter, MetodoOficial::ChaveApi, modelo)
+    }
+
+    /// Provedor online com servico e metodo explicitos, ja validados contra a
+    /// matriz de [`provedor_online::metodos`].
+    pub fn online_api(
+        provedor: Servico,
+        autenticacao: MetodoOficial,
+        modelo: &str,
+    ) -> Result<Self, ErroEscolha> {
+        let modelo = validar_modelo(modelo)?;
+        Self::garantir_metodo(provedor, autenticacao)?;
         Ok(Self::Online {
-            modelo: validar_modelo(modelo)?,
+            provedor,
+            autenticacao,
+            modelo,
         })
     }
 
@@ -307,12 +346,43 @@ impl Backend {
         })
     }
 
+    /// Recusa metodo que o servico nao oferece, antes de a tela abrir o
+    /// navegador ou o campo de chave (#2089).
+    fn garantir_metodo(provedor: Servico, autenticacao: MetodoOficial) -> Result<(), ErroEscolha> {
+        provedor_online::garantir_metodo(provedor, autenticacao)
+            .map_err(|_| ErroEscolha::MetodoNaoSuportadoServico)
+    }
+
     /// O provedor que o `garraia config set-routing` entende, quando ha um.
+    ///
+    /// `None` e "a rota e do login": Garra Cloud, e ChatGPT quando o metodo e
+    /// o navegador oficial — nos dois casos nao ha chave a gravar, e inventar
+    /// `openrouter` sobrescreveria a rota real.
     pub fn provedor(&self) -> Option<Provedor> {
         match self {
             Backend::GarraCloud => None,
-            Backend::Online { .. } => Some(Provedor::Openrouter),
+            Backend::Online { provedor, .. } => match provedor {
+                Servico::ChatGpt => None,
+                Servico::OpenAi => Some(Provedor::Openai),
+                Servico::Claude => Some(Provedor::Anthropic),
+                Servico::OpenRouter => Some(Provedor::Openrouter),
+            },
             Backend::Local { .. } => Some(Provedor::Ollama),
+        }
+    }
+
+    /// Identidade do backend sem o modelo: o que uma troca reabre como
+    /// [`Mudanca::Provedor`]. Cloud e ChatGPT sao servicos diferentes mesmo
+    /// quando nenhum dos dois tem rotulo no `set-routing`.
+    fn eixo(&self) -> EixoBackend {
+        match self {
+            Backend::GarraCloud => EixoBackend::Cloud,
+            Backend::Online {
+                provedor,
+                autenticacao,
+                ..
+            } => EixoBackend::Servico(*provedor, *autenticacao),
+            Backend::Local { .. } => EixoBackend::Local,
         }
     }
 
@@ -320,7 +390,7 @@ impl Backend {
     pub fn modelo(&self) -> Option<&str> {
         match self {
             Backend::GarraCloud => None,
-            Backend::Online { modelo } | Backend::Local { modelo } => Some(modelo),
+            Backend::Online { modelo, .. } | Backend::Local { modelo } => Some(modelo),
         }
     }
 
@@ -328,11 +398,25 @@ impl Backend {
     pub fn validar(&self) -> Result<(), ErroEscolha> {
         match self {
             Backend::GarraCloud => Ok(()),
-            Backend::Online { modelo } | Backend::Local { modelo } => {
-                validar_modelo(modelo).map(|_| ())
+            Backend::Online {
+                provedor,
+                autenticacao,
+                modelo,
+            } => {
+                validar_modelo(modelo)?;
+                Self::garantir_metodo(*provedor, *autenticacao)
             }
+            Backend::Local { modelo } => validar_modelo(modelo).map(|_| ()),
         }
     }
+}
+
+/// Identidade comparavel de um [`Backend`], ignorando o modelo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EixoBackend {
+    Cloud,
+    Servico(Servico, MetodoOficial),
+    Local,
 }
 
 fn validar_modelo(modelo: &str) -> Result<String, ErroEscolha> {
@@ -388,7 +472,10 @@ pub struct Escolhas {
     pub versao: u32,
     /// Instalar, atualizar ou reparar.
     pub intencao: Intencao,
-    /// Idioma da interface. Nao invalida evidencia nenhuma.
+    /// Idioma da interface e da persona (`agent.persona_lang`). Nao reabre
+    /// etapa do Setup ([`Escolhas::divergencias`]), mas muda a revisao da
+    /// configuracao ([`crate::setup::selo::revisao_das_escolhas`]): a prova de
+    /// conversa coletada com outra persona deixa de valer.
     pub idioma: Idioma,
     /// Diretorios do programa, dados e modelos.
     pub destino: Destino,
@@ -441,7 +528,7 @@ impl Escolhas {
         if self.destino != anterior.destino {
             mudancas.push(Mudanca::Diretorio);
         }
-        if self.backend.provedor() != anterior.backend.provedor() {
+        if self.backend.eixo() != anterior.backend.eixo() {
             mudancas.push(Mudanca::Provedor);
         }
         if self.backend.modelo() != anterior.backend.modelo() {
@@ -552,8 +639,9 @@ impl Escolhas {
 /// [`PromptEfetivo::RestaurarPadrao`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigEfetiva {
-    /// Rotulo do provedor no `llm:` (`openrouter`/`ollama`), quando a escolha
-    /// tem um.
+    /// Rotulo do provedor no `llm:` (`openrouter`/`ollama`/`openai`/
+    /// `anthropic`), quando a escolha tem um — o mesmo que
+    /// `garraia config set-routing` entende.
     pub provedor: Option<&'static str>,
     /// Modelo escolhido, quando a escolha tem um.
     pub modelo: Option<String>,

@@ -160,6 +160,36 @@
     erro_telegram: 'Não foi possível verificar o token: {msg}.',
     valor_desconhecido: 'desconhecida',
 
+    provedor_titulo: 'Provedor online',
+    provedor_resultado_rotulo: 'Teste do modelo',
+    provedor_intro:
+      'Escolha quem responde e teste o modelo de verdade: só a resposta completa ' +
+      'do modelo escolhido conta. Chave salva ou primeiro token não bastam.',
+    provedor_servico_rotulo: 'Serviço',
+    provedor_metodo_rotulo: 'Autenticação',
+    provedor_modelo_rotulo: 'Modelo',
+    provedor_chave_rotulo: 'Chave de API',
+    btn_provedor_testar: 'Testar o modelo',
+    provedor_status: 'Testando o modelo escolhido…',
+    provedor_ok: 'Modelo respondeu',
+    provedor_falhou: 'O modelo não respondeu',
+    provedor_etapa_credencial: 'Credencial',
+    provedor_etapa_acesso: 'Acesso ao modelo',
+    provedor_etapa_inferencia: 'Resposta completa',
+    provedor_resposta: 'Resposta: {texto}',
+    provedor_modelo_vazio: 'Informe o modelo antes de testar.',
+    provedor_chave_vazia: 'Informe a chave de API antes de testar.',
+    provedor_navegador_indisponivel:
+      'O login pelo navegador ainda não está nesta tela; use a chave de API por enquanto.',
+    provedor_catalogo_falhou: 'Não foi possível listar os provedores: {msg}.',
+    erro_provedor: 'Não foi possível testar o provedor: {msg}.',
+    provedor_chatgpt: 'ChatGPT (login no navegador)',
+    provedor_openai: 'OpenAI (API)',
+    provedor_claude: 'Claude (API Anthropic)',
+    provedor_openrouter: 'OpenRouter',
+    metodo_chave: 'Chave de API',
+    metodo_navegador: 'Login no navegador',
+
     nuvem_titulo: 'Garra Cloud',
     nuvem_intro:
       'A conexão com o Garra Cloud só vale com a conta, a instância e o modelo ' +
@@ -320,6 +350,36 @@
     erro_telegram_vazio: 'Enter the bot token before verifying.',
     erro_telegram: 'The token could not be verified: {msg}.',
     valor_desconhecido: 'unknown',
+
+    provedor_titulo: 'Online provider',
+    provedor_resultado_rotulo: 'Model test',
+    provedor_intro:
+      'Pick who answers and test the real model: only the full response of the ' +
+      'chosen model counts. A saved key or first token is not enough.',
+    provedor_servico_rotulo: 'Service',
+    provedor_metodo_rotulo: 'Authentication',
+    provedor_modelo_rotulo: 'Model',
+    provedor_chave_rotulo: 'API key',
+    btn_provedor_testar: 'Test the model',
+    provedor_status: 'Testing the chosen model…',
+    provedor_ok: 'Model responded',
+    provedor_falhou: 'The model did not respond',
+    provedor_etapa_credencial: 'Credential',
+    provedor_etapa_acesso: 'Model access',
+    provedor_etapa_inferencia: 'Full response',
+    provedor_resposta: 'Response: {texto}',
+    provedor_modelo_vazio: 'Enter the model before testing.',
+    provedor_chave_vazia: 'Enter the API key before testing.',
+    provedor_navegador_indisponivel:
+      'Browser login is not on this screen yet; use the API key for now.',
+    provedor_catalogo_falhou: 'The providers could not be listed: {msg}.',
+    erro_provedor: 'The provider could not be tested: {msg}.',
+    provedor_chatgpt: 'ChatGPT (browser login)',
+    provedor_openai: 'OpenAI (API)',
+    provedor_claude: 'Claude (Anthropic API)',
+    provedor_openrouter: 'OpenRouter',
+    metodo_chave: 'API key',
+    metodo_navegador: 'Browser login',
 
     nuvem_titulo: 'Garra Cloud',
     nuvem_intro:
@@ -482,6 +542,36 @@
     erro_telegram: 'No fue posible verificar el token: {msg}.',
     valor_desconhecido: 'desconocida',
 
+    provedor_titulo: 'Proveedor en línea',
+    provedor_resultado_rotulo: 'Prueba del modelo',
+    provedor_intro:
+      'Elige quién responde y prueba el modelo de verdad: solo la respuesta ' +
+      'completa del modelo elegido cuenta. Una clave guardada o el primer token no bastan.',
+    provedor_servico_rotulo: 'Servicio',
+    provedor_metodo_rotulo: 'Autenticación',
+    provedor_modelo_rotulo: 'Modelo',
+    provedor_chave_rotulo: 'Clave de API',
+    btn_provedor_testar: 'Probar el modelo',
+    provedor_status: 'Probando el modelo elegido…',
+    provedor_ok: 'El modelo respondió',
+    provedor_falhou: 'El modelo no respondió',
+    provedor_etapa_credencial: 'Credencial',
+    provedor_etapa_acesso: 'Acceso al modelo',
+    provedor_etapa_inferencia: 'Respuesta completa',
+    provedor_resposta: 'Respuesta: {texto}',
+    provedor_modelo_vazio: 'Indica el modelo antes de probar.',
+    provedor_chave_vazia: 'Indica la clave de API antes de probar.',
+    provedor_navegador_indisponivel:
+      'El inicio de sesión por navegador aún no está en esta pantalla; usa la clave de API por ahora.',
+    provedor_catalogo_falhou: 'No fue posible listar los proveedores: {msg}.',
+    erro_provedor: 'No fue posible probar el proveedor: {msg}.',
+    provedor_chatgpt: 'ChatGPT (inicio de sesión en navegador)',
+    provedor_openai: 'OpenAI (API)',
+    provedor_claude: 'Claude (API Anthropic)',
+    provedor_openrouter: 'OpenRouter',
+    metodo_chave: 'Clave de API',
+    metodo_navegador: 'Inicio de sesión en navegador',
+
     nuvem_titulo: 'Garra Cloud',
     nuvem_intro:
       'La conexión con Garra Cloud solo vale con la cuenta, la instancia y el modelo ' +
@@ -642,6 +732,36 @@
     erro_telegram_vazio: 'Saisissez le jeton du bot avant de vérifier.',
     erro_telegram: 'Impossible de vérifier le jeton : {msg}.',
     valor_desconhecido: 'inconnue',
+
+    provedor_titulo: 'Fournisseur en ligne',
+    provedor_resultado_rotulo: 'Test du modèle',
+    provedor_intro:
+      'Choisissez qui répond et testez le vrai modèle : seule la réponse complète ' +
+      'du modèle choisi compte. Une clé enregistrée ou le premier jeton ne suffisent pas.',
+    provedor_servico_rotulo: 'Service',
+    provedor_metodo_rotulo: 'Authentification',
+    provedor_modelo_rotulo: 'Modèle',
+    provedor_chave_rotulo: 'Clé d’API',
+    btn_provedor_testar: 'Tester le modèle',
+    provedor_status: 'Test du modèle choisi…',
+    provedor_ok: 'Le modèle a répondu',
+    provedor_falhou: 'Le modèle n’a pas répondu',
+    provedor_etapa_credencial: 'Identifiant',
+    provedor_etapa_acesso: 'Accès au modèle',
+    provedor_etapa_inferencia: 'Réponse complète',
+    provedor_resposta: 'Réponse : {texto}',
+    provedor_modelo_vazio: 'Indiquez le modèle avant de tester.',
+    provedor_chave_vazia: 'Indiquez la clé d’API avant de tester.',
+    provedor_navegador_indisponivel:
+      'La connexion par navigateur n’est pas encore sur cet écran ; utilisez la clé d’API pour l’instant.',
+    provedor_catalogo_falhou: 'Impossible de lister les fournisseurs : {msg}.',
+    erro_provedor: 'Impossible de tester le fournisseur : {msg}.',
+    provedor_chatgpt: 'ChatGPT (connexion par navigateur)',
+    provedor_openai: 'OpenAI (API)',
+    provedor_claude: 'Claude (API Anthropic)',
+    provedor_openrouter: 'OpenRouter',
+    metodo_chave: 'Clé d’API',
+    metodo_navegador: 'Connexion par navigateur',
 
     nuvem_titulo: 'Garra Cloud',
     nuvem_intro:

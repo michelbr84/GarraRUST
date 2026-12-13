@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # build-desktop-linux.sh
 # Gera os pacotes Linux do Garra Desktop (gateway + overlay num único pacote):
-# .deb e AppImage, via bundler do próprio Tauri.
+# .deb, .AppImage e .rpm, via bundler do próprio Tauri.
 #
 # Uso:
 #   ./scripts/build-desktop-linux.sh
@@ -10,7 +10,9 @@
 # Pré-requisitos (ubuntu-22.04; mesmo baseline glibc 2.35 do release.yml):
 #   sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
 #     libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
-#     patchelf libgtk-3-dev libfuse2
+#     patchelf libgtk-3-dev libfuse2 rpm
+#   (o pacote `rpm` traz o `rpmbuild` que o bundler rpm do Tauri exige; sem ele
+#    o `cargo tauri build --bundles rpm` falha — #2094)
 #   cargo install tauri-cli --version "^2" --locked
 #
 # Este script é a fonte única de verdade de "como se constrói o Garra Desktop
@@ -64,10 +66,10 @@ bash scripts/desktop/node-runtime/build-node-runtime.sh \
   --platform "$node_platform" \
   --out crates/garraia-desktop/src-tauri/node-runtime
 
-echo "==> [4/5] Gerando bundles com cargo tauri build (deb + appimage)..."
+echo "==> [4/5] Gerando bundles com cargo tauri build (deb + appimage + rpm)..."
 (
   cd crates/garraia-desktop/src-tauri
-  NO_STRIP=1 APPIMAGE_EXTRACT_AND_RUN=1 cargo tauri build --bundles deb appimage
+  NO_STRIP=1 APPIMAGE_EXTRACT_AND_RUN=1 cargo tauri build --bundles deb appimage rpm
 )
 
 echo "==> [5/5] Localizando bundles..."
@@ -76,6 +78,7 @@ echo "==> [5/5] Localizando bundles..."
 shopt -s nullglob
 debs=("target/release/bundle/deb/"*.deb)
 appimages=("target/release/bundle/appimage/"*.AppImage)
+rpms=("target/release/bundle/rpm/"*.rpm)
 if [ ${#debs[@]} -eq 0 ]; then
   echo "ERRO: nenhum .deb encontrado em target/release/bundle/deb/ após o build" >&2
   exit 1
@@ -84,8 +87,15 @@ if [ ${#appimages[@]} -eq 0 ]; then
   echo "ERRO: nenhum .AppImage encontrado em target/release/bundle/appimage/ após o build" >&2
   exit 1
 fi
+# O bundler rpm emite `garraia-desktop-<versao>-<release>.<arch>.rpm`; o
+# staging usa o nome estável (sem versão), como o .deb/.AppImage — #2094.
+if [ ${#rpms[@]} -eq 0 ]; then
+  echo "ERRO: nenhum .rpm encontrado em target/release/bundle/rpm/ após o build" >&2
+  exit 1
+fi
 echo "    DEB:      ${debs[0]}"
 echo "    AppImage: ${appimages[0]}"
+echo "    RPM:      ${rpms[0]}"
 
 if [ -n "${STAGE_DIR:-}" ]; then
   mkdir -p "$STAGE_DIR"
@@ -97,6 +107,12 @@ if [ -n "${STAGE_DIR:-}" ]; then
   echo "    Staged: garraia-desktop-linux-$arch.deb"
   cp "${appimages[0]}" "$STAGE_DIR/garraia-desktop-linux-$arch.AppImage"
   echo "    Staged: garraia-desktop-linux-$arch.AppImage"
+  # .rpm gráfico (#2094, S11): o .rpm da CLI (garraia-linux-<arch>.rpm, nfpm)
+  # continua publicado e NÃO é este pacote. O grafo declara
+  # Provides/Conflicts/Obsoletes: garraia no tauri.conf.json para não deixar
+  # dois donos de /usr/bin/garraia após um upgrade.
+  cp "${rpms[0]}" "$STAGE_DIR/garraia-desktop-linux-$arch.rpm"
+  echo "    Staged: garraia-desktop-linux-$arch.rpm"
 
   # Artefactos de updater (#1568): com `createUpdaterArtifacts: true` o
   # bundler do Tauri v2 emite a assinatura `.sig` ao lado do proprio bundle —

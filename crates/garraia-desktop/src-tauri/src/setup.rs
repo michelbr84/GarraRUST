@@ -40,6 +40,9 @@ use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
 use garraia_desktop_core::instalacao::passo_execucao::{self, Executado};
 use garraia_desktop_core::instalacao::passo_instalacao;
+use garraia_desktop_core::instalacao::provedor_online;
+use garraia_desktop_core::instalacao::provedor_prova;
+use garraia_desktop_core::instalacao::provedor_requisicao;
 use garraia_desktop_core::instalacao::resolver::{self, FonteRelease, PedidoOficial};
 use garraia_desktop_core::instalacao::sonda_host::{HostReal, LeitorHost, RaizesHost, sondar};
 use garraia_desktop_core::instalacao::{nuvem_fluxo, nuvem_login};
@@ -202,6 +205,93 @@ pub async fn preparar_atualizacao_em(dir: &Path) -> Result<PreparoAtualizacao, S
 #[tauri::command]
 pub async fn setup_atualizacao_preparar() -> Result<PreparoAtualizacao, String> {
     preparar_atualizacao_em(&dir_do_produto()).await
+}
+
+// ── Provedores online (#2089, S06) ─────────────────────────────────────────
+
+/// HTTP real da casca para a prova do modelo escolhido.
+///
+/// O core monta a requisição e classifica a resposta; aqui só há rede. A
+/// chave viaja no cabeçalho que o core definiu — este transporte não a lê,
+/// não a loga e não a devolve em mensagem de erro (o erro é fixo por classe,
+/// como no Telegram).
+struct ProvedorHttp;
+
+impl provedor_prova::TransporteHttp for ProvedorHttp {
+    fn enviar(
+        &self,
+        pedido: &provedor_requisicao::Requisicao,
+    ) -> Result<provedor_prova::RespostaBruta, String> {
+        let cliente = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(45))
+            .user_agent(concat!("garra-desktop/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|_| "nao foi possivel preparar a consulta ao provedor".to_owned())?;
+        let mut envio = cliente.post(pedido.url).body(pedido.corpo.clone());
+        // Só os cabeçalhos que o contrato do core monta; o transporte não
+        // inventa nem repassa nada além deles.
+        for nome in [
+            "authorization",
+            "x-api-key",
+            "anthropic-version",
+            "content-type",
+        ] {
+            if let Some(valor) = pedido.cabecalho(nome) {
+                envio = envio.header(nome, valor);
+            }
+        }
+        let resposta = envio.send().map_err(|e| {
+            if e.is_timeout() {
+                "o provedor nao respondeu a tempo".to_owned()
+            } else if e.is_connect() {
+                "nao foi possivel conectar ao provedor (rede/DNS/TLS)".to_owned()
+            } else {
+                "a requisicao ao provedor falhou antes da resposta".to_owned()
+            }
+        })?;
+        let status = resposta.status().as_u16();
+        let corpo = resposta
+            .text()
+            .map_err(|_| "a resposta do provedor veio ilegivel".to_owned())?;
+        Ok(provedor_prova::RespostaBruta { status, corpo })
+    }
+}
+
+/// Catálogo de provedores/métodos que a tela pode oferecer.
+///
+/// Vem do contrato do core; a tela nunca inventa serviço nem método.
+#[tauri::command]
+pub fn setup_provedor_opcoes() -> Vec<provedor_online::OpcaoProvedor> {
+    provedor_online::catalogo()
+}
+
+/// Prova real do modelo escolhido (#2089, S06).
+///
+/// Recusa método por navegador nesta tela — o OAuth oficial ainda não está
+/// implementado aqui, e fingir um teste que não aconteceu seria pior que
+/// dizer que o caminho não está disponível. O relatório só marca as etapas
+/// que a resposta completa do modelo escolhido fechou.
+#[tauri::command]
+pub async fn setup_provedor_testar(
+    provedor: provedor_online::Provedor,
+    autenticacao: provedor_online::Metodo,
+    modelo: String,
+    chave: String,
+) -> Result<provedor_prova::RelatorioProva, String> {
+    provedor_online::garantir_metodo(provedor, autenticacao).map_err(|e| e.to_string())?;
+    if autenticacao != provedor_online::Metodo::ChaveApi {
+        return Err(
+            "este provedor usa login no navegador; o fluxo de navegador ainda nao esta nesta tela"
+                .to_string(),
+        );
+    }
+    let escolha = provedor_online::Escolha { provedor, modelo };
+    let chave = garraia_desktop_core::provedor::Zeroizing::new(chave);
+    tauri::async_runtime::spawn_blocking(move || {
+        provedor_prova::prova_e_relatorio(&escolha, chave.as_str(), &ProvedorHttp)
+    })
+    .await
+    .map_err(|e| format!("a prova do provedor terminou sem resultado: {e}"))
 }
 
 /// Sonda o host e avalia o hardware contra o catálogo embutido (#2088, S05).

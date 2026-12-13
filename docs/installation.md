@@ -295,21 +295,25 @@ From `v0.3.5` releases also carry the desktop app (parrot overlay + chat bar)
 for Linux, built best-effort by the Tauri bundler:
 
 - `garraia-desktop-linux-x86_64.deb` — `sudo apt install ./garraia-desktop-linux-x86_64.deb`
+- `garraia-desktop-linux-x86_64.rpm` — `sudo rpm -i ./garraia-desktop-linux-x86_64.rpm`
+  (or `sudo dnf install ./garraia-desktop-linux-x86_64.rpm` on a
+  Fedora/openSUSE-family system)
 - `garraia-desktop-linux-x86_64.AppImage` — `chmod +x` and run; needs `libfuse2`
   on Ubuntu 22.04+ (`sudo apt install libfuse2`), or run with
   `--appimage-extract-and-run`
 
 These are **different packages from the CLI ones**: `garraia-linux-x86_64.deb`
-installs only the terminal CLI (`/usr/bin/garraia`); the desktop `.deb`
+installs only the terminal CLI (`/usr/bin/garraia`); the desktop `.deb`/`.rpm`
 installs the tray app **plus** the same CLI as its bundled sidecar, also at
 `/usr/bin/garraia`. Because both own that path, the desktop package declares
-`Provides/Conflicts/Replaces: garraia` — installing it **replaces** the CLI
-package (you keep the `garraia` command either way). Pick one:
+`Provides/Conflicts/Replaces: garraia` (the `.rpm` spells the last one
+`Obsoletes: garraia`) — installing it **replaces** the CLI package (you keep
+the `garraia` command either way). Pick one:
 
 | You want | Install |
 |---|---|
 | Terminal only | `garraia-linux-x86_64.deb` (or the one-liner above) |
-| Parrot + chat bar + CLI | `garraia-desktop-linux-x86_64.deb` |
+| Parrot + chat bar + CLI | `garraia-desktop-linux-x86_64.deb` / `.rpm` |
 
 **Wayland caveat.** On Wayland sessions (Ubuntu's default) the window manager
 does not honor always-on-top/skip-taskbar for regular windows, so the parrot
@@ -353,7 +357,7 @@ plugins. The difference is the **shell around them**:
 | Parrot overlay + chat bar | no | yes |
 | Tray icon / always-on-top window | no | yes (X11 only; see Wayland caveat) |
 | Auto-update via `latest.json` | no (use `install.sh` / `install.ps1`) | yes (Tauri updater, when a signing key is configured) |
-| Package formats | `.deb`/`.rpm`/AppImage (Linux), `.msi`/NSIS (Windows), plain binary (macOS) | `.deb`+AppImage (Linux), MSI+NSIS (Windows), `.dmg` (macOS) |
+| Package formats | `.deb`/`.rpm`/AppImage (Linux), `.msi`/NSIS (Windows), plain binary (macOS) | `.deb`+`.rpm`+AppImage (Linux), MSI+NSIS (Windows), `.dmg` (macOS) |
 
 Both are built best-effort on some platforms, so a given release may ship
 without a desktop package. The CLI one-liner is always the supported path.
@@ -656,8 +660,10 @@ Download from [GitHub Releases](https://github.com/michelbr84/GarraRUST/releases
 
 Plus, on Windows only, the desktop installers
 `garraia-desktop-windows-x86_64.msi` and
-`garraia-desktop-windows-x86_64-setup.exe` (both best-effort -- a release may
-ship without them).
+`garraia-desktop-windows-x86_64-setup.exe` (NSIS). From `v0.6.0` both are
+required — the setup gate rejects a release missing either — and the build
+script fails when the bundler produces only the MSI (#2093). Releases in the
+0.5.x series stay best-effort.
 
 ### Linux packages (`.deb` / `.rpm` / AppImage)
 

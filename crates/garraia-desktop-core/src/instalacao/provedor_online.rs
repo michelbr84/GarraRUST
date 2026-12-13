@@ -15,20 +15,31 @@
 use serde::Deserialize;
 
 /// Provedor oferecido no Setup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Provedor {
+    /// Login oficial "Continuar com ChatGPT" (navegador, sem chave).
+    #[serde(rename = "chatgpt")]
     ChatGpt,
+    /// API da OpenAI com chave.
+    #[serde(rename = "openai")]
     OpenAi,
+    /// API Anthropic com chave (`claude.ai` não tem integração oficial).
+    #[serde(rename = "claude")]
     Claude,
+    /// OpenRouter, por chave ou navegador (OAuth PKCE).
+    #[serde(rename = "openrouter")]
     OpenRouter,
 }
 
 /// Método de autenticação oficialmente suportado.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Metodo {
     /// Protocolo oficial no navegador do sistema (OAuth/PKCE).
     NavegadorOficial,
     /// Chave de API criada pelo usuário no provedor.
+    #[default]
     ChaveApi,
 }
 
@@ -49,6 +60,45 @@ pub fn metodos(provedor: Provedor) -> Vec<Metodo> {
         Provedor::Claude => vec![Metodo::ChaveApi],
         Provedor::OpenRouter => vec![Metodo::ChaveApi, Metodo::NavegadorOficial],
     }
+}
+
+/// Opção que a tela do Setup oferece para um provedor (#2089, S06).
+///
+/// A tela nunca inventa provedor nem método: o catálogo sai daqui, e cada
+/// método listado já é um que [`garantir_metodo`] aceita.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct OpcaoProvedor {
+    /// Serviço oferecido.
+    pub provedor: Provedor,
+    /// Métodos de autenticação oficialmente suportados, na ordem de exibição.
+    pub metodos: Vec<Metodo>,
+}
+
+impl OpcaoProvedor {
+    /// Este serviço aceita chave de API nesta tela (e portanto o formulário
+    /// de chave deve aparecer).
+    pub fn aceita_chave(&self) -> bool {
+        self.metodos.contains(&Metodo::ChaveApi)
+    }
+}
+
+/// Catálogo completo dos provedores online, na ordem em que a tela oferece.
+///
+/// ChatGPT primeiro por ser o login sem chave; a ordem não muda quem é
+/// oferecido — o contrato de [`metodos`] é a única fonte.
+pub fn catalogo() -> Vec<OpcaoProvedor> {
+    [
+        Provedor::ChatGpt,
+        Provedor::OpenAi,
+        Provedor::Claude,
+        Provedor::OpenRouter,
+    ]
+    .into_iter()
+    .map(|provedor| OpcaoProvedor {
+        provedor,
+        metodos: metodos(provedor),
+    })
+    .collect()
 }
 
 /// Recusa método que o provedor não suporta, antes de abrir navegador ou

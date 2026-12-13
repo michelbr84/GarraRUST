@@ -1210,3 +1210,134 @@ test.describe('instalação do artefato (#2085)', () => {
     await expect(page.getByTestId('btn-instalar-executar')).toBeHidden();
   });
 });
+// ── Provedor online (#2089, S06) ───────────────────────────────────────────
+
+const CATALOGO = [
+  { provedor: 'chatgpt', metodos: ['navegador_oficial'] },
+  { provedor: 'openai', metodos: ['chave_api'] },
+  { provedor: 'claude', metodos: ['chave_api'] },
+  { provedor: 'openrouter', metodos: ['chave_api', 'navegador_oficial'] },
+];
+
+test('carrega o catalogo do core e mostra so os metodos que o contrato oferece', async ({ page }) => {
+  await instalarTauriFalso(page);
+  await page.addInitScript((catalogo) => {
+    (window as unknown as { __cfg: unknown }).__cfg = {
+      porComando: { setup_provedor_opcoes: [catalogo] },
+    };
+  }, CATALOGO);
+  await page.goto(PAGE_URL);
+
+  await expect(page.getByTestId('provedor-servico').locator('option')).toHaveCount(4);
+  await expect(page.getByTestId('provedor-servico')).toHaveValue('chatgpt');
+  // ChatGPT e so navegador: sem campo de chave e sem teste nesta tela.
+  await expect(page.getByTestId('provedor-chave-campo')).toBeHidden();
+  await expect(page.getByTestId('provedor-aviso')).toBeVisible();
+  await expect(page.getByTestId('btn-provedor-testar')).toBeDisabled();
+
+  await page.getByTestId('provedor-servico').selectOption('openrouter');
+  await expect(page.getByTestId('provedor-metodo').locator('option')).toHaveCount(2);
+  await expect(page.getByTestId('provedor-chave-campo')).toBeVisible();
+  await expect(page.getByTestId('btn-provedor-testar')).toBeEnabled();
+
+  await page.getByTestId('provedor-servico').selectOption('claude');
+  await expect(page.getByTestId('provedor-metodo').locator('option')).toHaveCount(1);
+  await expect(page.getByTestId('provedor-metodo')).toHaveValue('chave_api');
+});
+
+test('testa o modelo escolhido e mostra credencial, acesso e inferencia', async ({ page }) => {
+  await instalarTauriFalso(page);
+  await page.addInitScript((catalogo) => {
+    (window as unknown as { __cfg: unknown }).__cfg = {
+      porComando: {
+        setup_provedor_opcoes: [catalogo],
+        setup_provedor_testar: [
+          {
+            proved: true,
+            credencial: true,
+            acesso: true,
+            inferencia: true,
+            conteudo: 'RESPOSTA-COMPLETA',
+            motivo: null,
+          },
+        ],
+      },
+    };
+  }, CATALOGO);
+  await page.goto(PAGE_URL);
+
+  await page.getByTestId('provedor-servico').selectOption('openai');
+  await page.getByTestId('provedor-modelo').fill('modelo-de-teste');
+  await page.getByTestId('provedor-chave').fill('chave-de-teste');
+  await page.getByTestId('btn-provedor-testar').click();
+
+  await expect(page.getByTestId('provedor-resultado')).toBeVisible();
+  await expect(page.getByTestId('provedor-veredito')).toHaveText('Modelo respondeu');
+  await expect(page.getByTestId('provedor-resposta')).toContainText('RESPOSTA-COMPLETA');
+  await expect(page.getByTestId('provedor-etapas').locator('li')).toHaveCount(3);
+  await expect(page.getByTestId('provedor-etapas')).toContainText('✓ Credencial');
+  await expect(page.getByTestId('provedor-chave')).toHaveValue('');
+
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> }).__invokes,
+  );
+  const chamada = invokes.filter((i) => i.cmd === 'setup_provedor_testar');
+  expect(chamada).toHaveLength(1);
+  expect(chamada[0].args).toEqual({
+    provedor: 'openai',
+    autenticacao: 'chave_api',
+    modelo: 'modelo-de-teste',
+    chave: 'chave-de-teste',
+  });
+});
+
+test('resposta incompleta nao aparece como sucesso; motivo fica visivel', async ({ page }) => {
+  await instalarTauriFalso(page);
+  await page.addInitScript((catalogo) => {
+    (window as unknown as { __cfg: unknown }).__cfg = {
+      porComando: {
+        setup_provedor_opcoes: [catalogo],
+        setup_provedor_testar: [
+          {
+            proved: false,
+            credencial: false,
+            acesso: false,
+            inferencia: false,
+            conteudo: null,
+            motivo: 'chave de API vazia',
+          },
+        ],
+      },
+    };
+  }, CATALOGO);
+  await page.goto(PAGE_URL);
+
+  await page.getByTestId('provedor-servico').selectOption('openai');
+  await page.getByTestId('provedor-modelo').fill('modelo-de-teste');
+  await page.getByTestId('provedor-chave').fill('chave-de-teste');
+  await page.getByTestId('btn-provedor-testar').click();
+
+  await expect(page.getByTestId('provedor-veredito')).toHaveText('O modelo não respondeu');
+  await expect(page.getByTestId('provedor-resposta')).toHaveText('chave de API vazia');
+  await expect(page.getByTestId('provedor-etapas')).toContainText('✗ Resposta completa');
+});
+
+test('modelo vazio recusa antes de chamar a casca', async ({ page }) => {
+  await instalarTauriFalso(page);
+  await page.addInitScript((catalogo) => {
+    (window as unknown as { __cfg: unknown }).__cfg = {
+      porComando: { setup_provedor_opcoes: [catalogo] },
+    };
+  }, CATALOGO);
+  await page.goto(PAGE_URL);
+
+  await page.getByTestId('provedor-servico').selectOption('openai');
+  await page.getByTestId('provedor-chave').fill('chave-de-teste');
+  await page.getByTestId('btn-provedor-testar').click();
+
+  await expect(page.getByTestId('provedor-erro')).toHaveText('Informe o modelo antes de testar.');
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+  );
+  expect(invokes.filter((i) => i.cmd === 'setup_provedor_testar')).toHaveLength(0);
+});
