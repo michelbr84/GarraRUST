@@ -1404,10 +1404,19 @@ jobs:
           if [ -f "release-setup/assinaturas-${VERSION}.json" ]; then
             ASSINATURAS=(--assinaturas "release-setup/assinaturas-${VERSION}.json")
           fi
+          # O `release/` e misto (assets da CLI, SHA256SUMS, .sha256 irmaos,
+          # install.sh/ps1, latest.json, APK). O gerador recusa, por desenho,
+          # arquivo que nao classifique como pacote grafico — gerar direto
+          # sobre `release/` aborta o corte 0.6.0. Encenar so os pacotes do
+          # Setup num diretorio proprio e o que mantem o gerador estrito sem
+          # lista de excecoes que esconderia um pacote mal nomeado.
+          python3 scripts/release/stage_setup_artifacts.py \
+            --origem release \
+            --destino release-setup/artefatos
           python3 scripts/release/setup_manifest.py \
             --versao "$VERSION" \
             --commit "${COMMIT_SHA}" \
-            --artefatos release \
+            --artefatos release-setup/artefatos \
             "${ASSINATURAS[@]}" \
             --evidencias "release-setup/evidencias-${VERSION}.json" \
             --promessas "release-setup/promessas-${VERSION}.json" \
@@ -1435,7 +1444,7 @@ jobs:
             --versao "$VERSION" \
             --manifesto "release-setup/setup-${VERSION#v}.json" \
             --canal "${CANAL}" \
-            --artefatos release
+            --artefatos release-setup/artefatos
 
       - name: Attest build provenance
         # P1-5 (supply chain): cada asset da release ganha uma attestacao
