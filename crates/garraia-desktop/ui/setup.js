@@ -662,11 +662,14 @@
     });
   }
 
-  function pintarMetodos() {
+  function pintarMetodos(primeiroDoServico) {
     const opcao = opcaoAtual();
     const metodo = $('provedor-metodo');
     if (!opcao) { metodo.innerHTML = ''; return; }
-    const atual = metodo.value && opcao.metodos.indexOf(metodo.value) >= 0
+    // Trocar de servico volta ao primeiro metodo que o contrato oferece para
+    // ele; manter o metodo anterior so quando ainda for oferecido pelo novo
+    // servico (repintura de idioma e pos-teste nao mexem na escolha).
+    const atual = !primeiroDoServico && metodo.value && opcao.metodos.indexOf(metodo.value) >= 0
       ? metodo.value
       : opcao.metodos[0];
     preencherSelect(metodo, opcao.metodos, rotuloMetodo, atual);
@@ -693,6 +696,7 @@
 
   async function carregarProvedores() {
     try {
+      const invoke = ponte();
       const catalogo = await invoke('setup_provedor_opcoes');
       renderizarCatalogo(catalogo, $('provedor-servico').value, $('provedor-metodo').value);
     } catch (erro) {
@@ -750,6 +754,7 @@
     texto($('provedor-status'), t('provedor_status'));
     mostrar($('provedor-status'), true);
     try {
+      const invoke = ponte();
       const relatorio = await invoke('setup_provedor_testar', {
         provedor: opcao.provedor,
         autenticacao: autenticacao,
@@ -809,8 +814,8 @@
     $('btn-canais-resumo').addEventListener('click', resumoDosCanais);
     $('btn-canais-telegram-verificar').addEventListener('click', verificarBotDoTelegram);
     $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);
-    $('provedor-servico').addEventListener('change', pintarMetodos);
-    $('provedor-metodo').addEventListener('change', pintarMetodos);
+    $('provedor-servico').addEventListener('change', function () { pintarMetodos(true); });
+    $('provedor-metodo').addEventListener('change', function () { pintarMetodos(); });
     $('btn-provedor-testar').addEventListener('click', testarProvedor);
     lerIdiomaDoCore();
     lerNuvem();
