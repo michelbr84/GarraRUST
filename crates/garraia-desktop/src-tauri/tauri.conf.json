@@ -64,6 +64,9 @@
         ],
         "conflicts": [
           "garraia"
+        ],
+        "obsoletes": [
+          "garraia"
         ]
       }
     }
