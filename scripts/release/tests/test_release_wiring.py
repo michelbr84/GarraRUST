@@ -47,7 +47,7 @@ class LigacaoDoPortao(unittest.TestCase):
         self.assertIn('--versao "$VERSION"', corpo)
         self.assertIn("--manifesto", corpo)
         self.assertIn("release-setup/setup-${VERSION#v}.json", corpo)
-        self.assertIn("--artefatos release", corpo)
+        self.assertIn("--artefatos release-setup/artefatos", corpo)
 
     def test_gate_vem_antes_de_publicar(self):
         passos = _passos_do_job_release()
