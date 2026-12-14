@@ -153,7 +153,11 @@ relatórios medindo o sha256 dos pacotes no staging encenado.
 O módulo do gate, o `setup_manifest.py`, o `stage_setup_artifacts.py`, a
 geração de evidências (`setup_evidence.py`) e o emissor de relatórios
 (`setup_evidence_report.py`) estão entregues com testes. O `release.yml`
-chama staging → manifesto → gate antes da publicação para versões `>= 0.6.0`.
+executa, para versões `>= 0.6.0`, staging dos pacotes → geração de
+`release-setup/evidencias-<versao>.json` a partir de `evidencias-brutos/` →
+manifesto → gate, nessa ordem, antes da publicação. Um teste de fiação lê o
+próprio workflow e reprova passo ausente, caminho divergente do consumido pelo
+manifesto, ordem trocada e falha engolida.
 O que **não** está entregue é a evidência física (assinatura Windows/Apple,
 instalação em máquina limpa e upgrade real em cada plataforma): sem esses
 relatórios o gerador reprova e a 0.6.0 não publica — por desenho. Nenhuma tag
