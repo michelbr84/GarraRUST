@@ -40,7 +40,7 @@ fn le_start_privado_valido_com_campos_mapeados() {
 }
 
 #[test]
-fn start_sem_codigo_conta_tentativa_com_codigo_vazio() {
+fn start_sem_codigo_vira_inicio_com_codigo_vazio() {
     let corpo = r#"{"ok":true,"result":[{"update_id":1,"message":{
         "from":{"id":7001,"is_bot":false},
         "chat":{"id":7001,"type":"private"},
@@ -155,4 +155,77 @@ fn ordem_do_lote_e_preservada() {
         vec![101, 102],
         "o primeiro /start do lote e o primeiro"
     );
+}
+
+/// Um lote com uma unica `message` montada a mao.
+fn lote_com(mensagem: &str) -> String {
+    format!(r#"{{"ok":true,"result":[{{"update_id":1,"message":{mensagem}}}]}}"#)
+}
+
+/// `message` privada valida com o texto dado (JSON ja escapado).
+fn privada(texto_json: &str) -> String {
+    format!(
+        r#"{{"from":{{"id":7001,"is_bot":false}},"chat":{{"id":7001,"type":"private"}},"text":{texto_json}}}"#
+    )
+}
+
+fn codigos(mensagem: &str) -> Vec<String> {
+    inicios_das_atualizacoes(BOT, 200, &lote_com(mensagem))
+        .expect("lote valido")
+        .into_iter()
+        .map(|i| i.codigo)
+        .collect()
+}
+
+#[test]
+fn forma_do_comando_decide_o_que_e_start() {
+    // (texto JSON, codigo esperado; `None` = nao e /start para nos)
+    let casos: &[(&str, Option<&str>)] = &[
+        (r#""/start abc""#, Some("abc")),
+        (r#""/start\tabc""#, Some("abc")),
+        (r#""/start\nabc""#, Some("abc")),
+        (r#""/start    abc""#, Some("abc")),
+        (r#""/start@garradomichel_BOT abc""#, Some("abc")),
+        (r#""/startFoo abc""#, None),
+        (r#""/START abc""#, None),
+        (r#""/start@OutroBot abc""#, None),
+        (r#""/start@ abc""#, None),
+        (r#""ola /start abc""#, None),
+        ("123", None),
+        ("null", None),
+    ];
+    for (texto, esperado) in casos {
+        let obtido = codigos(&privada(texto));
+        let esperado: Vec<String> = esperado.iter().map(|c| c.to_string()).collect();
+        assert_eq!(obtido, esperado, "texto {texto}");
+    }
+}
+
+#[test]
+fn start_com_arroba_solto_nao_casa_com_usuario_de_bot_vazio() {
+    let lote = lote_com(&privada(r#""/start@ abc""#));
+    assert_eq!(inicios_das_atualizacoes("", 200, &lote), Ok(vec![]));
+}
+
+#[test]
+fn envelope_malformado_e_ignorado_e_nunca_lido_como_humano() {
+    let malformadas = [
+        // `is_bot` ausente ou de tipo errado: nao vira remetente humano.
+        r#"{"from":{"id":7001},"chat":{"id":7001,"type":"private"},"text":"/start abc"}"#,
+        r#"{"from":{"id":7001,"is_bot":"true"},"chat":{"id":7001,"type":"private"},"text":"/start abc"}"#,
+        // Sem remetente, sem chat, sem tipo do chat.
+        r#"{"chat":{"id":7001,"type":"private"},"text":"/start abc"}"#,
+        r#"{"from":{"id":7001,"is_bot":false},"text":"/start abc"}"#,
+        r#"{"from":{"id":7001,"is_bot":false},"chat":{"id":7001},"text":"/start abc"}"#,
+        // Identificador que nao e inteiro de 64 bits.
+        r#"{"from":{"id":"7001","is_bot":false},"chat":{"id":7001,"type":"private"},"text":"/start abc"}"#,
+        r#"{"from":{"id":99999999999999999999,"is_bot":false},"chat":{"id":7001,"type":"private"},"text":"/start abc"}"#,
+    ];
+    for mensagem in malformadas {
+        assert_eq!(
+            inicios_das_atualizacoes(BOT, 200, &lote_com(mensagem)),
+            Ok(vec![]),
+            "{mensagem}"
+        );
+    }
 }

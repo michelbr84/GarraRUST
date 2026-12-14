@@ -316,8 +316,12 @@ pub enum ErroAtualizacoes {
 /// O que a casca leria errado sozinha fica preso no contrato: chat de grupo
 /// chega com `chat_privado == false` e remetente bot com `remetente_e_bot`,
 /// para a [`Associacao::registrar_start`] recusar — nunca o contrário. O
-/// código do `/start` sem argumento é `""` (tentativa que a associação conta);
-/// nada do texto é ecoado em erro, porque carrega o código.
+/// código do `/start` sem argumento é `""`: vira [`Inicio`], mas a associação
+/// **não gasta tentativa** com ele (`/start` nu é o que qualquer pessoa manda
+/// ao abrir o bot). Nada do texto é ecoado em erro, porque carrega o código.
+///
+/// `is_bot` é campo obrigatório do `User` do Telegram: update sem ele, ou com
+/// tipo errado, é envelope malformado e é ignorado — nunca lido como humano.
 pub fn inicios_das_atualizacoes(
     usuario_do_bot: &str,
     status: u16,
@@ -357,7 +361,9 @@ fn inicio_da_mensagem(usuario_do_bot: &str, mensagem: &serde_json::Value) -> Opt
     // nosso bot vale. O parâmetro `start` do Telegram é `[A-Za-z0-9_-]`.
     let resto = partes.next()?.strip_prefix("/start")?;
     let enderecado_a_nos = match resto.strip_prefix('@') {
-        Some(alvo) => alvo.eq_ignore_ascii_case(usuario_do_bot),
+        // Sem o nosso usuario nao ha mencao que possamos reconhecer:
+        // `/start@` solto nao pode casar com um nome vazio.
+        Some(alvo) => !usuario_do_bot.is_empty() && alvo.eq_ignore_ascii_case(usuario_do_bot),
         None => resto.is_empty(),
     };
     if !enderecado_a_nos {
@@ -370,10 +376,7 @@ fn inicio_da_mensagem(usuario_do_bot: &str, mensagem: &serde_json::Value) -> Opt
         usuario_id: remetente.get("id")?.as_i64()?,
         chat_id: chat.get("id")?.as_i64()?,
         chat_privado: chat.get("type")?.as_str()? == "private",
-        remetente_e_bot: remetente
-            .get("is_bot")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
+        remetente_e_bot: remetente.get("is_bot")?.as_bool()?,
     })
 }
 
