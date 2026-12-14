@@ -134,6 +134,8 @@ pub fn run() {
             setup::setup_canais_opcoes,
             setup::setup_canais_resumo,
             setup::setup_canais_verificar_telegram,
+            // #2091 (S28): estado da associacao persistida ao abrir a etapa.
+            setup::setup_canais_associacao_estado,
             // #2092 (S09): convite/validacao do teste de conversa real.
             setup::setup_conversa_convidar,
             setup::setup_conversa_validar,

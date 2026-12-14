@@ -474,6 +474,8 @@ pub mod canais_persistencia;
 #[cfg(test)]
 mod canais_persistencia_tests;
 pub mod canais_vista;
+#[cfg(test)]
+mod canais_vista_associacao_tests;
 pub mod catalogo;
 pub mod download;
 pub mod execucao;
