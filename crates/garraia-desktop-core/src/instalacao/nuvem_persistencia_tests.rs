@@ -1,0 +1,236 @@
+//! Sessão do Garra Cloud persistida em armazenamento protegido (#2090, S29).
+//!
+//! O que os testes travam:
+//!
+//! 1. reabrir o aplicativo devolve a conexão **provada** — conta, instância,
+//!    modelos e contrato sobrevivem ao reinício;
+//! 2. sessão vencida é `Expirada`, nunca `Ativa`: reinício não renova sozinho
+//!    nem afirma conexão que o serviço já não reconhece;
+//! 3. conteúdo corrompido é `Ilegivel`, não `SemSessao` — pareamento novo não
+//!    pode ser oferecido como "primeira vez" quando havia um vínculo quebrado;
+//! 4. o payload não tem onde guardar `state`, desafio ou token: o formato é
+//!    fechado e uma versão que este cliente não entende é recusada.
+
+use std::collections::BTreeMap;
+
+use super::nuvem_persistencia::{ErroSessao, EstadoSessao, SessaoPersistida, apagar, gravar, ler};
+use crate::credenciais::{Alvo, CampoCredencial, Cofre, ErroCofre, EstadoCofre, Segredo};
+
+#[derive(Default)]
+struct CofreEmMemoria {
+    estado: Option<EstadoCofre>,
+    valores: BTreeMap<String, String>,
+}
+
+impl CofreEmMemoria {
+    fn disponivel() -> Self {
+        Self {
+            estado: None,
+            valores: BTreeMap::new(),
+        }
+    }
+
+    fn com(estado: EstadoCofre) -> Self {
+        Self {
+            estado: Some(estado),
+            valores: BTreeMap::new(),
+        }
+    }
+
+    fn bruto(&self) -> Option<&String> {
+        self.valores
+            .get(&Alvo::new("garra-cloud", CampoCredencial::NuvemSessao).chave())
+    }
+
+    fn semear(&mut self, texto: &str) {
+        self.valores.insert(
+            Alvo::new("garra-cloud", CampoCredencial::NuvemSessao).chave(),
+            texto.to_owned(),
+        );
+    }
+}
+
+impl Cofre for CofreEmMemoria {
+    fn estado(&self) -> EstadoCofre {
+        self.estado.unwrap_or(EstadoCofre::Disponivel)
+    }
+
+    fn ler(&self, alvo: &Alvo) -> Result<Option<Segredo>, ErroCofre> {
+        if self.estado() != EstadoCofre::Disponivel {
+            return Err(ErroCofre::Indisponivel {
+                estado: self.estado(),
+            });
+        }
+        Ok(self.valores.get(&alvo.chave()).map(Segredo::novo))
+    }
+
+    fn gravar(&mut self, alvo: &Alvo, segredo: Segredo) -> Result<(), ErroCofre> {
+        if self.estado() != EstadoCofre::Disponivel {
+            return Err(ErroCofre::Indisponivel {
+                estado: self.estado(),
+            });
+        }
+        self.valores
+            .insert(alvo.chave(), segredo.expor().to_owned());
+        Ok(())
+    }
+
+    fn apagar(&mut self, alvo: &Alvo) -> Result<(), ErroCofre> {
+        if self.estado() != EstadoCofre::Disponivel {
+            return Err(ErroCofre::Indisponivel {
+                estado: self.estado(),
+            });
+        }
+        self.valores.remove(&alvo.chave());
+        Ok(())
+    }
+}
+
+fn sessao() -> SessaoPersistida {
+    SessaoPersistida {
+        contrato: 2,
+        conta: "pessoa@example.test".to_owned(),
+        instancia: "instancia-7".to_owned(),
+        modelos: vec!["garra-rapido".to_owned(), "garra-forte".to_owned()],
+        expira_em: 1_800,
+    }
+}
+
+#[test]
+fn sessao_ativa_sobrevive_ao_reinicio() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    gravar(&mut cofre, &sessao()).expect("gravar");
+
+    // Reinício: outro Cofre lendo o mesmo mapa não é diferente de reler.
+    let estado = ler(&cofre, 1_700).expect("ler");
+    assert_eq!(estado, EstadoSessao::Ativa(sessao()));
+}
+
+#[test]
+fn sessao_expirada_nao_se_declara_conectada() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    gravar(&mut cofre, &sessao()).expect("gravar");
+
+    let estado = ler(&cofre, 1_800).expect("ler");
+    assert_eq!(
+        estado,
+        EstadoSessao::Expirada(sessao()),
+        "no instante do vencimento a sessao ja nao vale"
+    );
+}
+
+#[test]
+fn sem_sessao_e_apenas_cofre_vazio() {
+    let cofre = CofreEmMemoria::disponivel();
+    assert_eq!(ler(&cofre, 10).expect("ler"), EstadoSessao::SemSessao);
+}
+
+#[test]
+fn conteudo_corrompido_nao_vira_primeiro_pareamento() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    cofre.semear("{isto nao e json");
+
+    match ler(&cofre, 10) {
+        Err(ErroSessao::Ilegivel { .. }) => {}
+        outro => panic!("corrompido tem de ser Ilegivel, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn esquema_de_versao_desconhecida_e_recusado_nomeado() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    cofre.semear(
+        r#"{"v":2,"contrato":2,"conta":"a@b.test","instancia":"i","modelos":["m"],"expira_em":9}"#,
+    );
+
+    match ler(&cofre, 10) {
+        Err(ErroSessao::VersaoDesconhecida { v: 2 }) => {}
+        outro => panic!("versao futura tem de ser recusada, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn payload_nao_carrega_state_desafio_nem_token() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    gravar(&mut cofre, &sessao()).expect("gravar");
+
+    let bruto: serde_json::Value =
+        serde_json::from_str(cofre.bruto().expect("gravado")).expect("json");
+    let mut chaves: Vec<&str> = bruto
+        .as_object()
+        .expect("objeto")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    chaves.sort_unstable();
+    assert_eq!(
+        chaves,
+        vec![
+            "conta",
+            "contrato",
+            "expira_em",
+            "instancia",
+            "modelos",
+            "v"
+        ],
+        "formato fechado: nada de state/desafio/token"
+    );
+}
+
+#[test]
+fn gravar_recusa_campos_vazios_sem_tocar_cofre() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    let invalidas = [
+        SessaoPersistida {
+            contrato: 0,
+            ..sessao()
+        },
+        SessaoPersistida {
+            conta: "   ".to_owned(),
+            ..sessao()
+        },
+        SessaoPersistida {
+            instancia: String::new(),
+            ..sessao()
+        },
+        SessaoPersistida {
+            modelos: Vec::new(),
+            ..sessao()
+        },
+        SessaoPersistida {
+            expira_em: 0,
+            ..sessao()
+        },
+    ];
+    for caso in invalidas {
+        assert!(
+            matches!(gravar(&mut cofre, &caso), Err(ErroSessao::Recusada(_))),
+            "sessao invalida tem de ser recusada: {caso:?}"
+        );
+        assert!(cofre.bruto().is_none(), "cofre intacto apos recusa");
+    }
+}
+
+#[test]
+fn cofre_bloqueado_nao_vira_sem_sessao() {
+    let cofre = CofreEmMemoria::com(EstadoCofre::Bloqueado);
+    match ler(&cofre, 10) {
+        Err(ErroSessao::Cofre(ErroCofre::Indisponivel {
+            estado: EstadoCofre::Bloqueado,
+        })) => {}
+        outro => panic!("cofre bloqueado tem de propagar, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn desconectar_apaga_a_sessao_persistida() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    gravar(&mut cofre, &sessao()).expect("gravar");
+
+    assert!(apagar(&mut cofre).expect("apagar"));
+    assert_eq!(ler(&cofre, 10).expect("ler"), EstadoSessao::SemSessao);
+    assert!(
+        !apagar(&mut cofre).expect("apagar de novo"),
+        "nada a apagar"
+    );
+}
