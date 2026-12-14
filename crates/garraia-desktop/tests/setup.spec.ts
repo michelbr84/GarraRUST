@@ -554,6 +554,50 @@ test.describe('#2090 — conexão Cloud na tela', () => {
 
     await expect(page.getByTestId('nuvem-valor')).toHaveText('Sem conexão');
     await expect(page.getByTestId('nuvem-atualizar')).toBeHidden();
+    // Sem conta conectada não há o que desconectar (o botão existe na tela,
+    // apenas não é oferecido).
+    await expect(page.getByTestId('btn-nuvem-desconectar')).toHaveCount(1);
+    await expect(page.getByTestId('btn-nuvem-desconectar')).toBeHidden();
+  });
+
+  test('conectado oferece desconectar e o clique devolve a tela a sem conexão', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'conectada',
+              codigo: 'conectada',
+              mensagem: 'Conta e modelo autorizados.',
+              acao: null,
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_desconectar: [
+            {
+              estado: 'desconectado',
+              codigo: 'desconectado',
+              mensagem: 'Sem conexão com o Garra Cloud.',
+              acao: 'conectar',
+              contrato_cliente: 1,
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Conectado');
+    await expect(page.getByTestId('btn-nuvem-desconectar')).toBeVisible();
+    await page.getByTestId('btn-nuvem-desconectar').click();
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Sem conexão');
+    await expect(page.getByTestId('btn-nuvem-desconectar')).toBeHidden();
+    const invokes = await page.evaluate(
+      () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+    );
+    expect(invokes.filter((i) => i.cmd === 'setup_nuvem_desconectar')).toHaveLength(1);
   });
 
   test('falha do comando mostra erro e mantém o botão utilizável', async ({ page }) => {

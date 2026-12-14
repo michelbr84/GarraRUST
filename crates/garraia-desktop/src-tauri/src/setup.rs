@@ -391,6 +391,15 @@ pub fn setup_nuvem_cancelar() -> Vista {
     com_sessao(|sessao| sessao.cancelar())
 }
 
+/// Logout / troca de conta do Garra Cloud (#2090).
+///
+/// Encerra a conexão e invalida um login pendente: o retorno do navegador que
+/// chegar depois é descartado e a tela volta a "desconectado".
+#[tauri::command]
+pub fn setup_nuvem_desconectar() -> Vista {
+    com_sessao(|sessao| sessao.desconectar())
+}
+
 /// Prazo do retorno do navegador. Curto o bastante para o usuário ver a falha
 /// e recomeçar; longo o bastante para senha, 2FA e troca de conta.
 const PRAZO_LOGIN: std::time::Duration = std::time::Duration::from_secs(300);

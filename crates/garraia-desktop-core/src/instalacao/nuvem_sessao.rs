@@ -146,6 +146,23 @@ impl Sessao {
         Vista::de(conexao.estado(), None)
     }
 
+    /// Desconecta e oferece troca de conta.
+    ///
+    /// Diferente de `cancelar` (que desfaz um pedido em andamento), aqui a
+    /// conexão já existente é encerrada: a conta some, um login pendente é
+    /// invalidado e o retorno do navegador que chegar depois é descartado.
+    /// A tela volta a `Desconectado` e um login novo começa do zero.
+    pub fn desconectar(&mut self) -> Vista {
+        self.geracao = self.geracao.wrapping_add(1);
+        self.pendente = None;
+        self.cancelado_sem_conexao = false;
+        if let Some(conexao) = self.atual.as_mut() {
+            conexao.desconectar();
+        }
+        self.atual = None;
+        Vista::de(Estado::Desconectado, None)
+    }
+
     pub fn cancelar(&mut self) -> Vista {
         self.geracao = self.geracao.wrapping_add(1);
         let havia_login = self.pendente.take().is_some();
