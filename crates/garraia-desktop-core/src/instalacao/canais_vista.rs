@@ -8,7 +8,9 @@
 
 use serde::Serialize;
 
-use super::canais::{Estado, FalhaTelegram, Opcao, Resumo, Situacao};
+use super::canais::{
+    Associacao, ErroAssociacao, Estado, FalhaTelegram, Opcao, ResultadoDaPulsacao, Resumo, Situacao,
+};
 
 /// Uma linha do picker, como a tela recebe.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -159,6 +161,95 @@ pub fn validacao_de_telegram(id_do_token: i64, status: u16, corpo: &str) -> Vali
             bot: None,
             falha: Some(codigo_de_falha_telegram(falha)),
         },
+    }
+}
+
+/// Codigo estavel do erro de associacao do Telegram (#2091, S08).
+///
+/// A tela escolhe a mensagem no idioma do assistente a partir daqui; o texto
+/// do contrato e diagnostico, nunca payload.
+pub fn codigo_de_erro_associacao(erro: ErroAssociacao) -> &'static str {
+    match erro {
+        ErroAssociacao::CodigoFraco => "codigo_fraco",
+        ErroAssociacao::CodigoDivergente => "codigo_divergente",
+        ErroAssociacao::ChatNaoPrivado => "chat_nao_privado",
+        ErroAssociacao::RemetenteBot => "remetente_bot",
+        ErroAssociacao::JaAssociado => "ja_associado",
+        ErroAssociacao::Expirado => "expirado",
+        ErroAssociacao::Esgotado => "esgotado",
+    }
+}
+
+/// Estado da associacao como a tela recebe.
+///
+/// `link` so existe enquanto a espera vale: carrega o codigo em claro (e o
+/// ponto — abrir o bot ja com o codigo), entao nunca reaparece com dono ja
+/// associado nem com o prazo vencido. `expira_em` e `tentativas_restantes`
+/// seguem a mesma regra.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GuiaDaAssociacao {
+    pub estado: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expira_em: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tentativas_restantes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub motivo: Option<&'static str>,
+}
+
+impl GuiaDaAssociacao {
+    fn associado() -> Self {
+        Self {
+            estado: "associado",
+            link: None,
+            expira_em: None,
+            tentativas_restantes: None,
+            motivo: None,
+        }
+    }
+
+    fn encerrada(motivo: ErroAssociacao) -> Self {
+        Self {
+            estado: "encerrada",
+            link: None,
+            expira_em: None,
+            tentativas_restantes: None,
+            motivo: Some(codigo_de_erro_associacao(motivo)),
+        }
+    }
+}
+
+/// Traduz o resultado da pulsacao para o payload da tela.
+///
+/// `agora` e o relogio desta consulta: um resultado antigo nao pode reabrir um
+/// codigo que ja expirou, e uma associacao que ja tem dono nao volta a
+/// "aguardando" nem oferece o link de novo. Nada aqui promove a conversa a
+/// aprovada — isso e o S09, com resposta real.
+pub fn guia_da_associacao(
+    associacao: &Associacao,
+    resultado: ResultadoDaPulsacao,
+    agora: u64,
+) -> GuiaDaAssociacao {
+    if associacao.dono().is_some() {
+        return GuiaDaAssociacao::associado();
+    }
+    match resultado {
+        ResultadoDaPulsacao::Associado(_) => GuiaDaAssociacao::associado(),
+        ResultadoDaPulsacao::Encerrada(erro) => GuiaDaAssociacao::encerrada(erro),
+        ResultadoDaPulsacao::Aguardando => {
+            if agora >= associacao.expira_em() {
+                return GuiaDaAssociacao::encerrada(ErroAssociacao::Expirado);
+            }
+            GuiaDaAssociacao {
+                estado: "aguardando",
+                link: Some(associacao.link_de_inicio()),
+                expira_em: Some(associacao.expira_em()),
+                tentativas_restantes: Some(associacao.tentativas_restantes()),
+                motivo: None,
+            }
+        }
     }
 }
 
