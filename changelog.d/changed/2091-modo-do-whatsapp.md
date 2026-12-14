@@ -1,7 +1,6 @@
-O vínculo do WhatsApp no Setup passa a carregar o **modo** escolhido na tela
-(próprio/dedicado) e a expor a marca de QR expirado, para a tela explicar a
-diferença e pedir um novo QR sem inventar texto.
-
+- O vínculo do WhatsApp no Setup passa a carregar o **modo** escolhido na tela
+  (próprio/dedicado) e a expor a marca de QR expirado, para a tela explicar a
+  diferença e pedir um novo QR sem inventar texto.
 - `Vinculo::novo(numero, modo)` registra a escolha; `Vista` traz `modo`
   (`proprio`/`dedicado`) e `qr_expirou`, ambos por código estável.
 - `qr_expirou` é a marca `previous_expired` do evento `qr`: um QR novo limpa a
