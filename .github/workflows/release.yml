@@ -1438,14 +1438,66 @@ jobs:
           echo "--- latest.json ---"
           cat release/latest.json
 
+      - name: Stage Setup artifacts (v0.6.0+)
+        # #2096: o manifesto le `release-setup/artefatos`, e esse diretorio e
+        # encenado dos assets deste run. O `release/` e misto (assets da CLI,
+        # SHA256SUMS, .sha256 irmaos, install.sh/ps1, latest.json, APK). O
+        # gerador recusa, por desenho, arquivo que nao classifique como pacote
+        # grafico — gerar direto sobre `release/` aborta o corte 0.6.0. Encenar
+        # so os pacotes do Setup num diretorio proprio e o que mantem o gerador
+        # estrito sem lista de excecoes que esconderia um pacote mal nomeado.
+        # Staging, evidencias e manifesto sao passos separados para que a ordem
+        # (encenar -> medir hashes -> montar manifesto) seja verificavel pelo
+        # teste de fiação, nao apenas pela leitura do arquivo.
+        env:
+          VERSION_FULL: ${{ steps.version.outputs.VERSION }}
+        run: |
+          set -euo pipefail
+          VERSION="${VERSION_FULL#v}"
+          MENOR="$(printf '%s\n0.6.0\n' "$VERSION" | sort -V | head -1)"
+          if [ "$MENOR" != "0.6.0" ]; then
+            echo "serie ${VERSION} < 0.6.0: staging do Setup nao se aplica"
+            exit 0
+          fi
+          python3 scripts/release/stage_setup_artifacts.py \
+            --origem release \
+            --destino release-setup/artefatos
+
+      - name: Gerar evidencias do Setup (v0.6.0+)
+        # #2096: o manifesto consome `release-setup/evidencias-<versao>.json`.
+        # Antes deste passo nada no workflow o produzia — o manifesto leria um
+        # arquivo ausente e o corte 0.6.0 abortaria sem apontar a causa. Os
+        # relatorios por plataforma vem de execucoes reais (o emissor
+        # `setup_evidence_report.py`, escrito por quem testa), ficam versionados
+        # em `evidencias-brutos/` e o gerador mede o sha256 dos pacotes do
+        # staging encenado. Relatorio ausente, de outro commit ou citando
+        # artefato que nao existe reprova o corte — por desenho.
+        env:
+          VERSION_FULL: ${{ steps.version.outputs.VERSION }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          VERSION="${VERSION_FULL#v}"
+          MENOR="$(printf '%s\n0.6.0\n' "$VERSION" | sort -V | head -1)"
+          if [ "$MENOR" != "0.6.0" ]; then
+            echo "serie ${VERSION} < 0.6.0: evidencias do Setup nao se aplicam"
+            exit 0
+          fi
+          python3 scripts/release/setup_evidence.py \
+            --relatorios evidencias-brutos \
+            --commit "${COMMIT_SHA}" \
+            --matriz release-setup/matriz-v0.6.0.json \
+            --artefatos release-setup/artefatos \
+            --saida "release-setup/evidencias-${VERSION}.json"
+
       - name: Generate Setup evidence manifest (v0.6.0+)
         # #2096: o portao le `release-setup/setup-<versao>.json`, e esse arquivo
         # precisa ser MEDIDO dos artefatos deste run (sha256, assinaturas,
         # entradas do latest.json), nunca escrito a mao. Roda depois do
-        # latest.json — entrada obrigatoria do gerador — e antes do portao.
-        # A serie 0.5.x mantem o processo atual: o corte em 0.6.0 e feito por
-        # compare de versao no proprio passo (um `if:` de tag que erre o
-        # formato sumiria com o gerador em silencio).
+        # latest.json — entrada obrigatoria do gerador — e depois das evidencias,
+        # antes do portao. A serie 0.5.x mantem o processo atual: o corte em
+        # 0.6.0 e feito por compare de versao no proprio passo (um `if:` de tag
+        # que erre o formato sumiria com o gerador em silencio).
         env:
           VERSION_FULL: ${{ steps.version.outputs.VERSION }}
           COMMIT_SHA: ${{ github.sha }}
@@ -1465,15 +1517,6 @@ jobs:
           if [ -f "release-setup/assinaturas-${VERSION}.json" ]; then
             ASSINATURAS=(--assinaturas "release-setup/assinaturas-${VERSION}.json")
           fi
-          # O `release/` e misto (assets da CLI, SHA256SUMS, .sha256 irmaos,
-          # install.sh/ps1, latest.json, APK). O gerador recusa, por desenho,
-          # arquivo que nao classifique como pacote grafico — gerar direto
-          # sobre `release/` aborta o corte 0.6.0. Encenar so os pacotes do
-          # Setup num diretorio proprio e o que mantem o gerador estrito sem
-          # lista de excecoes que esconderia um pacote mal nomeado.
-          python3 scripts/release/stage_setup_artifacts.py \
-            --origem release \
-            --destino release-setup/artefatos
           python3 scripts/release/setup_manifest.py \
             --versao "$VERSION" \
             --commit "${COMMIT_SHA}" \
