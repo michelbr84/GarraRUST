@@ -977,6 +977,9 @@ function vistaWa(over: Record<string, unknown> = {}) {
     ativo: true,
     numero: '+55 11 99999-0000',
     estado: 'pendente',
+    // A `Vista` real serializa os dois sempre (`&'static str` e `bool`).
+    modo: 'proprio',
+    qr_expirou: false,
     qr: matriz(1),
     ...over,
   };
@@ -1113,8 +1116,11 @@ test('cancelar limpa o QR e diz que foi cancelado, nao que esta conectando', asy
   expect(invokes.filter((i) => i.cmd === 'setup_canais_whatsapp_cancelar')).toHaveLength(1);
 });
 
-test('processo que termina sem concluir tira o QR morto da tela', async ({ page }) => {
-  await comPicker(page, { setup_canais_whatsapp_estado: [vistaWa()] });
+test('fim do processo faz a tela reler o estado da casca, sem inventar', async ({ page }) => {
+  // A segunda leitura e o que a casca diz depois do fim: nada rodando.
+  await comPicker(page, {
+    setup_canais_whatsapp_estado: [vistaWa(), vistaWa({ ativo: false, qr: null })],
+  });
   await expect(page.getByTestId('canais-wa-qr')).toBeVisible();
 
   await page.evaluate(() => {
@@ -1129,12 +1135,34 @@ test('processo que termina sem concluir tira o QR morto da tela', async ({ page 
   await expect(page.getByTestId('canais-wa-status')).not.toContainText('cancelado');
 });
 
-test('fim do processo depois de concluir nao desfaz o conectado', async ({ page }) => {
+test('fim do processo ANTERIOR nao derruba o pareamento novo que ja roda', async ({ page }) => {
+  // Reiniciar mata o processo antigo; o `wa-fim` dele chega depois, com o
+  // novo vivo. A casca segue dizendo `ativo: true`, e a tela acredita nela.
   await comPicker(page, {
-    setup_canais_whatsapp_estado: [
-      vistaWa({ fase: 'concluido', ativo: false, qr: null, estado: 'conectado' }),
-    ],
+    setup_canais_whatsapp_estado: [null, vistaWa({ qr: matriz(1) })],
+    setup_canais_whatsapp_iniciar: [vistaWa({ fase: 'conectando', qr: null })],
   });
+
+  await page.getByTestId('canais-wa-numero').fill('+55 11 98888-7777');
+  await page.getByTestId('canais-wa-modo').selectOption('proprio');
+  await page.getByTestId('btn-canais-wa-iniciar').click();
+  await expect(page.getByTestId('canais-wa-status')).toHaveText('Conectando ao WhatsApp…');
+
+  await page.evaluate(() => {
+    (window as unknown as { __emit: (n: string, p: unknown) => void }).__emit('setup://wa-fim', {
+      code: 137,
+    });
+  });
+
+  await expect(page.getByTestId('canais-wa-status')).toContainText('1 de 4');
+  await expect(page.getByTestId('canais-wa-qr')).toBeVisible();
+  await expect(page.getByTestId('btn-canais-wa-cancelar')).toBeVisible();
+  await expect(page.getByTestId('canais-wa-status')).not.toContainText('parou');
+});
+
+test('fim do processo depois de concluir nao desfaz o conectado', async ({ page }) => {
+  const conectado = vistaWa({ fase: 'concluido', ativo: false, qr: null, estado: 'conectado' });
+  await comPicker(page, { setup_canais_whatsapp_estado: [conectado, conectado] });
   await expect(page.getByTestId('canais-wa-status')).toHaveText('WhatsApp conectado');
 
   await page.evaluate(() => {
@@ -1143,6 +1171,35 @@ test('fim do processo depois de concluir nao desfaz o conectado', async ({ page 
     });
   });
   await expect(page.getByTestId('canais-wa-status')).toHaveText('WhatsApp conectado');
+});
+
+test('cancelar um novo pareamento nao apaga o vinculo que ja existia', async ({ page }) => {
+  // `Vinculo::cancelar` preserva o vinculo concluido: `estado` segue
+  // `conectado` mesmo com a fase de volta a `conectando`.
+  await comPicker(page, {
+    setup_canais_whatsapp_estado: [vistaWa({ fase: 'conectando', qr: null, estado: 'conectado' })],
+    setup_canais_whatsapp_cancelar: [
+      vistaWa({ fase: 'conectando', ativo: false, qr: null, estado: 'conectado' }),
+    ],
+  });
+  await page.getByTestId('btn-canais-wa-cancelar').click();
+  await expect(page.getByTestId('canais-wa-status')).toHaveText('WhatsApp conectado');
+});
+
+test('QR novo nao desfaz o modo que a pessoa acabou de trocar no seletor', async ({ page }) => {
+  await comPicker(page, { setup_canais_whatsapp_estado: [vistaWa({ modo: 'proprio' })] });
+  await expect(page.getByTestId('canais-wa-modo')).toHaveValue('proprio');
+
+  await page.getByTestId('canais-wa-modo').selectOption('dedicado');
+  await page.evaluate((v) => {
+    (window as unknown as { __emit: (n: string, p: unknown) => void }).__emit(
+      'setup://wa-estado',
+      v,
+    );
+  }, vistaWa({ qr: matriz(2), modo: 'proprio' }));
+
+  await expect(page.getByTestId('canais-wa-status')).toContainText('2 de 4');
+  await expect(page.getByTestId('canais-wa-modo')).toHaveValue('dedicado');
 });
 
 test('autenticado ainda nao e conectado: o vinculo so vale no concluido', async ({ page }) => {

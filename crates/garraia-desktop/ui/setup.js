@@ -854,19 +854,25 @@
     }
 
     mostrar(caixa, true);
-    // Reabrir com vinculo em andamento devolve o modo dele ao seletor; modo
-    // ausente ou desconhecido nao mexe na escolha que ja esta na tela.
-    if (vista.modo === 'proprio' || vista.modo === 'dedicado') {
-      $('canais-wa-modo').value = vista.modo;
+    // Reabrir com vinculo em andamento devolve o modo dele ao seletor — mas
+    // so quando o seletor ainda esta vazio. Toda vista traz `modo`, inclusive
+    // a de cada QR novo: sobrescrever sempre desfaria, a cada QR, a troca que
+    // a pessoa acabou de fazer para reconectar em outro modo.
+    const seletorModo = $('canais-wa-modo');
+    if (!seletorModo.value && (vista.modo === 'proprio' || vista.modo === 'dedicado')) {
+      seletorModo.value = vista.modo;
     }
     mostrar(qr, Boolean(vista.qr));
     if (vista.qr) desenharMatrizWa(vista.qr);
 
     const falha = vista.fase === 'falhou';
-    const concluido = vista.fase === 'concluido';
-    // Parado sem concluir nem falhar: a pessoa cancelou, ou o processo
-    // terminou sem dizer por que. Nos dois casos nao ha pareamento rodando, e
-    // a tela nao pode seguir dizendo "conectando".
+    // `estado` e o campo autoritativo do canal: um vinculo ja concluido
+    // sobrevive a um novo pareamento cancelado (`Vinculo::cancelar`), e a tela
+    // nao pode trocar "conectado" por "cancelado" nesse caso.
+    const concluido = vista.fase === 'concluido' ||
+      (!vista.ativo && !falha && vista.estado === 'conectado');
+    // Parado sem concluir nem falhar: a pessoa cancelou, ou a casca diz que
+    // nao ha pareamento rodando. A tela nao pode seguir dizendo "conectando".
     const parado = !vista.ativo && !falha && !concluido;
     iniciar.textContent = falha ? t('btn_wa_reconectar') : t('btn_wa_iniciar');
     mostrar(cancelar, Boolean(vista.ativo));
@@ -949,12 +955,11 @@
   function assinarEventosWa() {
     if (!window.__TAURI__ || !window.__TAURI__.event || !window.__TAURI__.event.listen) return;
     window.__TAURI__.event.listen('setup://wa-estado', function (e) { pintarWa(e.payload); });
-    // O processo acabou. Se o vinculo concluiu ou a falha ja chegou com
-    // codigo, a tela ja diz isso; senao o QR que esta desenhado e de um
-    // processo morto e sai — nunca sobra QR de vinculo morto.
-    window.__TAURI__.event.listen('setup://wa-fim', function () {
-      if (ultimaWa) pintarWa({ ...ultimaWa, ativo: false, qr: null, qr_expirou: false });
-    });
+    // Um processo de pareamento acabou. O evento so traz o codigo de saida,
+    // sem dizer DE QUAL processo: reiniciar o pareamento mata o anterior, e o
+    // fim dele chega com o novo ja rodando. A tela nao tem como saber, entao
+    // nao inventa estado — pergunta a casca, que e quem tem o vinculo.
+    window.__TAURI__.event.listen('setup://wa-fim', function () { lerWa(); });
   }
 
   // ---- Repintura ao trocar de idioma (#2086/S03) --------------------------
