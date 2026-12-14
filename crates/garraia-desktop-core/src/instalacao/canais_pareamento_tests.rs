@@ -10,8 +10,10 @@
 //! * número inválido recusa antes de qualquer lado efeito.
 
 use crate::instalacao::canais::{Estado, Situacao, WHATSAPP};
-use crate::instalacao::canais_pareamento::{RecusaVinculo, Vinculo};
-use crate::onboarding::{EventoNdjson, FaseQr};
+use crate::instalacao::canais_pareamento::{
+    RecusaVinculo, Vinculo, codigo_de_modo, modo_de_codigo,
+};
+use crate::onboarding::{EventoNdjson, FaseQr, Modo};
 
 const NUMERO: &str = "+5511987654321";
 
@@ -38,11 +40,11 @@ fn numero_invalido_recusa_antes_de_qualquer_efeito() {
     // onboarding; aqui só importa recusar o que não vira número.
     for invalido in ["", "   ", "abc", "123", "+55 11 98765-43210 9999"] {
         assert!(
-            Vinculo::novo(invalido).is_err(),
+            Vinculo::novo(invalido, Modo::Proprio).is_err(),
             "aceitou o número inválido {invalido:?}"
         );
     }
-    let v = Vinculo::novo("+55 (11) 98765-4321").expect("número válido");
+    let v = Vinculo::novo("+55 (11) 98765-4321", Modo::Proprio).expect("número válido");
     assert_eq!(v.numero(), NUMERO, "o número é normalizado uma única vez");
     assert_eq!(
         v.estado(),
@@ -54,7 +56,7 @@ fn numero_invalido_recusa_antes_de_qualquer_efeito() {
 
 #[test]
 fn evento_antes_de_iniciar_e_recusado_sem_efeito() {
-    let mut v = Vinculo::novo(NUMERO).unwrap();
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
     assert_eq!(v.aplicar(&status("done")), Err(RecusaVinculo::NaoIniciado));
     assert_eq!(v.estado(), Estado::Pendente);
     assert_eq!(*v.fase(), FaseQr::Conectando);
@@ -62,7 +64,7 @@ fn evento_antes_de_iniciar_e_recusado_sem_efeito() {
 
 #[test]
 fn qr_atualiza_a_fase_e_done_vincula_o_numero_pareado() {
-    let mut v = Vinculo::novo(NUMERO).unwrap();
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
     v.iniciar();
     assert!(v.ativo());
     assert_eq!(v.aplicar(&qr(2)), Ok(()));
@@ -82,7 +84,7 @@ fn qr_atualiza_a_fase_e_done_vincula_o_numero_pareado() {
 
 #[test]
 fn falha_encerra_o_pareamento_e_nao_vincula() {
-    let mut v = Vinculo::novo(NUMERO).unwrap();
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
     v.iniciar();
     let erro = EventoNdjson::Error {
         code: "qr_expired".to_owned(),
@@ -107,7 +109,7 @@ fn falha_encerra_o_pareamento_e_nao_vincula() {
 
 #[test]
 fn falha_depois_de_vinculado_preserva_o_vinculo() {
-    let mut v = Vinculo::novo(NUMERO).unwrap();
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
     v.iniciar();
     v.aplicar(&status("done")).unwrap();
     v.iniciar();
@@ -125,7 +127,7 @@ fn falha_depois_de_vinculado_preserva_o_vinculo() {
 
 #[test]
 fn cancelar_impede_vinculo_posterior() {
-    let mut v = Vinculo::novo(NUMERO).unwrap();
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
     v.iniciar();
     v.aplicar(&qr(1)).unwrap();
     v.cancelar();
@@ -136,7 +138,7 @@ fn cancelar_impede_vinculo_posterior() {
 
 #[test]
 fn cancelar_depois_de_concluido_nao_desfaz_o_vinculo() {
-    let mut v = Vinculo::novo(NUMERO).unwrap();
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
     v.iniciar();
     v.aplicar(&status("done")).unwrap();
     v.cancelar();
@@ -145,7 +147,7 @@ fn cancelar_depois_de_concluido_nao_desfaz_o_vinculo() {
 
 #[test]
 fn eventos_sem_fase_nao_mudam_nada_e_desconectar_limpa_o_vinculo() {
-    let mut v = Vinculo::novo(NUMERO).unwrap();
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
     v.iniciar();
     v.aplicar(&qr(1)).unwrap();
     let antes = v.fase().clone();
@@ -164,7 +166,7 @@ fn eventos_sem_fase_nao_mudam_nada_e_desconectar_limpa_o_vinculo() {
 
 #[test]
 fn iniciar_de_novo_reinicia_a_fase_e_preserva_o_numero() {
-    let mut v = Vinculo::novo(NUMERO).unwrap();
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
     v.iniciar();
     v.aplicar(&qr(3)).unwrap();
     v.iniciar();
@@ -175,7 +177,7 @@ fn iniciar_de_novo_reinicia_a_fase_e_preserva_o_numero() {
 
 #[test]
 fn situacao_pulado_recusa_o_vinculo() {
-    let mut v = Vinculo::novo(NUMERO).unwrap();
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
     // Um canal marcado como pulado não vira escolhido por um evento tardio.
     *v.situacao_mut() = Situacao::pulado(WHATSAPP);
     v.iniciar();
@@ -196,7 +198,7 @@ fn situacao_pulado_recusa_o_vinculo() {
 
 #[test]
 fn vista_ativa_traz_fase_qr_e_codigos() {
-    let mut v = Vinculo::novo(NUMERO).unwrap();
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
     v.iniciar();
     v.aplicar(&qr(2)).unwrap();
     let vista = v.vista();
@@ -212,7 +214,7 @@ fn vista_ativa_traz_fase_qr_e_codigos() {
 
 #[test]
 fn vista_apos_falha_traz_codigo_e_sem_matriz() {
-    let mut v = Vinculo::novo(NUMERO).unwrap();
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
     v.iniciar();
     v.aplicar(&qr(1)).unwrap();
     v.aplicar(&EventoNdjson::Error {
@@ -230,7 +232,7 @@ fn vista_apos_falha_traz_codigo_e_sem_matriz() {
 
 #[test]
 fn vista_apos_done_esta_conectada_sem_matriz() {
-    let mut v = Vinculo::novo(NUMERO).unwrap();
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
     v.iniciar();
     v.aplicar(&qr(1)).unwrap();
     v.aplicar(&status("done")).unwrap();
@@ -243,7 +245,7 @@ fn vista_apos_done_esta_conectada_sem_matriz() {
 
 #[test]
 fn vista_muda_de_fase_sem_qr_limpa_a_matriz() {
-    let mut v = Vinculo::novo(NUMERO).unwrap();
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
     v.iniciar();
     v.aplicar(&qr(1)).unwrap();
     v.aplicar(&status("authenticated")).unwrap();
@@ -255,7 +257,7 @@ fn vista_muda_de_fase_sem_qr_limpa_a_matriz() {
 
 #[test]
 fn vista_cancelada_limpa_matriz_e_preserva_numero() {
-    let mut v = Vinculo::novo(NUMERO).unwrap();
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
     v.iniciar();
     v.aplicar(&qr(1)).unwrap();
     v.cancelar();
@@ -268,13 +270,158 @@ fn vista_cancelada_limpa_matriz_e_preserva_numero() {
 
 #[test]
 fn vista_serializa_com_codigos_estaveis() {
-    let mut v = Vinculo::novo(NUMERO).unwrap();
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
     v.iniciar();
     v.aplicar(&qr(1)).unwrap();
     let json = serde_json::to_value(v.vista()).expect("serializa");
     let obj = json.as_object().expect("objeto");
-    for chave in ["fase", "estado", "ativo", "numero", "codigo_falha", "qr"] {
+    for chave in [
+        "fase",
+        "estado",
+        "ativo",
+        "numero",
+        "codigo_falha",
+        "qr",
+        "modo",
+        "qr_expirou",
+    ] {
         assert!(obj.contains_key(chave), "campo {chave} ausente: {json}");
     }
     assert_eq!(obj["qr"]["tentativa"], 1);
+    // Os dois campos novos chegam à tela pelo JSON, não pelo campo Rust: um
+    // `rename`/`skip` do serde tem de reprovar aqui.
+    assert_eq!(obj["modo"], "proprio");
+    assert_eq!(obj["qr_expirou"], false);
+
+    v.aplicar(&qr_depois_de_expirar(2, true)).unwrap();
+    let json = serde_json::to_value(v.vista()).expect("serializa");
+    assert_eq!(json["qr_expirou"], true);
+}
+
+#[test]
+fn codigo_do_modo_vai_e_volta_e_valor_desconhecido_nao_vira_modo() {
+    for modo in [Modo::Proprio, Modo::Dedicado] {
+        assert_eq!(modo_de_codigo(codigo_de_modo(modo)), Some(modo));
+    }
+    // A casca recusa em vez de escolher: nada de caixa, espaço ou vazio
+    // virando um modo "parecido".
+    for estranho in ["", "Proprio", "DEDICADO", " proprio", "dedicado ", "outro"] {
+        assert_eq!(modo_de_codigo(estranho), None, "{estranho:?}");
+    }
+}
+
+#[test]
+fn marca_de_expiracao_nao_sobrevive_a_falha_nem_a_desconexao() {
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar();
+    v.aplicar(&qr_depois_de_expirar(2, true)).unwrap();
+    v.aplicar(&EventoNdjson::Error {
+        code: "session_timeout".to_owned(),
+        message: None,
+    })
+    .unwrap();
+    assert_eq!(v.vista().fase, "falhou");
+    assert!(
+        !v.vista().qr_expirou,
+        "pareamento que falhou nao segue avisando de QR expirado"
+    );
+
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar();
+    v.aplicar(&qr_depois_de_expirar(2, true)).unwrap();
+    v.desconectar();
+    let vista = v.vista();
+    assert!(!vista.qr_expirou, "desconectado nao carrega marca de QR");
+    assert!(vista.qr.is_none(), "desconectar nao deixa matriz na tela");
+}
+
+fn qr_depois_de_expirar(attempt: u32, previous_expired: bool) -> EventoNdjson {
+    EventoNdjson::Qr {
+        attempt,
+        max_attempts: 4,
+        previous_expired,
+        width: 3,
+        modules: vec!["101".to_owned(), "010".to_owned(), "111".to_owned()],
+    }
+}
+
+#[test]
+fn modo_escolhido_chega_a_tela_com_codigo_estavel() {
+    let dedicado = Vinculo::novo(NUMERO, Modo::Dedicado).expect("numero valido");
+    assert_eq!(dedicado.vista().modo, "dedicado");
+    let proprio = Vinculo::novo(NUMERO, Modo::Proprio).expect("numero valido");
+    assert_eq!(proprio.vista().modo, "proprio");
+    // O modo e uma escolha da tela: nao muda numero, estado nem cria vinculo.
+    assert_eq!(proprio.vista().numero, NUMERO);
+    assert_eq!(proprio.vista().estado, "pendente");
+    assert_eq!(proprio.vista().fase, "conectando");
+}
+
+#[test]
+fn qr_expirado_marca_a_vista_e_um_qr_novo_limpa_a_marca() {
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar();
+    assert!(!v.vista().qr_expirou, "nenhum QR ainda: nada expirou");
+    v.aplicar(&qr_depois_de_expirar(2, true)).unwrap();
+    assert!(
+        v.vista().qr_expirou,
+        "a tela precisa saber que o QR anterior expirou"
+    );
+    assert_eq!(v.vista().fase, "aguardando_qr");
+    assert_eq!(v.vista().qr.as_ref().map(|q| q.tentativa), Some(2));
+    v.aplicar(&qr_depois_de_expirar(3, false)).unwrap();
+    assert!(!v.vista().qr_expirou, "QR novo limpa a marca");
+}
+
+#[test]
+fn marca_de_expiracao_nao_sobrevive_ao_cancelamento_nem_ao_done() {
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar();
+    v.aplicar(&qr_depois_de_expirar(2, true)).unwrap();
+    v.cancelar();
+    assert!(
+        !v.vista().qr_expirou,
+        "QR cancelado nao continua expirado na tela"
+    );
+
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar();
+    v.aplicar(&qr_depois_de_expirar(2, true)).unwrap();
+    v.aplicar(&status("done")).unwrap();
+    assert!(
+        !v.vista().qr_expirou,
+        "pareado nao carrega marca de QR antigo"
+    );
+    assert_eq!(v.estado(), Estado::Conectado);
+}
+
+#[test]
+fn trocar_de_modo_refaz_o_vinculo_porque_a_politica_muda() {
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar();
+    v.aplicar(&status("done")).unwrap();
+    assert_eq!(v.estado(), Estado::Conectado);
+
+    // Mesmo modo: nada muda — repetir a escolha nao derruba o vinculo.
+    v.trocar_modo(Modo::Proprio);
+    assert_eq!(v.estado(), Estado::Conectado);
+    assert_eq!(v.vista().modo, "proprio");
+
+    // Modo diferente: o numero passa a ter outro papel (proprio x dedicado),
+    // entao o vinculo e a prova anteriores nao valem para a nova politica.
+    v.trocar_modo(Modo::Dedicado);
+    assert_eq!(v.vista().modo, "dedicado");
+    assert_eq!(v.vista().numero, NUMERO);
+    assert_eq!(v.estado(), Estado::Pendente);
+    assert!(!v.ativo(), "trocar de modo nao deixa pareamento aberto");
+
+    // A matriz e a marca de expiracao sao do pareamento do modo antigo: a
+    // troca nao pode deixa-las na tela sob o modo novo.
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar();
+    v.aplicar(&qr_depois_de_expirar(2, true)).unwrap();
+    v.trocar_modo(Modo::Dedicado);
+    let vista = v.vista();
+    assert!(vista.qr.is_none(), "QR do modo antigo nao fica na tela");
+    assert!(!vista.qr_expirou);
 }
