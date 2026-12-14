@@ -265,6 +265,48 @@
       </div>
     </div>
 
+    <h2 data-i18n="teste_titulo">Teste de conversa</h2>
+    <p data-i18n="teste_intro">
+      O canal só é aprovado por uma conversa de verdade: inicie o teste, envie
+      ao Garra a mensagem com o identificador e valide quando a resposta
+      chegar. A tela não declara o canal nem o desfecho — ambos vêm do vínculo
+      gravado e da evidência que o canal registra.
+    </p>
+
+    <div class="erro hidden" id="teste-erro" data-testid="teste-erro" role="alert"></div>
+
+    <button class="btn-primario" id="btn-teste-convidar" data-testid="btn-teste-convidar"
+            data-i18n="btn_teste_convidar">
+      Iniciar teste de conversa
+    </button>
+
+    <div class="cards hidden" id="teste-convite" data-testid="teste-convite" aria-live="polite">
+      <div class="card recomendacao">
+        <span class="rotulo" data-i18n="teste_convite_rotulo">Envie esta mensagem ao Garra</span>
+        <span class="valor" id="teste-mensagem" data-testid="teste-mensagem"></span>
+        <span class="detalhe" data-i18n="teste_espera">
+          Depois de enviar, aguarde a resposta do Garra no mesmo chat e clique em validar.
+        </span>
+      </div>
+    </div>
+
+    <div class="status hidden" id="teste-status" data-testid="teste-status" role="status">
+      <span data-i18n="teste_status">Validando a conversa…</span>
+    </div>
+
+    <button class="btn-primario" id="btn-teste-validar" data-testid="btn-teste-validar"
+            data-i18n="btn_teste_validar" disabled>
+      Validar conversa
+    </button>
+
+    <div class="cards hidden" id="teste-resultado" data-testid="teste-resultado" aria-live="polite">
+      <div class="card">
+        <span class="rotulo" data-i18n="teste_resultado_rotulo">Conversa de teste</span>
+        <span class="valor" id="teste-canal" data-testid="teste-canal"></span>
+        <span class="detalhe" id="teste-etapa" data-testid="teste-etapa"></span>
+      </div>
+    </div>
+
     <h2 data-i18n="nuvem_titulo">Garra Cloud</h2>
     <p data-i18n="nuvem_intro">
       A conexão com o Garra Cloud só vale com a conta, a instância e o modelo
