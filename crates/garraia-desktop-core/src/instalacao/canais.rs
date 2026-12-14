@@ -169,7 +169,7 @@ struct Usuario {
 
 /// O `username` de bot do Telegram: 5 a 32 de `[A-Za-z0-9_]`. Fora disso o
 /// nome não entra no link de início.
-fn usuario_valido(nome: &str) -> bool {
+pub(crate) fn usuario_valido(nome: &str) -> bool {
     (5..=32).contains(&nome.len()) && nome.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
@@ -417,8 +417,13 @@ impl Associacao {
     }
 
     /// Link que a tela abre para o usuário iniciar a conversa já com o código.
-    /// Carrega o código em claro: é para abrir, **não para logar**.
+    /// Carrega o código em claro: é para abrir, **não para logar**. Sem código
+    /// pendente (associação já concluída ou restaurada do disco) o link é só a
+    /// conversa do bot — `?start=` vazio não é convite.
     pub fn link_de_inicio(&self) -> String {
+        if self.dono.is_some() || self.codigo.is_empty() {
+            return format!("https://t.me/{}", self.bot.usuario);
+        }
         format!("https://t.me/{}?start={}", self.bot.usuario, self.codigo)
     }
 
@@ -468,6 +473,28 @@ impl Associacao {
         }
         self.dono = Some(candidato);
         Ok(candidato)
+    }
+
+    /// Associação já concluída restaurada do disco (#2091/S24): o dono vale e
+    /// o código de pareamento não existe mais. Sem dono não se constrói — o
+    /// documento persistido só existe depois de um `done` confirmado.
+    pub fn restaurada(bot: Bot, dono: Dono) -> Self {
+        Self {
+            bot,
+            codigo: String::new(),
+            expira_em: 0,
+            erros: 0,
+            dono: Some(dono),
+        }
+    }
+
+    /// Tentativas de código ainda disponíveis. Com dono o código já morreu
+    /// (o pareamento terminou), então não há tentativa a gastar.
+    pub fn erros_restantes(&self) -> u32 {
+        if self.dono.is_some() {
+            return 0;
+        }
+        TENTATIVAS_MAX.saturating_sub(self.erros)
     }
 
     /// O dono associado, se o bot já foi iniciado.
