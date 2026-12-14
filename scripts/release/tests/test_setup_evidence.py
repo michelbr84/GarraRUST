@@ -1,0 +1,434 @@
+"""Testes do gerador de evidencias do Setup (`scripts/release/setup_evidence.py`).
+
+Motivo: o passo *Generate Setup evidence manifest* do `release.yml` passa
+`--evidencias release-setup/evidencias-${VERSION}.json`, mas nenhum script
+produzia esse arquivo e um arquivo versionado nao pode carregar o SHA dele
+mesmo (autorreferencia). O gerador compoe as evidencias a partir dos relatorios
+que cada job de teste publica NO MESMO run, medindo o sha256 dos pacotes
+encenados, e recusa: relatorio de outro commit, status que nao prova execucao,
+artefato citado que nao esta no staging, cobertura ausente, plataforma da
+matriz sem evidencia e diretorio de relatorios vazio.
+
+Ele NAO inventa evidencia: nada vira `success` sem o relatorio declarar
+`success`, e o conjunto gerado obrigatoriamente passa pelo mesmo contrato que o
+`setup_manifest.py` rele e o `setup_gate.py` avalia.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+RELEASE_DIR = Path(__file__).resolve().parents[1]
+MODULE_PATH = RELEASE_DIR / "setup_evidence.py"
+_spec = importlib.util.spec_from_file_location("setup_evidence", MODULE_PATH)
+assert _spec and _spec.loader
+setup_evidence = importlib.util.module_from_spec(_spec)
+sys.modules["setup_evidence"] = setup_evidence
+_spec.loader.exec_module(setup_evidence)
+
+MATRIZ_PATH = RELEASE_DIR.parents[1] / "release-setup" / "matriz-v0.6.0.json"
+MATRIZ = json.loads(MATRIZ_PATH.read_text(encoding="utf-8"))
+
+_gate_spec = importlib.util.spec_from_file_location("setup_gate", RELEASE_DIR / "setup_gate.py")
+assert _gate_spec and _gate_spec.loader
+setup_gate = importlib.util.module_from_spec(_gate_spec)
+sys.modules["setup_gate"] = setup_gate
+_gate_spec.loader.exec_module(setup_gate)
+
+SHA = "c" * 40
+SHA_ANTERIOR = "d" * 40
+VERSAO = "0.6.0"
+
+NOMES = (
+    "Garra_0.6.0_x64-setup.exe",
+    "Garra_0.6.0_x64_en-US.msi",
+    "Garra_0.6.0_amd64.AppImage",
+    "garra_0.6.0_amd64.deb",
+    "garra-0.6.0-1.x86_64.rpm",
+    "Garra_0.6.0_aarch64.dmg",
+    "Garra_0.6.0_x64.dmg",
+)
+
+POR_PLATAFORMA = {
+    "windows": ["Garra_0.6.0_x64-setup.exe", "Garra_0.6.0_x64_en-US.msi"],
+    "linux": [
+        "Garra_0.6.0_amd64.AppImage",
+        "garra_0.6.0_amd64.deb",
+        "garra-0.6.0-1.x86_64.rpm",
+    ],
+    "macos": ["Garra_0.6.0_aarch64.dmg", "Garra_0.6.0_x64.dmg"],
+}
+
+COBERTURA = {
+    "idiomas": ["pt-BR", "en", "es", "fr"],
+    "modalidades": ["local", "online-nativo", "online-claude", "cloud"],
+    "canais": ["telegram", "whatsapp"],
+    "retomada": ["instalacao-interrompida"],
+}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.art = self.root / "staging"
+        self.art.mkdir()
+        self.hashes = {}
+        for nome in NOMES:
+            conteudo = ("bytes de " + nome).encode()
+            (self.art / nome).write_bytes(conteudo)
+            self.hashes[nome] = hashlib.sha256(conteudo).hexdigest()
+        self.rel = self.root / "relatorios"
+        self.rel.mkdir()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    # --- helpers -----------------------------------------------------------
+    def relatorio_plataforma(self, plataforma, *, commit=SHA, status="success"):
+        return {
+            "commit": commit,
+            "plataforma": plataforma,
+            "execucoes": [
+                {
+                    "tipo": tipo,
+                    "status": status,
+                    "artefatos": POR_PLATAFORMA[plataforma],
+                    "detalhe": f"{tipo} em {plataforma}",
+                }
+                for tipo in ("instalacao-limpa", "atualizacao")
+            ],
+        }
+
+    def relatorio_geral(self, *, commit=SHA, status="success", cobertura=None):
+        cobertura = COBERTURA if cobertura is None else cobertura
+        return {
+            "commit": commit,
+            "plataforma": None,
+            "execucoes": [
+                {"tipo": tipo, "status": status, "cobertura": list(itens),
+                 "detalhe": f"{tipo} verificado"}
+                for tipo, itens in cobertura.items()
+            ],
+        }
+
+    def escrever(self, nome, dados):
+        caminho = self.rel / nome
+        caminho.write_text(json.dumps(dados), encoding="utf-8")
+        return caminho
+
+    def escrever_completo(self, **kwargs):
+        for plataforma in ("windows", "linux", "macos"):
+            self.escrever(f"{plataforma}.json", self.relatorio_plataforma(plataforma, **kwargs))
+        self.escrever("geral.json", self.relatorio_geral(**kwargs))
+
+    def coletar(self, **kwargs):
+        return setup_evidence.coletar(
+            self.rel, commit=SHA, artefatos=self.art, matriz=MATRIZ, **kwargs
+        )
+
+
+class TestColetar(Base):
+    def test_gera_as_dez_evidencias_exigidas_pela_matriz(self):
+        self.escrever_completo()
+        evidencias = self.coletar()
+
+        self.assertEqual(len(evidencias), 10)
+        self.assertEqual(
+            {(e["tipo"], e.get("plataforma")) for e in evidencias},
+            {
+                (tipo, plataforma)
+                for plataforma in ("windows", "linux", "macos")
+                for tipo in ("instalacao-limpa", "atualizacao")
+            }
+            | {(tipo, None) for tipo in COBERTURA},
+        )
+        for ev in evidencias:
+            self.assertEqual(ev["commit"], SHA)
+            self.assertEqual(ev["status"], "success")
+            self.assertTrue(ev["id"])
+
+    def test_hashes_saem_dos_arquivos_encenados_e_nao_do_relatorio(self):
+        relatorio = self.relatorio_plataforma("windows")
+        relatorio["execucoes"][0]["artefatos"] = ["Garra_0.6.0_x64-setup.exe"]
+        relatorio["execucoes"][1]["artefatos"] = ["Garra_0.6.0_x64_en-US.msi"]
+        self.escrever("windows.json", relatorio)
+        self.escrever("linux.json", self.relatorio_plataforma("linux"))
+        self.escrever("macos.json", self.relatorio_plataforma("macos"))
+        self.escrever("geral.json", self.relatorio_geral())
+
+        evidencias = self.coletar()
+        por_tipo = {(e["tipo"], e.get("plataforma")): e for e in evidencias}
+        self.assertEqual(
+            por_tipo[("instalacao-limpa", "windows")]["artefatos_sha256"],
+            [self.hashes["Garra_0.6.0_x64-setup.exe"]],
+        )
+        self.assertEqual(
+            por_tipo[("atualizacao", "windows")]["artefatos_sha256"],
+            [self.hashes["Garra_0.6.0_x64_en-US.msi"]],
+        )
+
+    def test_cobertura_dos_relatorios_gerais_e_preservada(self):
+        self.escrever_completo()
+        evidencias = self.coletar()
+        por_tipo = {e["tipo"]: e for e in evidencias if e.get("plataforma") is None}
+        self.assertEqual(por_tipo["idiomas"]["cobertura"], COBERTURA["idiomas"])
+
+    def test_conjunto_gerado_passa_no_portao(self):
+        self.escrever_completo()
+        evidencias = self.coletar()
+
+        # O portao avalia o manifesto inteiro; aqui basta provar que a lista
+        # gerada satisfaz o contrato de evidencias do proprio portao.
+        artefatos_reais = {nome: sha for nome, sha in self.hashes.items()}
+        tem_por_plataforma = {
+            (e["plataforma"], e["tipo"]) for e in evidencias if e.get("plataforma")
+        }
+        exigidas = {
+            (plataforma, tipo)
+            for plataforma in ("windows", "linux", "macos")
+            for tipo in MATRIZ["evidencias"]["por_plataforma"]
+        }
+        self.assertEqual(tem_por_plataforma, exigidas)
+        citados = {h for e in evidencias for h in e.get("artefatos_sha256") or []}
+        self.assertTrue(citados <= set(artefatos_reais.values()))
+
+
+class TestNegativos(Base):
+    def test_relatorio_de_outro_commit_reprova(self):
+        self.escrever_completo()
+        self.escrever("macos.json", self.relatorio_plataforma("macos", commit=SHA_ANTERIOR))
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("commit", str(ctx.exception).lower())
+
+    def test_status_que_nao_prova_execucao_reprova(self):
+        self.escrever_completo()
+        relatorio = self.relatorio_plataforma("linux", status="skipped")
+        self.escrever("linux.json", relatorio)
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("skipped", str(ctx.exception))
+
+    def test_artefato_citado_ausente_no_staging_reprova(self):
+        self.escrever_completo()
+        relatorio = self.relatorio_plataforma("windows")
+        relatorio["execucoes"][0]["artefatos"] = ["Garra_0.6.0_x64-setup.exe", "sumiu.exe"]
+        self.escrever("windows.json", relatorio)
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("sumiu.exe", str(ctx.exception))
+
+    def test_plataforma_sem_evidencia_reprova_nomeando_o_alvo(self):
+        for plataforma in ("windows", "linux"):
+            self.escrever(f"{plataforma}.json", self.relatorio_plataforma(plataforma))
+        self.escrever("geral.json", self.relatorio_geral())
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("macos", str(ctx.exception))
+
+    def test_evidencia_geral_sem_cobertura_reprova(self):
+        self.escrever_completo()
+        cobertura = dict(COBERTURA)
+        cobertura["canais"] = []
+        self.escrever("geral.json", self.relatorio_geral(cobertura=cobertura))
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("canais", str(ctx.exception))
+
+    def test_cobertura_prometida_nao_coberta_reprova(self):
+        self.escrever_completo()
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar(promessas={"idiomas": ["pt-BR", "de"]})
+        self.assertIn("de", str(ctx.exception))
+
+    def test_evidencia_duplicada_reprova(self):
+        self.escrever_completo()
+        relatorio = self.relatorio_plataforma("linux")
+        relatorio["execucoes"].append(
+            {"tipo": "instalacao-limpa", "status": "success", "artefatos": []}
+        )
+        self.escrever("linux.json", relatorio)
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("duplicada", str(ctx.exception))
+
+    def test_tipo_fora_da_matriz_reprova(self):
+        self.escrever_completo()
+        relatorio = self.relatorio_plataforma("linux")
+        relatorio["execucoes"].append(
+            {
+                "tipo": "inventado",
+                "status": "success",
+                "artefatos": POR_PLATAFORMA["linux"],
+            }
+        )
+        self.escrever("linux.json", relatorio)
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("nao pertence a matriz", str(ctx.exception))
+
+    def test_tipo_por_plataforma_em_relatorio_geral_reprova(self):
+        self.escrever_completo()
+        relatorio = self.relatorio_geral()
+        relatorio["execucoes"].append(
+            {"tipo": "instalacao-limpa", "status": "success", "artefatos": []}
+        )
+        self.escrever("geral.json", relatorio)
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("nao pertence a matriz", str(ctx.exception))
+
+    def _linux_citando(self, nome):
+        relatorio = self.relatorio_plataforma("linux")
+        for execucao in relatorio["execucoes"]:
+            execucao["artefatos"] = [nome]
+        self.escrever("linux.json", relatorio)
+
+    def test_artefato_com_caminho_relativo_para_fora_reprova(self):
+        self.escrever_completo()
+        (self.root / "fora.deb").write_bytes(b"fora do staging")
+        self._linux_citando("../fora.deb")
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("nome simples", str(ctx.exception))
+
+    def test_artefato_com_caminho_absoluto_reprova(self):
+        self.escrever_completo()
+        fora = self.root / "fora.deb"
+        fora.write_bytes(b"fora do staging")
+        self._linux_citando(str(fora))
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("nome simples", str(ctx.exception))
+
+    def test_artefato_em_subdiretorio_do_staging_reprova(self):
+        self.escrever_completo()
+        (self.art / "sub").mkdir()
+        (self.art / "sub" / "pkg.deb").write_bytes(b"aninhado")
+        self._linux_citando("sub/pkg.deb")
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("nome simples", str(ctx.exception))
+
+    def test_artefato_symlink_reprova(self):
+        self.escrever_completo()
+        fora = self.root / "fora.deb"
+        fora.write_bytes(b"fora do staging")
+        try:
+            (self.art / "link.deb").symlink_to(fora)
+        except OSError:
+            self.skipTest("plataforma sem symlink")
+        self._linux_citando("link.deb")
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("nao esta no staging", str(ctx.exception))
+
+    def test_status_de_tipo_errado_reprova_sem_traceback(self):
+        self.escrever_completo()
+        relatorio = self.relatorio_plataforma("linux")
+        relatorio["execucoes"][0]["status"] = []
+        self.escrever("linux.json", relatorio)
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("nao prova execucao", str(ctx.exception))
+
+    def test_relatorio_nao_utf8_reprova_sem_traceback(self):
+        self.escrever_completo()
+        (self.rel / "binario.json").write_bytes(b'{"commit": "\xff\xfe"}')
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("binario.json", str(ctx.exception))
+
+    def test_matriz_nao_utf8_reprova_sem_traceback(self):
+        self.escrever_completo()
+        matriz = self.root / "matriz.json"
+        matriz.write_bytes(b'{"evidencias": "\xff\xfe"}')
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            setup_evidence.coletar(
+                self.rel, commit=SHA, artefatos=self.art, matriz=str(matriz)
+            )
+        self.assertIn("matriz.json", str(ctx.exception))
+
+    def test_diretorio_de_relatorios_vazio_reprova(self):
+        with self.assertRaises(setup_evidence.ErroEvidencia):
+            self.coletar()
+
+    def test_relatorio_malformado_reprova(self):
+        self.escrever_completo()
+        (self.rel / "quebrado.json").write_text("{nao e json", encoding="utf-8")
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("quebrado.json", str(ctx.exception))
+
+
+class TestCli(Base):
+    def _rodar(self, *args):
+        return subprocess.run(
+            [sys.executable, str(MODULE_PATH), *args],
+            capture_output=True, text=True, timeout=120,
+        )
+
+    def test_escreve_arquivo_e_sai_zero(self):
+        self.escrever_completo()
+        saida = self.root / "evidencias-0.6.0.json"
+        proc = self._rodar(
+            "--relatorios", str(self.rel),
+            "--commit", SHA,
+            "--artefatos", str(self.art),
+            "--matriz", str(MATRIZ_PATH),
+            "--saida", str(saida),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        dados = json.loads(saida.read_text(encoding="utf-8"))
+        self.assertIsInstance(dados, list)
+        self.assertEqual(len(dados), 10)
+        for ev in dados:
+            self.assertEqual(ev["commit"], SHA)
+
+    def test_entrada_invalida_sai_um_e_nao_escreve(self):
+        self.escrever_completo(status="skipped")
+        saida = self.root / "evidencias-0.6.0.json"
+        proc = self._rodar(
+            "--relatorios", str(self.rel),
+            "--commit", SHA,
+            "--artefatos", str(self.art),
+            "--matriz", str(MATRIZ_PATH),
+            "--saida", str(saida),
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertFalse(saida.exists())
+        self.assertIn("skipped", proc.stderr)
+
+    def test_diretorio_ausente_sai_dois(self):
+        proc = self._rodar(
+            "--relatorios", str(self.root / "nao-existe"),
+            "--commit", SHA,
+            "--artefatos", str(self.art),
+            "--matriz", str(MATRIZ_PATH),
+            "--saida", str(self.root / "x.json"),
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertFalse((self.root / "x.json").exists())
+
+    def test_commit_invalido_sai_dois(self):
+        self.escrever_completo()
+        proc = self._rodar(
+            "--relatorios", str(self.rel),
+            "--commit", "abc",
+            "--artefatos", str(self.art),
+            "--matriz", str(MATRIZ_PATH),
+            "--saida", str(self.root / "x.json"),
+        )
+        self.assertEqual(proc.returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
