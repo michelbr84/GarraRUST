@@ -1,0 +1,317 @@
+//! Testes do adaptador de cofre sobre o protocolo Secret Service (#2087, S04).
+//!
+//! O transporte real (D-Bus) so entra no teste de integracao abaixo, que exige
+//! um barramento de sessao com `org.freedesktop.secrets` e conta de teste
+//! propria. A logica que decide estado, reaproveitamento de item e remocao e
+//! exercitada aqui por um transporte falso, sem tocar no chaveiro do usuario.
+
+use crate::cofre_servico::{
+    APLICACAO, CofreSecretService, EstadoColecao, Falha, ItemId, Transporte, atributos,
+};
+use crate::credenciais::{
+    Alvo, CampoCredencial, Cofre as _, ErroCofre, EstadoCofre, EstadoCredencial, Segredo,
+};
+
+/// Item do chaveiro falso: id, atributos e valor.
+type ItemFalso = (ItemId, Vec<(String, String)>, String);
+
+#[derive(Default)]
+struct Falso {
+    itens: Vec<ItemFalso>,
+    estado: EstadoColecao,
+    falha_busca: Option<Falha>,
+    falha_escrita: Option<Falha>,
+    falha_desbloqueio: Option<Falha>,
+    buscas: usize,
+    criados: usize,
+    apagados: usize,
+    substituicoes: Vec<Option<ItemId>>,
+    desbloqueios: usize,
+}
+
+impl Falso {
+    fn com_estado(estado: EstadoColecao) -> Self {
+        Self {
+            estado,
+            ..Self::default()
+        }
+    }
+}
+
+impl Transporte for Falso {
+    fn estado_colecao(&mut self) -> Result<EstadoColecao, Falha> {
+        Ok(self.estado)
+    }
+
+    fn buscar(&mut self, attrs: &[(String, String)]) -> Result<Vec<ItemId>, Falha> {
+        self.buscas += 1;
+        if let Some(f) = self.falha_busca.clone() {
+            return Err(f);
+        }
+        Ok(self
+            .itens
+            .iter()
+            .filter(|(_, a, _)| {
+                a.iter()
+                    .all(|(k, v)| attrs.iter().any(|(k2, v2)| k == k2 && v == v2))
+            })
+            .map(|(id, _, _)| id.clone())
+            .collect())
+    }
+
+    fn obter(&mut self, item: &ItemId) -> Result<String, Falha> {
+        self.itens
+            .iter()
+            .find(|(id, _, _)| id == item)
+            .map(|(_, _, v)| v.clone())
+            .ok_or(Falha::Ausente)
+    }
+
+    fn criar(
+        &mut self,
+        attrs: &[(String, String)],
+        _rotulo: &str,
+        valor: &str,
+        substituir: Option<&ItemId>,
+    ) -> Result<ItemId, Falha> {
+        if let Some(f) = self.falha_escrita.clone() {
+            return Err(f);
+        }
+        self.criados += 1;
+        self.substituicoes.push(substituir.cloned());
+        if let Some((_, _, v)) =
+            substituir.and_then(|alvo| self.itens.iter_mut().find(|(id, _, _)| id == alvo))
+        {
+            *v = valor.to_string();
+            return Ok(substituir.cloned().expect("alvo informado"));
+        }
+        let id = ItemId::from(format!("item-{}", self.itens.len()));
+        self.itens
+            .push((id.clone(), attrs.to_vec(), valor.to_string()));
+        Ok(id)
+    }
+
+    fn apagar(&mut self, item: &ItemId) -> Result<(), Falha> {
+        self.apagados += 1;
+        let antes = self.itens.len();
+        self.itens.retain(|(id, _, _)| id != item);
+        if self.itens.len() == antes {
+            return Err(Falha::Ausente);
+        }
+        Ok(())
+    }
+
+    fn desbloquear(&mut self) -> Result<(), Falha> {
+        self.desbloqueios += 1;
+        if let Some(falha) = self.falha_desbloqueio.clone() {
+            return Err(falha);
+        }
+        self.estado = EstadoColecao::Aberta;
+        Ok(())
+    }
+}
+
+fn cofre(transporte: Falso) -> CofreSecretService<Falso> {
+    CofreSecretService::novo(transporte)
+}
+
+fn alvo_api() -> Alvo {
+    Alvo::new("conta-teste", CampoCredencial::ProvedorApi)
+}
+
+#[test]
+fn estado_mapeia_colecao_trancada_para_bloqueado() {
+    assert_eq!(
+        cofre(Falso::com_estado(EstadoColecao::Trancada)).estado(),
+        EstadoCofre::Bloqueado
+    );
+}
+
+#[test]
+fn estado_mapeia_colecao_aberta_para_disponivel() {
+    assert_eq!(
+        cofre(Falso::com_estado(EstadoColecao::Aberta)).estado(),
+        EstadoCofre::Disponivel
+    );
+}
+
+#[test]
+fn estado_mapeia_ausencia_de_barramento_para_ausente() {
+    assert_eq!(
+        cofre(Falso::com_estado(EstadoColecao::Ausente)).estado(),
+        EstadoCofre::Ausente
+    );
+}
+
+#[test]
+fn ler_sem_item_devolve_none_sem_erro() {
+    let c = cofre(Falso::com_estado(EstadoColecao::Aberta));
+    assert!(c.ler(&alvo_api()).unwrap().is_none());
+}
+
+#[test]
+fn gravar_e_ler_devolvem_o_mesmo_valor() {
+    let mut c = cofre(Falso::com_estado(EstadoColecao::Aberta));
+    c.gravar(&alvo_api(), Segredo::novo("sk-teste-123"))
+        .unwrap();
+    let lido = c.ler(&alvo_api()).unwrap().unwrap();
+    assert_eq!(lido.expor(), "sk-teste-123");
+}
+
+#[test]
+fn gravar_troca_o_item_existente_sem_criar_duplicata() {
+    let mut c = cofre(Falso::com_estado(EstadoColecao::Aberta));
+    c.gravar(&alvo_api(), Segredo::novo("antigo")).unwrap();
+    c.gravar(&alvo_api(), Segredo::novo("novo")).unwrap();
+    assert_eq!(c.ler(&alvo_api()).unwrap().unwrap().expor(), "novo");
+    assert_eq!(
+        c.transporte().itens.len(),
+        1,
+        "nao pode sobrar credencial antiga"
+    );
+    assert_eq!(c.transporte().criados, 2);
+}
+
+#[test]
+fn alvos_diferentes_nao_se_sobrescrevem() {
+    let mut c = cofre(Falso::com_estado(EstadoColecao::Aberta));
+    let bot = Alvo::new("bot-42", CampoCredencial::CanalBot);
+    c.gravar(&alvo_api(), Segredo::novo("sk")).unwrap();
+    c.gravar(&bot, Segredo::novo("token")).unwrap();
+    assert_eq!(c.ler(&alvo_api()).unwrap().unwrap().expor(), "sk");
+    assert_eq!(c.ler(&bot).unwrap().unwrap().expor(), "token");
+}
+
+#[test]
+fn atributos_carregam_aplicacao_e_chave_sem_segredo() {
+    let attrs = atributos(&alvo_api());
+    let mapa: std::collections::BTreeMap<_, _> = attrs.into_iter().collect();
+    assert_eq!(mapa.get("application").map(String::as_str), Some(APLICACAO));
+    assert_eq!(
+        mapa.get("chave").map(String::as_str),
+        Some("provedor_api::conta-teste")
+    );
+    assert!(
+        !mapa.values().any(|v| v.contains("sk-")),
+        "atributo nao carrega credencial"
+    );
+}
+
+#[test]
+fn ler_com_cofre_trancado_e_recusado_sem_queda_para_texto() {
+    let c = cofre(Falso::com_estado(EstadoColecao::Trancada));
+    let erro = c.ler(&alvo_api()).unwrap_err();
+    assert!(matches!(
+        erro,
+        ErroCofre::Indisponivel {
+            estado: EstadoCofre::Bloqueado
+        }
+    ));
+}
+
+#[test]
+fn gravar_com_cofre_trancado_nao_chama_o_backend() {
+    let mut c = cofre(Falso::com_estado(EstadoColecao::Trancada));
+    assert!(c.gravar(&alvo_api(), Segredo::novo("sk")).is_err());
+    assert_eq!(c.transporte().criados, 0);
+}
+
+#[test]
+fn falha_do_backend_na_leitura_vira_erro_recusado() {
+    let mut t = Falso::com_estado(EstadoColecao::Aberta);
+    t.falha_busca = Some(Falha::Recusado);
+    let c = cofre(t);
+    assert_eq!(c.ler(&alvo_api()).err(), Some(ErroCofre::Recusado));
+}
+
+#[test]
+fn falha_na_releitura_e_recusada_para_nao_afirmar_valor_gravado() {
+    let mut t = Falso::com_estado(EstadoColecao::Aberta);
+    t.falha_escrita = Some(Falha::Recusado);
+    let mut c = cofre(t);
+    let erro = c.gravar(&alvo_api(), Segredo::novo("sk")).unwrap_err();
+    assert_eq!(erro, ErroCofre::Recusado);
+    assert!(
+        c.ler(&alvo_api()).unwrap().is_none(),
+        "nada pode ter entrado"
+    );
+}
+
+#[test]
+fn apagar_sem_item_e_idempotente() {
+    let mut c = cofre(Falso::com_estado(EstadoColecao::Aberta));
+    c.apagar(&alvo_api()).unwrap();
+    assert_eq!(c.transporte().apagados, 0);
+}
+
+#[test]
+fn apagar_remove_so_o_alvo() {
+    let mut c = cofre(Falso::com_estado(EstadoColecao::Aberta));
+    let bot = Alvo::new("bot-42", CampoCredencial::CanalBot);
+    c.gravar(&alvo_api(), Segredo::novo("sk")).unwrap();
+    c.gravar(&bot, Segredo::novo("token")).unwrap();
+    c.apagar(&alvo_api()).unwrap();
+    assert!(c.ler(&alvo_api()).unwrap().is_none());
+    assert_eq!(c.ler(&bot).unwrap().unwrap().expor(), "token");
+}
+
+#[test]
+fn observar_com_cofre_bloqueado_nao_le_o_valor() {
+    let c = cofre(Falso::com_estado(EstadoColecao::Trancada));
+    let estado = crate::credenciais::observar(&c, &alvo_api(), false).unwrap();
+    assert_eq!(estado, EstadoCredencial::Bloqueado);
+    assert_eq!(c.transporte().buscas, 0, "cofre trancado nao e consultado");
+}
+
+#[test]
+fn desbloqueio_grafico_promove_o_cofre_para_disponivel() {
+    let mut c = cofre(Falso::com_estado(EstadoColecao::Trancada));
+    c.desbloquear().unwrap();
+    assert_eq!(c.transporte().desbloqueios, 1);
+    assert_eq!(c.estado(), EstadoCofre::Disponivel);
+    c.gravar(&alvo_api(), Segredo::novo("sk")).unwrap();
+}
+
+#[test]
+fn desbloqueio_que_falha_mantem_bloqueado() {
+    let mut t = Falso::com_estado(EstadoColecao::Trancada);
+    t.falha_desbloqueio = Some(Falha::Recusado);
+    let c = cofre(t);
+    assert_eq!(c.desbloquear(), Err(ErroCofre::Recusado));
+    assert_eq!(c.estado(), EstadoCofre::Bloqueado);
+}
+
+/// Integracao real com o chaveiro do SO. Rodar apenas com
+/// `GARRA_COFRE_INTEGRACAO=1` numa sessao em que o usuario aceite o uso do
+/// proprio chaveiro; cria e apaga um item de conta de teste.
+#[test]
+fn integracao_chaveiro_real_ida_e_volta() {
+    if std::env::var("GARRA_COFRE_INTEGRACAO").as_deref() != Ok("1") {
+        eprintln!("pulando: defina GARRA_COFRE_INTEGRACAO=1 para usar o chaveiro real");
+        return;
+    }
+    let conta = format!(
+        "teste-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    );
+    let mut c = crate::cofre_servico::cofre_do_sistema();
+    assert_eq!(
+        c.estado(),
+        EstadoCofre::Disponivel,
+        "chaveiro precisa estar destrancado"
+    );
+    let alvo = Alvo::new(conta.clone(), CampoCredencial::ProvedorApi);
+    c.gravar(&alvo, Segredo::novo("valor-teste")).unwrap();
+    assert_eq!(c.ler(&alvo).unwrap().unwrap().expor(), "valor-teste");
+    c.gravar(&alvo, Segredo::novo("valor-teste-2")).unwrap();
+    assert_eq!(c.ler(&alvo).unwrap().unwrap().expor(), "valor-teste-2");
+    c.apagar(&alvo).unwrap();
+    assert!(
+        c.ler(&alvo).unwrap().is_none(),
+        "item de teste tem de sumir do chaveiro"
+    );
+}
