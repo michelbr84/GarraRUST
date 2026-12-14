@@ -1463,14 +1463,41 @@ jobs:
             --origem release \
             --destino release-setup/artefatos
 
+      - name: Buscar relatorios do Setup (v0.6.0+)
+        # #2096: o relatorio de evidencia carrega o commit TESTADO — e o
+        # commit do checkout da release e o proprio commit testado. Nenhum
+        # commit pode conter o seu proprio SHA, entao um diretorio versionado
+        # no commit do tag nunca satisfaz `--commit $SHA` e o gerador
+        # recusaria toda entrada. Os relatorios vivos ficam no ref dedicado
+        # `evidencias/setup`, organizados por versao (`v0.6.0/`), e entram no
+        # run apenas como copia de trabalho: `github.sha` nao muda, o portao
+        # continua medindo os pacotes encenados deste run. Ref ausente ou
+        # diretorio da versao ausente reprova o corte em vez de gerar
+        # conjunto parcial.
+        env:
+          VERSION_FULL: ${{ steps.version.outputs.VERSION }}
+        run: |
+          set -euo pipefail
+          VERSION="${VERSION_FULL#v}"
+          MENOR="$(printf '%s\n0.6.0\n' "$VERSION" | sort -V | head -1)"
+          if [ "$MENOR" != "0.6.0" ]; then
+            echo "serie ${VERSION} < 0.6.0: relatorios do Setup nao se aplicam"
+            exit 0
+          fi
+          REF="evidencias/setup"
+          rm -rf relatorios-do-setup
+          # --depth=1 no ref dedicado: os relatorios sao dados, nao historico.
+          git fetch --no-tags --depth=1 origin "+refs/heads/${REF}:refs/remotes/evidencias-setup"
+          git restore --source=refs/remotes/evidencias-setup --worktree -- relatorios-do-setup
+
       - name: Gerar evidencias do Setup (v0.6.0+)
         # #2096: o manifesto consome `release-setup/evidencias-<versao>.json`.
         # Antes deste passo nada no workflow o produzia — o manifesto leria um
         # arquivo ausente e o corte 0.6.0 abortaria sem apontar a causa. Os
         # relatorios por plataforma vem de execucoes reais (o emissor
-        # `setup_evidence_report.py`, escrito por quem testa), ficam versionados
-        # em `evidencias-brutos/` e o gerador mede o sha256 dos pacotes do
-        # staging encenado. Relatorio ausente, de outro commit ou citando
+        # `setup_evidence_report.py`, escrito por quem testa) e chegam pelo
+        # ref dedicado do passo anterior; o gerador mede o sha256 dos pacotes
+        # do staging encenado. Relatorio ausente, de outro commit ou citando
         # artefato que nao existe reprova o corte — por desenho.
         env:
           VERSION_FULL: ${{ steps.version.outputs.VERSION }}
@@ -1484,7 +1511,7 @@ jobs:
             exit 0
           fi
           python3 scripts/release/setup_evidence.py \
-            --relatorios evidencias-brutos \
+            --relatorios "relatorios-do-setup/v${VERSION}" \
             --commit "${COMMIT_SHA}" \
             --matriz release-setup/matriz-v0.6.0.json \
             --artefatos release-setup/artefatos \

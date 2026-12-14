@@ -153,7 +153,7 @@ python3 scripts/release/setup_evidence_report.py \
   --commit <sha40> \
   --matriz release-setup/matriz-v0.6.0.json \
   --artefatos release-setup/artefatos \
-  --saida evidencias-brutos/windows-instalacao.json \
+  --saida relatorios-do-setup/v0.6.0/windows-instalacao.json \
   --tipo instalacao-limpa --plataforma windows --status success \
   --artefato Garra_0.6.0_x64-setup.exe \
   --detalhe "VM limpa Windows 11 23H2; wizard completo"
@@ -175,6 +175,26 @@ inexistente).
 Depois, `setup_evidence.py` compõe `evidencias-<versao>.json` a partir desses
 relatórios medindo o sha256 dos pacotes no staging encenado.
 
+### Onde os relatórios vivem
+
+Um relatório carrega `commit`, que é o commit **testado** — e o checkout da
+release roda exatamente nesse commit. Nenhum commit pode conter o seu próprio
+SHA, então um diretório versionado no commit do tag nunca satisfaz
+`--commit $SHA`: o gerador recusaria toda entrada. Por isso os relatórios
+ficam no ref dedicado **`evidencias/setup`**, um diretório por versão
+(`v0.6.0/`), e entram no run só como cópia de trabalho:
+
+- o passo *Buscar relatorios do Setup (v0.6.0+)* faz
+  `git fetch --depth=1 origin refs/heads/evidencias/setup` e
+  `git restore --source=… --worktree -- relatorios-do-setup`, sem mover
+  `github.sha` nem tocar no histórico da release;
+- o gerador lê `--relatorios "relatorios-do-setup/v${VERSION}"`.
+
+Ref ausente (rc 128) ou diretório da versão ausente (rc 1) abortam o job: o
+corte reprova em vez de gerar conjunto parcial. O ref guarda apenas os
+relatórios do candidato corrente; relatório de outro commit continua sendo
+recusado pelo gerador.
+
 ## Estado da implementação
 
 O portão, o gerador do manifesto, o staging, o dispatch de staging (input
@@ -184,12 +204,13 @@ evidências (`setup_evidence.py`) e o emissor de relatórios
 (`setup_evidence_report.py`) também estão entregues com testes.
 
 Com esta PR, o `release.yml` executa, para versões `>= 0.6.0`, staging dos
-pacotes → geração de `release-setup/evidencias-<versao>.json` a partir de
-`evidencias-brutos/` → manifesto → portão, nessa ordem e antes da publicação.
-Um teste de fiação lê o próprio workflow e reprova passo ausente, caminho
-divergente do consumido pelo manifesto, ordem trocada e falha engolida.
+pacotes → busca dos relatórios reais no ref `evidencias/setup` → geração de
+`release-setup/evidencias-<versao>.json` a partir deles → manifesto → portão,
+nessa ordem e antes da publicação. Um teste de fiação lê o próprio workflow e
+reprova passo ausente, caminho divergente do consumido pelo manifesto, ordem
+trocada e falha engolida.
 
 O que **não** está entregue é a evidência física (assinatura Windows/Apple,
 instalação em máquina limpa e upgrade real em cada plataforma): sem esses
-relatórios em `evidencias-brutos/` o gerador reprova e a 0.6.0 não publica —
+relatórios no ref `evidencias/setup` o gerador reprova e a 0.6.0 não publica —
 por desenho. Nenhuma tag ou publicação é autorizada por este documento.

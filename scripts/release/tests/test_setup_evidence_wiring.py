@@ -107,5 +107,88 @@ class LigacaoDoGeradorDeEvidencias(unittest.TestCase):
         self.assertIn("exit 0", corpo, "a serie antiga sai sem gerar evidencias")
 
 
+class LigacaoDosRelatoriosDoSetup(unittest.TestCase):
+    """O relatorio de evidencia carrega o commit TESTADO, que e o proprio
+    commit do checkout do tag na release. Nenhum commit pode conter o seu
+    proprio SHA, entao um diretorio versionado no commit do tag nunca
+    satisfaz `--commit $SHA`: `_validar_evidencias` recusa toda entrada. Os
+    relatorios vivos precisam vir de um ref dedicado, fora do commit do tag,
+    antes do gerador — e a busca nao pode mover o commit da release."""
+
+    REF = "evidencias/setup"
+    DESTINO = "relatorios-do-setup"
+
+    def _busca(self) -> list[dict]:
+        return [
+            s
+            for s in _passos()
+            if "git fetch" in _script(s) and self.REF in _script(s)
+        ]
+
+    def test_relatorios_vem_de_ref_dedicado(self):
+        passos = self._busca()
+        self.assertEqual(
+            len(passos),
+            1,
+            f"release.yml nao busca os relatorios do Setup do ref '{self.REF}'",
+        )
+        self.assertFalse(
+            any(str(s.get("continue-on-error") or "").lower() == "true" for s in passos),
+            "busca dos relatorios nao pode ser tolerante a falha",
+        )
+        corpo = _script(passos[0])
+        self.assertNotIn("|| true", corpo, "falha da busca nao pode ser engolida")
+        self.assertIn(self.DESTINO, corpo, "a busca precisa de destino proprio")
+        self.assertIn("git restore", corpo, "a busca deve extrair o diretorio do ref")
+
+    def test_ordem_busca_gerador(self):
+        passos = _passos()
+        busca = [
+            i
+            for i, s in enumerate(passos)
+            if "git fetch" in _script(s) and self.REF in _script(s)
+        ]
+        gerador = [i for i, s in enumerate(passos) if GERADOR in _script(s)]
+        self.assertEqual(len(busca), 1, "esperado um unico passo de busca")
+        self.assertEqual(len(gerador), 1, "esperado um unico passo do gerador")
+        self.assertLess(busca[0], gerador[0], "a busca roda antes do gerador")
+
+    def test_gerador_le_o_diretorio_buscado(self):
+        corpo = "".join(_script(s) for s in _passos() if GERADOR in _script(s))
+        self.assertIn(
+            f'--relatorios "{self.DESTINO}/v${{VERSION}}"',
+            corpo,
+            "o gerador tem de ler o diretorio que a busca preencheu, por versao",
+        )
+        self.assertNotIn(
+            "--relatorios evidencias-brutos",
+            corpo,
+            "o diretorio versionado no commit do tag nao pode conter o proprio SHA",
+        )
+
+    def test_busca_restrita_a_serie_06(self):
+        passos = self._busca()
+        self.assertEqual(len(passos), 1, "esperado um unico passo de busca")
+        corpo = _script(passos[0])
+        piso = re.search(
+            r"printf '%s\\n([0-9][0-9.]*)\\n' \"\$VERSION\" \| sort -V \| head -1",
+            corpo,
+        )
+        self.assertIsNotNone(piso, "passo de busca sem compare de versao (sort -V)")
+        self.assertEqual(piso.group(1), "0.6.0", "o piso da serie tem de ser 0.6.0")
+        self.assertIn("exit 0", corpo, "a serie antiga sai sem buscar relatorios")
+
+    def test_busca_nao_move_o_commit_da_release(self):
+        passos = self._busca()
+        self.assertEqual(len(passos), 1, "esperado um unico passo de busca")
+        corpo = _script(passos[0])
+        for proibido in ("git commit", "git push", "git reset", "git checkout"):
+            self.assertNotIn(
+                proibido,
+                corpo,
+                f"a busca nao pode movimentar o commit da release ({proibido})",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

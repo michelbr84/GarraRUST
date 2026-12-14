@@ -31,7 +31,7 @@ entradas que o manifesto rele e o portao avalia. Nada e inventado:
 Uso::
 
     python3 scripts/release/setup_evidence.py \\
-        --relatorios evidencias-brutos --commit <sha40> \\
+        --relatorios relatorios-do-setup/v0.6.0 --commit <sha40> \\
         --artefatos release-setup/artefatos \\
         --matriz release-setup/matriz-v0.6.0.json \\
         --saida release-setup/evidencias-0.6.0.json
