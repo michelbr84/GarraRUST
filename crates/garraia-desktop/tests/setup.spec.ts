@@ -1091,21 +1091,78 @@ test('falha no pareamento mostra o codigo e permite reconectar', async ({ page }
   await expect(page.getByTestId('btn-canais-wa-iniciar')).toHaveText('Reconectar');
 });
 
-test('cancelar limpa o QR e volta ao estado sem pareamento ativo', async ({ page }) => {
+test('cancelar limpa o QR e diz que foi cancelado, nao que esta conectando', async ({ page }) => {
+  // O payload e o que `Vinculo::cancelar` devolve de verdade: `ativo` cai e o
+  // QR some, mas a fase fica como estava e NAO ha codigo de cancelamento.
   await comPicker(page, {
     setup_canais_whatsapp_estado: [vistaWa()],
-    setup_canais_whatsapp_cancelar: [
-      vistaWa({ fase: 'falhou', codigo_falha: 'cancelled', ativo: false, qr: null }),
-    ],
+    setup_canais_whatsapp_cancelar: [vistaWa({ ativo: false, qr: null })],
   });
 
   await expect(page.getByTestId('canais-wa-qr')).toBeVisible();
   await page.getByTestId('btn-canais-wa-cancelar').click();
 
   await expect(page.getByTestId('canais-wa-qr')).toBeHidden();
+  await expect(page.getByTestId('canais-wa-status')).toHaveText('Pareamento cancelado.');
+  await expect(page.getByTestId('btn-canais-wa-cancelar')).toBeHidden();
   await expect(page.getByTestId('btn-canais-wa-iniciar')).toHaveText('Iniciar pareamento');
+  await expect(page.getByTestId('canais-wa-erro')).toBeHidden();
   const invokes = await page.evaluate(
     () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
   );
   expect(invokes.filter((i) => i.cmd === 'setup_canais_whatsapp_cancelar')).toHaveLength(1);
+});
+
+test('processo que termina sem concluir tira o QR morto da tela', async ({ page }) => {
+  await comPicker(page, { setup_canais_whatsapp_estado: [vistaWa()] });
+  await expect(page.getByTestId('canais-wa-qr')).toBeVisible();
+
+  await page.evaluate(() => {
+    (window as unknown as { __emit: (n: string, p: unknown) => void }).__emit('setup://wa-fim', {
+      code: 1,
+    });
+  });
+
+  await expect(page.getByTestId('canais-wa-qr')).toBeHidden();
+  await expect(page.getByTestId('btn-canais-wa-cancelar')).toBeHidden();
+  await expect(page.getByTestId('canais-wa-status')).toContainText('parou sem concluir');
+  await expect(page.getByTestId('canais-wa-status')).not.toContainText('cancelado');
+});
+
+test('fim do processo depois de concluir nao desfaz o conectado', async ({ page }) => {
+  await comPicker(page, {
+    setup_canais_whatsapp_estado: [
+      vistaWa({ fase: 'concluido', ativo: false, qr: null, estado: 'conectado' }),
+    ],
+  });
+  await expect(page.getByTestId('canais-wa-status')).toHaveText('WhatsApp conectado');
+
+  await page.evaluate(() => {
+    (window as unknown as { __emit: (n: string, p: unknown) => void }).__emit('setup://wa-fim', {
+      code: 0,
+    });
+  });
+  await expect(page.getByTestId('canais-wa-status')).toHaveText('WhatsApp conectado');
+});
+
+test('autenticado ainda nao e conectado: o vinculo so vale no concluido', async ({ page }) => {
+  await comPicker(page, {
+    setup_canais_whatsapp_estado: [vistaWa({ fase: 'autenticado', qr: null })],
+  });
+  await expect(page.getByTestId('canais-wa-status')).toHaveText('Conectando ao WhatsApp…');
+});
+
+test('trocar de idioma repinta o erro do WhatsApp em vez de apaga-lo', async ({ page }) => {
+  await comPicker(page, { setup_canais_whatsapp_estado: [null] });
+
+  await page.getByTestId('btn-canais-wa-iniciar').click();
+  await expect(page.getByTestId('canais-wa-erro')).toHaveText(
+    'Informe o número do WhatsApp antes de parear.',
+  );
+
+  await page.getByTestId('setup-idioma').selectOption('en');
+  await expect(page.getByTestId('canais-wa-erro')).toBeVisible();
+  await expect(page.getByTestId('canais-wa-erro')).toHaveText(
+    'Enter the WhatsApp number before pairing.',
+  );
 });

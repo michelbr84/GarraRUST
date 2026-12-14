@@ -101,8 +101,8 @@
     wa_titulo: 'WhatsApp',
     wa_intro:
       'O WhatsApp pareia por um QR que aparece aqui dentro — nada de instalar ' +
-      'Node ou abrir terminal. Diga se o número é o seu próprio ou um número ' +
-      'dedicado ao Garra: é isso que decide quem pode falar com ele.',
+      'Node ou abrir terminal. Antes de parear, diga se o número é o seu ' +
+      'próprio ou um número dedicado ao Garra.',
     wa_numero_rotulo: 'Número do WhatsApp',
     wa_modo_rotulo: 'Este número é',
     wa_modo_escolha: 'Escolha…',
@@ -116,12 +116,14 @@
     wa_concluido: 'WhatsApp conectado',
     wa_falhou: 'O pareamento falhou ({codigo}). Gere um QR novo para tentar de novo.',
     wa_cancelado: 'Pareamento cancelado.',
+    wa_parado: 'O pareamento parou sem concluir. Inicie de novo para gerar um QR.',
     wa_sem_numero: 'Informe o número do WhatsApp antes de parear.',
     btn_wa_iniciar: 'Iniciar pareamento',
     btn_wa_reconectar: 'Reconectar',
     btn_wa_cancelar: 'Cancelar pareamento',
     erro_wa_iniciar: 'Não foi possível iniciar o pareamento: {msg}',
     erro_wa_cancelar: 'Não foi possível cancelar o pareamento: {msg}',
+    erro_wa_estado: 'Não foi possível ler o estado do pareamento: {msg}',
     resumo_so_chat: 'Tudo pronto: o Garra fica só no chat do aplicativo.',
     resumo_pendencia: 'Ainda falta conectar os canais marcados antes de aprovar esta etapa.',
     resumo_nenhum: 'Nenhum canal externo escolhido.',
@@ -273,8 +275,8 @@
     wa_titulo: 'WhatsApp',
     wa_intro:
       'WhatsApp pairs through a QR shown right here — no Node install and no ' +
-      'terminal. Say whether the number is your own or one dedicated to ' +
-      'Garra: that decides who is allowed to talk to it.',
+      'terminal. Before pairing, say whether the number is your own or one ' +
+      'dedicated to Garra.',
     wa_numero_rotulo: 'WhatsApp number',
     wa_modo_rotulo: 'This number is',
     wa_modo_escolha: 'Choose…',
@@ -288,12 +290,14 @@
     wa_concluido: 'WhatsApp connected',
     wa_falhou: 'Pairing failed ({codigo}). Generate a new QR to try again.',
     wa_cancelado: 'Pairing cancelled.',
+    wa_parado: 'Pairing stopped before finishing. Start again to get a QR.',
     wa_sem_numero: 'Enter the WhatsApp number before pairing.',
     btn_wa_iniciar: 'Start pairing',
     btn_wa_reconectar: 'Reconnect',
     btn_wa_cancelar: 'Cancel pairing',
     erro_wa_iniciar: 'Could not start pairing: {msg}',
     erro_wa_cancelar: 'Could not cancel pairing: {msg}',
+    erro_wa_estado: 'Could not read the pairing state: {msg}',
     resumo_so_chat: 'All set: Garra stays in the app chat only.',
     resumo_pendencia: 'The selected channels still need to be connected before this step is approved.',
     resumo_nenhum: 'No external channel selected.',
@@ -445,8 +449,8 @@
     wa_titulo: 'WhatsApp',
     wa_intro:
       'WhatsApp se empareja por un QR que aparece aquí mismo — sin instalar ' +
-      'Node ni abrir terminal. Indica si el número es el tuyo o uno dedicado ' +
-      'a Garra: eso decide quién puede hablar con él.',
+      'Node ni abrir terminal. Antes de emparejar, indica si el número es el ' +
+      'tuyo o uno dedicado a Garra.',
     wa_numero_rotulo: 'Número de WhatsApp',
     wa_modo_rotulo: 'Este número es',
     wa_modo_escolha: 'Elige…',
@@ -460,12 +464,14 @@
     wa_concluido: 'WhatsApp conectado',
     wa_falhou: 'El emparejamiento falló ({codigo}). Genera un QR nuevo para reintentar.',
     wa_cancelado: 'Emparejamiento cancelado.',
+    wa_parado: 'El emparejamiento se detuvo sin terminar. Inícialo de nuevo para generar un QR.',
     wa_sem_numero: 'Indica el número de WhatsApp antes de emparejar.',
     btn_wa_iniciar: 'Iniciar emparejamiento',
     btn_wa_reconectar: 'Reconectar',
     btn_wa_cancelar: 'Cancelar emparejamiento',
     erro_wa_iniciar: 'No se pudo iniciar el emparejamiento: {msg}',
     erro_wa_cancelar: 'No se pudo cancelar el emparejamiento: {msg}',
+    erro_wa_estado: 'No se pudo leer el estado del emparejamiento: {msg}',
     resumo_so_chat: 'Todo listo: Garra se queda solo en el chat de la aplicación.',
     resumo_pendencia: 'Todavía falta conectar los canales marcados antes de aprobar este paso.',
     resumo_nenhum: 'Ningún canal externo elegido.',
@@ -617,8 +623,8 @@
     wa_titulo: 'WhatsApp',
     wa_intro:
       'WhatsApp s’appaire via un QR affiché ici même — sans installer Node ni ' +
-      'ouvrir un terminal. Indiquez si le numéro est le vôtre ou un numéro ' +
-      'dédié à Garra : c’est ce qui décide qui peut lui parler.',
+      'ouvrir un terminal. Avant d’appairer, indiquez si le numéro est le ' +
+      'vôtre ou un numéro dédié à Garra.',
     wa_numero_rotulo: 'Numéro WhatsApp',
     wa_modo_rotulo: 'Ce numéro est',
     wa_modo_escolha: 'Choisissez…',
@@ -632,12 +638,14 @@
     wa_concluido: 'WhatsApp connecté',
     wa_falhou: 'L’appairage a échoué ({codigo}). Générez un nouveau QR pour réessayer.',
     wa_cancelado: 'Appairage annulé.',
+    wa_parado: 'L’appairage s’est arrêté sans aboutir. Relancez-le pour générer un QR.',
     wa_sem_numero: 'Indiquez le numéro WhatsApp avant d’appairer.',
     btn_wa_iniciar: 'Démarrer l’appairage',
     btn_wa_reconectar: 'Reconnecter',
     btn_wa_cancelar: 'Annuler l’appairage',
     erro_wa_iniciar: 'Impossible de démarrer l’appairage : {msg}',
     erro_wa_cancelar: 'Impossible d’annuler l’appairage : {msg}',
+    erro_wa_estado: 'Impossible de lire l’état de l’appairage : {msg}',
     resumo_so_chat: 'Tout est prêt : Garra reste dans le chat de l’application.',
     resumo_pendencia: 'Il reste à connecter les canaux cochés avant de valider cette étape.',
     resumo_nenhum: 'Aucun canal externe choisi.',
