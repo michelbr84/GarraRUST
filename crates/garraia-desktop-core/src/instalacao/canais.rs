@@ -257,8 +257,32 @@ pub fn pedido_get_me(token: &str) -> Result<PedidoGetMe, ErroToken> {
 
 /// HTTP de verdade é da casca; o core só pede o `GET`, o que deixa os
 /// caminhos de recusa testáveis sem rede.
+///
+/// A mensagem de erro é texto livre do cliente HTTP, e cliente HTTP costuma
+/// repetir a URL nela (`error sending request for url (https://…/bot<token>/…)`).
+/// Por isso o core nunca a repassa crua: ver [`sem_o_token`].
 pub trait TransporteTelegram {
     fn obter(&self, url: &str) -> Result<(u16, String), String>;
+}
+
+/// Tira o token do bot de uma mensagem de erro do transporte.
+///
+/// O token mora no caminho da URL (`/bot<token>/<método>`), então quem conhece
+/// a URL sabe exatamente o que procurar: a mensagem sai com `<redigido>` no
+/// lugar, também na forma com `:` escapado. Sem isto, a promessa "o erro nunca
+/// repete o token" dependeria de cada casca lembrar de limpar o próprio erro.
+fn sem_o_token(url: &str, mensagem: String) -> String {
+    let Some(token) = url
+        .split_once("/bot")
+        .and_then(|(_, resto)| resto.split('/').next())
+        .filter(|token| !token.is_empty())
+    else {
+        return mensagem;
+    };
+    mensagem
+        .replace(token, "<redigido>")
+        .replace(&token.replace(':', "%3A"), "<redigido>")
+        .replace(&token.replace(':', "%3a"), "<redigido>")
 }
 
 /// Por que a verificação do token do bot não passou.
@@ -276,7 +300,8 @@ pub enum ErroVerificacaoBot {
 }
 
 /// Consulta o `getMe` e devolve o bot **só** quando a resposta é do bot do
-/// token digitado. O erro nunca repete o token: a URL fica no pedido redigido.
+/// token digitado. O erro nunca repete o token: a URL fica no pedido redigido
+/// e a mensagem do transporte passa por [`sem_o_token`].
 pub fn verificar_bot<T: TransporteTelegram>(
     token: &str,
     transporte: &T,
@@ -284,7 +309,7 @@ pub fn verificar_bot<T: TransporteTelegram>(
     let pedido = pedido_get_me(token)?;
     let (status, corpo) = transporte
         .obter(pedido.url())
-        .map_err(ErroVerificacaoBot::Rede)?;
+        .map_err(|e| ErroVerificacaoBot::Rede(sem_o_token(pedido.url(), e)))?;
     verificar_get_me(pedido.id_do_token(), status, &corpo).map_err(ErroVerificacaoBot::Falha)
 }
 
@@ -306,7 +331,40 @@ pub enum ErroAtualizacoes {
     Recusa,
 }
 
+/// Um lote `getUpdates` já lido: os `/start` endereçados a este bot e o
+/// cursor do lote **inteiro**.
+///
+/// As duas coisas andam separadas de propósito. `inicios` é o que interessa à
+/// [`Associacao`]; `maior_update_id` é o que confirma o lote no Telegram, e
+/// precisa cobrir também os updates que este contrato ignora. Um cursor
+/// calculado só dos `inicios` deixa um lote sem `/start` voltar igual a cada
+/// consulta — e, com `limit=100`, esconde para sempre o `/start` do dono que
+/// chegar depois de cem updates de outra coisa.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lote {
+    /// Os `/start` endereçados a este bot, na ordem do lote.
+    pub inicios: Vec<Inicio>,
+    /// Maior `update_id` do lote, contando os updates ignorados. `None`
+    /// quando o lote não trouxe nenhum `update_id` legível.
+    pub maior_update_id: Option<i64>,
+}
+
 /// Lê um lote `getUpdates` e devolve só os `/start` endereçados a este bot.
+///
+/// Atalho de [`lote_das_atualizacoes`] **só para teste**: ele joga o cursor
+/// fora, e um poller escrito em cima dele nunca avançaria o `offset` — o
+/// mesmo lote voltaria para sempre. Código de produção usa o [`Lote`] e o
+/// [`proximo_offset`].
+#[cfg(test)]
+pub(crate) fn inicios_das_atualizacoes(
+    usuario_do_bot: &str,
+    status: u16,
+    corpo: &str,
+) -> Result<Vec<Inicio>, ErroAtualizacoes> {
+    lote_das_atualizacoes(usuario_do_bot, status, corpo).map(|lote| lote.inicios)
+}
+
+/// Lê um lote `getUpdates`: os `/start` endereçados a este bot e o cursor.
 ///
 /// O lote traz todo tipo de atualização; aqui só `message.text` que **começa**
 /// com `/start` ou `/start@<usuario_do_bot>` vira [`Inicio`]. Comando de outro
@@ -322,11 +380,14 @@ pub enum ErroAtualizacoes {
 ///
 /// `is_bot` é campo obrigatório do `User` do Telegram: update sem ele, ou com
 /// tipo errado, é envelope malformado e é ignorado — nunca lido como humano.
-pub fn inicios_das_atualizacoes(
+///
+/// Ignorar um update não é deixá-lo na fila: o `update_id` dele entra em
+/// [`Lote::maior_update_id`] do mesmo jeito.
+pub fn lote_das_atualizacoes(
     usuario_do_bot: &str,
     status: u16,
     corpo: &str,
-) -> Result<Vec<Inicio>, ErroAtualizacoes> {
+) -> Result<Lote, ErroAtualizacoes> {
     if status != 200 {
         return Err(ErroAtualizacoes::Status);
     }
@@ -343,35 +404,44 @@ pub fn inicios_das_atualizacoes(
         .and_then(|v| v.as_array())
         .ok_or(ErroAtualizacoes::Formato)?;
     let mut inicios = Vec::new();
+    let mut maior_update_id: Option<i64> = None;
     for atualizacao in atualizacoes {
         let Some(update_id) = atualizacao.get("update_id").and_then(|v| v.as_i64()) else {
             // Sem `update_id` não há como confirmar nem avançar o offset:
             // envelope malformado é ignorado, nunca lido como `/start`.
             continue;
         };
+        // O cursor conta o update antes de saber se ele é `/start`: texto
+        // comum, comando de outro bot e mensagem editada também precisam ser
+        // confirmados, senão voltam em todo lote.
+        maior_update_id = Some(maior_update_id.map_or(update_id, |m| m.max(update_id)));
         if let Some(mensagem) = atualizacao.get("message")
             && let Some(inicio) = inicio_da_mensagem(usuario_do_bot, mensagem, update_id)
         {
             inicios.push(inicio);
         }
     }
-    Ok(inicios)
+    Ok(Lote {
+        inicios,
+        maior_update_id,
+    })
 }
 
 /// Espera máxima (long polling) que o pedido aceita, em segundos. É o teto do
 /// próprio Telegram; acima disso a casca seguraria a conexão sem retorno.
 pub const ESPERA_MAX_S: u32 = 50;
 
-/// O próximo `offset` do lote: um além do maior `update_id` recebido.
+/// O próximo `offset` do lote: um além do maior `update_id` recebido, contando
+/// os updates que não viraram [`Inicio`].
 ///
 /// Lote vazio devolve o `offset` que a casca já tinha — consultar sem
-/// novidade não regride o cursor nem reprocessa `/start` antigo.
-pub fn proximo_offset(offset_atual: i64, inicios: &[Inicio]) -> i64 {
-    inicios
-        .iter()
-        .map(|i| i.update_id)
-        .max()
-        .map_or(offset_atual, |maior| maior.saturating_add(1))
+/// novidade não regride o cursor nem reprocessa `/start` antigo. O cursor
+/// também nunca anda para trás: o Telegram só devolve `update_id >= offset`,
+/// e um lote que diga o contrário não reabre o que já foi confirmado.
+pub fn proximo_offset(offset_atual: i64, lote: &Lote) -> i64 {
+    lote.maior_update_id.map_or(offset_atual, |maior| {
+        maior.saturating_add(1).max(offset_atual)
+    })
 }
 
 /// Pedido de lote `getUpdates` com o token redigido.
@@ -440,18 +510,19 @@ pub enum ErroLeituraAtualizacoes {
     Lote(#[from] ErroAtualizacoes),
 }
 
-/// Consulta o lote e devolve só os `/start` endereçados a `usuario_do_bot`
-/// (o mesmo já validado pelo `getMe`). O erro nunca repete o token: a URL
-/// fica no pedido redigido.
+/// Consulta o lote e devolve os `/start` endereçados a `usuario_do_bot` (o
+/// mesmo já validado pelo `getMe`) junto do cursor do lote inteiro, para o
+/// [`proximo_offset`]. O erro nunca repete o token: a URL fica no pedido
+/// redigido e a mensagem do transporte passa por [`sem_o_token`].
 pub fn ler_atualizacoes<T: TransporteTelegram>(
     pedido: &PedidoAtualizacoes,
     usuario_do_bot: &str,
     transporte: &T,
-) -> Result<Vec<Inicio>, ErroLeituraAtualizacoes> {
+) -> Result<Lote, ErroLeituraAtualizacoes> {
     let (status, corpo) = transporte
         .obter(pedido.url())
-        .map_err(ErroLeituraAtualizacoes::Rede)?;
-    inicios_das_atualizacoes(usuario_do_bot, status, &corpo).map_err(ErroLeituraAtualizacoes::Lote)
+        .map_err(|e| ErroLeituraAtualizacoes::Rede(sem_o_token(pedido.url(), e)))?;
+    lote_das_atualizacoes(usuario_do_bot, status, &corpo).map_err(ErroLeituraAtualizacoes::Lote)
 }
 
 fn inicio_da_mensagem(
