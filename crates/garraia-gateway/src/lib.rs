@@ -74,6 +74,8 @@ pub mod runs_retention_worker;
 pub mod server;
 pub mod session_auth;
 pub mod settings_handler;
+/// #2092: grava a evidencia do teste de conversa que o canal observou.
+pub mod setup_observa;
 pub mod skills_handler;
 pub mod skins_handler;
 pub mod slash_commands;

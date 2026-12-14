@@ -338,3 +338,170 @@ pub fn registrar_observacao(
     gravar_evidencia(config_dir, &evidencia)?;
     Ok(evidencia)
 }
+
+// ---------------------------------------------------------------------------
+// Chamador real (#2092): o canal que viu a conversa chama isto.
+// ---------------------------------------------------------------------------
+
+/// Por que a observacao de uma mensagem nao era o teste do Setup.
+///
+/// Ignorar **nao** e erro: o canal ve todo o trafego da conta, e o teste e uma
+/// mensagem entre outras. O motivo existe para o log do runtime dizer por que
+/// aquela mensagem com identificador nao virou evidencia.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MotivoIgnorado {
+    /// O texto nao traz identificador de teste no formato do convite.
+    SemIdentificador,
+    /// O Setup ainda nao gravou escolhas neste diretorio.
+    SemEscolhas,
+    /// O teste e de outro canal, nao deste que observou.
+    OutroCanal,
+    /// Nao ha vinculo do pareamento gravado: o chat autorizado e desconhecido.
+    SemVinculo,
+    /// Nao ha selo da instalacao: a evidencia nao se amarraria a instalacao.
+    SemIdentidade,
+    /// O contexto do teste nao pode ser montado com o vinculo atual.
+    ForaDoTeste,
+}
+
+/// Resultado de observar uma mensagem de canal: ou nao era o teste, ou a
+/// evidencia foi gravada com o desfecho real.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Observado {
+    /// A mensagem nao era o teste (motivo para o log, nada escrito).
+    Ignorada(MotivoIgnorado),
+    /// A evidencia foi gravada e e este o documento persistido.
+    Gravada(EvidenciaGravada),
+}
+
+/// Acha um identificador de teste dentro do texto de uma mensagem.
+///
+/// O convite manda a pessoa escrever o identificador na conversa, e ela
+/// costuma escrever junto com outras palavras ("oi, teste garra-setup-…").
+/// Devolve o primeiro identificador valido ([`conversa::id_valido`]) - a
+/// mesma regra do resto do fluxo, sem regex: o prefixo e procurado e a
+/// sequencia hexadecimal seguinte e medida.
+pub fn id_no_texto(texto: &str) -> Option<String> {
+    let mut resto = texto;
+    loop {
+        let inicio = resto.find(conversa::PREFIXO_ID)?;
+        let depois = &resto[inicio..];
+        let hex: String = depois[conversa::PREFIXO_ID.len()..]
+            .chars()
+            .take_while(|c| c.is_ascii_hexdigit())
+            .collect();
+        let candidato = format!("{}{}", conversa::PREFIXO_ID, hex);
+        if conversa::id_valido(&candidato) {
+            return Some(candidato);
+        }
+        resto = &depois[conversa::PREFIXO_ID.len()..];
+    }
+}
+
+/// Forma canonica do chat para comparar com o vinculo: o WhatsApp entrega
+/// `numero[:aparelho]@dominio` e o vinculo guarda so os digitos do numero.
+///
+/// Sem `@` o texto volta como veio (o Telegram ja usa o id cru do chat). Com
+/// `@`, vale a parte do usuario, sem o sufixo de aparelho e sem os caracteres
+/// que nao sao digitos - a mesma regra do `last4` do protocolo, que compara as
+/// duas pontas pelo numero.
+pub fn chat_do_vinculo(chat: &str) -> String {
+    let bruto = chat.trim();
+    if !bruto.contains('@') {
+        return bruto.to_string();
+    }
+    let usuario = bruto.split('@').next().unwrap_or_default();
+    let usuario = usuario.split(':').next().unwrap_or_default();
+    usuario.chars().filter(char::is_ascii_digit).collect()
+}
+
+/// Observa a resposta de um canal e grava a evidencia do teste de conversa.
+///
+/// Este e o chamador que faltava: o runtime do canal, ao responder no chat
+/// autorizado, entrega aqui o que viu (canal, chat, texto recebido e resposta
+/// produzida) e o nucleo decide. As duas recusas de [`registrar_observacao`]
+/// continuam valendo - chat diferente do vinculo e erro, nao "ignorado".
+///
+/// Sem identificador no texto a mensagem nao e o teste e nada e escrito; com
+/// identificador, mas sem escolhas, vinculo ou selo, o Setup nao esta no
+/// ponto do teste e a observacao e ignorada (com motivo). A prova de
+/// transporte e montada aqui, em ordem - recebida, processada, respondida - e o
+/// eco e o identificador **na resposta**: sem eco nao ha entregue.
+pub fn observar_resposta_do_canal(
+    config_dir: &Path,
+    canal: Canal,
+    chat: &str,
+    texto_recebido: &str,
+    resposta: &str,
+    versao_programa: &str,
+    agora: u64,
+) -> Result<Observado, ErroObservacao> {
+    let Some(id) = id_no_texto(texto_recebido) else {
+        return Ok(Observado::Ignorada(MotivoIgnorado::SemIdentificador));
+    };
+    // O chat chega como o canal o conhece (`…@s.whatsapp.net`); a comparacao
+    // e a evidencia usam a forma do vinculo (o numero).
+    let chat = chat_do_vinculo(chat);
+    let escolhas = match super::ler_escolhas(config_dir) {
+        Ok(Some(e)) => e,
+        Ok(None) => return Ok(Observado::Ignorada(MotivoIgnorado::SemEscolhas)),
+        Err(_) => return Ok(Observado::Ignorada(MotivoIgnorado::SemEscolhas)),
+    };
+    if escolhas.canal != canal {
+        return Ok(Observado::Ignorada(MotivoIgnorado::OutroCanal));
+    }
+    let vinculo = match super::ler_vinculo(config_dir) {
+        Ok(Some(v)) => v,
+        Ok(None) => return Ok(Observado::Ignorada(MotivoIgnorado::SemVinculo)),
+        Err(_) => return Ok(Observado::Ignorada(MotivoIgnorado::SemVinculo)),
+    };
+    let instalacao = match super::selo::ler(config_dir) {
+        Ok(Some(s)) => s.id,
+        Ok(None) => return Ok(Observado::Ignorada(MotivoIgnorado::SemIdentidade)),
+        Err(_) => return Ok(Observado::Ignorada(MotivoIgnorado::SemIdentidade)),
+    };
+    let ctx = match conversa::contexto_para_teste_do_vinculo_gravado(
+        &escolhas,
+        &vinculo,
+        &instalacao,
+        versao_programa,
+        agora,
+    ) {
+        Ok(ctx) => ctx,
+        Err(_) => return Ok(Observado::Ignorada(MotivoIgnorado::ForaDoTeste)),
+    };
+
+    // A prova de transporte e do canal, na ordem em que os fatos aconteceram.
+    let nome_do_canal = match canal {
+        Canal::Telegram => crate::instalacao::canais::TELEGRAM,
+        Canal::Whatsapp => crate::instalacao::canais::WHATSAPP,
+        _ => return Ok(Observado::Ignorada(MotivoIgnorado::OutroCanal)),
+    };
+    let prova = crate::instalacao::canais::Prova::abrir(nome_do_canal, &id, &chat).ok_or(
+        ErroObservacao::ChatDiferente {
+            esperado: ctx.chat.clone(),
+            recebido: chat.to_string(),
+        },
+    )?;
+    let mut prova = prova;
+    for fase in [
+        crate::instalacao::canais::Fase::Recebida,
+        crate::instalacao::canais::Fase::Processada,
+        crate::instalacao::canais::Fase::Respondida,
+    ] {
+        let _ = prova.registrar(&crate::instalacao::canais::Evento {
+            canal: nome_do_canal.to_string(),
+            correlacao: id.clone(),
+            chat: chat.clone(),
+            fase,
+        });
+    }
+
+    let observacao = Observacao {
+        canal,
+        chat: chat.clone(),
+        eco_do_id: resposta.contains(&id).then(|| id.clone()),
+        resposta_vazia: resposta.trim().is_empty(),
+    };
+    registrar_observacao(config_dir, &ctx, &id, &prova, &observacao).map(Observado::Gravada)
+}

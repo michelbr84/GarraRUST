@@ -73,8 +73,9 @@ pub use vinculo::{
 
 pub mod evidencia;
 pub use evidencia::{
-    ARQUIVO_EVIDENCIA, ErroEvidencia, ErroEvidenciaDisco, EvidenciaGravada, TEXTO_MAX_CHARS,
-    VERSAO_EVIDENCIA, arquivo_evidencia, gravar_evidencia, ler_evidencia,
+    ARQUIVO_EVIDENCIA, ErroEvidencia, ErroEvidenciaDisco, EvidenciaGravada, MotivoIgnorado,
+    Observado, TEXTO_MAX_CHARS, VERSAO_EVIDENCIA, arquivo_evidencia, chat_do_vinculo,
+    gravar_evidencia, id_no_texto, ler_evidencia, observar_resposta_do_canal,
 };
 
 mod escolhas;

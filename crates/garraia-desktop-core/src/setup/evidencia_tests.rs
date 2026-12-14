@@ -295,3 +295,253 @@ fn prova_incompleta_grava_sem_resposta() {
     assert_eq!(ev.desfecho, Desfecho::SemResposta);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---------------------------------------------------------------------------
+// Chamador real (#2092): o canal observa a resposta e o nucleo grava.
+// ---------------------------------------------------------------------------
+
+fn destino_de_teste() -> super::escolhas::Escolhas {
+    let raiz = std::env::temp_dir().join(format!("garra-observa-{}", std::process::id()));
+    let destino =
+        super::escolhas::Destino::novo(raiz.join("prog"), raiz.join("dados"), raiz.join("modelos"))
+            .expect("destino de teste valido");
+    super::escolhas::Escolhas::nova(super::Intencao::Instalar, destino)
+}
+
+/// Diretorio com escolhas do canal, vinculo do pareamento e selo da
+/// instalacao — o estado que o Setup tem quando o teste de conversa comeca.
+fn estado_pronto(nome: &str, canal: Canal, chat: &str) -> std::path::PathBuf {
+    let dir = dir_tmp(nome);
+    let mut escolhas = destino_de_teste();
+    escolhas.canal = canal;
+    super::escolhas::gravar_escolhas(&dir, &escolhas).expect("gravar escolhas");
+    let vinculo = crate::setup::VinculoGravado::novo(canal, chat).expect("vinculo valido");
+    crate::setup::gravar_vinculo(&dir, &vinculo).expect("gravar vinculo");
+    super::selo::gravar(
+        &dir,
+        &super::selo::Selo {
+            versao: super::selo::VERSAO_SELO,
+            id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
+        },
+    )
+    .expect("gravar selo");
+    dir
+}
+
+#[test]
+fn identificador_do_teste_e_achado_no_texto_da_pessoa() {
+    let id = "garra-setup-0123456789abcdef";
+    assert_eq!(
+        id_no_texto(&format!("oi, isto e o teste {id} pode responder?")).as_deref(),
+        Some(id)
+    );
+    assert_eq!(id_no_texto("garra-setup-abc"), None, "hex curto nao e id");
+    assert_eq!(
+        id_no_texto("bom dia, tudo bem?"),
+        None,
+        "texto comum nao tem id"
+    );
+}
+
+#[test]
+fn mensagem_sem_identificador_nao_toca_no_disco() {
+    let dir = estado_pronto("observador-sem-id", Canal::Whatsapp, "5531999998888");
+    let r = observar_resposta_do_canal(
+        &dir,
+        Canal::Whatsapp,
+        "5531999998888",
+        "bom dia",
+        "Bom dia! Como posso ajudar?",
+        "0.6.0",
+        1_000,
+    )
+    .expect("texto comum nao e erro");
+    assert!(
+        matches!(r, Observado::Ignorada(MotivoIgnorado::SemIdentificador)),
+        "texto sem id nao e o teste: {r:?}"
+    );
+    assert!(
+        ler_evidencia(&dir).expect("ler").is_none(),
+        "observacao ignorada nao grava"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn observacao_do_canal_correto_grava_entregue() {
+    let id = "garra-setup-0123456789abcdef";
+    let dir = estado_pronto("observador-entregue", Canal::Whatsapp, "5531999998888");
+    let r = observar_resposta_do_canal(
+        &dir,
+        Canal::Whatsapp,
+        "5531999998888",
+        &format!("teste {id}"),
+        &format!("Recebi o teste {id}, esta tudo certo."),
+        "0.6.0",
+        1_000,
+    )
+    .expect("observacao do canal autorizado");
+    let Observado::Gravada(ev) = r else {
+        panic!("o canal autorizado devia gravar: {r:?}");
+    };
+    assert_eq!(ev.id_teste, id);
+    assert_eq!(ev.canal, Canal::Whatsapp);
+    assert_eq!(ev.chat, "5531999998888");
+    assert_eq!(ev.versao_programa, "0.6.0");
+    assert_eq!(
+        ev.desfecho,
+        Desfecho::Entregue {
+            eco_do_id: Some(id.to_string()),
+            resposta_vazia: false,
+        }
+    );
+    let lido = ler_evidencia(&dir).expect("ler").expect("arquivo escrito");
+    assert_eq!(lido, ev, "o disco guarda o que o canal observou");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn resposta_sem_eco_grava_resposta_sem_correlacao() {
+    let id = "garra-setup-0123456789abcdef";
+    let dir = estado_pronto("observador-sem-eco", Canal::Whatsapp, "5531999998888");
+    let r = observar_resposta_do_canal(
+        &dir,
+        Canal::Whatsapp,
+        "5531999998888",
+        &format!("teste {id}"),
+        "Tudo certo por aqui.",
+        "0.6.0",
+        1_000,
+    )
+    .expect("sem eco ainda e observacao");
+    let Observado::Gravada(ev) = r else {
+        panic!("devia gravar o desfecho real: {r:?}");
+    };
+    assert_eq!(ev.desfecho, Desfecho::RespostaSemCorrelacao);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn outro_chat_nao_grava_evidencia() {
+    let id = "garra-setup-0123456789abcdef";
+    let dir = estado_pronto("observador-outro-chat", Canal::Whatsapp, "5531999998888");
+    let r = observar_resposta_do_canal(
+        &dir,
+        Canal::Whatsapp,
+        "5531000000000",
+        &format!("teste {id}"),
+        &format!("Recebi {id}"),
+        "0.6.0",
+        1_000,
+    );
+    match r {
+        Err(ErroObservacao::ChatDiferente { esperado, recebido }) => {
+            assert_eq!(esperado, "5531999998888");
+            assert_eq!(recebido, "5531000000000");
+        }
+        other => panic!("chat de fora nao pode gravar: {other:?}"),
+    }
+    assert!(ler_evidencia(&dir).expect("ler").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn canal_de_outro_vinculo_e_ignorado() {
+    let id = "garra-setup-0123456789abcdef";
+    let dir = estado_pronto("observador-outro-canal", Canal::Whatsapp, "5531999998888");
+    let r = observar_resposta_do_canal(
+        &dir,
+        Canal::Telegram,
+        "5531999998888",
+        &format!("teste {id}"),
+        &format!("Recebi {id}"),
+        "0.6.0",
+        1_000,
+    )
+    .expect("canal diferente nao e erro");
+    assert!(
+        matches!(r, Observado::Ignorada(MotivoIgnorado::OutroCanal)),
+        "o teste e de outro canal: {r:?}"
+    );
+    assert!(ler_evidencia(&dir).expect("ler").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sem_escolhas_gravadas_e_ignorado() {
+    let id = "garra-setup-0123456789abcdef";
+    let dir = dir_tmp("observador-sem-escolhas");
+    let r = observar_resposta_do_canal(
+        &dir,
+        Canal::Whatsapp,
+        "5531999998888",
+        &format!("teste {id}"),
+        &format!("Recebi {id}"),
+        "0.6.0",
+        1_000,
+    )
+    .expect("setup que nao comecou nao e erro");
+    assert!(matches!(
+        r,
+        Observado::Ignorada(MotivoIgnorado::SemEscolhas)
+    ));
+    assert!(ler_evidencia(&dir).expect("ler").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sem_selo_da_instalacao_e_ignorado() {
+    let id = "garra-setup-0123456789abcdef";
+    let dir = dir_tmp("observador-sem-selo");
+    let mut escolhas = destino_de_teste();
+    escolhas.canal = Canal::Whatsapp;
+    super::escolhas::gravar_escolhas(&dir, &escolhas).expect("gravar escolhas");
+    let vinculo =
+        crate::setup::VinculoGravado::novo(Canal::Whatsapp, "5531999998888").expect("vinculo");
+    crate::setup::gravar_vinculo(&dir, &vinculo).expect("gravar vinculo");
+    let r = observar_resposta_do_canal(
+        &dir,
+        Canal::Whatsapp,
+        "5531999998888",
+        &format!("teste {id}"),
+        &format!("Recebi {id}"),
+        "0.6.0",
+        1_000,
+    )
+    .expect("sem selo nao e erro do canal");
+    assert!(matches!(
+        r,
+        Observado::Ignorada(MotivoIgnorado::SemIdentidade)
+    ));
+    assert!(ler_evidencia(&dir).expect("ler").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn jid_do_whatsapp_casa_com_o_numero_do_vinculo() {
+    let id = "garra-setup-0123456789abcdef";
+    let dir = estado_pronto("observador-jid", Canal::Whatsapp, "5531999998888");
+    let r = observar_resposta_do_canal(
+        &dir,
+        Canal::Whatsapp,
+        "5531999998888:7@s.whatsapp.net",
+        &format!("teste {id}"),
+        &format!("Recebi {id}"),
+        "0.6.0",
+        1_000,
+    )
+    .expect("jid do mesmo numero");
+    let Observado::Gravada(ev) = r else {
+        panic!("o jid do numero vinculado devia gravar: {r:?}");
+    };
+    assert_eq!(
+        ev.chat, "5531999998888",
+        "a evidencia guarda o numero do vinculo"
+    );
+    assert_eq!(
+        chat_do_vinculo("5531999998888@s.whatsapp.net"),
+        "5531999998888"
+    );
+    assert_eq!(chat_do_vinculo("-1001234567890"), "-1001234567890");
+    let _ = std::fs::remove_dir_all(&dir);
+}
