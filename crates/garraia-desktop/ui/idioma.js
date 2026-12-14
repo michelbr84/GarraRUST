@@ -101,10 +101,15 @@
     wa_titulo: 'WhatsApp',
     wa_intro:
       'O WhatsApp pareia por um QR que aparece aqui dentro — nada de instalar ' +
-      'Node ou abrir terminal. O número precisa estar livre; confirme antes de ' +
-      'parear um número dedicado ao Garra.',
+      'Node ou abrir terminal. Diga se o número é o seu próprio ou um número ' +
+      'dedicado ao Garra: é isso que decide quem pode falar com ele.',
     wa_numero_rotulo: 'Número do WhatsApp',
-    wa_confirmo_externo: 'Confirmo que este número é dedicado ao Garra',
+    wa_modo_rotulo: 'Este número é',
+    wa_modo_escolha: 'Escolha…',
+    wa_modo_proprio: 'Meu próprio número',
+    wa_modo_dedicado: 'Um número dedicado ao Garra',
+    wa_sem_modo: 'Diga se o número é o seu próprio ou um dedicado ao Garra antes de parear.',
+    wa_qr_expirou: 'O QR anterior expirou; este é um QR novo.',
     wa_qr_rotulo: 'Leia o QR no WhatsApp',
     wa_qr_contagem: 'QR {tentativa} de {max}',
     wa_aguardando: 'Conectando ao WhatsApp…',
@@ -268,10 +273,15 @@
     wa_titulo: 'WhatsApp',
     wa_intro:
       'WhatsApp pairs through a QR shown right here — no Node install and no ' +
-      'terminal. The number must be free; confirm before pairing a number ' +
-      'dedicated to Garra.',
+      'terminal. Say whether the number is your own or one dedicated to ' +
+      'Garra: that decides who is allowed to talk to it.',
     wa_numero_rotulo: 'WhatsApp number',
-    wa_confirmo_externo: 'I confirm this number is dedicated to Garra',
+    wa_modo_rotulo: 'This number is',
+    wa_modo_escolha: 'Choose…',
+    wa_modo_proprio: 'My own number',
+    wa_modo_dedicado: 'A number dedicated to Garra',
+    wa_sem_modo: 'Say whether the number is your own or one dedicated to Garra before pairing.',
+    wa_qr_expirou: 'The previous QR expired; this is a new one.',
     wa_qr_rotulo: 'Scan the QR in WhatsApp',
     wa_qr_contagem: 'QR {tentativa} of {max}',
     wa_aguardando: 'Connecting to WhatsApp…',
@@ -435,10 +445,15 @@
     wa_titulo: 'WhatsApp',
     wa_intro:
       'WhatsApp se empareja por un QR que aparece aquí mismo — sin instalar ' +
-      'Node ni abrir terminal. El número debe estar libre; confirma antes de ' +
-      'emparejar un número dedicado a Garra.',
+      'Node ni abrir terminal. Indica si el número es el tuyo o uno dedicado ' +
+      'a Garra: eso decide quién puede hablar con él.',
     wa_numero_rotulo: 'Número de WhatsApp',
-    wa_confirmo_externo: 'Confirmo que este número es dedicado a Garra',
+    wa_modo_rotulo: 'Este número es',
+    wa_modo_escolha: 'Elige…',
+    wa_modo_proprio: 'Mi propio número',
+    wa_modo_dedicado: 'Un número dedicado a Garra',
+    wa_sem_modo: 'Indica si el número es el tuyo o uno dedicado a Garra antes de emparejar.',
+    wa_qr_expirou: 'El QR anterior expiró; este es un QR nuevo.',
     wa_qr_rotulo: 'Escanea el QR en WhatsApp',
     wa_qr_contagem: 'QR {tentativa} de {max}',
     wa_aguardando: 'Conectando a WhatsApp…',
@@ -602,10 +617,15 @@
     wa_titulo: 'WhatsApp',
     wa_intro:
       'WhatsApp s’appaire via un QR affiché ici même — sans installer Node ni ' +
-      'ouvrir un terminal. Le numéro doit être libre ; confirmez avant ' +
-      'd’appairer un numéro dédié à Garra.',
+      'ouvrir un terminal. Indiquez si le numéro est le vôtre ou un numéro ' +
+      'dédié à Garra : c’est ce qui décide qui peut lui parler.',
     wa_numero_rotulo: 'Numéro WhatsApp',
-    wa_confirmo_externo: 'Je confirme que ce numéro est dédié à Garra',
+    wa_modo_rotulo: 'Ce numéro est',
+    wa_modo_escolha: 'Choisissez…',
+    wa_modo_proprio: 'Mon propre numéro',
+    wa_modo_dedicado: 'Un numéro dédié à Garra',
+    wa_sem_modo: 'Indiquez si le numéro est le vôtre ou un numéro dédié à Garra avant d’appairer.',
+    wa_qr_expirou: 'Le QR précédent a expiré ; celui-ci est nouveau.',
     wa_qr_rotulo: 'Scannez le QR dans WhatsApp',
     wa_qr_contagem: 'QR {tentativa} sur {max}',
     wa_aguardando: 'Connexion à WhatsApp…',

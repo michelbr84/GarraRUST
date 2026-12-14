@@ -777,7 +777,12 @@
   // O QR e o estado vem do core/casca (`setup_canais_whatsapp_*`); a tela so
   // desenha a matriz e repassa o numero digitado. Regras travadas pelos testes:
   //   1. reabrir a tela com pareamento em andamento redesenha o QR;
-  //   2. parear exige numero e a confirmacao explicita de numero dedicado;
+  //   2. parear exige numero e a escolha explicita do modo (proprio/dedicado):
+  //      a casca recusa modo desconhecido e a tela nao escolhe por ninguem.
+  //      `confirmoExterno` NAO vai: e a confirmacao do #1824 para gravar na
+  //      config de outra instalacao, e o pareamento com gateway de fora e
+  //      recusado sempre — marca-la aqui seria um consentimento que o texto
+  //      da tela nao pede;
   //   3. QR novo (expiracao) chega por `setup://wa-estado` e redesenha;
   //   4. falha mostra o codigo e o botao vira "Reconectar";
   //   5. cancelar limpa a matriz — nunca sobra QR de um vinculo morto.
@@ -821,6 +826,11 @@
     }
 
     mostrar(caixa, true);
+    // Reabrir com vinculo em andamento devolve o modo dele ao seletor; modo
+    // ausente ou desconhecido nao mexe na escolha que ja esta na tela.
+    if (vista.modo === 'proprio' || vista.modo === 'dedicado') {
+      $('canais-wa-modo').value = vista.modo;
+    }
     mostrar(qr, Boolean(vista.qr));
     if (vista.qr) desenharMatrizWa(vista.qr);
 
@@ -832,6 +842,8 @@
     let status;
     if (vista.fase === 'aguardando_qr' && vista.qr) {
       status = t('wa_qr_contagem', { tentativa: vista.qr.tentativa, max: vista.qr.max });
+      // A marca vem da casca e ja se limpa no QR seguinte: a tela so repete.
+      if (vista.qr_expirou === true) status += ' — ' + t('wa_qr_expirou');
     } else if (falha) {
       status = cancelado ? t('wa_cancelado') : t('wa_falhou', { codigo: vista.codigo_falha || '' });
     } else if (vista.fase === 'concluido' || vista.fase === 'autenticado') {
@@ -856,13 +868,16 @@
       mostrar($('canais-wa-erro'), true);
       return;
     }
+    const modo = $('canais-wa-modo').value;
+    if (modo !== 'proprio' && modo !== 'dedicado') {
+      texto($('canais-wa-erro'), t('wa_sem_modo'));
+      mostrar($('canais-wa-erro'), true);
+      return;
+    }
     botao.disabled = true;
     try {
       const invoke = ponte();
-      const vista = await invoke('setup_canais_whatsapp_iniciar', {
-        numero,
-        confirmoExterno: $('canais-wa-confirmo-externo').checked,
-      });
+      const vista = await invoke('setup_canais_whatsapp_iniciar', { numero, modo });
       pintarWa(vista);
     } catch (erro) {
       texto($('canais-wa-erro'), t('erro_wa_iniciar', { msg: mensagem(erro) }));

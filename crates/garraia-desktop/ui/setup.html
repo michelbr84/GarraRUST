@@ -268,8 +268,8 @@
     <h2 data-i18n="wa_titulo">WhatsApp</h2>
     <p data-i18n="wa_intro">
       O WhatsApp pareia por um QR que aparece aqui dentro — nada de instalar
-      Node ou abrir terminal. O número precisa estar livre; confirme antes de
-      parear um número dedicado ao Garra.
+      Node ou abrir terminal. Diga se o número é o seu próprio ou um número
+      dedicado ao Garra: é isso que decide quem pode falar com ele.
     </p>
 
     <label class="telegram-token">
@@ -278,10 +278,14 @@
              autocomplete="off" spellcheck="false" />
     </label>
 
-    <label class="telegram-token">
-      <input type="checkbox" id="canais-wa-confirmo-externo" data-testid="canais-wa-confirmo-externo" />
-      <span data-i18n="wa_confirmo_externo">Confirmo que este número é dedicado ao Garra</span>
-    </label>
+    <div class="telegram-token">
+      <span class="rotulo" data-i18n="wa_modo_rotulo">Este número é</span>
+      <select id="canais-wa-modo" data-testid="canais-wa-modo">
+        <option value="" data-i18n="wa_modo_escolha">Escolha…</option>
+        <option value="proprio" data-i18n="wa_modo_proprio">Meu próprio número</option>
+        <option value="dedicado" data-i18n="wa_modo_dedicado">Um número dedicado ao Garra</option>
+      </select>
+    </div>
 
     <div class="cards hidden" id="canais-wa" data-testid="canais-wa" aria-live="polite">
       <div class="card">

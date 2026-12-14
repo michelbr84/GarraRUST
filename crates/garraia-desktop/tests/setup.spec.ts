@@ -950,11 +950,16 @@ test('modelo vazio recusa antes de chamar a casca', async ({ page }) => {
 // O QR ja vem do sidecar (matriz) e a casca ja expoe
 // `setup_canais_whatsapp_{estado,iniciar,cancelar}`. O que estes testes travam:
 //   1. reabrir a tela com pareamento em andamento redesenha o QR;
-//   2. o numero digitado vai como argumento e a confirmacao de numero dedicado
-//      acompanha o pedido — a tela nunca pareia em silencio;
+//   2. o numero digitado e o modo escolhido (proprio/dedicado) vao como
+//      argumento; sem modo a tela nao chama a casca — ela nunca escolhe em
+//      silencio o papel do numero, nem manda `confirmoExterno` (essa e a
+//      confirmacao do #1824 para config de OUTRA instalacao, nao "numero
+//      dedicado");
 //   3. um QR novo do sidecar (expiracao) redesenha sem reiniciar a tela;
 //   4. falha mostra o codigo e deixa reconectar;
-//   5. cancelar limpa a matriz e volta ao estado sem QR.
+//   5. cancelar limpa a matriz e volta ao estado sem QR;
+//   6. reabrir devolve o modo do vinculo ao seletor, e a marca `qr_expirou`
+//      da vista avisa que o QR na tela e outro.
 
 function matriz(tentativa: number) {
   return {
@@ -986,14 +991,14 @@ test('reabrir a tela com pareamento em andamento redesenha o QR', async ({ page 
   await expect(page.getByTestId('btn-canais-wa-cancelar')).toBeVisible();
 });
 
-test('iniciar manda numero e confirmacao de numero dedicado', async ({ page }) => {
+test('iniciar manda numero e modo escolhido, sem confirmoExterno', async ({ page }) => {
   await comPicker(page, {
     setup_canais_whatsapp_estado: [null],
-    setup_canais_whatsapp_iniciar: [vistaWa({ qr: matriz(2) })],
+    setup_canais_whatsapp_iniciar: [vistaWa({ qr: matriz(2), modo: 'dedicado' })],
   });
 
   await page.getByTestId('canais-wa-numero').fill('+55 11 98888-7777');
-  await page.getByTestId('canais-wa-confirmo-externo').check();
+  await page.getByTestId('canais-wa-modo').selectOption('dedicado');
   await page.getByTestId('btn-canais-wa-iniciar').click();
 
   await expect(page.getByTestId('canais-wa-status')).toContainText('2 de 4');
@@ -1005,8 +1010,54 @@ test('iniciar manda numero e confirmacao de numero dedicado', async ({ page }) =
   expect(chamada).toHaveLength(1);
   expect(chamada[0].args).toEqual({
     numero: '+55 11 98888-7777',
-    confirmoExterno: true,
+    modo: 'dedicado',
   });
+});
+
+test('sem modo escolhido a tela nao inicia o pareamento', async ({ page }) => {
+  await comPicker(page, { setup_canais_whatsapp_estado: [null] });
+
+  await page.getByTestId('canais-wa-numero').fill('+55 11 98888-7777');
+  await expect(page.getByTestId('canais-wa-modo')).toHaveValue('');
+  await page.getByTestId('btn-canais-wa-iniciar').click();
+
+  await expect(page.getByTestId('canais-wa-erro')).toBeVisible();
+  await expect(page.getByTestId('canais-wa-erro')).toContainText('próprio');
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+  );
+  expect(invokes.filter((i) => i.cmd === 'setup_canais_whatsapp_iniciar')).toHaveLength(0);
+});
+
+test('reabrir devolve o modo do vinculo ao seletor', async ({ page }) => {
+  await comPicker(page, { setup_canais_whatsapp_estado: [vistaWa({ modo: 'proprio' })] });
+
+  await expect(page.getByTestId('canais-wa')).toBeVisible();
+  await expect(page.getByTestId('canais-wa-modo')).toHaveValue('proprio');
+});
+
+test('QR que substitui um expirado avisa na tela, e o aviso some no QR seguinte', async ({ page }) => {
+  await comPicker(page, { setup_canais_whatsapp_estado: [vistaWa()] });
+  await expect(page.getByTestId('canais-wa-status')).toContainText('1 de 4');
+  await expect(page.getByTestId('canais-wa-status')).not.toContainText('expirou');
+
+  await page.evaluate((v) => {
+    (window as unknown as { __emit: (n: string, p: unknown) => void }).__emit(
+      'setup://wa-estado',
+      v,
+    );
+  }, vistaWa({ qr: matriz(2), qr_expirou: true }));
+  await expect(page.getByTestId('canais-wa-status')).toContainText('2 de 4');
+  await expect(page.getByTestId('canais-wa-status')).toContainText('expirou');
+
+  await page.evaluate((v) => {
+    (window as unknown as { __emit: (n: string, p: unknown) => void }).__emit(
+      'setup://wa-estado',
+      v,
+    );
+  }, vistaWa({ qr: matriz(3), qr_expirou: false }));
+  await expect(page.getByTestId('canais-wa-status')).toContainText('3 de 4');
+  await expect(page.getByTestId('canais-wa-status')).not.toContainText('expirou');
 });
 
 test('QR novo do sidecar redesenha a matriz sem reiniciar a tela', async ({ page }) => {
