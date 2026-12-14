@@ -63,14 +63,30 @@ pub struct Vista {
 /// Código estável do modo escolhido na tela (próprio/dedicado).
 ///
 /// A tela do Setup pede ao usuário a mesma decisão da tela
-/// [`crate::onboarding::Tela::ModoWhatsApp`] do assistente; o código é o que a
-/// casca grava junto da política de acesso, e por isso não muda com rename da
-/// variante.
+/// [`crate::onboarding::Tela::ModoWhatsApp`] do assistente; o código é o que
+/// trafega entre a tela e a casca, e por isso não muda com rename da variante.
+///
+/// No Setup o modo é, por enquanto, **só vista**: este caminho não aplica a
+/// política de acesso (quem a grava é `onboarding::args_aplicar_modo`, que o
+/// pareamento do Setup não chama). O canal segue na política padrão,
+/// fail-closed, até uma fatia aplicar o modo depois do `done`.
 pub fn codigo_de_modo(modo: Modo) -> &'static str {
     match modo {
         Modo::Proprio => "proprio",
         Modo::Dedicado => "dedicado",
     }
+}
+
+/// O inverso de [`codigo_de_modo`]: o modo que a tela mandou.
+///
+/// Mora aqui, e não na casca, para ser testado no CI junto do código que ele
+/// espelha. Valor desconhecido devolve `None` — a casca recusa o pedido em
+/// vez de escolher um modo em silêncio. Sem `trim` e sem dobra de caixa: o
+/// código é contrato, não texto digitado.
+pub fn modo_de_codigo(codigo: &str) -> Option<Modo> {
+    [Modo::Proprio, Modo::Dedicado]
+        .into_iter()
+        .find(|modo| codigo_de_modo(*modo) == codigo)
 }
 
 /// Código estável da fase do QR. Não depende do serde de [`FaseQr`], para um
@@ -139,8 +155,15 @@ impl Vinculo {
     /// prova anteriores **não** valem para o modo novo.
     ///
     /// Repetir o mesmo modo não desfaz nada. Em qualquer troca efetiva o
-    /// pareamento em andamento termina, para um evento atrasado do modo antigo
-    /// não reconectar por cima da escolha do usuário.
+    /// pareamento em andamento termina **neste contrato** (`ativo = false`):
+    /// enquanto ninguém chamar [`Self::iniciar`], evento atrasado do modo
+    /// antigo não reconecta por cima da escolha do usuário.
+    ///
+    /// O que isto **não** cobre: quem chama `trocar_modo` e `iniciar` em
+    /// seguida (é o que `setup_canais_whatsapp_iniciar` faz) reabre a janela,
+    /// e um `done` ainda no buffer do processo anterior seria aplicado ao
+    /// pareamento novo. Separar eventos por geração de processo é tarefa de
+    /// quem tem o processo — a casca —, e vale igual para troca de número.
     pub fn trocar_modo(&mut self, modo: Modo) {
         if self.modo == modo {
             return;

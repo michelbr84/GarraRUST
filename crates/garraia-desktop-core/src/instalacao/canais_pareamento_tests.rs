@@ -10,7 +10,9 @@
 //! * número inválido recusa antes de qualquer lado efeito.
 
 use crate::instalacao::canais::{Estado, Situacao, WHATSAPP};
-use crate::instalacao::canais_pareamento::{RecusaVinculo, Vinculo};
+use crate::instalacao::canais_pareamento::{
+    RecusaVinculo, Vinculo, codigo_de_modo, modo_de_codigo,
+};
 use crate::onboarding::{EventoNdjson, FaseQr, Modo};
 
 const NUMERO: &str = "+5511987654321";
@@ -273,10 +275,64 @@ fn vista_serializa_com_codigos_estaveis() {
     v.aplicar(&qr(1)).unwrap();
     let json = serde_json::to_value(v.vista()).expect("serializa");
     let obj = json.as_object().expect("objeto");
-    for chave in ["fase", "estado", "ativo", "numero", "codigo_falha", "qr"] {
+    for chave in [
+        "fase",
+        "estado",
+        "ativo",
+        "numero",
+        "codigo_falha",
+        "qr",
+        "modo",
+        "qr_expirou",
+    ] {
         assert!(obj.contains_key(chave), "campo {chave} ausente: {json}");
     }
     assert_eq!(obj["qr"]["tentativa"], 1);
+    // Os dois campos novos chegam à tela pelo JSON, não pelo campo Rust: um
+    // `rename`/`skip` do serde tem de reprovar aqui.
+    assert_eq!(obj["modo"], "proprio");
+    assert_eq!(obj["qr_expirou"], false);
+
+    v.aplicar(&qr_depois_de_expirar(2, true)).unwrap();
+    let json = serde_json::to_value(v.vista()).expect("serializa");
+    assert_eq!(json["qr_expirou"], true);
+}
+
+#[test]
+fn codigo_do_modo_vai_e_volta_e_valor_desconhecido_nao_vira_modo() {
+    for modo in [Modo::Proprio, Modo::Dedicado] {
+        assert_eq!(modo_de_codigo(codigo_de_modo(modo)), Some(modo));
+    }
+    // A casca recusa em vez de escolher: nada de caixa, espaço ou vazio
+    // virando um modo "parecido".
+    for estranho in ["", "Proprio", "DEDICADO", " proprio", "dedicado ", "outro"] {
+        assert_eq!(modo_de_codigo(estranho), None, "{estranho:?}");
+    }
+}
+
+#[test]
+fn marca_de_expiracao_nao_sobrevive_a_falha_nem_a_desconexao() {
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar();
+    v.aplicar(&qr_depois_de_expirar(2, true)).unwrap();
+    v.aplicar(&EventoNdjson::Error {
+        code: "session_timeout".to_owned(),
+        message: None,
+    })
+    .unwrap();
+    assert_eq!(v.vista().fase, "falhou");
+    assert!(
+        !v.vista().qr_expirou,
+        "pareamento que falhou nao segue avisando de QR expirado"
+    );
+
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar();
+    v.aplicar(&qr_depois_de_expirar(2, true)).unwrap();
+    v.desconectar();
+    let vista = v.vista();
+    assert!(!vista.qr_expirou, "desconectado nao carrega marca de QR");
+    assert!(vista.qr.is_none(), "desconectar nao deixa matriz na tela");
 }
 
 fn qr_depois_de_expirar(attempt: u32, previous_expired: bool) -> EventoNdjson {
@@ -358,4 +414,14 @@ fn trocar_de_modo_refaz_o_vinculo_porque_a_politica_muda() {
     assert_eq!(v.vista().numero, NUMERO);
     assert_eq!(v.estado(), Estado::Pendente);
     assert!(!v.ativo(), "trocar de modo nao deixa pareamento aberto");
+
+    // A matriz e a marca de expiracao sao do pareamento do modo antigo: a
+    // troca nao pode deixa-las na tela sob o modo novo.
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar();
+    v.aplicar(&qr_depois_de_expirar(2, true)).unwrap();
+    v.trocar_modo(Modo::Dedicado);
+    let vista = v.vista();
+    assert!(vista.qr.is_none(), "QR do modo antigo nao fica na tela");
+    assert!(!vista.qr_expirou);
 }

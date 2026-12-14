@@ -729,12 +729,10 @@ pub async fn setup_canais_whatsapp_iniciar(
 ) -> Result<canais_pareamento::Vista, String> {
     so_da_janela_do_setup(&window)?;
     // A tela pergunta a mesma decisão do assistente (próprio/dedicado). Um
-    // valor desconhecido é erro da tela, não escolha silenciosa.
-    let modo = match modo.as_str() {
-        "proprio" => garraia_desktop_core::onboarding::Modo::Proprio,
-        "dedicado" => garraia_desktop_core::onboarding::Modo::Dedicado,
-        outro => return Err(format!("modo de WhatsApp desconhecido: {outro}")),
-    };
+    // valor desconhecido é erro da tela, não escolha silenciosa. O mapa mora
+    // no core (`modo_de_codigo`), testado no CI contra `codigo_de_modo`.
+    let modo = canais_pareamento::modo_de_codigo(&modo)
+        .ok_or_else(|| format!("modo de WhatsApp desconhecido: {modo}"))?;
     // Valida o número ANTES de lançar processo: um erro de digitação não pode
     // abrir um pareamento órfão.
     let mut vinculo = canais_pareamento::Vinculo::novo(&numero, modo)
