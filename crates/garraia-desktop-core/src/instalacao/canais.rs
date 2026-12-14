@@ -631,6 +631,15 @@ impl Situacao {
         &self.canal
     }
 
+    /// Chat autorizado deste canal, depois do pareamento (`None` antes dele).
+    ///
+    /// É a fonte que o teste de conversa do Setup usa para comparar o chat da
+    /// evidência: sem vínculo não há chat autorizado, e o chamador não decide
+    /// esse valor (#2092 / revisão da #2199, item 1).
+    pub fn chat_vinculado(&self) -> Option<&str> {
+        self.vinculo.as_deref()
+    }
+
     /// Registra o chat vinculado. Devolve `false`, sem efeito, em canal pulado
     /// ou com chat vazio. Vínculo com **outro** chat derruba a prova anterior.
     ///

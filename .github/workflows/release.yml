@@ -1480,7 +1480,7 @@ jobs:
             --artefatos release-setup/artefatos \
             "${ASSINATURAS[@]}" \
             --evidencias "release-setup/evidencias-${VERSION}.json" \
-            --promessas "release-setup/promessas-${VERSION}.json" \
+            --promessas "release-setup/promessas-v${VERSION}.json" \
             --latest-json release/latest.json \
             --canal "${CANAL}" \
             --saida "release-setup/setup-${VERSION}.json"
