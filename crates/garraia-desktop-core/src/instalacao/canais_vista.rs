@@ -262,6 +262,7 @@ mod tests {
         assoc
             .registrar_start(
                 &crate::instalacao::canais::Inicio {
+                    update_id: 1,
                     codigo: "codigo-de-associacao-1234".into(),
                     usuario_id: 7,
                     chat_id: 7,
