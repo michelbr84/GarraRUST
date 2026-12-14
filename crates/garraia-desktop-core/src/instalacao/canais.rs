@@ -463,7 +463,10 @@ impl Associacao {
             return Err(ErroAssociacao::Esgotado);
         }
         let apresentado = inicio.codigo.trim();
-        if !codigo_confere(apresentado, &self.codigo) {
+        // Código guardado vazio nunca casa: sem esta guarda, um estado sem
+        // dono e sem código (que hoje nenhum construtor produz) associaria o
+        // primeiro `/start` nu que chegasse.
+        if self.codigo.is_empty() || !codigo_confere(apresentado, &self.codigo) {
             // `/start` sem payload (quem abriu o bot pela busca) não é
             // palpite: não gasta tentativa.
             if !apresentado.is_empty() {
@@ -478,7 +481,14 @@ impl Associacao {
     /// Associação já concluída restaurada do disco (#2091/S24): o dono vale e
     /// o código de pareamento não existe mais. Sem dono não se constrói — o
     /// documento persistido só existe depois de um `done` confirmado.
-    pub fn restaurada(bot: Bot, dono: Dono) -> Self {
+    ///
+    /// `pub(crate)` de propósito: este construtor cria um estado **já
+    /// autorizado** sem conferir nada. A única porta é
+    /// `canais_persistencia::associacao_do_documento`, que valida o privado
+    /// (`chat == usuário`, ids positivos) e o nome do bot antes de chamar.
+    /// Público, deixaria a casca montar um dono que `registrar_start` jamais
+    /// aceitaria.
+    pub(crate) fn restaurada(bot: Bot, dono: Dono) -> Self {
         Self {
             bot,
             codigo: String::new(),
