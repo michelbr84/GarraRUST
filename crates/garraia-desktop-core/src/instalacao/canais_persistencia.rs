@@ -44,6 +44,9 @@ pub enum ErroAssociacaoDisco {
     VersaoDesconhecida,
     #[error("documento de associacao invalido")]
     DocumentoInvalido,
+    /// O dono gravado é de outro bot (o token mudou desde o pareamento).
+    #[error("a associacao gravada e de outro bot")]
+    DeOutroBot,
     #[error("falha de disco ao tratar a associacao: {0}")]
     Io(String),
 }
@@ -133,6 +136,28 @@ pub fn ler_associacao(config_dir: &Path) -> Result<Option<Associacao>, ErroAssoc
     let doc: DocumentoAssociacao =
         serde_json::from_slice(&bytes).map_err(|_| ErroAssociacaoDisco::DocumentoInvalido)?;
     associacao_do_documento(&doc).map(Some)
+}
+
+/// A associação gravada **se ela for do bot que acabou de ser validado**.
+///
+/// Trocar o token do bot troca a instalação de bot: reaproveitar o dono do bot
+/// anterior mostraria "associado" sem ninguém ter conversado com o bot novo.
+/// A identidade é o `bot_id`; o `@usuario` pode mudar (rename) e a associação
+/// vale, com o nome atual para o link de reinício.
+pub fn associacao_do_bot(
+    config_dir: &Path,
+    bot_atual: &Bot,
+) -> Result<Option<Associacao>, ErroAssociacaoDisco> {
+    let Some(gravada) = ler_associacao(config_dir)? else {
+        return Ok(None);
+    };
+    if gravada.bot().id != bot_atual.id {
+        return Err(ErroAssociacaoDisco::DeOutroBot);
+    }
+    Ok(Some(Associacao::restaurada(
+        bot_atual.clone(),
+        gravada.dono().expect("associacao lida sempre tem dono"),
+    )))
 }
 
 #[cfg(test)]
