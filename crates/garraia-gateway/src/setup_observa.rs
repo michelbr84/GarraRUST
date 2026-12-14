@@ -147,7 +147,10 @@ mod tests {
         let ev = setup::ler_evidencia(dir.path())
             .expect("ler")
             .expect("evidencia gravada pelo turno");
-        assert_eq!(ev.chat, "5531999998888", "a evidencia usa o numero do vinculo");
+        assert_eq!(
+            ev.chat, "5531999998888",
+            "a evidencia usa o numero do vinculo"
+        );
         assert!(matches!(
             ev.desfecho,
             garraia_desktop_core::setup::conversa::Desfecho::Entregue { .. }
