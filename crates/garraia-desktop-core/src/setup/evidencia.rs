@@ -236,3 +236,105 @@ pub fn ler_evidencia(config_dir: &Path) -> Result<Option<EvidenciaGravada>, Erro
     evidencia.validar()?;
     Ok(Some(evidencia))
 }
+
+// ---------------------------------------------------------------------------
+// Produtor: o canal observa a resposta e grava
+// ---------------------------------------------------------------------------
+
+/// O que o canal viu chegando de volta do teste de conversa.
+///
+/// E o insumo do produtor: o chat e o canal de onde a resposta chegou, o
+/// identificador que ela ecoou e se o texto veio vazio. Nao carrega o texto da
+/// conversa nem o desfecho — quem decide o desfecho e
+/// [`conversa::desfecho_de_prova`], cruzando a prova de transporte com o eco.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Observacao {
+    /// Canal por onde a resposta chegou.
+    pub canal: Canal,
+    /// Chat que recebeu a resposta (identificador opaco do canal).
+    pub chat: String,
+    /// Identificador do teste ecoado na resposta, quando veio.
+    pub eco_do_id: Option<String>,
+    /// O modelo respondeu com texto vazio?
+    pub resposta_vazia: bool,
+}
+
+/// Por que uma observacao do canal nao virou evidencia.
+#[derive(Debug, thiserror::Error)]
+pub enum ErroObservacao {
+    /// A resposta chegou por outro canal que nao o do teste.
+    #[error("resposta do canal {recebido:?} com o teste no canal {esperado:?}")]
+    CanalDiferente {
+        /// Canal autorizado (do contexto do vinculo).
+        esperado: Canal,
+        /// Canal observado.
+        recebido: Canal,
+    },
+    /// A resposta chegou em outro chat: nao e o chat autorizado.
+    #[error("resposta no chat {recebido}, autorizado e {esperado}")]
+    ChatDiferente {
+        /// Chat autorizado (do vinculo).
+        esperado: String,
+        /// Chat observado.
+        recebido: String,
+    },
+    /// O documento montado nao passou na validacao ou o disco falhou; nada foi
+    /// gravado.
+    #[error(transparent)]
+    Evidencia(#[from] ErroEvidenciaDisco),
+}
+
+/// Grava a evidencia a partir do que o **canal** observou, e devolve o
+/// documento persistido.
+///
+/// Este e o produtor do arquivo: o canal chama depois de ver a resposta de
+/// volta, com a prova de transporte do proprio canal e o contexto derivado do
+/// vinculo (`conversa::contexto_para_teste_do_vinculo_gravado`). Duas recusas
+/// antes de qualquer escrita, para a resposta de outro chat ou de outro canal
+/// nao concluir um teste que nao aconteceu:
+///
+/// - canal observado diferente do contexto → [`ErroObservacao::CanalDiferente`];
+/// - chat observado diferente do autorizado → [`ErroObservacao::ChatDiferente`].
+///
+/// Prova incompleta ou sem eco **e** uma observacao: grava `SemResposta` /
+/// `RespostaSemCorrelacao` para o aceite ver que o teste nao concluiu.
+pub fn registrar_observacao(
+    config_dir: &Path,
+    ctx: &conversa::Contexto,
+    id_teste: &str,
+    prova: &crate::instalacao::canais::Prova,
+    observacao: &Observacao,
+) -> Result<EvidenciaGravada, ErroObservacao> {
+    if observacao.canal != ctx.canal {
+        return Err(ErroObservacao::CanalDiferente {
+            esperado: ctx.canal,
+            recebido: observacao.canal,
+        });
+    }
+    let chat = observacao.chat.trim();
+    if chat != ctx.chat.trim() {
+        return Err(ErroObservacao::ChatDiferente {
+            esperado: ctx.chat.clone(),
+            recebido: observacao.chat.clone(),
+        });
+    }
+    let desfecho = conversa::desfecho_de_prova(
+        prova,
+        observacao.eco_do_id.as_deref(),
+        observacao.resposta_vazia,
+    );
+    let evidencia = EvidenciaGravada::novo(
+        id_teste,
+        ctx.canal,
+        chat,
+        &ctx.backend,
+        &ctx.versao_programa,
+        &ctx.instalacao,
+        &ctx.revisao_config,
+        ctx.agora,
+        desfecho,
+    )
+    .map_err(ErroEvidenciaDisco::Invalido)?;
+    gravar_evidencia(config_dir, &evidencia)?;
+    Ok(evidencia)
+}

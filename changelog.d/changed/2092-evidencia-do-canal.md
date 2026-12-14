@@ -9,4 +9,8 @@
   texto, token nem nome: só identificadores opacos e metadados, validados antes
   e depois de tocar o disco (só Telegram/WhatsApp, id no formato do teste,
   identificadores limpos e dentro do teto), e a gravação é atômica como a do
-  checkpoint — recusa não toca no arquivo anterior.
+  checkpoint — recusa não toca no arquivo anterior. O produtor
+  (`setup::evidencia::registrar_observacao`) recebe do canal o que ele viu de
+  volta (canal, chat, eco do identificador, resposta vazia) e a prova de
+  transporte, recusa resposta de outro chat/canal antes de escrever e grava o
+  desfecho que `conversa::desfecho_de_prova` decide.
