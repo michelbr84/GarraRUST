@@ -25,7 +25,7 @@
 
 use serde::Serialize;
 
-use crate::onboarding::{EventoNdjson, FaseQr, normalizar_numero};
+use crate::onboarding::{EventoNdjson, FaseQr, Modo, normalizar_numero};
 
 use super::canais::{Estado, Situacao, WHATSAPP};
 use super::canais_vista::codigo_de_estado;
@@ -55,7 +55,22 @@ pub struct Vista {
     pub ativo: bool,
     pub numero: String,
     pub estado: &'static str,
+    pub modo: &'static str,
+    pub qr_expirou: bool,
     pub qr: Option<MatrizQr>,
+}
+
+/// Código estável do modo escolhido na tela (próprio/dedicado).
+///
+/// A tela do Setup pede ao usuário a mesma decisão da tela
+/// [`crate::onboarding::Tela::ModoWhatsApp`] do assistente; o código é o que a
+/// casca grava junto da política de acesso, e por isso não muda com rename da
+/// variante.
+pub fn codigo_de_modo(modo: Modo) -> &'static str {
+    match modo {
+        Modo::Proprio => "proprio",
+        Modo::Dedicado => "dedicado",
+    }
 }
 
 /// Código estável da fase do QR. Não depende do serde de [`FaseQr`], para um
@@ -87,26 +102,55 @@ pub enum RecusaVinculo {
 pub struct Vinculo {
     situacao: Situacao,
     numero: String,
+    modo: Modo,
     fase: FaseQr,
     ativo: bool,
     qr: Option<MatrizQr>,
+    qr_expirou: bool,
 }
 
 impl Vinculo {
-    /// Cria o vínculo a partir do número pessoal informado na tela.
+    /// Cria o vínculo a partir do número informado na tela e do modo escolhido
+    /// ([`Modo::Proprio`] ou [`Modo::Dedicado`]).
     ///
-    /// O número passa pela normalização do onboarding (só dígitos, 6 a 15);
-    /// um valor inválido é recusado **antes** de qualquer efeito, para a tela
+    /// O número passa pela normalização do onboarding (só dígitos, 6 a 15); um
+    /// valor inválido é recusado **antes** de qualquer efeito, para a tela
     /// poder mostrar o erro sem ter iniciado um pareamento.
-    pub fn novo(numero: &str) -> Result<Self, String> {
+    pub fn novo(numero: &str, modo: Modo) -> Result<Self, String> {
         let numero = normalizar_numero(numero)?;
         Ok(Self {
             situacao: Situacao::escolhido(WHATSAPP),
             numero,
+            modo,
             fase: FaseQr::Conectando,
             ativo: false,
             qr: None,
+            qr_expirou: false,
         })
+    }
+
+    /// Modo escolhido na tela (próprio/dedicado).
+    pub fn modo(&self) -> Modo {
+        self.modo
+    }
+
+    /// Troca o modo na tela. O número passa a ter outro papel (próprio x
+    /// dedicado) e a política de acesso que o acompanha é outra: o vínculo e a
+    /// prova anteriores **não** valem para o modo novo.
+    ///
+    /// Repetir o mesmo modo não desfaz nada. Em qualquer troca efetiva o
+    /// pareamento em andamento termina, para um evento atrasado do modo antigo
+    /// não reconectar por cima da escolha do usuário.
+    pub fn trocar_modo(&mut self, modo: Modo) {
+        if self.modo == modo {
+            return;
+        }
+        self.modo = modo;
+        self.situacao.desconectar();
+        self.ativo = false;
+        self.fase = FaseQr::Conectando;
+        self.qr = None;
+        self.qr_expirou = false;
     }
 
     /// Começa (ou reinicia) um pareamento. O vínculo anterior, se houver, é
@@ -115,6 +159,7 @@ impl Vinculo {
         self.fase = FaseQr::Conectando;
         self.ativo = true;
         self.qr = None;
+        self.qr_expirou = false;
     }
 
     /// Cancela o pareamento em andamento. Um vínculo já concluído permanece.
@@ -123,6 +168,7 @@ impl Vinculo {
     pub fn cancelar(&mut self) {
         self.ativo = false;
         self.qr = None;
+        self.qr_expirou = false;
     }
 
     /// Aplica uma linha NDJSON do sidecar.
@@ -139,6 +185,7 @@ impl Vinculo {
         if let EventoNdjson::Qr {
             attempt,
             max_attempts,
+            previous_expired,
             width,
             modules,
             ..
@@ -150,6 +197,10 @@ impl Vinculo {
                 largura: *width,
                 modulos: modules.clone(),
             });
+            // Marca da tentativa anterior; o QR novo (`previous_expired:
+            // false`) limpa a marca para a tela não avisar de uma expiração
+            // que já foi resolvida.
+            self.qr_expirou = *previous_expired;
         }
         let Some(fase) = evento.fase() else {
             return Ok(());
@@ -160,6 +211,7 @@ impl Vinculo {
                 // O pareamento terminou; o `done` é o último evento útil.
                 self.ativo = false;
                 self.qr = None;
+                self.qr_expirou = false;
                 if !self.situacao.conectar(&self.numero) {
                     return Err(RecusaVinculo::CanalNaoEscolhido);
                 }
@@ -168,10 +220,12 @@ impl Vinculo {
                 // Sem vínculo novo. Um vínculo anterior fica como estava.
                 self.ativo = false;
                 self.qr = None;
+                self.qr_expirou = false;
             }
             FaseQr::Conectando | FaseQr::Autenticado => {
                 // Fora do QR não há matriz a desenhar.
                 self.qr = None;
+                self.qr_expirou = false;
             }
             FaseQr::AguardandoQr { .. } => {}
         }
@@ -184,6 +238,8 @@ impl Vinculo {
     pub fn desconectar(&mut self) {
         self.situacao.desconectar();
         self.ativo = false;
+        self.qr = None;
+        self.qr_expirou = false;
     }
 
     /// Fase corrente do QR.
@@ -203,6 +259,8 @@ impl Vinculo {
             ativo: self.ativo,
             numero: self.numero.clone(),
             estado: codigo_de_estado(self.estado()),
+            modo: codigo_de_modo(self.modo),
+            qr_expirou: self.qr_expirou,
             qr: self.qr.clone(),
         }
     }
