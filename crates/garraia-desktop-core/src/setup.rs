@@ -71,6 +71,12 @@ pub use vinculo::{
     arquivo_vinculo, gravar_vinculo, ler_vinculo,
 };
 
+pub mod evidencia;
+pub use evidencia::{
+    ARQUIVO_EVIDENCIA, ErroEvidencia, ErroEvidenciaDisco, EvidenciaGravada, TEXTO_MAX_CHARS,
+    VERSAO_EVIDENCIA, arquivo_evidencia, gravar_evidencia, ler_evidencia,
+};
+
 mod escolhas;
 pub use escolhas::{
     ARQUIVO_ESCOLHAS, Backend, Campo, Canal, ConfigEfetiva, Destino, ErroEscolha,
@@ -1128,6 +1134,10 @@ mod assistente_tests;
 #[cfg(test)]
 #[path = "setup/conversa_tests.rs"]
 mod conversa_tests;
+
+#[cfg(test)]
+#[path = "setup/evidencia_tests.rs"]
+mod evidencia_tests;
 
 #[cfg(test)]
 #[path = "setup/selo_tests.rs"]

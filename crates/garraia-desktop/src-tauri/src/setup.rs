@@ -88,6 +88,15 @@ pub fn vinculo_gravar_em(dir: &Path, vinculo: &setup::VinculoGravado) -> Result<
     setup::gravar_vinculo(dir, vinculo).map_err(|e| format!("gravar vinculo do Setup: {e}"))
 }
 
+/// Lê a evidência do teste de conversa que o **canal** observou e gravou.
+///
+/// `Ok(None)` = o canal ainda não observou resposta para um teste. A casca não
+/// aceita desfecho vindo da tela: a prova é lida do fato persistido, e a
+/// webview não tem como forjar `Entregue` nem o eco do identificador (#2092).
+pub fn evidencia_ler_em(dir: &Path) -> Result<Option<setup::EvidenciaGravada>, String> {
+    setup::ler_evidencia(dir).map_err(|e| format!("ler evidencia do teste de conversa: {e}"))
+}
+
 // ── Janela ──────────────────────────────────────────────────────────────────
 
 /// Rótulo da janela do Setup. Casa com `windows` em `capabilities/setup.json`
@@ -609,19 +618,21 @@ pub struct ResultadoConversa {
     pub canal: String,
 }
 
-/// Valida a evidencia do teste de conversa e persiste o checkpoint.
+/// Valida a evidência do teste de conversa e persiste o checkpoint.
 ///
 /// Regras que a casca **nao** decide: o core confere canal, chat autorizado,
 /// backend/modelo, versao, identidade da instalacao, revisao da configuracao,
 /// validade e eco do identificador (`conversa::verificar`). O chat autorizado
 /// **nao vem da tela**: vem do vinculo que este mesmo modulo persistiu depois
 /// do pareamento do WhatsApp ou do `/start` do dono (#2092, item 1 da revisao
-/// da #2199). Sem vinculo gravado o teste recusa. Aqui so se monta o contexto
-/// com fatos reais e se grava o checkpoint depois do aceite; recusa nao toca
-/// no disco. O convite e consumido apenas no sucesso (uso unico).
+/// da #2199). Sem vinculo gravado o teste recusa. A evidencia tambem **nao vem
+/// da tela**: o canal a grava ao observar a resposta, e aqui ela e lida do
+/// disco — a webview nao tem como declarar `Entregue` (#2092). Sem evidencia
+/// gravada o teste recusa por ausencia. Aqui so se monta o contexto com fatos
+/// reais e se grava o checkpoint depois do aceite; recusa nao toca no disco. O
+/// convite e consumido apenas no sucesso (uso unico).
 pub fn conversa_validar_em(
     dir: &Path,
-    ev: &conversa::EvidenciaConversa,
     versao_programa: &str,
     agora: u64,
 ) -> Result<ResultadoConversa, String> {
@@ -630,6 +641,11 @@ pub fn conversa_validar_em(
     let vinculo = vinculo_ler_em(dir)?.ok_or_else(|| {
         "o Setup nao tem vinculo do canal gravado; refaca o pareamento antes do teste".to_string()
     })?;
+    let evidencia = evidencia_ler_em(dir)?.ok_or_else(|| {
+        "o canal ainda nao observou a resposta do teste; envie a mensagem com o identificador e aguarde a resposta".to_string()
+    })?;
+    let ev = evidencia.para_conversa();
+
     let instalacao = selo::identidade_com(dir, &Uuid::new_v4().simple().to_string())
         .map_err(|e| format!("identidade da instalacao: {e}"))?;
     let ctx = conversa::contexto_para_teste_do_vinculo_gravado(
@@ -655,7 +671,7 @@ pub fn conversa_validar_em(
             .map_err(|e| format!("iniciar o teste de conversa: {e}"))?;
     }
     setup
-        .validar_teste_conversa(ev, &ctx)
+        .validar_teste_conversa(&ev, &ctx)
         .map_err(|e| format!("teste de conversa nao provado: {e}"))?;
     // Uso unico: so consome depois de a evidencia valer.
     convites(|r| r.consumir(&ev.id_teste, agora))
@@ -668,21 +684,21 @@ pub fn conversa_validar_em(
     })
 }
 
-/// Comando da tela: valida a evidencia com a versao que o gateway reporta.
+/// Comando da tela: valida a evidência que o canal gravou, com a versão que o
+/// gateway reporta.
 ///
 /// Versao desconhecida recusa: sem ela a evidencia nao se amarra ao programa
 /// que executou o teste, e "sem versao" nao pode passar por "mesma versao".
-/// O chat autorizado vem do vinculo persistido, nunca da tela (#2092).
+/// Nem o chat autorizado nem o desfecho vem da tela: o chat sai do vinculo
+/// persistido e a evidencia do arquivo que o canal gravou (#2092).
 #[tauri::command]
-pub async fn setup_conversa_validar(
-    evidencia: conversa::EvidenciaConversa,
-) -> Result<ResultadoConversa, String> {
+pub async fn setup_conversa_validar() -> Result<ResultadoConversa, String> {
     let saude = crate::onboarding::gateway_saude().await;
     let versao = saude.versao.ok_or_else(|| {
         "o gateway nao respondeu com a versao; teste de conversa recusado".to_string()
     })?;
     let dir = dir_do_produto();
-    conversa_validar_em(&dir, &evidencia, &versao, agora_segundos())
+    conversa_validar_em(&dir, &versao, agora_segundos())
 }
 
 // ── WhatsApp na tela de canais (#2091, S89) ─────────────────────────────────
