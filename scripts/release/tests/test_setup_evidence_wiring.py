@@ -13,6 +13,7 @@ ou depois do manifesto) ou quando engole a falha com `|| true`.
 
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -94,7 +95,15 @@ class LigacaoDoGeradorDeEvidencias(unittest.TestCase):
         passos = [s for s in _passos() if GERADOR in _script(s)]
         self.assertEqual(len(passos), 1, "o gerador deve aparecer em um unico passo")
         corpo = _script(passos[0])
-        self.assertIn("0.6.0", corpo, "a serie < 0.6.0 nao deve rodar o gerador")
+        # A guarda real e o literal do compare de versao (`sort -V`), nao a
+        # mencao "0.6.0" no comentario/echo: trocar o piso por outro valor
+        # faria a serie antiga rodar o gerador sem o teste perceber.
+        piso = re.search(
+            r"printf '%s\\n([0-9][0-9.]*)\\n' \"\$VERSION\" \| sort -V \| head -1",
+            corpo,
+        )
+        self.assertIsNotNone(piso, "passo do gerador sem compare de versao (sort -V)")
+        self.assertEqual(piso.group(1), "0.6.0", "o piso da serie tem de ser 0.6.0")
         self.assertIn("exit 0", corpo, "a serie antiga sai sem gerar evidencias")
 
 
