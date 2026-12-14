@@ -13,12 +13,17 @@
 //!   seguido de troca de codigo que falha depois;
 //! * parâmetro repetido e ambiguo: escolher um deles seria adivinhar;
 //! * o `code` e decodificado **uma** vez (decodificar duas vezes troca um
-//!   `%2F` literal por `/`).
+//!   `%2F` literal por `/`);
+//! * a troca do `code` por chave tem corpo e resposta com contrato: erro no
+//!   corpo, status fora de `2xx`, chave vazia ou resposta ambigua sao recusa.
 //!
 //! Nada aqui abre socket, janela ou arquivo: a funcao e pura, e por isso roda
 //! em qualquer um dos tres sistemas no CI.
 
+use std::fmt;
+
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 /// Motivo pelo qual o retorno do login nao pode ser aceito.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -41,6 +46,24 @@ pub enum ErroOauth {
     /// O mesmo parametro apareceu duas vezes.
     #[error("retorno ambiguo: parametro repetido")]
     CallbackAmbiguo,
+    /// O `code` veio vazio ou com caractere de controle.
+    #[error("code do retorno invalido")]
+    CodigoInvalido,
+    /// O provedor recusou a troca do `code` (ou respondeu erro no corpo).
+    #[error("o provedor recusou a troca do code: {motivo}")]
+    TrocaRecusada {
+        /// Mensagem do provedor (`error.message`, `error` ou o status HTTP).
+        motivo: String,
+    },
+    /// Resposta da troca sem `key`.
+    #[error("resposta da troca sem chave")]
+    SemChave,
+    /// `key` com espaco ou caractere de controle — nao e chave utilizavel.
+    #[error("chave devolvida pelo provedor invalida")]
+    ChaveInvalida,
+    /// Corpo da troca fora do contrato (nao e JSON ou e ambiguo).
+    #[error("resposta da troca fora do contrato")]
+    RespostaInvalida,
 }
 
 /// Tamanho minimo do `code_verifier` (RFC 7636 §4.1).
@@ -170,5 +193,121 @@ pub fn ler_callback(query: &str, state_esperado: &str) -> Result<String, ErroOau
     match code {
         Some(c) if !c.is_empty() => Ok(c),
         _ => Err(ErroOauth::SemCodigo),
+    }
+}
+
+/// Teto do corpo lido da resposta da troca: a resposta oficial e um JSON
+/// pequeno (`{"key": "..."}`); um corpo maior que isso nao e contrato.
+pub const RESPOSTA_TROCA_MAX: usize = 16 * 1024;
+
+/// A chave devolvida pelo provedor, sem expor o valor em `Debug`.
+///
+/// A chave e zerada na memoria quando este valor sai de escopo; `Debug` mostra
+/// so que ha chave, porque um `{:?}` acidental (log, `panic!`, mensagem de
+/// erro) nao pode imprimi-la.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChaveDoProvedor {
+    chave: Zeroizing<String>,
+}
+
+impl ChaveDoProvedor {
+    /// A chave, para a casca gravar no armazenamento protegido (S04).
+    pub fn chave(&self) -> &str {
+        self.chave.as_str()
+    }
+}
+
+impl fmt::Debug for ChaveDoProvedor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChaveDoProvedor")
+            .field("chave", &"[redigida]")
+            .finish()
+    }
+}
+
+/// Monta o corpo JSON da troca do `code` por chave.
+///
+/// Contrato oficial do OpenRouter (verificado em 2026-12-14):
+/// `POST https://openrouter.ai/api/v1/auth/keys` com
+/// `{code, code_verifier, code_challenge_method: "S256"}`. Quem faz o POST e a
+/// casca; aqui so mora a forma do corpo — um verifier fora do RFC 7636 seria
+/// recusado pelo provedor depois de o navegador fechar, sem mensagem util.
+pub fn corpo_troca(code: &str, verifier: &str) -> Result<String, ErroOauth> {
+    validar_verifier(verifier)?;
+    let code = code.trim();
+    if code.is_empty() || code.chars().any(char::is_control) {
+        return Err(ErroOauth::CodigoInvalido);
+    }
+    // `serde_json` escapa aspas/barra invertida: o corpo continua sendo JSON
+    // valido mesmo que o `code` tenha vindo com caracteres especiais da URL.
+    let corpo = serde_json::json!({
+        "code": code,
+        "code_verifier": verifier,
+        "code_challenge_method": "S256",
+    });
+    serde_json::to_string(&corpo).map_err(|_| ErroOauth::RespostaInvalida)
+}
+
+/// Interpreta a resposta da troca: so `2xx` com `{"key": "<chave>"}` e sucesso.
+///
+/// Regras travadas pelos testes: status fora de `2xx` e recusa (com o motivo
+/// do corpo quando houver); erro no corpo com status `200` tambem e recusa;
+/// `key` ausente/vazia ou com espaco/controle nao e chave; `key` e `error`
+/// juntos sao ambiguos e recusados.
+pub fn ler_resposta_troca(status: u16, corpo: &str) -> Result<ChaveDoProvedor, ErroOauth> {
+    let json: Option<serde_json::Value> = serde_json::from_str(corpo).ok();
+
+    if !(200..=299).contains(&status) {
+        let motivo = json
+            .as_ref()
+            .and_then(mensagem_de_erro)
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        return Err(ErroOauth::TrocaRecusada { motivo });
+    }
+
+    let json = json.ok_or(ErroOauth::RespostaInvalida)?;
+    let tem_erro = json.get("error").is_some_and(|e| !e.is_null());
+    let chave = json.get("key").and_then(|k| k.as_str());
+
+    match (chave, tem_erro) {
+        // Corpo declarando erro e chave ao mesmo tempo: escolher a chave seria
+        // adivinhar qual dos dois o provedor quis dizer.
+        (Some(_), true) => Err(ErroOauth::RespostaInvalida),
+        (None, true) => Err(ErroOauth::TrocaRecusada {
+            motivo: mensagem_de_erro(&json).unwrap_or_else(|| "erro no corpo".to_string()),
+        }),
+        (None, false) => Err(ErroOauth::SemChave),
+        (Some(k), false) => {
+            let k = k.trim();
+            if k.is_empty() {
+                return Err(ErroOauth::SemChave);
+            }
+            if k.chars().any(|c| c.is_control() || c.is_whitespace()) {
+                return Err(ErroOauth::ChaveInvalida);
+            }
+            Ok(ChaveDoProvedor {
+                chave: Zeroizing::new(k.to_string()),
+            })
+        }
+    }
+}
+
+/// Extrai a mensagem de erro de um corpo JSON do provedor.
+///
+/// Aceita `error` como string (`"invalid_verifier"`) ou objeto
+/// (`{"message": "invalid code", "code": 403}`), sem ecoar o corpo inteiro —
+/// o corpo pode conter dados que nao devem chegar a webview.
+fn mensagem_de_erro(json: &serde_json::Value) -> Option<String> {
+    let erro = json.get("error")?;
+    if erro.is_null() {
+        return None;
+    }
+    if let Some(texto) = erro.as_str() {
+        return Some(texto.to_string());
+    }
+    let mensagem = erro.get("message").and_then(|m| m.as_str())?;
+    match erro.get("code").and_then(|c| c.as_u64()) {
+        Some(codigo) => Some(format!("{mensagem} (code {codigo})")),
+        None => Some(mensagem.to_string()),
     }
 }

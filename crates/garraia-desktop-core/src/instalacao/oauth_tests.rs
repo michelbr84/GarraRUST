@@ -118,3 +118,168 @@ fn code_e_porcentagem_decodificado_uma_vez() {
         "a%2Fb"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Troca do `code` por chave (#2089, S06) — contrato oficial do OpenRouter:
+// POST https://openrouter.ai/api/v1/auth/keys, JSON
+// {code, code_verifier, code_challenge_method: "S256"} -> {"key": "..."}.
+// ---------------------------------------------------------------------------
+
+use super::oauth::{ChaveDoProvedor, corpo_troca, ler_resposta_troca};
+
+#[test]
+fn corpo_troca_bate_o_contrato_oficial_do_openrouter() {
+    let corpo = corpo_troca("codigo-123", VERIFIER_RFC).expect("troca valida");
+    let json: serde_json::Value = serde_json::from_str(&corpo).expect("JSON valido");
+    assert_eq!(json["code"], "codigo-123");
+    assert_eq!(json["code_verifier"], VERIFIER_RFC);
+    assert_eq!(json["code_challenge_method"], "S256");
+    // O provedor recebe exatamente estes tres campos: um quarto campo seria
+    // contrato inventado.
+    assert_eq!(json.as_object().expect("objeto").len(), 3);
+}
+
+#[test]
+fn corpo_troca_escapa_code_para_json_valido() {
+    // O `code` vem de uma URL; se ele trouxer aspas ou barra invertida, o
+    // corpo tem de continuar sendo JSON valido e devolver o mesmo valor.
+    let code = "a\"b\\c";
+    let corpo = corpo_troca(code, VERIFIER_RFC).expect("troca valida");
+    let json: serde_json::Value = serde_json::from_str(&corpo).expect("JSON valido");
+    assert_eq!(json["code"], code);
+}
+
+#[test]
+fn corpo_troca_recusa_verifier_fora_do_protocolo() {
+    // Mandar um verifier que o provedor nao reconhece troca falha adiantada
+    // por falha silenciosa depois do navegador fechar.
+    assert_eq!(
+        corpo_troca("codigo-123", "curto"),
+        Err(ErroOauth::VerifierInvalido)
+    );
+}
+
+#[test]
+fn corpo_troca_recusa_code_vazio() {
+    assert_eq!(
+        corpo_troca("", VERIFIER_RFC),
+        Err(ErroOauth::CodigoInvalido)
+    );
+    assert_eq!(
+        corpo_troca("   ", VERIFIER_RFC),
+        Err(ErroOauth::CodigoInvalido)
+    );
+    // Quebra de linha/controle no code tambem e recusada, nao enviada.
+    assert_eq!(
+        corpo_troca("a\nb", VERIFIER_RFC),
+        Err(ErroOauth::CodigoInvalido)
+    );
+}
+
+#[test]
+fn resposta_com_chave_e_aceita() {
+    let chave = ler_resposta_troca(200, r#"{"key":"sk-or-v1-abc123"}"#).expect("resposta valida");
+    assert_eq!(chave.chave(), "sk-or-v1-abc123");
+}
+
+#[test]
+fn chave_nao_aparece_em_debug() {
+    // A chave e um segredo: um `{:?}` acidental (log, panic, mensagem de erro)
+    // nao pode imprimi-la.
+    let chave = ler_resposta_troca(200, r#"{"key":"sk-or-v1-segredo"}"#).expect("resposta valida");
+    let debug = format!("{chave:?}");
+    assert!(
+        !debug.contains("sk-or-v1-segredo"),
+        "Debug vazou a chave: {debug}"
+    );
+}
+
+#[test]
+fn resposta_sem_chave_e_recusada() {
+    assert_eq!(
+        ler_resposta_troca(200, r#"{"ok":true}"#),
+        Err(ErroOauth::SemChave)
+    );
+    assert_eq!(
+        ler_resposta_troca(200, r#"{"key":""}"#),
+        Err(ErroOauth::SemChave)
+    );
+    assert_eq!(
+        ler_resposta_troca(200, r#"{"key":"   "}"#),
+        Err(ErroOauth::SemChave)
+    );
+}
+
+#[test]
+fn chave_com_caractere_de_controle_e_recusada() {
+    // Chave com espaco ou controle (colada/corrompida) nao e chave: gravar
+    // isso faria o runtime autenticar com lixo.
+    assert_eq!(
+        ler_resposta_troca(200, r#"{"key":"sk-or 123"}"#),
+        Err(ErroOauth::ChaveInvalida)
+    );
+    assert_eq!(
+        ler_resposta_troca(200, r#"{"key":"sk-or\n123"}"#),
+        Err(ErroOauth::ChaveInvalida)
+    );
+}
+
+#[test]
+fn resposta_nao_json_e_recusada() {
+    assert_eq!(
+        ler_resposta_troca(200, "<html>oops</html>"),
+        Err(ErroOauth::RespostaInvalida)
+    );
+    assert_eq!(
+        ler_resposta_troca(200, ""),
+        Err(ErroOauth::RespostaInvalida)
+    );
+}
+
+#[test]
+fn status_nao_2xx_e_recusado_com_motivo_do_corpo() {
+    let erro = ler_resposta_troca(403, r#"{"error":{"message":"invalid code","code":403}}"#);
+    match erro {
+        Err(ErroOauth::TrocaRecusada { motivo }) => {
+            assert!(motivo.contains("invalid code"), "motivo: {motivo}");
+        }
+        outro => panic!("403 deveria ser TrocaRecusada, veio {outro:?}"),
+    }
+    // Sem corpo legivel o motivo ainda diz o status, sem inventar sucesso.
+    match ler_resposta_troca(500, "") {
+        Err(ErroOauth::TrocaRecusada { motivo }) => assert!(motivo.contains("500"), "{motivo}"),
+        outro => panic!("500 deveria ser TrocaRecusada, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn erro_no_corpo_com_status_200_nao_e_sucesso() {
+    // Alguns gateways respondem 200 com o erro no corpo: sem esta guarda a
+    // casca seguiria como autenticada sem chave nenhuma.
+    match ler_resposta_troca(200, r#"{"error":"invalid_verifier"}"#) {
+        Err(ErroOauth::TrocaRecusada { motivo }) => {
+            assert!(motivo.contains("invalid_verifier"), "motivo: {motivo}");
+        }
+        outro => panic!("erro no corpo deveria ser TrocaRecusada, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn chave_e_erro_juntos_sao_resposta_ambigua() {
+    // Nao escolher a chave quando o corpo tambem declara erro.
+    assert_eq!(
+        ler_resposta_troca(200, r#"{"key":"sk-or-v1-x","error":"consumed"}"#),
+        Err(ErroOauth::RespostaInvalida)
+    );
+}
+
+#[test]
+fn chave_do_provedor_e_comparavel_sem_expor_o_valor() {
+    // PartialEq pelo valor e util nos testes da casca; o Debug continua redigido.
+    let a = ler_resposta_troca(200, r#"{"key":"sk-or-v1-abc"}"#).expect("ok");
+    let b = ler_resposta_troca(200, r#"{"key":"sk-or-v1-abc"}"#).expect("ok");
+    let c = ler_resposta_troca(200, r#"{"key":"sk-or-v1-outra"}"#).expect("ok");
+    assert_eq!(a, b);
+    assert_ne!(a, c);
+    let _: Option<&ChaveDoProvedor> = None;
+}
