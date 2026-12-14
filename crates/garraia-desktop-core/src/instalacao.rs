@@ -407,6 +407,8 @@ mod callback_tests;
 #[cfg(test)]
 mod canais_prova_tests;
 #[cfg(test)]
+mod canais_pulso_tests;
+#[cfg(test)]
 mod canais_tests;
 #[cfg(test)]
 mod canais_updates_tests;

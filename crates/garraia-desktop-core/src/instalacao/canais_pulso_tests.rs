@@ -1,0 +1,233 @@
+//! Pulsação da associação do Telegram no Setup (#2091, S08).
+//!
+//! A casca consulta o lote `getUpdates` de tempos em tempos; o core decide o
+//! que a tela mostra depois de cada lote. O que se prova aqui: o `/start`
+//! certo associa uma única vez, código errado não promove ninguém, prazo e
+//! tentativas encerram a espera, dono repetindo é idempotente, e o pedido do
+//! lote não vaza o token nem aceita espera/offset fora da faixa.
+
+use super::canais::*;
+
+const BOT_ID: i64 = 4242;
+const CODIGO: &str = "k7Qp2x9Zasese-teste_01";
+const T0: u64 = 1_000;
+
+fn bot() -> Bot {
+    Bot {
+        id: BOT_ID,
+        usuario: "garra_teste_bot".to_owned(),
+    }
+}
+
+fn associacao() -> Associacao {
+    Associacao::aguardar(bot(), CODIGO, T0).unwrap()
+}
+
+fn inicio(update_id: i64, codigo: &str, usuario_id: i64) -> Inicio {
+    Inicio {
+        update_id,
+        codigo: codigo.to_owned(),
+        usuario_id,
+        chat_id: usuario_id,
+        chat_privado: true,
+        remetente_e_bot: false,
+    }
+}
+
+#[test]
+fn start_certo_associa_e_a_pulsacao_seguinte_e_idempotente() {
+    let mut assoc = associacao();
+    let certo = inicio(11, CODIGO, 7001);
+    assert_eq!(
+        pulsar(&mut assoc, std::slice::from_ref(&certo), T0 + 5),
+        ResultadoDaPulsacao::Associado(Dono {
+            usuario_id: 7001,
+            chat_id: 7001
+        })
+    );
+    // O lote seguinte costuma repetir o mesmo update antes do offset avançar:
+    // não é uma segunda associação nem um erro para a tela.
+    assert_eq!(
+        pulsar(&mut assoc, &[certo], T0 + 6),
+        ResultadoDaPulsacao::Associado(Dono {
+            usuario_id: 7001,
+            chat_id: 7001
+        })
+    );
+    assert_eq!(assoc.dono().unwrap().usuario_id, 7001);
+}
+
+#[test]
+fn codigo_errado_nao_associa_e_mantem_a_espera() {
+    let mut assoc = associacao();
+    assert_eq!(
+        pulsar(
+            &mut assoc,
+            &[inicio(12, "outro-codigo-qualquer-01", 7001)],
+            T0 + 5
+        ),
+        ResultadoDaPulsacao::Aguardando
+    );
+    assert!(assoc.dono().is_none(), "codigo errado nao promove ninguem");
+    // Com o código certo depois do erro, a associação ainda acontece.
+    assert!(matches!(
+        pulsar(&mut assoc, &[inicio(13, CODIGO, 7001)], T0 + 6),
+        ResultadoDaPulsacao::Associado(d) if d.usuario_id == 7001
+    ));
+}
+
+#[test]
+fn prazo_vencido_encerra_a_espera_mesmo_com_codigo_certo() {
+    let mut assoc = associacao();
+    assert_eq!(
+        pulsar(
+            &mut assoc,
+            &[inicio(14, CODIGO, 7001)],
+            T0 + PRAZO_ASSOCIACAO_S
+        ),
+        ResultadoDaPulsacao::Encerrada(ErroAssociacao::Expirado)
+    );
+    assert!(assoc.dono().is_none());
+}
+
+#[test]
+fn lote_vazio_apos_o_prazo_encerra_a_espera() {
+    let mut assoc = associacao();
+    assert_eq!(
+        pulsar(&mut assoc, &[], T0 + PRAZO_ASSOCIACAO_S + 1),
+        ResultadoDaPulsacao::Encerrada(ErroAssociacao::Expirado),
+        "sem update nenhum a tela ainda precisa saber que o codigo morreu"
+    );
+}
+
+#[test]
+fn tentativas_esgotadas_encerram_a_espera() {
+    let mut assoc = associacao();
+    // As primeiras tentativas erradas só consomem o teto; a que fecha o teto
+    // já devolve o terminal, para a tela pedir outro código na hora.
+    for update_id in 20..20 + i64::from(TENTATIVAS_MAX) - 1 {
+        assert_eq!(
+            pulsar(
+                &mut assoc,
+                &[inicio(update_id, "codigo-errado-0123456", 7001)],
+                T0 + 5
+            ),
+            ResultadoDaPulsacao::Aguardando
+        );
+    }
+    assert_eq!(
+        pulsar(
+            &mut assoc,
+            &[inicio(
+                20 + i64::from(TENTATIVAS_MAX) - 1,
+                "codigo-errado-0123456",
+                7001
+            )],
+            T0 + 5
+        ),
+        ResultadoDaPulsacao::Encerrada(ErroAssociacao::Esgotado)
+    );
+    // Depois do teto, nem o código certo associa.
+    assert_eq!(
+        pulsar(&mut assoc, &[inicio(30, CODIGO, 7001)], T0 + 6),
+        ResultadoDaPulsacao::Encerrada(ErroAssociacao::Esgotado)
+    );
+    assert!(assoc.dono().is_none());
+}
+
+#[test]
+fn pulsacao_com_dono_ja_associado_nao_troca_de_dono() {
+    let mut assoc = associacao();
+    pulsar(&mut assoc, &[inicio(31, CODIGO, 7001)], T0 + 5);
+    let resultado = pulsar(&mut assoc, &[inicio(32, CODIGO, 9002)], T0 + 6);
+    assert!(
+        matches!(resultado, ResultadoDaPulsacao::Associado(d) if d.usuario_id == 7001),
+        "um segundo usuario nao herda o vinculo: {resultado:?}"
+    );
+}
+
+#[test]
+fn proximo_offset_avanca_alem_do_maior_update_id() {
+    let inicios = [inicio(11, CODIGO, 7001), inicio(14, "x", 7001)];
+    assert_eq!(proximo_offset(11, &inicios), 15);
+    // Lote vazio não regride o offset que a casca já tinha.
+    assert_eq!(proximo_offset(15, &[]), 15);
+}
+
+#[test]
+fn pedido_de_atualizacoes_limita_offset_e_espera() {
+    let token = format!("{BOT_ID}:abcdefghijklmnopqrstuvwxyzABCDEFG");
+    let pedido = pedido_atualizacoes(&token, -4, 9_999).expect("token valido");
+    assert_eq!(pedido.offset(), 0, "offset negativo nao pode ser enviado");
+    assert_eq!(pedido.espera_s(), ESPERA_MAX_S, "espera tem teto");
+    assert!(pedido.url().contains("offset=0"));
+    assert!(pedido.url().contains(&format!("timeout={ESPERA_MAX_S}")));
+    assert!(pedido.url().starts_with("https://api.telegram.org/bot"));
+    assert!(pedido.url().contains("/getUpdates?offset=0"));
+}
+
+#[test]
+fn pedido_de_atualizacoes_nao_vaza_o_token_no_debug() {
+    let token = format!("{BOT_ID}:abcdefghijklmnopqrstuvwxyzABCDEFG");
+    let pedido = pedido_atualizacoes(&token, 15, 10).expect("token valido");
+    let texto = format!("{pedido:?}");
+    assert!(
+        !texto.contains("abcdefghijklmnopqrstuvwxyz"),
+        "Debug do pedido nao pode expor o token: {texto}"
+    );
+    assert!(texto.contains("15"), "offset continua visivel: {texto}");
+}
+
+#[test]
+fn token_invalido_nao_monta_pedido_de_atualizacoes() {
+    assert_eq!(
+        pedido_atualizacoes("nao-e-token", 0, 10),
+        Err(ErroToken::FormatoInvalido)
+    );
+}
+
+#[test]
+fn leitura_usa_o_transporte_e_devolve_os_inicios() {
+    struct Fixo {
+        url_vista: std::cell::RefCell<Vec<String>>,
+    }
+    impl TransporteTelegram for Fixo {
+        fn obter(&self, url: &str) -> Result<(u16, String), String> {
+            self.url_vista.borrow_mut().push(url.to_owned());
+            Ok((
+                200,
+                r#"{"ok":true,"result":[{"update_id":40,"message":{
+                    "from":{"id":7001,"is_bot":false},
+                    "chat":{"id":7001,"type":"private"},
+                    "text":"/start k7Qp2x9Zasese-teste_01"}}]}"#
+                    .to_owned(),
+            ))
+        }
+    }
+    let token = format!("{BOT_ID}:abcdefghijklmnopqrstuvwxyzABCDEFG");
+    let pedido = pedido_atualizacoes(&token, 40, 1).expect("token valido");
+    let transporte = Fixo {
+        url_vista: std::cell::RefCell::new(Vec::new()),
+    };
+    let inicios = ler_atualizacoes(&pedido, "garra_teste_bot", &transporte).expect("lote valido");
+    assert_eq!(inicios.len(), 1);
+    assert_eq!(inicios[0].update_id, 40);
+    assert_eq!(inicios[0].codigo, CODIGO);
+    assert_eq!(transporte.url_vista.borrow().len(), 1, "uma requisicao");
+}
+
+#[test]
+fn falha_de_rede_na_leitura_do_lote_nao_entrega_inicios() {
+    struct Fora;
+    impl TransporteTelegram for Fora {
+        fn obter(&self, _url: &str) -> Result<(u16, String), String> {
+            Err("timeout".to_owned())
+        }
+    }
+    let token = format!("{BOT_ID}:abcdefghijklmnopqrstuvwxyzABCDEFG");
+    let pedido = pedido_atualizacoes(&token, 0, 1).expect("token valido");
+    assert!(matches!(
+        ler_atualizacoes(&pedido, "garra_teste_bot", &Fora),
+        Err(ErroLeituraAtualizacoes::Rede(_))
+    ));
+}
