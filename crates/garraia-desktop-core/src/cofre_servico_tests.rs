@@ -315,3 +315,47 @@ fn integracao_chaveiro_real_ida_e_volta() {
         "item de teste tem de sumir do chaveiro"
     );
 }
+
+/// Sem backend conectado a fabrica nao inventa cofre: responde `Ausente` e
+/// toda operacao falha com `Indisponivel` — nunca cai para texto aberto.
+#[test]
+fn fabrica_sem_backend_devolve_indisponivel() {
+    let mut c = crate::cofre_servico::cofre_com(|| None);
+    assert_eq!(c.estado(), EstadoCofre::Ausente);
+    let alvo = alvo_api();
+    let indisponivel = |e: ErroCofre| {
+        e == ErroCofre::Indisponivel {
+            estado: EstadoCofre::Ausente,
+        }
+    };
+    assert!(indisponivel(c.ler(&alvo).unwrap_err()));
+    assert!(indisponivel(
+        c.gravar(&alvo, Segredo::novo("sk")).unwrap_err()
+    ));
+    assert!(indisponivel(c.apagar(&alvo).unwrap_err()));
+}
+
+/// Com backend conectado a fabrica entrega o cofre de producao sobre aquele
+/// transporte (aqui, o falso): grava, le e apaga pelo mesmo caminho do binario.
+#[test]
+fn fabrica_com_backend_entrega_cofre_sobre_o_transporte() {
+    let mut c = crate::cofre_servico::cofre_com(|| {
+        Some(Box::new(Falso::com_estado(EstadoColecao::Aberta)) as Box<dyn Transporte>)
+    });
+    assert_eq!(c.estado(), EstadoCofre::Disponivel);
+    let alvo = alvo_api();
+    c.gravar(&alvo, Segredo::novo("valor")).unwrap();
+    assert_eq!(c.ler(&alvo).unwrap().unwrap().expor(), "valor");
+    c.apagar(&alvo).unwrap();
+    assert!(c.ler(&alvo).unwrap().is_none());
+}
+
+/// Backend conectado mas colecao trancada: a fabrica propaga `Bloqueado`, que
+/// e o estado que libera o desbloqueio grafico na UI — nao `Disponivel`.
+#[test]
+fn fabrica_com_backend_trancado_devolve_bloqueado() {
+    let c = crate::cofre_servico::cofre_com(|| {
+        Some(Box::new(Falso::com_estado(EstadoColecao::Trancada)) as Box<dyn Transporte>)
+    });
+    assert_eq!(c.estado(), EstadoCofre::Bloqueado);
+}

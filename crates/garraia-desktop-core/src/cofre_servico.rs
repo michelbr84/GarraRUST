@@ -253,18 +253,70 @@ impl Cofre for CofreIndisponivel {
     }
 }
 
+impl Transporte for Box<dyn Transporte> {
+    fn estado_colecao(&mut self) -> Result<EstadoColecao, Falha> {
+        (**self).estado_colecao()
+    }
+
+    fn buscar(&mut self, atributos: &[(String, String)]) -> Result<Vec<ItemId>, Falha> {
+        (**self).buscar(atributos)
+    }
+
+    fn obter(&mut self, item: &ItemId) -> Result<String, Falha> {
+        (**self).obter(item)
+    }
+
+    fn criar(
+        &mut self,
+        atributos: &[(String, String)],
+        rotulo: &str,
+        valor: &str,
+        substituir: Option<&ItemId>,
+    ) -> Result<ItemId, Falha> {
+        (**self).criar(atributos, rotulo, valor, substituir)
+    }
+
+    fn apagar(&mut self, item: &ItemId) -> Result<(), Falha> {
+        (**self).apagar(item)
+    }
+
+    fn desbloquear(&mut self) -> Result<(), Falha> {
+        (**self).desbloquear()
+    }
+}
+
+/// Conector do transporte do alvo atual: `Some` quando existe backend de
+/// chaveiro, `None` quando nao ha sessao D-Bus/servico.
+pub fn conectar_transporte() -> Option<Box<dyn Transporte>> {
+    #[cfg(target_os = "linux")]
+    {
+        dbus::Dbus::conectar().map(|d| Box::new(d) as Box<dyn Transporte>)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// Monta o cofre do alvo a partir de um conector de transporte.
+///
+/// O binario usa [`conectar_transporte`]; os testes injetam um transporte falso
+/// ou `None` para provar que a fabrica (a) escolhe o cofre do servico quando o
+/// backend responde e (b) devolve [`CofreIndisponivel`] — nunca texto aberto —
+/// quando ele falta.
+pub fn cofre_com(conector: impl FnOnce() -> Option<Box<dyn Transporte>>) -> Box<dyn Cofre> {
+    match conector() {
+        Some(transporte) => Box::new(CofreSecretService::novo(transporte)),
+        None => Box::new(CofreIndisponivel),
+    }
+}
+
 /// Cofre do sistema no alvo atual.
 ///
 /// Linux: Secret Service via D-Bus. Demais alvos: [`CofreIndisponivel`] ate o
 /// adaptador da plataforma existir (#2087 segue aberta).
 pub fn cofre_do_sistema() -> Box<dyn Cofre> {
-    #[cfg(target_os = "linux")]
-    {
-        if let Some(transporte) = dbus::Dbus::conectar() {
-            return Box::new(CofreSecretService::novo(transporte));
-        }
-    }
-    Box::new(CofreIndisponivel)
+    cofre_com(conectar_transporte)
 }
 
 #[cfg(target_os = "linux")]
