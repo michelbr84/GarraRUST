@@ -128,12 +128,16 @@ def _ler_relatorio(caminho: Path) -> dict:
     return dados
 
 
-def _hash_de_artefato(nome: object, artefatos: Path, origem: str) -> str:
+def artefato_no_staging(nome: object, artefatos: Path) -> Path:
+    """Caminho do artefato citado, ou `ErroEvidencia` se ele nao e do staging.
+
+    Regra unica de quem cita (emissor) e de quem mede (gerador): o nome e dado,
+    entao so vale o nome simples de um arquivo do proprio staging. Caminho
+    absoluto, `..` ou subdiretorio fariam medir (e publicar o hash de) um
+    arquivo de fora do diretorio.
+    """
     if not isinstance(nome, str) or not nome:
-        raise ErroEvidencia(f"relatorio '{origem}': nome de artefato invalido")
-    # O nome vem do relatorio, que e dado: so vale o nome simples de um arquivo
-    # do proprio staging. Caminho absoluto, `..` ou subdiretorio fariam o
-    # gerador medir (e publicar o hash de) um arquivo de fora do diretorio.
+        raise ErroEvidencia("nome de artefato invalido")
     if (
         nome in (".", "..")
         or "/" in nome
@@ -142,15 +146,23 @@ def _hash_de_artefato(nome: object, artefatos: Path, origem: str) -> str:
         or Path(nome).name != nome
     ):
         raise ErroEvidencia(
-            f"relatorio '{origem}' cita artefato '{nome}': so vale o nome simples "
-            "de um arquivo do staging, sem diretorio"
+            f"artefato '{nome}': so vale o nome simples de um arquivo do staging, "
+            "sem diretorio"
         )
-    caminho = artefatos / nome
+    caminho = Path(artefatos) / nome
     if not caminho.is_file() or caminho.is_symlink():
         raise ErroEvidencia(
-            f"relatorio '{origem}' cita artefato '{nome}' que nao esta no staging; "
+            f"artefato '{nome}' nao esta no staging; "
             "evidencia de pacote inexistente nao vale"
         )
+    return caminho
+
+
+def _hash_de_artefato(nome: object, artefatos: Path, origem: str) -> str:
+    try:
+        caminho = artefato_no_staging(nome, artefatos)
+    except ErroEvidencia as exc:
+        raise ErroEvidencia(f"relatorio '{origem}': {exc}") from None
     return _sha256(caminho)
 
 

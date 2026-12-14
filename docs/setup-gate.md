@@ -138,17 +138,58 @@ Saída `0` quando passa; `1` listando um bloqueio por linha, no formato
 `CODIGO: detalhe`. O relatório imprime códigos e alvos — nunca identidade de
 assinatura, token ou caminho privado.
 
+## Como registrar a evidência real
+
+As evidências por plataforma (`instalacao-limpa`, `atualizacao`) e as gerais
+(`idiomas`, `modalidades`, `canais`, `retomada`) vêm de **execuções reais** em
+máquina/VM limpa. Job de build do CI não produz instalação: um `cargo tauri
+build` verde não instala nada, então nenhum job de build grava esse relatório.
+
+Quem executa o teste de aceite grava o relatório com o emissor — sem editar
+JSON à mão e já validado contra a matriz:
+
+```bash
+python3 scripts/release/setup_evidence_report.py \
+  --commit <sha40> \
+  --matriz release-setup/matriz-v0.6.0.json \
+  --artefatos release-setup/artefatos \
+  --saida evidencias-brutos/windows-instalacao.json \
+  --tipo instalacao-limpa --plataforma windows --status success \
+  --artefato Garra_0.6.0_x64-setup.exe \
+  --detalhe "VM limpa Windows 11 23H2; wizard completo"
+```
+
+O emissor recusa, **antes de gravar**: SHA que não é o inteiro de 40 hex,
+tipo fora da matriz para aquela plataforma (ou tipo de plataforma sem
+`--plataforma`), artefato que não é o nome simples de um arquivo do diretório
+encenado (caminho, `..` e symlink recusam, pela mesma regra do gerador),
+evidência geral que cita artefato, `idiomas`/`modalidades`/`canais` sem
+`--cobertura`, `--status` fora de `success`/`failure`/`skipped`, `--saida` que
+não termina em `.json` e `--saida` que já existe (substituir um relatório
+gravado pede `--forcar`). O status é o resultado **real**: uma falha é
+gravada como falha e quem reprova é o gerador/portão — o emissor não converte
+falha em sucesso. Saída `0` grava; `1` entrada não sustenta a evidência;
+`2` ambiente ilegível (matriz ausente ou malformada, diretório de artefatos
+inexistente).
+
+Depois, `setup_evidence.py` compõe `evidencias-<versao>.json` a partir desses
+relatórios medindo o sha256 dos pacotes no staging encenado.
+
 ## Estado da implementação
 
 O portão, o gerador do manifesto, o staging e o dispatch de staging (input
 `publish` desmarcado por padrão: constrói e roda o portão sem criar tag nem
-Release) estão na `main` e cobertos por `scripts/release/tests`.
+Release) estão na `main` e cobertos por `scripts/release/tests`. A geração de
+evidências (`setup_evidence.py`) e o emissor de relatórios
+(`setup_evidence_report.py`) também estão entregues com testes.
 
 **Bloqueio conhecido da 0.6.0, não resolvido aqui:** o run lê a evidência de
-`release-setup/evidencias-<versao>.json`, exige `commit` igual ao SHA do próprio
-commit do tag e não há passo, script ou template que produza esse arquivo — um
-arquivo versionado nesse commit não pode carregar o SHA dele mesmo. Enquanto a
-fonte de evidência não for definida, o passo do manifesto derruba staging e
-publicação antes do portão. Registro e opções:
+`release-setup/evidencias-<versao>.json` e exige `commit` igual ao SHA do próprio
+commit do tag — um arquivo versionado nesse commit não pode carregar o SHA dele
+mesmo. O `setup_evidence.py` compõe esse arquivo dentro do run, mas nenhum passo
+do `release.yml` o chama ainda, e a evidência física (assinatura Windows/Apple,
+instalação em máquina limpa e upgrade real em cada plataforma) não existe.
+Enquanto isso, o passo do manifesto derruba staging e publicação antes do
+portão — por desenho. Registro e opções:
 [#2096](https://github.com/michelbr84/GarraRUST/issues/2096#issuecomment-7676172319).
 Nenhuma tag ou publicação é autorizada por este documento.
