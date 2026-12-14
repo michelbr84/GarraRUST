@@ -32,6 +32,7 @@ fn dono() -> Dono {
 
 fn inicio(codigo: &str, usuario_id: i64) -> Inicio {
     Inicio {
+        update_id: 1,
         codigo: codigo.to_owned(),
         usuario_id,
         chat_id: usuario_id,
@@ -168,6 +169,27 @@ fn ids_que_nao_formam_privado_nao_restauram() {
         Err(ErroAssociacaoDisco::DocumentoInvalido),
         "id não positivo não é dono"
     );
+
+    for bot_id in [0, -1] {
+        let mut doc = documento_da_associacao(&associada()).expect("documento");
+        doc.bot_id = bot_id;
+        assert_eq!(
+            associacao_do_documento(&doc),
+            Err(ErroAssociacaoDisco::DocumentoInvalido),
+            "bot de id {bot_id} não existe no Telegram"
+        );
+    }
+}
+
+#[test]
+fn associacao_viva_ja_concluida_tambem_nao_convida_com_o_codigo() {
+    // `associada()` passou pelo `/start` de verdade: o código ainda está na
+    // struct, mas já não vale. O link é só a conversa do bot.
+    let viva = associada();
+    assert!(viva.dono().is_some());
+    let link = viva.link_de_inicio();
+    assert!(!link.contains("?start="), "codigo morto no link: {link}");
+    assert!(link.starts_with("https://t.me/"));
 }
 
 #[test]
@@ -230,8 +252,14 @@ fn assinatura_de_restaurada_nao_expoe_codigo() {
     let restaurada = Associacao::restaurada(bot(), dono());
     let debug = format!("{restaurada:?}");
     assert!(
-        !debug.contains("codigo_bom"),
-        "Debug nunca imprime código: {debug}"
+        debug.contains("<redigido>"),
+        "o campo do código sai redigido, não ausente: {debug}"
+    );
+    // A associação viva guarda o código de verdade: é ela que prova a redação.
+    let viva = format!("{:?}", associada());
+    assert!(
+        !viva.contains("associacao_teste_01ABCDEF"),
+        "Debug nunca imprime código: {viva}"
     );
     assert_eq!(restaurada.dono(), Some(dono()));
     // Sem código pendente, nenhum `/start` com payload casa — e o dono segue.

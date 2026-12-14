@@ -154,10 +154,12 @@ pub fn associacao_do_bot(
     if gravada.bot().id != bot_atual.id {
         return Err(ErroAssociacaoDisco::DeOutroBot);
     }
-    Ok(Some(Associacao::restaurada(
-        bot_atual.clone(),
-        gravada.dono().expect("associacao lida sempre tem dono"),
-    )))
+    // `ler_associacao` so devolve associacao com dono; se um dia nao devolver,
+    // e documento invalido, nao panico (regra 4 do CLAUDE.md).
+    let Some(dono) = gravada.dono() else {
+        return Err(ErroAssociacaoDisco::DocumentoInvalido);
+    };
+    Ok(Some(Associacao::restaurada(bot_atual.clone(), dono)))
 }
 
 #[cfg(test)]
