@@ -196,16 +196,21 @@ pub fn ler_callback(query: &str, state_esperado: &str) -> Result<String, ErroOau
     }
 }
 
-/// Teto do corpo lido da resposta da troca: a resposta oficial e um JSON
-/// pequeno (`{"key": "..."}`); um corpo maior que isso nao e contrato.
+/// Teto do corpo da resposta da troca: a resposta oficial e um JSON pequeno
+/// (`{"key": "..."}`); um corpo maior que isso nao e contrato, e
+/// [`ler_resposta_troca`] o recusa sem interpretar.
 pub const RESPOSTA_TROCA_MAX: usize = 16 * 1024;
+
+/// Teto do motivo de recusa que sai para a casca (e dali para a tela).
+pub const MOTIVO_TROCA_MAX: usize = 200;
 
 /// A chave devolvida pelo provedor, sem expor o valor em `Debug`.
 ///
-/// A chave e zerada na memoria quando este valor sai de escopo; `Debug` mostra
-/// so que ha chave, porque um `{:?}` acidental (log, `panic!`, mensagem de
-/// erro) nao pode imprimi-la.
-#[derive(Clone, PartialEq, Eq)]
+/// A copia guardada aqui e zerada quando este valor sai de escopo (o corpo
+/// HTTP de onde ela veio e de quem o leu — a casca); `Debug` mostra so que ha
+/// chave, porque um `{:?}` acidental (log, `panic!`, mensagem de erro) nao
+/// pode imprimi-la. Sem `Clone`: cada copia seria mais um buffer a zerar.
+#[derive(PartialEq, Eq)]
 pub struct ChaveDoProvedor {
     chave: Zeroizing<String>,
 }
@@ -245,7 +250,7 @@ pub fn corpo_troca(code: &str, verifier: &str) -> Result<String, ErroOauth> {
         "code_verifier": verifier,
         "code_challenge_method": "S256",
     });
-    serde_json::to_string(&corpo).map_err(|_| ErroOauth::RespostaInvalida)
+    Ok(corpo.to_string())
 }
 
 /// Interpreta a resposta da troca: so `2xx` com `{"key": "<chave>"}` e sucesso.
@@ -255,6 +260,9 @@ pub fn corpo_troca(code: &str, verifier: &str) -> Result<String, ErroOauth> {
 /// `key` ausente/vazia ou com espaco/controle nao e chave; `key` e `error`
 /// juntos sao ambiguos e recusados.
 pub fn ler_resposta_troca(status: u16, corpo: &str) -> Result<ChaveDoProvedor, ErroOauth> {
+    if corpo.len() > RESPOSTA_TROCA_MAX {
+        return Err(ErroOauth::RespostaInvalida);
+    }
     let json: Option<serde_json::Value> = serde_json::from_str(corpo).ok();
 
     if !(200..=299).contains(&status) {
@@ -296,18 +304,30 @@ pub fn ler_resposta_troca(status: u16, corpo: &str) -> Result<ChaveDoProvedor, E
 ///
 /// Aceita `error` como string (`"invalid_verifier"`) ou objeto
 /// (`{"message": "invalid code", "code": 403}`), sem ecoar o corpo inteiro —
-/// o corpo pode conter dados que nao devem chegar a webview.
+/// o corpo pode conter dados que nao devem chegar a webview. O texto vem de
+/// fora: sai sem caractere de controle e cortado em [`MOTIVO_TROCA_MAX`]. A
+/// casca continua obrigada a exibi-lo como texto, nunca como HTML.
 fn mensagem_de_erro(json: &serde_json::Value) -> Option<String> {
     let erro = json.get("error")?;
     if erro.is_null() {
         return None;
     }
     if let Some(texto) = erro.as_str() {
-        return Some(texto.to_string());
+        return Some(motivo_limpo(texto));
     }
-    let mensagem = erro.get("message").and_then(|m| m.as_str())?;
+    let mensagem = motivo_limpo(erro.get("message").and_then(|m| m.as_str())?);
     match erro.get("code").and_then(|c| c.as_u64()) {
         Some(codigo) => Some(format!("{mensagem} (code {codigo})")),
-        None => Some(mensagem.to_string()),
+        None => Some(mensagem),
     }
+}
+
+/// Texto do provedor sem controles e com no maximo [`MOTIVO_TROCA_MAX`]
+/// caracteres.
+fn motivo_limpo(texto: &str) -> String {
+    texto
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MOTIVO_TROCA_MAX)
+        .collect()
 }

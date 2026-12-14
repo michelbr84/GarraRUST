@@ -125,7 +125,7 @@ fn code_e_porcentagem_decodificado_uma_vez() {
 // {code, code_verifier, code_challenge_method: "S256"} -> {"key": "..."}.
 // ---------------------------------------------------------------------------
 
-use super::oauth::{ChaveDoProvedor, corpo_troca, ler_resposta_troca};
+use super::oauth::{MOTIVO_TROCA_MAX, RESPOSTA_TROCA_MAX, corpo_troca, ler_resposta_troca};
 
 #[test]
 fn corpo_troca_bate_o_contrato_oficial_do_openrouter() {
@@ -281,5 +281,41 @@ fn chave_do_provedor_e_comparavel_sem_expor_o_valor() {
     let c = ler_resposta_troca(200, r#"{"key":"sk-or-v1-outra"}"#).expect("ok");
     assert_eq!(a, b);
     assert_ne!(a, c);
-    let _: Option<&ChaveDoProvedor> = None;
+}
+
+#[test]
+fn corpo_acima_do_teto_e_recusado_sem_interpretar() {
+    // JSON valido e com chave, mas maior que o contrato: nao vira sucesso.
+    let enchimento = "x".repeat(RESPOSTA_TROCA_MAX);
+    let corpo = format!(r#"{{"key":"sk-or-v1-abc","lixo":"{enchimento}"}}"#);
+    assert_eq!(
+        ler_resposta_troca(200, &corpo),
+        Err(ErroOauth::RespostaInvalida)
+    );
+    assert_eq!(
+        ler_resposta_troca(400, &corpo),
+        Err(ErroOauth::RespostaInvalida)
+    );
+}
+
+#[test]
+fn motivo_do_provedor_sai_cortado_e_sem_controle() {
+    let longo = "Z".repeat(5000);
+    let corpo = format!(r#"{{"error":"linha1\nlinha2\u0007{longo}"}}"#);
+    match ler_resposta_troca(400, &corpo) {
+        Err(ErroOauth::TrocaRecusada { motivo }) => {
+            assert_eq!(motivo.chars().count(), MOTIVO_TROCA_MAX);
+            assert!(!motivo.chars().any(char::is_control), "{motivo:?}");
+            assert!(motivo.starts_with("linha1linha2Z"), "{motivo:?}");
+        }
+        outro => panic!("esperava TrocaRecusada, veio {outro:?}"),
+    }
+    let objeto = format!(r#"{{"error":{{"message":"{longo}","code":403}}}}"#);
+    match ler_resposta_troca(200, &objeto) {
+        Err(ErroOauth::TrocaRecusada { motivo }) => {
+            assert!(motivo.ends_with(" (code 403)"), "{motivo:?}");
+            assert!(motivo.chars().count() <= MOTIVO_TROCA_MAX + 11);
+        }
+        outro => panic!("esperava TrocaRecusada, veio {outro:?}"),
+    }
 }
