@@ -140,15 +140,20 @@ assinatura, token ou caminho privado.
 
 ## Estado da implementação
 
-O portão, o gerador do manifesto, o staging e o dispatch de staging (input
+O portão, o gerador do manifesto, o staging, o dispatch de staging (input
 `publish` desmarcado por padrão: constrói e roda o portão sem criar tag nem
-Release) estão na `main` e cobertos por `scripts/release/tests`.
+Release) e o gerador de evidências (`setup_evidence.py`, #2231) estão na `main`
+e cobertos por `scripts/release/tests`.
 
-**Bloqueio conhecido da 0.6.0, não resolvido aqui:** o run lê a evidência de
-`release-setup/evidencias-<versao>.json`, exige `commit` igual ao SHA do próprio
-commit do tag e não há passo, script ou template que produza esse arquivo — um
-arquivo versionado nesse commit não pode carregar o SHA dele mesmo. Enquanto a
-fonte de evidência não for definida, o passo do manifesto derruba staging e
-publicação antes do portão. Registro e opções:
-[#2096](https://github.com/michelbr84/GarraRUST/issues/2096#issuecomment-7676172319).
-Nenhuma tag ou publicação é autorizada por este documento.
+Com esta PR, o `release.yml` executa, para versões `>= 0.6.0`, staging dos
+pacotes → geração de `release-setup/evidencias-<versao>.json` a partir de
+`evidencias-brutos/` → manifesto → portão, nessa ordem e antes da publicação.
+Um teste de fiação lê o próprio workflow e reprova passo ausente, caminho
+divergente do consumido pelo manifesto, ordem trocada e falha engolida.
+
+O que **não** está entregue é a evidência física (assinatura Windows/Apple,
+instalação em máquina limpa e upgrade real em cada plataforma): os relatórios
+por plataforma são escritos pelo emissor (`setup_evidence_report.py`, PR #2232)
+a partir de execuções reais; sem eles em `evidencias-brutos/` o gerador reprova
+e a 0.6.0 não publica — por desenho. Nenhuma tag ou publicação é autorizada por
+este documento.
