@@ -1,0 +1,1 @@
+- **Erro de rede do Telegram no Garra Setup nao repete o token do bot (#2091).** A mensagem que o transporte devolve passa a sair do core com o token trocado por `<redigido>`, no `getMe` e no `getUpdates`: cliente HTTP costuma repetir a URL no erro, e a URL do Telegram carrega o token no caminho.
