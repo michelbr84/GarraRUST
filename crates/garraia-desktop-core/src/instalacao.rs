@@ -409,6 +409,8 @@ mod canais_prova_tests;
 #[cfg(test)]
 mod canais_tests;
 #[cfg(test)]
+mod canais_updates_tests;
+#[cfg(test)]
 mod catalogo_tests;
 #[cfg(test)]
 mod download_tests;

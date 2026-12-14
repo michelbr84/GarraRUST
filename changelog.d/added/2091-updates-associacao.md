@@ -1,0 +1,1 @@
+- Setup (#2091): o lote `getUpdates` do Telegram agora vira `/start` tipado no core (`inicios_das_atualizacoes`): comando de outro bot, post de canal, mensagem editada e texto comum são ignorados; grupo e remetente bot chegam marcados para a associação recusar, e o código nunca aparece em erro.

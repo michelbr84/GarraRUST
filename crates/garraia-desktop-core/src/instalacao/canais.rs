@@ -289,6 +289,95 @@ pub fn verificar_bot<T: TransporteTelegram>(
 }
 
 // ---------------------------------------------------------------------------
+// Telegram: leitura do lote `getUpdates`
+// ---------------------------------------------------------------------------
+
+/// Por que o lote de atualizações não pôde ser lido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ErroAtualizacoes {
+    /// O Telegram não respondeu `200`.
+    #[error("o Telegram nao devolveu 200 ao lote de atualizacoes")]
+    Status,
+    /// Corpo que não é o envelope esperado (JSON inválido ou sem `result`).
+    #[error("o lote de atualizacoes nao veio no formato esperado")]
+    Formato,
+    /// O Telegram respondeu `ok: false` (token inválido, bot bloqueado…).
+    #[error("o Telegram recusou o lote de atualizacoes")]
+    Recusa,
+}
+
+/// Lê um lote `getUpdates` e devolve só os `/start` endereçados a este bot.
+///
+/// O lote traz todo tipo de atualização; aqui só `message.text` que **começa**
+/// com `/start` ou `/start@<usuario_do_bot>` vira [`Inicio`]. Comando de outro
+/// bot, mensagem editada, post de canal, texto comum e update sem remetente ou
+/// chat são ignorados — não viram tentativa nem contam para o teto de erros.
+///
+/// O que a casca leria errado sozinha fica preso no contrato: chat de grupo
+/// chega com `chat_privado == false` e remetente bot com `remetente_e_bot`,
+/// para a [`Associacao::registrar_start`] recusar — nunca o contrário. O
+/// código do `/start` sem argumento é `""` (tentativa que a associação conta);
+/// nada do texto é ecoado em erro, porque carrega o código.
+pub fn inicios_das_atualizacoes(
+    usuario_do_bot: &str,
+    status: u16,
+    corpo: &str,
+) -> Result<Vec<Inicio>, ErroAtualizacoes> {
+    if status != 200 {
+        return Err(ErroAtualizacoes::Status);
+    }
+    let raiz: serde_json::Value =
+        serde_json::from_str(corpo).map_err(|_| ErroAtualizacoes::Formato)?;
+    let envelope = raiz.as_object().ok_or(ErroAtualizacoes::Formato)?;
+    match envelope.get("ok").and_then(|v| v.as_bool()) {
+        Some(true) => {}
+        Some(false) => return Err(ErroAtualizacoes::Recusa),
+        None => return Err(ErroAtualizacoes::Formato),
+    }
+    let atualizacoes = envelope
+        .get("result")
+        .and_then(|v| v.as_array())
+        .ok_or(ErroAtualizacoes::Formato)?;
+    let mut inicios = Vec::new();
+    for atualizacao in atualizacoes {
+        if let Some(mensagem) = atualizacao.get("message")
+            && let Some(inicio) = inicio_da_mensagem(usuario_do_bot, mensagem)
+        {
+            inicios.push(inicio);
+        }
+    }
+    Ok(inicios)
+}
+
+/// Traduz uma `message` do lote em [`Inicio`], ou `None` se não for `/start`.
+fn inicio_da_mensagem(usuario_do_bot: &str, mensagem: &serde_json::Value) -> Option<Inicio> {
+    let texto = mensagem.get("text")?.as_str()?;
+    let mut partes = texto.split_whitespace();
+    // `/startFoo` não é o comando `/start`; só o comando exato ou a menção ao
+    // nosso bot vale. O parâmetro `start` do Telegram é `[A-Za-z0-9_-]`.
+    let resto = partes.next()?.strip_prefix("/start")?;
+    let enderecado_a_nos = match resto.strip_prefix('@') {
+        Some(alvo) => alvo.eq_ignore_ascii_case(usuario_do_bot),
+        None => resto.is_empty(),
+    };
+    if !enderecado_a_nos {
+        return None;
+    }
+    let remetente = mensagem.get("from")?;
+    let chat = mensagem.get("chat")?;
+    Some(Inicio {
+        codigo: partes.next().unwrap_or("").to_owned(),
+        usuario_id: remetente.get("id")?.as_i64()?,
+        chat_id: chat.get("id")?.as_i64()?,
+        chat_privado: chat.get("type")?.as_str()? == "private",
+        remetente_e_bot: remetente
+            .get("is_bot")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Telegram: associação do dono
 // ---------------------------------------------------------------------------
 
