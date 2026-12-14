@@ -249,7 +249,7 @@ class TestNegativos(Base):
             self.coletar(promessas={"idiomas": ["pt-BR", "de"]})
         self.assertIn("de", str(ctx.exception))
 
-    def test_tipo_fora_da_matriz_reprova(self):
+    def test_evidencia_duplicada_reprova(self):
         self.escrever_completo()
         relatorio = self.relatorio_plataforma("linux")
         relatorio["execucoes"].append(
@@ -258,7 +258,104 @@ class TestNegativos(Base):
         self.escrever("linux.json", relatorio)
         with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
             self.coletar()
-        self.assertIn("instalacao-limpa", str(ctx.exception))
+        self.assertIn("duplicada", str(ctx.exception))
+
+    def test_tipo_fora_da_matriz_reprova(self):
+        self.escrever_completo()
+        relatorio = self.relatorio_plataforma("linux")
+        relatorio["execucoes"].append(
+            {
+                "tipo": "inventado",
+                "status": "success",
+                "artefatos": POR_PLATAFORMA["linux"],
+            }
+        )
+        self.escrever("linux.json", relatorio)
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("nao pertence a matriz", str(ctx.exception))
+
+    def test_tipo_por_plataforma_em_relatorio_geral_reprova(self):
+        self.escrever_completo()
+        relatorio = self.relatorio_geral()
+        relatorio["execucoes"].append(
+            {"tipo": "instalacao-limpa", "status": "success", "artefatos": []}
+        )
+        self.escrever("geral.json", relatorio)
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("nao pertence a matriz", str(ctx.exception))
+
+    def _linux_citando(self, nome):
+        relatorio = self.relatorio_plataforma("linux")
+        for execucao in relatorio["execucoes"]:
+            execucao["artefatos"] = [nome]
+        self.escrever("linux.json", relatorio)
+
+    def test_artefato_com_caminho_relativo_para_fora_reprova(self):
+        self.escrever_completo()
+        (self.root / "fora.deb").write_bytes(b"fora do staging")
+        self._linux_citando("../fora.deb")
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("nome simples", str(ctx.exception))
+
+    def test_artefato_com_caminho_absoluto_reprova(self):
+        self.escrever_completo()
+        fora = self.root / "fora.deb"
+        fora.write_bytes(b"fora do staging")
+        self._linux_citando(str(fora))
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("nome simples", str(ctx.exception))
+
+    def test_artefato_em_subdiretorio_do_staging_reprova(self):
+        self.escrever_completo()
+        (self.art / "sub").mkdir()
+        (self.art / "sub" / "pkg.deb").write_bytes(b"aninhado")
+        self._linux_citando("sub/pkg.deb")
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("nome simples", str(ctx.exception))
+
+    def test_artefato_symlink_reprova(self):
+        self.escrever_completo()
+        fora = self.root / "fora.deb"
+        fora.write_bytes(b"fora do staging")
+        try:
+            (self.art / "link.deb").symlink_to(fora)
+        except OSError:
+            self.skipTest("plataforma sem symlink")
+        self._linux_citando("link.deb")
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("nao esta no staging", str(ctx.exception))
+
+    def test_status_de_tipo_errado_reprova_sem_traceback(self):
+        self.escrever_completo()
+        relatorio = self.relatorio_plataforma("linux")
+        relatorio["execucoes"][0]["status"] = []
+        self.escrever("linux.json", relatorio)
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("nao prova execucao", str(ctx.exception))
+
+    def test_relatorio_nao_utf8_reprova_sem_traceback(self):
+        self.escrever_completo()
+        (self.rel / "binario.json").write_bytes(b'{"commit": "\xff\xfe"}')
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("binario.json", str(ctx.exception))
+
+    def test_matriz_nao_utf8_reprova_sem_traceback(self):
+        self.escrever_completo()
+        matriz = self.root / "matriz.json"
+        matriz.write_bytes(b'{"evidencias": "\xff\xfe"}')
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            setup_evidence.coletar(
+                self.rel, commit=SHA, artefatos=self.art, matriz=str(matriz)
+            )
+        self.assertIn("matriz.json", str(ctx.exception))
 
     def test_diretorio_de_relatorios_vazio_reprova(self):
         with self.assertRaises(setup_evidence.ErroEvidencia):

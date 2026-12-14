@@ -77,6 +77,8 @@ def _carregar_matriz(origem: Path | str | None) -> dict:
         dados = json.loads(caminho.read_text(encoding="utf-8"))
     except OSError as exc:
         raise ErroEvidencia(f"matriz '{caminho.name}' ilegivel: {exc.strerror}") from None
+    except UnicodeDecodeError:
+        raise ErroEvidencia(f"matriz '{caminho.name}' nao e UTF-8") from None
     except json.JSONDecodeError as exc:
         raise ErroEvidencia(f"matriz '{caminho.name}' nao e JSON: {exc.msg}") from None
     evidencias = dados.get("evidencias") if isinstance(dados, dict) else None
@@ -117,6 +119,8 @@ def _ler_relatorio(caminho: Path) -> dict:
         dados = json.loads(caminho.read_text(encoding="utf-8"))
     except OSError as exc:
         raise ErroEvidencia(f"relatorio '{caminho.name}' ilegivel: {exc.strerror}") from None
+    except UnicodeDecodeError:
+        raise ErroEvidencia(f"relatorio '{caminho.name}' nao e UTF-8") from None
     except json.JSONDecodeError as exc:
         raise ErroEvidencia(f"relatorio '{caminho.name}' nao e JSON: {exc.msg}") from None
     if not isinstance(dados, dict):
@@ -127,6 +131,20 @@ def _ler_relatorio(caminho: Path) -> dict:
 def _hash_de_artefato(nome: object, artefatos: Path, origem: str) -> str:
     if not isinstance(nome, str) or not nome:
         raise ErroEvidencia(f"relatorio '{origem}': nome de artefato invalido")
+    # O nome vem do relatorio, que e dado: so vale o nome simples de um arquivo
+    # do proprio staging. Caminho absoluto, `..` ou subdiretorio fariam o
+    # gerador medir (e publicar o hash de) um arquivo de fora do diretorio.
+    if (
+        nome in (".", "..")
+        or "/" in nome
+        or "\\" in nome
+        or Path(nome).is_absolute()
+        or Path(nome).name != nome
+    ):
+        raise ErroEvidencia(
+            f"relatorio '{origem}' cita artefato '{nome}': so vale o nome simples "
+            "de um arquivo do staging, sem diretorio"
+        )
     caminho = artefatos / nome
     if not caminho.is_file() or caminho.is_symlink():
         raise ErroEvidencia(
@@ -194,7 +212,7 @@ def coletar(
                     "duas fontes para o mesmo alvo nao tem precedencia definida"
                 )
             status = execucao.get("status")
-            if status not in STATUS_EXECUTADO:
+            if not isinstance(status, str) or status not in STATUS_EXECUTADO:
                 raise ErroEvidencia(
                     f"relatorio '{caminho.name}': status '{status}' nao prova execucao "
                     f"({tipo} em {plataforma or 'geral'})"
