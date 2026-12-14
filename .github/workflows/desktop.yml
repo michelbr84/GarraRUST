@@ -454,7 +454,13 @@ jobs:
   build-macos-intel-bundles:
     name: Build macOS Intel .dmg (macos-15-intel)
     runs-on: macos-15-intel
-    timeout-minutes: 90
+    # #2095/S12: o mesmo build levou 85m49s para passar (run 49263764416, job
+    # 151564108578, 2026-12-14) e foi cancelado pelo timeout de 90 min numa
+    # rodada mais lenta (run 49263389323, job 151562804993, mesmo SHA). A
+    # margem de 4 min transformava variação de runner em check vermelho, sem
+    # falha de código. 120 min mantém o teto contra job pendurado com folga
+    # real para o build terminar.
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
