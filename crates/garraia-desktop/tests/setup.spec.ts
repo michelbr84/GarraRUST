@@ -24,7 +24,24 @@ async function instalarTauriFalso(page: Page) {
     (window as unknown as { __invokes: typeof invokes }).__invokes = invokes;
     const cfg = () =>
       ((window as unknown as { __cfg?: Record<string, unknown> }).__cfg || {});
+    // Eventos da casca (#2091, S25): a tela assina `setup://wa-estado` e
+    // `setup://wa-fim`; o teste dispara pelo `window.__emit`.
+    const ouvintes: Record<string, Array<(e: { payload: unknown }) => void>> = {};
+    (window as unknown as { __emit: (n: string, p: unknown) => void }).__emit = (
+      nome: string,
+      payload: unknown,
+    ) => {
+      for (const cb of ouvintes[nome] || []) cb({ payload });
+    };
     (window as unknown as { __TAURI__: unknown }).__TAURI__ = {
+      event: {
+        listen(nome: string, cb: (e: { payload: unknown }) => void) {
+          (ouvintes[nome] = ouvintes[nome] || []).push(cb);
+          return Promise.resolve(() => {
+            ouvintes[nome] = (ouvintes[nome] || []).filter((x) => x !== cb);
+          });
+        },
+      },
       core: {
         invoke(cmd: string, args: unknown) {
           invokes.push({ cmd, args });
@@ -927,4 +944,117 @@ test('modelo vazio recusa antes de chamar a casca', async ({ page }) => {
     () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
   );
   expect(invokes.filter((i) => i.cmd === 'setup_provedor_testar')).toHaveLength(0);
+});
+
+// ---- WhatsApp na tela (#2091, S25) -----------------------------------------
+// O QR ja vem do sidecar (matriz) e a casca ja expoe
+// `setup_canais_whatsapp_{estado,iniciar,cancelar}`. O que estes testes travam:
+//   1. reabrir a tela com pareamento em andamento redesenha o QR;
+//   2. o numero digitado vai como argumento e a confirmacao de numero dedicado
+//      acompanha o pedido — a tela nunca pareia em silencio;
+//   3. um QR novo do sidecar (expiracao) redesenha sem reiniciar a tela;
+//   4. falha mostra o codigo e deixa reconectar;
+//   5. cancelar limpa a matriz e volta ao estado sem QR.
+
+function matriz(tentativa: number) {
+  return {
+    tentativa,
+    max: 4,
+    largura: 21,
+    modulos: Array.from({ length: 21 }, () => '0'.repeat(21)),
+  };
+}
+
+function vistaWa(over: Record<string, unknown> = {}) {
+  return {
+    fase: 'aguardando_qr',
+    codigo_falha: null,
+    ativo: true,
+    numero: '+55 11 99999-0000',
+    estado: 'pendente',
+    qr: matriz(1),
+    ...over,
+  };
+}
+
+test('reabrir a tela com pareamento em andamento redesenha o QR', async ({ page }) => {
+  await comPicker(page, { setup_canais_whatsapp_estado: [vistaWa()] });
+
+  await expect(page.getByTestId('canais-wa')).toBeVisible();
+  await expect(page.getByTestId('canais-wa-status')).toContainText('1 de 4');
+  await expect(page.getByTestId('canais-wa-qr')).toBeVisible();
+  await expect(page.getByTestId('btn-canais-wa-cancelar')).toBeVisible();
+});
+
+test('iniciar manda numero e confirmacao de numero dedicado', async ({ page }) => {
+  await comPicker(page, {
+    setup_canais_whatsapp_estado: [null],
+    setup_canais_whatsapp_iniciar: [vistaWa({ qr: matriz(2) })],
+  });
+
+  await page.getByTestId('canais-wa-numero').fill('+55 11 98888-7777');
+  await page.getByTestId('canais-wa-confirmo-externo').check();
+  await page.getByTestId('btn-canais-wa-iniciar').click();
+
+  await expect(page.getByTestId('canais-wa-status')).toContainText('2 de 4');
+  await expect(page.getByTestId('canais-wa-qr')).toBeVisible();
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> }).__invokes,
+  );
+  const chamada = invokes.filter((i) => i.cmd === 'setup_canais_whatsapp_iniciar');
+  expect(chamada).toHaveLength(1);
+  expect(chamada[0].args).toEqual({
+    numero: '+55 11 98888-7777',
+    confirmoExterno: true,
+  });
+});
+
+test('QR novo do sidecar redesenha a matriz sem reiniciar a tela', async ({ page }) => {
+  await comPicker(page, { setup_canais_whatsapp_estado: [vistaWa()] });
+
+  await page.evaluate((v) => {
+    (window as unknown as { __emit: (n: string, p: unknown) => void }).__emit(
+      'setup://wa-estado',
+      v,
+    );
+  }, vistaWa({ qr: matriz(3) }));
+
+  await expect(page.getByTestId('canais-wa-status')).toContainText('3 de 4');
+  await expect(page.getByTestId('canais-wa-qr')).toBeVisible();
+});
+
+test('falha no pareamento mostra o codigo e permite reconectar', async ({ page }) => {
+  await comPicker(page, { setup_canais_whatsapp_estado: [vistaWa()] });
+
+  await page.evaluate((v) => {
+    (window as unknown as { __emit: (n: string, p: unknown) => void }).__emit(
+      'setup://wa-estado',
+      v,
+    );
+  }, vistaWa({ fase: 'falhou', codigo_falha: 'session_timeout', ativo: false, qr: null }));
+
+  await expect(page.getByTestId('canais-wa-erro')).toBeVisible();
+  await expect(page.getByTestId('canais-wa-erro')).toContainText('session_timeout');
+  await expect(page.getByTestId('canais-wa-qr')).toBeHidden();
+  await expect(page.getByTestId('btn-canais-wa-iniciar')).toBeEnabled();
+  await expect(page.getByTestId('btn-canais-wa-iniciar')).toHaveText('Reconectar');
+});
+
+test('cancelar limpa o QR e volta ao estado sem pareamento ativo', async ({ page }) => {
+  await comPicker(page, {
+    setup_canais_whatsapp_estado: [vistaWa()],
+    setup_canais_whatsapp_cancelar: [
+      vistaWa({ fase: 'falhou', codigo_falha: 'cancelled', ativo: false, qr: null }),
+    ],
+  });
+
+  await expect(page.getByTestId('canais-wa-qr')).toBeVisible();
+  await page.getByTestId('btn-canais-wa-cancelar').click();
+
+  await expect(page.getByTestId('canais-wa-qr')).toBeHidden();
+  await expect(page.getByTestId('btn-canais-wa-iniciar')).toHaveText('Iniciar pareamento');
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+  );
+  expect(invokes.filter((i) => i.cmd === 'setup_canais_whatsapp_cancelar')).toHaveLength(1);
 });

@@ -265,6 +265,44 @@
       </div>
     </div>
 
+    <h2 data-i18n="wa_titulo">WhatsApp</h2>
+    <p data-i18n="wa_intro">
+      O WhatsApp pareia por um QR que aparece aqui dentro — nada de instalar
+      Node ou abrir terminal. O número precisa estar livre; confirme antes de
+      parear um número dedicado ao Garra.
+    </p>
+
+    <label class="telegram-token">
+      <span class="rotulo" data-i18n="wa_numero_rotulo">Número do WhatsApp</span>
+      <input type="tel" id="canais-wa-numero" data-testid="canais-wa-numero"
+             autocomplete="off" spellcheck="false" />
+    </label>
+
+    <label class="telegram-token">
+      <input type="checkbox" id="canais-wa-confirmo-externo" data-testid="canais-wa-confirmo-externo" />
+      <span data-i18n="wa_confirmo_externo">Confirmo que este número é dedicado ao Garra</span>
+    </label>
+
+    <div class="cards hidden" id="canais-wa" data-testid="canais-wa" aria-live="polite">
+      <div class="card">
+        <span class="rotulo" data-i18n="wa_qr_rotulo">Leia o QR no WhatsApp</span>
+        <canvas id="canais-wa-qr" data-testid="canais-wa-qr" width="252" height="252" class="hidden"></canvas>
+        <span class="detalhe" id="canais-wa-status" data-testid="canais-wa-status"></span>
+      </div>
+    </div>
+
+    <div class="erro hidden" id="canais-wa-erro" data-testid="canais-wa-erro" role="alert"></div>
+
+    <button class="btn-primario" id="btn-canais-wa-iniciar" data-testid="btn-canais-wa-iniciar"
+            data-i18n="btn_wa_iniciar">
+      Iniciar pareamento
+    </button>
+
+    <button class="btn-primario hidden" id="btn-canais-wa-cancelar" data-testid="btn-canais-wa-cancelar"
+            data-i18n="btn_wa_cancelar">
+      Cancelar pareamento
+    </button>
+
     <h2 data-i18n="nuvem_titulo">Garra Cloud</h2>
     <p data-i18n="nuvem_intro">
       A conexão com o Garra Cloud só vale com a conta, a instância e o modelo

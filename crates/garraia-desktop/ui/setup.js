@@ -773,6 +773,137 @@
     }
   }
 
+  // ---- WhatsApp na tela (#2091, S25) --------------------------------------
+  // O QR e o estado vem do core/casca (`setup_canais_whatsapp_*`); a tela so
+  // desenha a matriz e repassa o numero digitado. Regras travadas pelos testes:
+  //   1. reabrir a tela com pareamento em andamento redesenha o QR;
+  //   2. parear exige numero e a confirmacao explicita de numero dedicado;
+  //   3. QR novo (expiracao) chega por `setup://wa-estado` e redesenha;
+  //   4. falha mostra o codigo e o botao vira "Reconectar";
+  //   5. cancelar limpa a matriz — nunca sobra QR de um vinculo morto.
+
+  let ultimaWa = null;
+
+  function desenharMatrizWa(qr) {
+    const canvas = $('canais-wa-qr');
+    const ctx = canvas.getContext('2d');
+    const modulos = qr && Array.isArray(qr.modulos) ? qr.modulos : [];
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (!modulos.length) return;
+    const quiet = 4;
+    const total = (qr.largura || modulos.length) + quiet * 2;
+    const cell = Math.floor(canvas.width / total);
+    const origem = Math.floor((canvas.width - cell * total) / 2) + quiet * cell;
+    ctx.fillStyle = '#000000';
+    for (let y = 0; y < modulos.length; y++) {
+      const linha = modulos[y] || '';
+      for (let x = 0; x < linha.length; x++) {
+        if (linha[x] === '1') ctx.fillRect(origem + x * cell, origem + y * cell, cell, cell);
+      }
+    }
+  }
+
+  function pintarWa(vista) {
+    ultimaWa = vista || null;
+    const caixa = $('canais-wa');
+    const qr = $('canais-wa-qr');
+    const iniciar = $('btn-canais-wa-iniciar');
+    const cancelar = $('btn-canais-wa-cancelar');
+    mostrar($('canais-wa-erro'), false);
+
+    if (!vista) {
+      mostrar(caixa, false);
+      mostrar(qr, false);
+      mostrar(cancelar, false);
+      iniciar.textContent = t('btn_wa_iniciar');
+      return;
+    }
+
+    mostrar(caixa, true);
+    mostrar(qr, Boolean(vista.qr));
+    if (vista.qr) desenharMatrizWa(vista.qr);
+
+    const falha = vista.fase === 'falhou';
+    const cancelado = falha && vista.codigo_falha === 'cancelled';
+    iniciar.textContent = falha && !cancelado ? t('btn_wa_reconectar') : t('btn_wa_iniciar');
+    mostrar(cancelar, Boolean(vista.ativo));
+
+    let status;
+    if (vista.fase === 'aguardando_qr' && vista.qr) {
+      status = t('wa_qr_contagem', { tentativa: vista.qr.tentativa, max: vista.qr.max });
+    } else if (falha) {
+      status = cancelado ? t('wa_cancelado') : t('wa_falhou', { codigo: vista.codigo_falha || '' });
+    } else if (vista.fase === 'concluido' || vista.fase === 'autenticado') {
+      status = t('wa_concluido');
+    } else {
+      status = t('wa_aguardando');
+    }
+    texto($('canais-wa-status'), status);
+
+    if (falha && !cancelado) {
+      texto($('canais-wa-erro'), status);
+      mostrar($('canais-wa-erro'), true);
+    }
+  }
+
+  async function iniciarWa() {
+    const botao = $('btn-canais-wa-iniciar');
+    const numero = $('canais-wa-numero').value.trim();
+    mostrar($('canais-wa-erro'), false);
+    if (!numero) {
+      texto($('canais-wa-erro'), t('wa_sem_numero'));
+      mostrar($('canais-wa-erro'), true);
+      return;
+    }
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const vista = await invoke('setup_canais_whatsapp_iniciar', {
+        numero,
+        confirmoExterno: $('canais-wa-confirmo-externo').checked,
+      });
+      pintarWa(vista);
+    } catch (erro) {
+      texto($('canais-wa-erro'), t('erro_wa_iniciar', { msg: mensagem(erro) }));
+      mostrar($('canais-wa-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  async function cancelarWa() {
+    const botao = $('btn-canais-wa-cancelar');
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const vista = await invoke('setup_canais_whatsapp_cancelar');
+      pintarWa(vista);
+    } catch (erro) {
+      texto($('canais-wa-erro'), t('erro_wa_cancelar', { msg: mensagem(erro) }));
+      mostrar($('canais-wa-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  async function lerWa() {
+    try {
+      const invoke = ponte();
+      pintarWa(await invoke('setup_canais_whatsapp_estado'));
+    } catch (_erro) {
+      // Sem estado ainda: a tela continua mostrando o formulario de pareamento.
+    }
+  }
+
+  function assinarEventosWa() {
+    if (!window.__TAURI__ || !window.__TAURI__.event || !window.__TAURI__.event.listen) return;
+    window.__TAURI__.event.listen('setup://wa-estado', function (e) { pintarWa(e.payload); });
+    window.__TAURI__.event.listen('setup://wa-fim', function () {
+      if (ultimaWa) pintarWa({ ...ultimaWa, ativo: false });
+    });
+  }
+
   // ---- Repintura ao trocar de idioma (#2086/S03) --------------------------
   // Trocar a lingua repinta o que ja estava na tela, nunca apaga resultado.
   function repintar() {
@@ -787,6 +918,7 @@
     if (ultimoPicker) renderizarOpcoes(ultimoPicker);
     if (ultimoResumo) pintarResumo(ultimoResumo);
     if (ultimaNuvem) pintarNuvem(ultimaNuvem);
+    if (ultimaWa) pintarWa(ultimaWa);
     if (ultimoBotTelegram) pintarBotTelegram(ultimoBotTelegram);
     if (ultimoErroTelegram) pintarErroTelegram(ultimoErroTelegram);
     if (ultimoCatalogo) {
@@ -817,9 +949,13 @@
     $('provedor-servico').addEventListener('change', function () { pintarMetodos(true); });
     $('provedor-metodo').addEventListener('change', function () { pintarMetodos(); });
     $('btn-provedor-testar').addEventListener('click', testarProvedor);
+    $('btn-canais-wa-iniciar').addEventListener('click', iniciarWa);
+    $('btn-canais-wa-cancelar').addEventListener('click', cancelarWa);
     lerIdiomaDoCore();
     lerNuvem();
     carregarCanais();
     carregarProvedores();
+    assinarEventosWa();
+    lerWa();
   });
 })();
