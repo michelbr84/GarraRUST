@@ -161,12 +161,16 @@ python3 scripts/release/setup_evidence_report.py \
 
 O emissor recusa, **antes de gravar**: SHA que não é o inteiro de 40 hex,
 tipo fora da matriz para aquela plataforma (ou tipo de plataforma sem
-`--plataforma`), artefato citado que não existe no diretório encenado,
-`idiomas`/`modalidades`/`canais` sem `--cobertura`, e `--status` fora de
-`success`/`failure`/`skipped`. O status é o resultado **real**: uma falha é
+`--plataforma`), artefato que não é o nome simples de um arquivo do diretório
+encenado (caminho, `..` e symlink recusam, pela mesma regra do gerador),
+evidência geral que cita artefato, `idiomas`/`modalidades`/`canais` sem
+`--cobertura`, `--status` fora de `success`/`failure`/`skipped`, `--saida` que
+não termina em `.json` e `--saida` que já existe (substituir um relatório
+gravado pede `--forcar`). O status é o resultado **real**: uma falha é
 gravada como falha e quem reprova é o gerador/portão — o emissor não converte
 falha em sucesso. Saída `0` grava; `1` entrada não sustenta a evidência;
-`2` ambiente (matriz/diretório) ilegível.
+`2` ambiente ilegível (matriz ausente ou malformada, diretório de artefatos
+inexistente).
 
 Depois, `setup_evidence.py` compõe `evidencias-<versao>.json` a partir desses
 relatórios medindo o sha256 dos pacotes no staging encenado.

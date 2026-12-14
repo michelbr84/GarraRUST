@@ -90,6 +90,111 @@ class EmissorTest(unittest.TestCase):
         self.assertIsNone(dados["plataforma"])
         self.assertEqual(dados["execucoes"][0]["cobertura"], ["en", "pt", "es", "fr"])
 
+    def _instalacao_com(self, *extra: str) -> subprocess.CompletedProcess:
+        return self.emitir(
+            "--tipo", "instalacao-limpa",
+            "--plataforma", "windows",
+            "--status", "success",
+            *extra,
+        )
+
+    def _recusa_sem_gravar(self, r, trecho: str, codigo: int = 1) -> None:
+        self.assertEqual(r.returncode, codigo, r.stderr)
+        self.assertIn(trecho, r.stderr)
+        self.assertFalse(self.saida.exists(), "recusa nao pode deixar relatorio")
+
+    # O gerador (`setup_evidence._hash_de_artefato`) so aceita o nome simples
+    # de um arquivo do staging. O emissor tem de recusar o mesmo, senao grava
+    # um relatorio que o gerador rejeita depois.
+    def test_artefato_em_subdiretorio_recusa(self) -> None:
+        (self.artefatos / "sub").mkdir()
+        (self.artefatos / "sub" / "oculto.exe").write_bytes(b"x")
+        self._recusa_sem_gravar(
+            self._instalacao_com("--artefato", "sub/oculto.exe"), "nome simples"
+        )
+
+    def test_artefato_com_caminho_absoluto_recusa(self) -> None:
+        fora = self.base / "fora.exe"
+        fora.write_bytes(b"x")
+        self._recusa_sem_gravar(
+            self._instalacao_com("--artefato", str(fora)), "nome simples"
+        )
+
+    def test_artefato_relativo_para_fora_recusa(self) -> None:
+        (self.base / "fora.exe").write_bytes(b"x")
+        self._recusa_sem_gravar(
+            self._instalacao_com("--artefato", "../fora.exe"), "nome simples"
+        )
+
+    def test_artefato_symlink_recusa(self) -> None:
+        fora = self.base / "fora.exe"
+        fora.write_bytes(b"x")
+        try:
+            (self.artefatos / "link.exe").symlink_to(fora)
+        except OSError:
+            self.skipTest("plataforma sem symlink")
+        self._recusa_sem_gravar(
+            self._instalacao_com("--artefato", "link.exe"), "nao esta no staging"
+        )
+
+    def test_evidencia_geral_citando_artefato_recusa(self) -> None:
+        r = self.emitir(
+            "--tipo", "retomada",
+            "--status", "success",
+            "--artefato", "Garra_0.6.0_x64-setup.exe",
+        )
+        self._recusa_sem_gravar(r, "evidencia geral nao cita artefato")
+
+    def test_plataforma_vazia_e_evidencia_geral(self) -> None:
+        r = self.emitir(
+            "--tipo", "retomada", "--plataforma", "", "--status", "success"
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        dados = json.loads(self.saida.read_text(encoding="utf-8"))
+        self.assertIsNone(dados["plataforma"])
+
+    def test_diretorio_de_artefatos_ausente_e_ambiente(self) -> None:
+        self.artefatos = self.base / "nao-existe"
+        r = self.emitir("--tipo", "retomada", "--status", "success")
+        self._recusa_sem_gravar(r, "nao existe", codigo=2)
+
+    def test_matriz_que_nao_e_json_e_ambiente(self) -> None:
+        self.matriz.write_text("{nao e json", encoding="utf-8")
+        r = self.emitir("--tipo", "retomada", "--status", "success")
+        self._recusa_sem_gravar(r, "matriz", codigo=2)
+
+    def test_texto_do_usuario_nao_muda_o_codigo_de_saida(self) -> None:
+        # Falha de ENTRADA (artefato ausente) continua 1 mesmo que o nome
+        # contenha as palavras da mensagem de ambiente.
+        self._recusa_sem_gravar(
+            self._instalacao_com("--artefato", "matriz ilegivel"),
+            "nao esta no staging",
+        )
+
+    def test_saida_existente_nao_e_sobrescrita_sem_forcar(self) -> None:
+        self.saida.parent.mkdir(parents=True)
+        anterior = '{"status": "failure"}\n'
+        self.saida.write_text(anterior, encoding="utf-8")
+        r = self._instalacao_com("--artefato", "Garra_0.6.0_x64-setup.exe")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("ja existe", r.stderr)
+        self.assertEqual(self.saida.read_text(encoding="utf-8"), anterior)
+
+        r = self._instalacao_com(
+            "--artefato", "Garra_0.6.0_x64-setup.exe", "--forcar"
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        dados = json.loads(self.saida.read_text(encoding="utf-8"))
+        self.assertEqual(dados["execucoes"][0]["status"], "success")
+
+    def test_saida_sem_sufixo_json_recusa(self) -> None:
+        # O gerador so le `*.json`; outro sufixo sumiria sem ruido.
+        self.saida = self.base / "brutos" / "windows.txt"
+        self._recusa_sem_gravar(
+            self._instalacao_com("--artefato", "Garra_0.6.0_x64-setup.exe"),
+            ".json",
+        )
+
     def test_artefato_ausente_no_staging_recusa(self) -> None:
         r = self.emitir(
             "--tipo", "instalacao-limpa",

@@ -19,15 +19,19 @@ Regras (falham ANTES de gravar, para nao deixar relatorio parcial):
 * `--tipo` tem de pertencer a matriz — evidencias por plataforma exigem
   `--plataforma`, evidencias gerais nao a aceitam;
 * `--plataforma` tem de listar formato na matriz;
-* evidencia por plataforma exige ao menos um `--artefato` que exista no
-  diretorio encenado (o hash e medido depois, do arquivo, nunca do relatorio);
+* evidencia por plataforma exige ao menos um `--artefato`, pelo nome simples de
+  um arquivo do diretorio encenado — a mesma regra do gerador, sem caminho,
+  `..` nem symlink (o hash e medido depois, do arquivo, nunca do relatorio);
+* `--saida` termina em `.json` (o gerador so le esse sufixo) e nao sobrescreve
+  relatorio existente sem `--forcar`: uma falha ja gravada nao some calada;
 * `idiomas`/`modalidades`/`canais` exigem `--cobertura` nao vazia;
 * `--status` registra o resultado REAL (`success`, `failure`, `skipped`): o
   emissor grava a falha como falha e e o gerador/portao que reprova. Inventar
   sucesso aqui e a unica coisa que o script nao permite.
 
 Saida 0 com o arquivo escrito; 1 quando a entrada nao sustenta a evidencia
-(nada e gravado); 2 quando o ambiente de entrada nao pode ser lido.
+(nada e gravado); 2 quando o ambiente de entrada (matriz ou diretorio de
+artefatos) nao pode ser lido.
 """
 
 from __future__ import annotations
@@ -46,9 +50,14 @@ from setup_evidence import (  # noqa: E402
     ErroEvidencia,
     _carregar_matriz,
     _plataformas,
+    artefato_no_staging,
 )
 
 STATUS_REGISTRAVEIS = ("success", "failure", "skipped")
+
+
+class ErroAmbiente(ErroEvidencia):
+    """Matriz ou diretorio de artefatos ilegivel: saida 2, nao 1."""
 
 
 def _listar(valor: str | None) -> list[str]:
@@ -79,7 +88,13 @@ def montar_relatorio(
             "commit informado nao e SHA inteiro de 40 hex minusculos; "
             "evidencia de sha curto nao amarra o candidato"
         )
-    dados_matriz = _carregar_matriz(matriz)
+    try:
+        dados_matriz = _carregar_matriz(matriz)
+    except ErroEvidencia as exc:
+        raise ErroAmbiente(str(exc)) from None
+    # `--plataforma ""` e ausencia de plataforma; gravar "" faria o gerador
+    # recusar o relatorio depois.
+    plataforma = plataforma or None
     plataformas = _plataformas(dados_matriz)
     por_plataforma = tuple(dados_matriz["evidencias"]["por_plataforma"])
     gerais = tuple(dados_matriz["evidencias"]["gerais"])
@@ -104,7 +119,7 @@ def montar_relatorio(
 
     diretorio = Path(diretorio_artefatos)
     if not diretorio.is_dir():
-        raise ErroEvidencia(f"diretorio de artefatos '{diretorio.name}' nao existe")
+        raise ErroAmbiente(f"diretorio de artefatos '{diretorio.name}' nao existe")
 
     if plataforma:
         if not artefatos:
@@ -113,12 +128,7 @@ def montar_relatorio(
                 "evidencia por plataforma precisa citar o pacote"
             )
         for nome in artefatos:
-            candidato = diretorio / nome
-            if not candidato.is_file():
-                raise ErroEvidencia(
-                    f"artefato '{nome}' nao esta no diretorio encenado; "
-                    "relatorio nao cita pacote que nao existe"
-                )
+            artefato_no_staging(nome, diretorio)
     elif artefatos:
         raise ErroEvidencia(
             "evidencia geral nao cita artefato de plataforma; "
@@ -136,6 +146,21 @@ def montar_relatorio(
     if detalhe:
         execucao["detalhe"] = detalhe
     return {"commit": commit, "plataforma": plataforma, "execucoes": [execucao]}
+
+
+def conferir_saida(saida: Path | str, *, forcar: bool = False) -> Path:
+    destino = Path(saida)
+    if destino.suffix != ".json":
+        raise ErroEvidencia(
+            f"saida '{destino.name}' nao termina em .json; o gerador so le "
+            "relatorios .json e este sumiria sem aviso"
+        )
+    if destino.exists() and not forcar:
+        raise ErroEvidencia(
+            f"saida '{destino.name}' ja existe; use --forcar para substituir "
+            "o relatorio gravado"
+        )
+    return destino
 
 
 def gravar(relatorio: dict, saida: Path | str) -> Path:
@@ -163,6 +188,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--artefato", action="append", default=[])
     parser.add_argument("--cobertura", default="")
     parser.add_argument("--detalhe", default="")
+    parser.add_argument(
+        "--forcar",
+        action="store_true",
+        help="substitui um relatorio que ja existe em --saida",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -177,12 +207,15 @@ def main(argv: list[str] | None = None) -> int:
             matriz=args.matriz,
             diretorio_artefatos=args.artefatos,
         )
-    except ErroEvidencia as exc:
+        conferir_saida(args.saida, forcar=args.forcar)
+    except ErroAmbiente as exc:
+        # Matriz/diretorio ilegiveis = ambiente incompleto.
         print(f"erro: {exc}", file=sys.stderr)
-        # Matriz/diretorio ilegiveis = ambiente incompleto (2); entrada que nao
-        # sustenta evidencia = 1. O texto distingue os dois casos.
-        ambiente = "matriz" in str(exc) and "ilegivel" in str(exc)
-        return 2 if ambiente else 1
+        return 2
+    except ErroEvidencia as exc:
+        # Entrada que nao sustenta a evidencia.
+        print(f"erro: {exc}", file=sys.stderr)
+        return 1
 
     destino = gravar(relatorio, args.saida)
     execucao = relatorio["execucoes"][0]

@@ -8,7 +8,10 @@
   artefato citado ausente no diretório encenado, `idiomas`/`modalidades`/`canais` sem
   cobertura e status fora de `success`/`failure`/`skipped`. O status gravado é o
   resultado real — uma falha é registrada como falha e quem reprova é o portão.
-  14 testes novos, incluindo o fluxo completo emissor → gerador (10 evidências,
-  sha256 medido do arquivo) e a reprovação de status `failure`; suíte de
-  `scripts/release/tests` com 227 verdes. Documentado em `docs/setup-gate.md`.
+  O nome de artefato segue a mesma regra do gerador (nome simples de arquivo do
+  staging; caminho, `..` e symlink recusam), `--saida` precisa terminar em
+  `.json` e não sobrescreve relatório existente sem `--forcar`, e a saída `2`
+  vale para matriz ou diretório ilegíveis. 25 testes novos, incluindo o fluxo
+  completo emissor → gerador (10 evidências, sha256 medido do arquivo) e a
+  reprovação de status `failure`. Documentado em `docs/setup-gate.md`.
   Não substitui a evidência física de assinatura/instalação/upgrade (#2093–#2095).
