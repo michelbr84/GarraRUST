@@ -251,8 +251,14 @@ fn assinatura_de_restaurada_nao_expoe_codigo() {
     let restaurada = Associacao::restaurada(bot(), dono());
     let debug = format!("{restaurada:?}");
     assert!(
-        !debug.contains("codigo_bom"),
-        "Debug nunca imprime código: {debug}"
+        debug.contains("<redigido>"),
+        "o campo do código sai redigido, não ausente: {debug}"
+    );
+    // A associação viva guarda o código de verdade: é ela que prova a redação.
+    let viva = format!("{:?}", associada());
+    assert!(
+        !viva.contains("associacao_teste_01ABCDEF"),
+        "Debug nunca imprime código: {viva}"
     );
     assert_eq!(restaurada.dono(), Some(dono()));
     // Sem código pendente, nenhum `/start` com payload casa — e o dono segue.
