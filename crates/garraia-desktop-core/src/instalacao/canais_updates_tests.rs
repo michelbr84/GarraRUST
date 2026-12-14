@@ -46,7 +46,11 @@ fn start_sem_codigo_vira_inicio_com_codigo_vazio() {
         "chat":{"id":7001,"type":"private"},
         "text":"/start"}}]}"#;
     let inicios = inicios_das_atualizacoes(BOT, 200, corpo).expect("lote valido");
-    assert_eq!(inicios.len(), 1, "um /start sem codigo ainda e tentativa");
+    assert_eq!(
+        inicios.len(),
+        1,
+        "um /start sem codigo ainda vira Inicio; quem decide a tentativa e a associacao"
+    );
     assert_eq!(inicios[0].codigo, "");
 }
 

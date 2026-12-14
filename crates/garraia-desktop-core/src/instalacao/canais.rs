@@ -257,8 +257,32 @@ pub fn pedido_get_me(token: &str) -> Result<PedidoGetMe, ErroToken> {
 
 /// HTTP de verdade é da casca; o core só pede o `GET`, o que deixa os
 /// caminhos de recusa testáveis sem rede.
+///
+/// A mensagem de erro é texto livre do cliente HTTP, e cliente HTTP costuma
+/// repetir a URL nela (`error sending request for url (https://…/bot<token>/…)`).
+/// Por isso o core nunca a repassa crua: ver [`sem_o_token`].
 pub trait TransporteTelegram {
     fn obter(&self, url: &str) -> Result<(u16, String), String>;
+}
+
+/// Tira o token do bot de uma mensagem de erro do transporte.
+///
+/// O token mora no caminho da URL (`/bot<token>/<método>`), então quem conhece
+/// a URL sabe exatamente o que procurar: a mensagem sai com `<redigido>` no
+/// lugar, também na forma com `:` escapado. Sem isto, a promessa "o erro nunca
+/// repete o token" dependeria de cada casca lembrar de limpar o próprio erro.
+fn sem_o_token(url: &str, mensagem: String) -> String {
+    let Some(token) = url
+        .split_once("/bot")
+        .and_then(|(_, resto)| resto.split('/').next())
+        .filter(|token| !token.is_empty())
+    else {
+        return mensagem;
+    };
+    mensagem
+        .replace(token, "<redigido>")
+        .replace(&token.replace(':', "%3A"), "<redigido>")
+        .replace(&token.replace(':', "%3a"), "<redigido>")
 }
 
 /// Por que a verificação do token do bot não passou.
@@ -276,7 +300,8 @@ pub enum ErroVerificacaoBot {
 }
 
 /// Consulta o `getMe` e devolve o bot **só** quando a resposta é do bot do
-/// token digitado. O erro nunca repete o token: a URL fica no pedido redigido.
+/// token digitado. O erro nunca repete o token: a URL fica no pedido redigido
+/// e a mensagem do transporte passa por [`sem_o_token`].
 pub fn verificar_bot<T: TransporteTelegram>(
     token: &str,
     transporte: &T,
@@ -284,7 +309,7 @@ pub fn verificar_bot<T: TransporteTelegram>(
     let pedido = pedido_get_me(token)?;
     let (status, corpo) = transporte
         .obter(pedido.url())
-        .map_err(ErroVerificacaoBot::Rede)?;
+        .map_err(|e| ErroVerificacaoBot::Rede(sem_o_token(pedido.url(), e)))?;
     verificar_get_me(pedido.id_do_token(), status, &corpo).map_err(ErroVerificacaoBot::Falha)
 }
 
@@ -326,9 +351,12 @@ pub struct Lote {
 
 /// Lê um lote `getUpdates` e devolve só os `/start` endereçados a este bot.
 ///
-/// Atalho de [`lote_das_atualizacoes`] para quem não precisa do cursor. Quem
-/// vai consultar de novo usa o [`Lote`] e o [`proximo_offset`].
-pub fn inicios_das_atualizacoes(
+/// Atalho de [`lote_das_atualizacoes`] **só para teste**: ele joga o cursor
+/// fora, e um poller escrito em cima dele nunca avançaria o `offset` — o
+/// mesmo lote voltaria para sempre. Código de produção usa o [`Lote`] e o
+/// [`proximo_offset`].
+#[cfg(test)]
+pub(crate) fn inicios_das_atualizacoes(
     usuario_do_bot: &str,
     status: u16,
     corpo: &str,
@@ -485,7 +513,7 @@ pub enum ErroLeituraAtualizacoes {
 /// Consulta o lote e devolve os `/start` endereçados a `usuario_do_bot` (o
 /// mesmo já validado pelo `getMe`) junto do cursor do lote inteiro, para o
 /// [`proximo_offset`]. O erro nunca repete o token: a URL fica no pedido
-/// redigido.
+/// redigido e a mensagem do transporte passa por [`sem_o_token`].
 pub fn ler_atualizacoes<T: TransporteTelegram>(
     pedido: &PedidoAtualizacoes,
     usuario_do_bot: &str,
@@ -493,7 +521,7 @@ pub fn ler_atualizacoes<T: TransporteTelegram>(
 ) -> Result<Lote, ErroLeituraAtualizacoes> {
     let (status, corpo) = transporte
         .obter(pedido.url())
-        .map_err(ErroLeituraAtualizacoes::Rede)?;
+        .map_err(|e| ErroLeituraAtualizacoes::Rede(sem_o_token(pedido.url(), e)))?;
     lote_das_atualizacoes(usuario_do_bot, status, &corpo).map_err(ErroLeituraAtualizacoes::Lote)
 }
 

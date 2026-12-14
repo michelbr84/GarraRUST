@@ -94,9 +94,30 @@ fn prazo_vencido_encerra_a_espera_mesmo_com_codigo_certo() {
 fn lote_vazio_apos_o_prazo_encerra_a_espera() {
     let mut assoc = associacao();
     assert_eq!(
-        pulsar(&mut assoc, &[], T0 + PRAZO_ASSOCIACAO_S + 1),
+        pulsar(&mut assoc, &[], T0 + PRAZO_ASSOCIACAO_S - 1),
+        ResultadoDaPulsacao::Aguardando,
+        "um segundo antes do prazo o codigo ainda vale"
+    );
+    // No segundo exato do prazo o código já morreu (`>=`, não `>`).
+    assert_eq!(
+        pulsar(&mut assoc, &[], T0 + PRAZO_ASSOCIACAO_S),
         ResultadoDaPulsacao::Encerrada(ErroAssociacao::Expirado),
         "sem update nenhum a tela ainda precisa saber que o codigo morreu"
+    );
+}
+
+#[test]
+fn dono_associado_continua_associado_depois_do_prazo_do_codigo() {
+    // O prazo é do CÓDIGO, não do vínculo: quem associou no minuto 9 não pode
+    // ler "o código expirou" no pulso do minuto 11.
+    let mut assoc = associacao();
+    pulsar(&mut assoc, &[inicio(11, CODIGO, 7001)], T0 + 5);
+    assert_eq!(
+        pulsar(&mut assoc, &[], T0 + PRAZO_ASSOCIACAO_S + 1),
+        ResultadoDaPulsacao::Associado(Dono {
+            usuario_id: 7001,
+            chat_id: 7001
+        })
     );
 }
 
@@ -318,4 +339,56 @@ fn falha_de_rede_na_leitura_do_lote_nao_entrega_inicios() {
         ler_atualizacoes(&pedido, "garra_teste_bot", &Fora),
         Err(ErroLeituraAtualizacoes::Rede(_))
     ));
+}
+
+/// Regressão da revisão do #2237: o cliente HTTP costuma repetir a URL na
+/// mensagem de erro, e a URL do Telegram carrega o token no caminho. O erro
+/// que a casca pode logar não repete o token, venha ele do `getUpdates` ou do
+/// `getMe`.
+#[test]
+fn erro_de_rede_nao_repete_o_token_que_o_transporte_ecoou() {
+    struct Ecoa;
+    impl TransporteTelegram for Ecoa {
+        fn obter(&self, url: &str) -> Result<(u16, String), String> {
+            Err(format!(
+                "error sending request for url ({url}): operation timed out; \
+                 retry {}",
+                url.replace(':', "%3A")
+            ))
+        }
+    }
+    let segredo = "abcdefghijklmnopqrstuvwxyzABCDEFG";
+    let token = format!("{BOT_ID}:{segredo}");
+
+    let pedido = pedido_atualizacoes(&token, 0, 1).expect("token valido");
+    let erro = ler_atualizacoes(&pedido, "garra_teste_bot", &Ecoa).expect_err("rede fora");
+    for texto in [format!("{erro}"), format!("{erro:?}")] {
+        assert!(!texto.contains(segredo), "token no erro do lote: {texto}");
+        assert!(texto.contains("<redigido>"), "{texto}");
+        assert!(texto.contains("getUpdates"), "o resto da mensagem fica");
+    }
+
+    let erro = verificar_bot(&token, &Ecoa).expect_err("rede fora");
+    for texto in [format!("{erro}"), format!("{erro:?}")] {
+        assert!(!texto.contains(segredo), "token no erro do getMe: {texto}");
+        assert!(texto.contains("<redigido>"), "{texto}");
+    }
+}
+
+#[test]
+fn erro_de_rede_sem_url_passa_intacto() {
+    struct Fora;
+    impl TransporteTelegram for Fora {
+        fn obter(&self, _url: &str) -> Result<(u16, String), String> {
+            Err("dns: nome nao resolvido".to_owned())
+        }
+    }
+    let token = format!("{BOT_ID}:abcdefghijklmnopqrstuvwxyzABCDEFG");
+    let pedido = pedido_atualizacoes(&token, 0, 1).expect("token valido");
+    assert_eq!(
+        ler_atualizacoes(&pedido, "garra_teste_bot", &Fora),
+        Err(ErroLeituraAtualizacoes::Rede(
+            "dns: nome nao resolvido".to_owned()
+        ))
+    );
 }
