@@ -271,7 +271,10 @@ pub enum ErroObservacao {
         recebido: Canal,
     },
     /// A resposta chegou em outro chat: nao e o chat autorizado.
-    #[error("resposta no chat {recebido}, autorizado e {esperado}")]
+    ///
+    /// A mensagem **nao** leva os chats: sao telefones, e este erro vai para o
+    /// log do gateway. Quem precisa dos valores le os campos.
+    #[error("resposta em chat diferente do autorizado")]
     ChatDiferente {
         /// Chat autorizado (do vinculo).
         esperado: String,

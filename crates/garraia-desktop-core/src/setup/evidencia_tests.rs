@@ -545,3 +545,17 @@ fn jid_do_whatsapp_casa_com_o_numero_do_vinculo() {
     assert_eq!(chat_do_vinculo("-1001234567890"), "-1001234567890");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn erro_de_chat_diferente_nao_leva_telefone_para_a_mensagem() {
+    // O gateway loga este erro com `%`; identificador curto escapa da mascara
+    // de telefone do `RedactingWriter`, entao a mensagem nao pode carrega-lo.
+    let erro = ErroObservacao::ChatDiferente {
+        esperado: "553199999".to_string(),
+        recebido: "551188888".to_string(),
+    };
+    let texto = erro.to_string();
+    assert!(!texto.contains("553199999"), "{texto}");
+    assert!(!texto.contains("551188888"), "{texto}");
+    assert!(texto.contains("chat diferente"), "{texto}");
+}

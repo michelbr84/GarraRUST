@@ -142,9 +142,20 @@ pub fn setup_checkpoint_ler() -> Result<Option<CheckpointSetup>, String> {
     checkpoint_ler_em(&dir_do_produto())
 }
 
+/// Grava o checkpoint que a **tela** mandou.
+///
+/// O documento vem da webview e nao e confiavel: passa por
+/// `setup::gravar_checkpoint_da_tela`, que recusa etapa promovida a `validado`
+/// e aceite final que o disco nao tem. Validacao so entra pelos comandos que
+/// conferem evidencia no Rust (#2092).
+pub fn checkpoint_da_tela_gravar_em(dir: &Path, cp: &CheckpointSetup) -> Result<(), String> {
+    setup::gravar_checkpoint_da_tela(dir, cp)
+        .map_err(|e| format!("gravar checkpoint do Setup: {e}"))
+}
+
 #[tauri::command]
 pub fn setup_checkpoint_gravar(checkpoint: CheckpointSetup) -> Result<(), String> {
-    checkpoint_gravar_em(&dir_do_produto(), &checkpoint)
+    checkpoint_da_tela_gravar_em(&dir_do_produto(), &checkpoint)
 }
 
 /// Canais que a tela pode oferecer (#2091, S08).
@@ -623,9 +634,11 @@ pub struct ResultadoConversa {
 /// Regras que a casca **nao** decide: o core confere canal, chat autorizado,
 /// backend/modelo, versao, identidade da instalacao, revisao da configuracao,
 /// validade e eco do identificador (`conversa::verificar`). O chat autorizado
-/// **nao vem da tela**: vem do vinculo que este mesmo modulo persistiu depois
-/// do pareamento do WhatsApp ou do `/start` do dono (#2092, item 1 da revisao
-/// da #2199). Sem vinculo gravado o teste recusa. A evidencia tambem **nao vem
+/// **nao e parametro deste comando**: vem do vinculo que este mesmo modulo
+/// persistiu depois do pareamento do WhatsApp ou do `/start` do dono (#2092,
+/// item 1 da revisao da #2199) — no WhatsApp, com o numero informado ao
+/// iniciar o pareamento (ver `persistir_vinculo_do_pareamento`). Sem vinculo
+/// gravado o teste recusa. A evidencia tambem **nao vem
 /// da tela**: o canal a grava ao observar a resposta, e aqui ela e lida do
 /// disco — a webview nao tem como declarar `Entregue` (#2092). Sem evidencia
 /// gravada o teste recusa por ausencia. Aqui so se monta o contexto com fatos
@@ -689,8 +702,8 @@ pub fn conversa_validar_em(
 ///
 /// Versao desconhecida recusa: sem ela a evidencia nao se amarra ao programa
 /// que executou o teste, e "sem versao" nao pode passar por "mesma versao".
-/// Nem o chat autorizado nem o desfecho vem da tela: o chat sai do vinculo
-/// persistido e a evidencia do arquivo que o canal gravou (#2092).
+/// Nem o chat autorizado nem o desfecho sao parametros da tela: o chat sai do
+/// vinculo persistido e a evidencia do arquivo que o canal gravou (#2092).
 #[tauri::command]
 pub async fn setup_conversa_validar() -> Result<ResultadoConversa, String> {
     let saude = crate::onboarding::gateway_saude().await;
@@ -705,9 +718,13 @@ pub async fn setup_conversa_validar() -> Result<ResultadoConversa, String> {
 
 /// Persiste o chat autorizado depois do `done` do pareamento (#2092).
 ///
-/// O `done` do sidecar e o unico fato que autoriza o chat do WhatsApp: quando
-/// ele fecha, o vinculo vai para o disco, e o teste de conversa le de la —
-/// nunca da tela. Falha de escrita nao vira vinculo: o teste recusara por
+/// O `done` do sidecar e o fato que autoriza o chat do WhatsApp: quando ele
+/// fecha, o vinculo vai para o disco, e o teste de conversa le de la — a tela
+/// nao escolhe o chat **na hora do teste**. Limite conhecido: o numero gravado
+/// e o que foi informado na tela ao iniciar o pareamento
+/// (`setup_canais_whatsapp_iniciar`), e o `done` nao traz numero para
+/// conferir; o vinculo nasce na tela e so fica fora do alcance dela depois de
+/// persistido. Falha de escrita nao vira vinculo: o teste recusara por
 /// ausencia em vez de aceitar um chat de fora.
 fn persistir_vinculo_do_pareamento(v: &canais_pareamento::Vinculo) {
     use garraia_desktop_core::onboarding::FaseQr;
