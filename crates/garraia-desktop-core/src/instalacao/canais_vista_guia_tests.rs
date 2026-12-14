@@ -185,3 +185,63 @@ fn json_omite_campos_ausentes_e_usa_nomes_estaveis() {
     assert_eq!(json["tentativas_restantes"], 5);
     assert!(json.get("motivo").is_none());
 }
+
+/// Regressão da revisão do #2238: prazo e dono eram conferidos na associação
+/// viva, mas o teto de tentativas não. Com um `Aguardando` antigo na mão, a
+/// tela recebia espera aberta, `tentativas_restantes: 0` e o link de um código
+/// que `registrar_start` já recusa sem comparar.
+#[test]
+fn resultado_aguardando_com_tentativas_esgotadas_nao_reabre_o_link_morto() {
+    let mut assoc = associacao();
+    for update_id in 0..5 {
+        let _ = assoc.registrar_start(&inicio(update_id, "codigo-errado-0123456", 7001), T0 + 1);
+    }
+    assert_eq!(assoc.tentativas_restantes(), 0);
+    assert!(assoc.dono().is_none());
+
+    let guia = guia_da_associacao(&assoc, ResultadoDaPulsacao::Aguardando, T0 + 2);
+    assert_eq!(guia.estado, "encerrada");
+    assert_eq!(guia.motivo, Some("esgotado"));
+    assert!(guia.link.is_none());
+    assert_eq!(guia.tentativas_restantes, None);
+}
+
+#[test]
+fn resultado_associado_antigo_nunca_traz_o_link() {
+    // O resultado diz "associado" e a associação em mãos ainda não tem dono
+    // (a tela segurou o resultado de outra rodada): o estado é o do
+    // resultado, e o link com o código não acompanha.
+    let assoc = associacao();
+    let guia = guia_da_associacao(
+        &assoc,
+        ResultadoDaPulsacao::Associado(Dono {
+            usuario_id: 7001,
+            chat_id: 7001,
+        }),
+        T0 + 5,
+    );
+    assert_eq!(guia.estado, "associado");
+    assert!(guia.link.is_none());
+    assert_eq!(guia.expira_em, None);
+    assert_eq!(guia.tentativas_restantes, None);
+}
+
+#[test]
+fn debug_do_guia_nao_imprime_o_codigo_do_link() {
+    // `Associacao` e `Inicio` redigem o código no `Debug`; o guia carrega o
+    // mesmo código dentro do link e não pode ser a camada que o imprime.
+    let assoc = associacao();
+    let guia = guia_da_associacao(&assoc, ResultadoDaPulsacao::Aguardando, T0 + 5);
+    assert!(guia.link.as_deref().is_some_and(|l| l.contains(CODIGO)));
+    let texto = format!("{guia:?}");
+    assert!(!texto.contains(CODIGO), "codigo no Debug: {texto}");
+    assert!(texto.contains("aguardando"), "{texto}");
+    assert!(texto.contains("<redigido>"), "{texto}");
+    // Sem link não há o que redigir.
+    let fim = guia_da_associacao(
+        &assoc,
+        ResultadoDaPulsacao::Encerrada(ErroAssociacao::Expirado),
+        T0 + 5,
+    );
+    assert!(format!("{fim:?}").contains("link: None"));
+}

@@ -184,9 +184,13 @@ pub fn codigo_de_erro_associacao(erro: ErroAssociacao) -> &'static str {
 ///
 /// `link` so existe enquanto a espera vale: carrega o codigo em claro (e o
 /// ponto — abrir o bot ja com o codigo), entao nunca reaparece com dono ja
-/// associado nem com o prazo vencido. `expira_em` e `tentativas_restantes`
-/// seguem a mesma regra.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// associado, nem com o prazo vencido, nem com as tentativas esgotadas.
+/// `expira_em` e `tentativas_restantes` seguem a mesma regra.
+///
+/// O `Debug` e escrito a mao pelo mesmo motivo de `Associacao` e `Inicio`: o
+/// codigo e credencial e nao sai em log. O `Serialize` leva o link inteiro —
+/// e o payload da tela, e esse e o ponto.
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct GuiaDaAssociacao {
     pub estado: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -197,6 +201,18 @@ pub struct GuiaDaAssociacao {
     pub tentativas_restantes: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub motivo: Option<&'static str>,
+}
+
+impl std::fmt::Debug for GuiaDaAssociacao {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GuiaDaAssociacao")
+            .field("estado", &self.estado)
+            .field("link", &self.link.as_ref().map(|_| "<redigido>"))
+            .field("expira_em", &self.expira_em)
+            .field("tentativas_restantes", &self.tentativas_restantes)
+            .field("motivo", &self.motivo)
+            .finish()
+    }
 }
 
 impl GuiaDaAssociacao {
@@ -224,9 +240,10 @@ impl GuiaDaAssociacao {
 /// Traduz o resultado da pulsacao para o payload da tela.
 ///
 /// `agora` e o relogio desta consulta: um resultado antigo nao pode reabrir um
-/// codigo que ja expirou, e uma associacao que ja tem dono nao volta a
-/// "aguardando" nem oferece o link de novo. Nada aqui promove a conversa a
-/// aprovada — isso e o S09, com resposta real.
+/// codigo que ja expirou ou que ja gastou as tentativas, e uma associacao que
+/// ja tem dono nao volta a "aguardando" nem oferece o link de novo. Os tres
+/// estados mortos sao lidos da associacao viva, nao do resultado. Nada aqui
+/// promove a conversa a aprovada — isso e o S09, com resposta real.
 pub fn guia_da_associacao(
     associacao: &Associacao,
     resultado: ResultadoDaPulsacao,
@@ -241,6 +258,11 @@ pub fn guia_da_associacao(
         ResultadoDaPulsacao::Aguardando => {
             if agora >= associacao.expira_em() {
                 return GuiaDaAssociacao::encerrada(ErroAssociacao::Expirado);
+            }
+            // Com o teto gasto, `registrar_start` recusa sem comparar o
+            // codigo: o link levaria a pessoa a um `/start` que nunca associa.
+            if associacao.tentativas_restantes() == 0 {
+                return GuiaDaAssociacao::encerrada(ErroAssociacao::Esgotado);
             }
             GuiaDaAssociacao {
                 estado: "aguardando",
