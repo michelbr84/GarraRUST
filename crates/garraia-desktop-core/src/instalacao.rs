@@ -482,6 +482,8 @@ mod canais_persistencia_bot_tests;
 #[cfg(test)]
 mod canais_persistencia_tests;
 pub mod canais_vista;
+#[cfg(test)]
+mod canais_vista_associacao_tests;
 pub mod catalogo;
 pub mod credenciais_vista;
 #[cfg(test)]

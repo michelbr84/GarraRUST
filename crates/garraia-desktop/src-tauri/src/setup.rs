@@ -26,6 +26,7 @@ use garraia_config::ConfigLoader;
 use garraia_desktop_core::instalacao::canais;
 use garraia_desktop_core::instalacao::canais_pareamento;
 use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa};
+use garraia_desktop_core::instalacao::canais_vista::{EstadoDaAssociacao, estado_da_associacao};
 use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
 };
@@ -545,6 +546,22 @@ pub async fn setup_canais_verificar_telegram(token: String) -> Result<BotDoToken
             usuario: bot.usuario,
         })
         .map_err(|e| e.to_string())
+}
+
+/// Estado da associação do Telegram **já persistida** (#2091, S28).
+///
+/// A tela abre sabendo se já há dono — sem parear de novo e sem herdar acesso
+/// de documento ilegível: `recomecar` (com motivo) manda refazer o pareamento.
+/// Só leitura: não grava, não abre canal, não devolve o código (que nunca vai
+/// ao disco).
+#[tauri::command]
+pub fn setup_canais_associacao_estado() -> EstadoDaAssociacao {
+    associacao_estado_em(&dir_do_produto())
+}
+
+/// Versão testável sem subir o Tauri: recebe o diretório em vez de resolvê-lo.
+pub fn associacao_estado_em(dir: &Path) -> EstadoDaAssociacao {
+    estado_da_associacao(dir)
 }
 
 // ── Teste de conversa (#2092, S09) ──────────────────────────────────────────

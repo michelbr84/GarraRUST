@@ -509,6 +509,45 @@
     );
   }
 
+  // ---- Associação persistida do Telegram (#2091, S28) --------------------
+  // A tela nao decide se ha dono: `setup_canais_associacao_estado` le o
+  // documento com esquema fechado no core. `associado` mostra o bot; qualquer
+  // duvida chega como `recomecar` e a tela pede o pareamento de novo — documento
+  // ilegivel nunca herda acesso. Leitura que falha nao afirma nada.
+
+  let ultimaAssociacao = null;
+
+  function pintarAssociacaoTelegram(estado) {
+    const alvo = $('canais-telegram-associacao');
+    if (!estado || !estado.estado || estado.estado === 'primeiro_pareamento') {
+      mostrar(alvo, false);
+      texto(alvo, '');
+      return;
+    }
+    if (estado.estado === 'associado') {
+      texto(alvo, t('telegram_associacao_ativa', { usuario: stateUsuario(estado) }));
+    } else {
+      texto(alvo, t('telegram_associacao_recomecar'));
+    }
+    mostrar(alvo, true);
+  }
+
+  function stateUsuario(estado) {
+    return estado && estado.bot_usuario ? String(estado.bot_usuario) : '';
+  }
+
+  async function lerAssociacaoDoTelegram() {
+    try {
+      const estado = await window.__TAURI__.core.invoke('setup_canais_associacao_estado');
+      ultimaAssociacao = estado && estado.estado ? estado : null;
+      pintarAssociacaoTelegram(ultimaAssociacao);
+    } catch (_) {
+      // Nao conseguiu ler: nao afirma associacao nem recomeco.
+      ultimaAssociacao = null;
+      mostrar($('canais-telegram-associacao'), false);
+    }
+  }
+
   async function verificarBotDoTelegram() {
     const botao = $('btn-canais-telegram-verificar');
     const campo = $('canais-telegram-token');
@@ -812,6 +851,7 @@
     if (ultimaNuvem) pintarNuvem(ultimaNuvem);
     if (ultimoBotTelegram) pintarBotTelegram(ultimoBotTelegram);
     if (ultimoErroTelegram) pintarErroTelegram(ultimoErroTelegram);
+    if (ultimaAssociacao) pintarAssociacaoTelegram(ultimaAssociacao);
     if (ultimoCatalogo) {
       renderizarCatalogo(ultimoCatalogo, $('provedor-servico').value, $('provedor-metodo').value);
     }
@@ -844,6 +884,7 @@
     lerIdiomaDoCore();
     lerNuvem();
     carregarCanais();
+    lerAssociacaoDoTelegram();
     carregarProvedores();
   });
 })();
