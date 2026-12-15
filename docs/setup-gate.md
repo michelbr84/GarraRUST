@@ -190,10 +190,22 @@ ficam no ref dedicado **`evidencias/setup`**, um diretório por versão
   `github.sha` nem tocar no histórico da release;
 - o gerador lê `--relatorios "relatorios-do-setup/v${VERSION}"`.
 
-Ref ausente (rc 128) ou diretório da versão ausente (rc 1) abortam o job: o
-corte reprova em vez de gerar conjunto parcial. O ref guarda apenas os
-relatórios do candidato corrente; relatório de outro commit continua sendo
-recusado pelo gerador.
+Ref ausente aborta o job no `git fetch` (rc 128); ref sem
+`relatorios-do-setup/` aborta no `git restore` (rc 1). Ref com esse diretório
+mas sem o da versão (`v<versao>/`) passa pelo `git restore` e reprova no passo
+seguinte: o gerador sai com rc 2 ("diretorio de relatorios ... nao existe",
+falta de ambiente). Nos três casos o corte reprova em vez de gerar conjunto
+parcial. O
+ref guarda apenas os relatórios do candidato corrente; relatório de outro
+commit continua sendo recusado pelo gerador.
+
+**O ref `evidencias/setup` é raiz de confiança e precisa de proteção antes do
+primeiro tag `>= 0.6.0`.** O relatório prova *qual commit* foi testado, não
+*quem* testou: quem consegue dar push direto nesse ref consegue publicar um
+JSON citando o SHA do candidato e aprovar o portão. Enquanto o ref não existe
+o corte falha fechado; ao criá-lo, o dono do repositório precisa aplicar um
+ruleset (push restrito, ou PR com revisão obrigatória) — é configuração do
+GitHub, fora do alcance deste repositório, e nenhum teste daqui a verifica.
 
 ## Estado da implementação
 
