@@ -3,3 +3,7 @@
   SearchItems, GetSecrets, Delete e Unlock+Prompt com prazo; reaproveita o item
   existente em vez de duplicar e apaga so o alvo. Windows e macOS devolvem
   cofre indisponivel em vez de fingir guardar segredo.
+  A sessao com o servico e `plain`: o valor nao e cifrado no barramento de
+  sessao do usuario (limite declarado no modulo; nada vai para disco em texto
+  aberto). So conta item da colecao padrao, item sem valor aparece como
+  ausente, e acesso negado vira "sem permissao" em vez de "sem cofre".

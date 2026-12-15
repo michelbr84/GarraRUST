@@ -5,6 +5,10 @@
 //! segredos) e KeePassXC. Nada de arquivo, `.env` ou leitura de disco: o valor
 //! so existe na resposta D-Bus do item pedido.
 //!
+//! A sessao e `plain`: o valor nao e cifrado **no barramento de sessao** (ver
+//! o limite declarado no modulo pai). Itens so sao lidos, trocados ou
+//! apagados dentro da colecao padrao do usuario.
+//!
 //! Erros do barramento sao classificados em [`Falha`] sem repassar texto do
 //! backend, que pode conter rotulos do item.
 
@@ -44,10 +48,6 @@ struct SegredoItem {
 pub struct Dbus {
     conexao: Connection,
     sessao: Option<OwnedObjectPath>,
-    /// `Some(true)` = servico usa a assinatura da especificacao para
-    /// `CreateItem`; `Some(false)` = a do GNOME Keyring; `None` = ainda nao
-    /// descoberto.
-    forma_spec: Option<bool>,
 }
 
 impl Dbus {
@@ -58,7 +58,6 @@ impl Dbus {
         Some(Self {
             conexao,
             sessao: None,
-            forma_spec: None,
         })
     }
 
@@ -135,6 +134,11 @@ fn classificar(erro: &zbus::Error) -> Falha {
             let nome = nome.as_str();
             if nome.contains("Locked") || nome.contains("IsLocked") {
                 Falha::Trancada
+            } else if nome.contains("AccessDenied")
+                || nome.contains("AuthFailed")
+                || nome.contains("NotAuthorized")
+            {
+                Falha::SemPermissao
             } else if nome.contains("UnknownObject")
                 || nome.contains("ServiceUnknown")
                 || nome.contains("NameHasNoOwner")
@@ -149,11 +153,12 @@ fn classificar(erro: &zbus::Error) -> Falha {
     }
 }
 
-/// O servico recusou a chamada por **assinatura** (nao por estado): vale tentar
-/// o outro formato do mesmo metodo.
-fn incompativel(erro: &zbus::Error) -> bool {
-    matches!(erro, zbus::Error::MethodError(nome, _, _)
-        if nome.as_str().contains("InvalidArgs") || nome.as_str().contains("UnknownMethod"))
+/// O item pertence a colecao `colecao`? Compara por segmento de caminho, para
+/// que `.../login2/1` nunca passe por item de `.../login`.
+fn dentro_da_colecao(item: &str, colecao: &str) -> bool {
+    item.strip_prefix(colecao)
+        .and_then(|resto| resto.strip_prefix('/'))
+        .is_some_and(|nome| !nome.is_empty() && !nome.contains('/'))
 }
 
 impl Transporte for Dbus {
@@ -176,10 +181,25 @@ impl Transporte for Dbus {
 
     fn buscar(&mut self, atributos: &[(String, String)]) -> Result<Vec<ItemId>, Falha> {
         let mapa: HashMap<String, String> = atributos.iter().cloned().collect();
+        // `SearchItems` casa por atributo em TODAS as colecoes: outro programa
+        // do mesmo usuario pode plantar, numa colecao propria, um item com os
+        // atributos do Garra. So vale o que esta na colecao padrao.
+        let colecao = self.colecao_padrao()?;
+        if colecao.as_str() == "/" {
+            return Ok(Vec::new());
+        }
         let servico = self.servico()?;
         let (abertos, trancados) = servico
             .call::<_, _, (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>)>("SearchItems", &(mapa,))
             .map_err(|e| classificar(&e))?;
+        let da_padrao = |caminhos: Vec<OwnedObjectPath>| -> Vec<OwnedObjectPath> {
+            caminhos
+                .into_iter()
+                .filter(|c| dentro_da_colecao(c.as_str(), colecao.as_str()))
+                .collect()
+        };
+        let abertos = da_padrao(abertos);
+        let trancados = da_padrao(trancados);
         if abertos.is_empty() && !trancados.is_empty() {
             return Err(Falha::Trancada);
         }
@@ -209,7 +229,7 @@ impl Transporte for Dbus {
         atributos: &[(String, String)],
         rotulo: &str,
         valor: &str,
-        substituir: Option<&ItemId>,
+        _substituir: Option<&ItemId>,
     ) -> Result<ItemId, Falha> {
         let sessao = self.sessao()?;
         let colecao = self.colecao_padrao()?;
@@ -230,80 +250,27 @@ impl Transporte for Dbus {
             "org.freedesktop.Secret.Item.Attributes".to_string(),
             Value::new(mapa),
         );
-        let segredo = || {
-            Value::new((
-                sessao.clone(),
-                Vec::<u8>::new(),
-                valor.as_bytes().to_vec(),
-                "text/plain".to_string(),
-            ))
-        };
-
-        // O GNOME Keyring implementa `CreateItem(a{sv}(oayays)b)` (segredo na
-        // propria chamada, booleano de substituicao), enquanto a especificacao
-        // do Secret Service define `CreateItem(a{sv}os)` + `Properties.Set` no
-        // item. O primeiro formato e tentado; se o servico recusar por
-        // assinatura, o adaptador passa ao formato da especificacao para o
-        // resto da sessao. Assim o mesmo binario serve Keyring, KWallet e
-        // KeePassXC sem configuracao por ambiente.
-        if !self.forma_spec.unwrap_or(false) {
-            let segredo_tupla = (
-                sessao.clone(),
-                Vec::<u8>::new(),
-                valor.as_bytes().to_vec(),
-                "text/plain".to_string(),
-            );
-            match colecao_proxy.call::<_, _, (OwnedObjectPath, OwnedObjectPath)>(
-                "CreateItem",
-                &(propriedades, segredo_tupla, substituir.is_some()),
-            ) {
-                Ok((item, prompt)) => {
-                    if prompt.as_str() != "/" {
-                        return Err(Falha::Recusado);
-                    }
-                    self.forma_spec = Some(false);
-                    return Ok(ItemId::novo(item.as_str().to_string()));
-                }
-                Err(e) if incompativel(&e) => self.forma_spec = Some(true),
-                Err(e) => return Err(classificar(&e)),
-            }
-        }
-
-        let mapa: HashMap<String, String> = atributos.iter().cloned().collect();
-        let mut propriedades: HashMap<String, Value<'static>> = HashMap::new();
-        propriedades.insert(
-            "org.freedesktop.Secret.Item.Label".to_string(),
-            Value::new(rotulo.to_string()),
+        let segredo = (
+            sessao,
+            Vec::<u8>::new(),
+            valor.as_bytes().to_vec(),
+            "text/plain".to_string(),
         );
-        propriedades.insert(
-            "org.freedesktop.Secret.Item.Attributes".to_string(),
-            Value::new(mapa),
-        );
-        let replace = match substituir {
-            Some(item) => OwnedObjectPath::try_from(item.como_texto().to_string())
-                .map_err(|_| Falha::Ausente)?,
-            None => OwnedObjectPath::try_from("/").expect("caminho raiz e valido"),
-        };
+
+        // Assinatura da especificacao: `CreateItem(a{sv}(oayays)b)`, com o
+        // segredo na propria chamada. Nao ha segundo formato: um item criado
+        // sem o valor ficaria com os atributos certos e sem segredo.
+        // `replace = true` sempre: o servico troca o item que tiver os mesmos
+        // atributos, entao dois escritores simultaneos nao deixam duplicata.
         let (item, prompt) = colecao_proxy
             .call::<_, _, (OwnedObjectPath, OwnedObjectPath)>(
                 "CreateItem",
-                &(propriedades, replace, rotulo),
+                &(propriedades, segredo, true),
             )
             .map_err(|e| classificar(&e))?;
         if prompt.as_str() != "/" {
             return Err(Falha::Recusado);
         }
-        // Formato da especificacao: o valor entra por Properties.Set no item.
-        let props = Proxy::new(
-            &self.conexao,
-            SERVICO,
-            item.clone(),
-            "org.freedesktop.DBus.Properties",
-        )
-        .map_err(|e| classificar(&e))?;
-        props
-            .call_method("Set", &(IFACE_ITEM, "Secret", segredo()))
-            .map_err(|e| classificar(&e))?;
         Ok(ItemId::novo(item.as_str().to_string()))
     }
 
@@ -340,6 +307,35 @@ impl Transporte for Dbus {
             Ok(())
         } else {
             Err(Falha::Recusado)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dentro_da_colecao;
+
+    const PADRAO: &str = "/org/freedesktop/secrets/collection/login";
+
+    #[test]
+    fn item_da_colecao_padrao_e_aceito() {
+        assert!(dentro_da_colecao(
+            "/org/freedesktop/secrets/collection/login/12",
+            PADRAO
+        ));
+    }
+
+    #[test]
+    fn item_de_outra_colecao_e_recusado() {
+        for alheio in [
+            "/org/freedesktop/secrets/collection/outra/12",
+            // Prefixo textual da padrao, mas outra colecao.
+            "/org/freedesktop/secrets/collection/login2/12",
+            "/org/freedesktop/secrets/collection/login",
+            "/org/freedesktop/secrets/collection/login/",
+            "/org/freedesktop/secrets/collection/login/a/b",
+        ] {
+            assert!(!dentro_da_colecao(alheio, PADRAO), "{alheio}");
         }
     }
 }

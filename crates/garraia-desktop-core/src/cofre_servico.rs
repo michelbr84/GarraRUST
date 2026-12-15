@@ -12,8 +12,18 @@
 //!   camada de cima com um transporte falso; o transporte real so e usado pelo
 //!   binario e pelo teste de integracao com o chaveiro do usuario.
 //!
-//! Sem queda para texto aberto: qualquer falha do backend vira [`ErroCofre`] e
-//! a UI mostra o fluxo de recuperacao de [`crate::credenciais::observar`].
+//! Sem queda para texto aberto **em disco**: qualquer falha do backend vira
+//! [`ErroCofre`] e a UI mostra o fluxo de recuperacao de
+//! [`crate::credenciais::observar`]. Nada e gravado em arquivo ou `.env`.
+//!
+//! Limite aceito e declarado: a sessao com o Secret Service e aberta com o
+//! algoritmo `plain`, entao o valor atravessa o barramento de **sessao** do
+//! usuario sem cifra de transporte, na ida (`CreateItem`) e na volta
+//! (`GetSecrets`). O barramento de sessao e local e do proprio usuario, e
+//! qualquer processo desse usuario ja pode pedir `GetSecrets` de um chaveiro
+//! destrancado — a cifra `dh-ietf1024-sha256-aes128-cbc-pkcs7` nao muda quem
+//! consegue ler o item, so quem observa o trafego do barramento. Negociar a
+//! sessao cifrada fica como endurecimento em aberto na #2087.
 //!
 //! Windows (Credential Manager) e macOS (Keychain) ainda nao tem adaptador —
 //! [`cofre_do_sistema`] devolve [`CofreIndisponivel`] honesto nesses alvos em
@@ -69,6 +79,8 @@ pub enum Falha {
     Ausente,
     /// A colecao esta trancada.
     Trancada,
+    /// O processo nao tem permissao para falar com o chaveiro do usuario.
+    SemPermissao,
     /// O backend recusou ou o barramento caiu.
     Recusado,
 }
@@ -144,10 +156,12 @@ impl<T: Transporte> CofreSecretService<T> {
             Ok(EstadoColecao::Trancada) => Err(ErroCofre::Indisponivel {
                 estado: EstadoCofre::Bloqueado,
             }),
-            Ok(EstadoColecao::Ausente) | Err(Falha::Trancada) => Err(ErroCofre::Indisponivel {
+            Ok(EstadoColecao::Ausente) => Err(ErroCofre::Indisponivel {
                 estado: EstadoCofre::Ausente,
             }),
-            Err(_) => Err(ErroCofre::Recusado),
+            // Mesma classificacao de `estado()` e de `erro_ao_operar`: trancada
+            // e `Bloqueado` (o usuario destranca), nunca `Ausente`.
+            Err(falha) => Err(erro_ao_operar(falha)),
         }
     }
 }
@@ -160,6 +174,9 @@ fn erro_ao_operar(falha: Falha) -> ErroCofre {
         Falha::Ausente => ErroCofre::Indisponivel {
             estado: EstadoCofre::Ausente,
         },
+        Falha::SemPermissao => ErroCofre::Indisponivel {
+            estado: EstadoCofre::SemPermissao,
+        },
         Falha::Recusado => ErroCofre::Recusado,
     }
 }
@@ -171,7 +188,10 @@ impl<T: Transporte> Cofre for CofreSecretService<T> {
             Ok(EstadoColecao::Trancada) => EstadoCofre::Bloqueado,
             Ok(EstadoColecao::Ausente) => EstadoCofre::Ausente,
             Err(Falha::Trancada) => EstadoCofre::Bloqueado,
-            Err(_) => EstadoCofre::Ausente,
+            // Acesso negado nao e "sem cofre": a recuperacao e corrigir a
+            // permissao, nao oferecer a alternativa criptografada.
+            Err(Falha::SemPermissao) => EstadoCofre::SemPermissao,
+            Err(Falha::Ausente | Falha::Recusado) => EstadoCofre::Ausente,
         }
     }
 
@@ -183,9 +203,12 @@ impl<T: Transporte> Cofre for CofreSecretService<T> {
             .map_err(erro_ao_operar)?;
         match itens.first() {
             None => Ok(None),
+            // Item sem valor nao e credencial configurada: um item que ficou
+            // so com os atributos tem de aparecer como ausente, nunca como
+            // `Some("")`.
             Some(item) => transporte
                 .obter(item)
-                .map(|valor| Some(Segredo::novo(valor)))
+                .map(|valor| (!valor.is_empty()).then(|| Segredo::novo(valor)))
                 .map_err(erro_ao_operar),
         }
     }

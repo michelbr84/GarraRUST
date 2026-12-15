@@ -19,6 +19,7 @@ type ItemFalso = (ItemId, Vec<(String, String)>, String);
 struct Falso {
     itens: Vec<ItemFalso>,
     estado: EstadoColecao,
+    falha_estado: Option<Falha>,
     falha_busca: Option<Falha>,
     falha_escrita: Option<Falha>,
     falha_desbloqueio: Option<Falha>,
@@ -40,6 +41,9 @@ impl Falso {
 
 impl Transporte for Falso {
     fn estado_colecao(&mut self) -> Result<EstadoColecao, Falha> {
+        if let Some(f) = self.falha_estado.clone() {
+            return Err(f);
+        }
         Ok(self.estado)
     }
 
@@ -51,9 +55,12 @@ impl Transporte for Falso {
         Ok(self
             .itens
             .iter()
+            // Semantica do `SearchItems` real: o item casa quando carrega
+            // TODO atributo da consulta (pode ter outros a mais).
             .filter(|(_, a, _)| {
-                a.iter()
-                    .all(|(k, v)| attrs.iter().any(|(k2, v2)| k == k2 && v == v2))
+                attrs
+                    .iter()
+                    .all(|(k, v)| a.iter().any(|(k2, v2)| k == k2 && v == v2))
             })
             .map(|(id, _, _)| id.clone())
             .collect())
@@ -141,6 +148,61 @@ fn estado_mapeia_ausencia_de_barramento_para_ausente() {
         cofre(Falso::com_estado(EstadoColecao::Ausente)).estado(),
         EstadoCofre::Ausente
     );
+}
+
+#[test]
+fn estado_mapeia_acesso_negado_para_sem_permissao() {
+    let mut t = Falso::com_estado(EstadoColecao::Aberta);
+    t.falha_estado = Some(Falha::SemPermissao);
+    let mut c = cofre(t);
+    assert_eq!(c.estado(), EstadoCofre::SemPermissao);
+    let negado = ErroCofre::Indisponivel {
+        estado: EstadoCofre::SemPermissao,
+    };
+    assert_eq!(c.ler(&alvo_api()).err(), Some(negado.clone()));
+    assert_eq!(
+        c.gravar(&alvo_api(), Segredo::novo("sk")).err(),
+        Some(negado)
+    );
+    assert_eq!(c.transporte().criados, 0);
+}
+
+#[test]
+fn falha_trancada_no_estado_e_bloqueado_em_todo_caminho() {
+    let mut t = Falso::com_estado(EstadoColecao::Aberta);
+    t.falha_estado = Some(Falha::Trancada);
+    let c = cofre(t);
+    assert_eq!(c.estado(), EstadoCofre::Bloqueado);
+    assert_eq!(
+        c.ler(&alvo_api()).err(),
+        Some(ErroCofre::Indisponivel {
+            estado: EstadoCofre::Bloqueado
+        })
+    );
+}
+
+#[test]
+fn item_sem_valor_nao_aparece_como_credencial_configurada() {
+    let mut t = Falso::com_estado(EstadoColecao::Aberta);
+    t.itens.push((
+        ItemId::from("orfao".to_string()),
+        atributos(&alvo_api()),
+        String::new(),
+    ));
+    let c = cofre(t);
+    assert!(c.ler(&alvo_api()).unwrap().is_none());
+}
+
+#[test]
+fn busca_ignora_item_que_nao_tem_todos_os_atributos_da_consulta() {
+    let mut t = Falso::com_estado(EstadoColecao::Aberta);
+    t.itens.push((
+        ItemId::from("parcial".to_string()),
+        vec![("application".to_string(), APLICACAO.to_string())],
+        "de-outro-alvo".to_string(),
+    ));
+    let c = cofre(t);
+    assert!(c.ler(&alvo_api()).unwrap().is_none());
 }
 
 #[test]
@@ -283,13 +345,17 @@ fn desbloqueio_que_falha_mantem_bloqueado() {
 
 /// Integracao real com o chaveiro do SO. Rodar apenas com
 /// `GARRA_COFRE_INTEGRACAO=1` numa sessao em que o usuario aceite o uso do
-/// proprio chaveiro; cria e apaga um item de conta de teste.
+/// proprio chaveiro; cria e apaga um item de conta de teste. `#[ignore]` para
+/// o relatorio dizer "ignored" em vez de "ok" quando ele nao executa:
+/// `GARRA_COFRE_INTEGRACAO=1 cargo test -p garraia-desktop-core -- --ignored integracao_chaveiro_real`.
 #[test]
+#[ignore = "usa o chaveiro real do usuario; rodar com GARRA_COFRE_INTEGRACAO=1 e --ignored"]
 fn integracao_chaveiro_real_ida_e_volta() {
-    if std::env::var("GARRA_COFRE_INTEGRACAO").as_deref() != Ok("1") {
-        eprintln!("pulando: defina GARRA_COFRE_INTEGRACAO=1 para usar o chaveiro real");
-        return;
-    }
+    assert_eq!(
+        std::env::var("GARRA_COFRE_INTEGRACAO").as_deref(),
+        Ok("1"),
+        "defina GARRA_COFRE_INTEGRACAO=1 para usar o chaveiro real"
+    );
     let conta = format!(
         "teste-{}-{}",
         std::process::id(),
