@@ -104,6 +104,48 @@ pub fn destino_padrao(artefato: &Path, base: &Path) -> Result<PathBuf, ErroPasso
     Ok(base.join(nome))
 }
 
+/// Destino da cópia, decidido pelo Rust (#2085, revisão do #2191, achado 5).
+///
+/// `programa` é a raiz lida das escolhas gravadas; `destino_da_tela` e
+/// `base_da_tela` são o que a webview mandou e servem só de conferência. Antes
+/// o destino da tela era usado como veio, e um script copiava o artefato
+/// assinado para qualquer caminho gravável pelo usuário.
+///
+/// Só [`Acao::Copiar`] tem destino: as demais ações devolvem `None` e ignoram
+/// o que a tela mandou. Para a cópia, o destino é sempre
+/// [`destino_padrao`]`(origem, programa)`; base ou destino divergentes
+/// recusam em vez de serem corrigidos em silêncio.
+pub fn destino_conferido(
+    acao: &Acao,
+    origem: &Path,
+    programa: Option<&Path>,
+    destino_da_tela: Option<&Path>,
+    base_da_tela: Option<&Path>,
+) -> Result<Option<PathBuf>, ErroPassoExecucao> {
+    if !matches!(acao, Acao::Copiar { .. }) {
+        return Ok(None);
+    }
+    let programa = programa.ok_or(ErroPassoExecucao::CopiaSemDestino)?;
+    let padrao = destino_padrao(origem, programa)?;
+    if let Some(base) = base_da_tela
+        && base != programa
+    {
+        return Err(ErroPassoExecucao::DestinoInvalido(format!(
+            "{}: a base nao e a raiz escolhida no Setup",
+            base.display()
+        )));
+    }
+    if let Some(destino) = destino_da_tela
+        && destino != padrao
+    {
+        return Err(ErroPassoExecucao::DestinoInvalido(format!(
+            "{}: o destino nao e o do artefato na raiz escolhida no Setup",
+            destino.display()
+        )));
+    }
+    Ok(Some(padrao))
+}
+
 /// Executa a ação decidida para o artefato já verificado e assinado.
 ///
 /// `destino` só é usado por [`Acao::Copiar`]; as demais ações trazem o argv

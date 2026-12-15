@@ -246,3 +246,79 @@ fn caminhos_dos_testes_sao_absolutos_na_plataforma_atual() {
     assert!(absoluto("x/y").is_absolute());
     assert!(raiz_do_sistema().is_absolute());
 }
+
+// ── Destino conferido contra a raiz gravada (revisão do #2191, achado 5) ────
+
+#[test]
+fn destino_conferido_e_sempre_o_padrao_da_raiz_gravada() {
+    let programa = absoluto("opt/garra");
+    let origem = absoluto("tmp/encenado/garraia-linux-x86_64");
+    let copiar = Acao::Copiar { executavel: true };
+    let padrao = programa.join("garraia-linux-x86_64");
+
+    // A tela pode omitir tudo, repetir a base, ou repetir o destino certo.
+    for (destino, base) in [
+        (None, None),
+        (None, Some(programa.as_path())),
+        (Some(padrao.as_path()), Some(programa.as_path())),
+    ] {
+        assert_eq!(
+            destino_conferido(&copiar, &origem, Some(&programa), destino, base),
+            Ok(Some(padrao.clone()))
+        );
+    }
+}
+
+#[test]
+fn destino_conferido_recusa_destino_e_base_escolhidos_pela_tela() {
+    let programa = absoluto("opt/garra");
+    let origem = absoluto("tmp/encenado/garraia-linux-x86_64");
+    let copiar = Acao::Copiar { executavel: true };
+    let fora = absoluto("home/u/.config/autostart");
+
+    assert!(matches!(
+        destino_conferido(
+            &copiar,
+            &origem,
+            Some(&programa),
+            Some(&fora.join("garra.desktop")),
+            None
+        ),
+        Err(ErroPassoExecucao::DestinoInvalido(_))
+    ));
+    assert!(matches!(
+        destino_conferido(&copiar, &origem, Some(&programa), None, Some(&fora)),
+        Err(ErroPassoExecucao::DestinoInvalido(_))
+    ));
+}
+
+#[test]
+fn destino_conferido_sem_raiz_gravada_nao_copia() {
+    let origem = absoluto("tmp/encenado/garraia-linux-x86_64");
+    let fora = absoluto("home/u/qualquer");
+    assert_eq!(
+        destino_conferido(
+            &Acao::Copiar { executavel: false },
+            &origem,
+            None,
+            Some(&fora),
+            Some(&fora)
+        ),
+        Err(ErroPassoExecucao::CopiaSemDestino)
+    );
+}
+
+#[test]
+fn destino_conferido_ignora_a_tela_quando_a_acao_nao_copia() {
+    let origem = absoluto("tmp/encenado/garra.deb");
+    let fora = absoluto("home/u/qualquer");
+    let rodar = Acao::Rodar {
+        programa: "dpkg".to_owned(),
+        argumentos: vec!["-i".to_owned()],
+        eleva: true,
+    };
+    assert_eq!(
+        destino_conferido(&rodar, &origem, None, Some(&fora), Some(&fora)),
+        Ok(None)
+    );
+}

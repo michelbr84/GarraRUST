@@ -86,6 +86,17 @@ pub enum ErroArtefato {
         esperado: Option<String>,
         recebido: Option<String>,
     },
+    /// Um valor do download vindo da tela não é o do pedido resolvido (URL,
+    /// total, checksum) ou não é o caminho que o Rust deriva da raiz gravada
+    /// nas escolhas (destino, parcial, artefato). `campo` nomeia qual.
+    #[error(
+        "{campo} do download nao e o do pedido resolvido (esperado {esperado}, recebido {recebido})"
+    )]
+    DownloadDeOutroPedido {
+        campo: &'static str,
+        esperado: String,
+        recebido: String,
+    },
 }
 
 /// Um asset como o manifesto da release o descreve.

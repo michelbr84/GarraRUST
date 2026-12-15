@@ -10,8 +10,10 @@
 //! repetindo a mesma chamada, e oferecer "tentar de novo" nesses casos só gasta
 //! a paciência de quem está instalando.
 
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
+use super::resolver::{self, DownloadDaTela, PedidoOficial};
 pub use garraia_setup_transport::Pedido;
 use garraia_setup_transport::{Baixado, ErroTransporte};
 use serde::Serialize;
@@ -127,6 +129,63 @@ fn progresso_no_disco(erro: &ErroTransporte) -> u64 {
         ErroTransporte::FaixaInvalida { esperado, .. } => *esperado,
         _ => 0,
     }
+}
+
+impl ErroDownloadVista {
+    /// O download pedido pela tela não pôde ser amarrado ao pedido resolvido
+    /// (#2085, revisão do #2191, achado 5). Sem ação: repetir a mesma chamada
+    /// repete a recusa — o caminho é resolver a release de novo.
+    fn recusado(codigo: &'static str, mensagem: impl Into<String>, total: u64) -> Self {
+        Self {
+            codigo,
+            mensagem: mensagem.into(),
+            acao: None,
+            bytes: 0,
+            total,
+        }
+    }
+}
+
+/// Monta o pedido de transporte a partir do que o **Rust** sabe (#2085,
+/// revisão do #2191, achado 5).
+///
+/// `pedido` é o que `setup_download_resolver` guardou nesta sessão e
+/// `programa` é a raiz lida das escolhas gravadas no disco. Os valores da tela
+/// servem só de conferência ([`resolver::confere_download`]); o pedido
+/// devolvido usa URL, total e checksum do pedido resolvido e os caminhos
+/// derivados da raiz — e nunca sai sem checksum.
+pub fn pedido_da_tela(
+    pedido: Option<&PedidoOficial>,
+    programa: Option<&Path>,
+    tela: &DownloadDaTela<'_>,
+    espaco_livre: Option<u64>,
+) -> Result<Pedido, ErroDownloadVista> {
+    let Some(pedido) = pedido else {
+        return Err(ErroDownloadVista::recusado(
+            "pedido_ausente",
+            "resolva o download oficial de novo antes de baixar",
+            tela.total,
+        ));
+    };
+    let Some(programa) = programa else {
+        return Err(ErroDownloadVista::recusado(
+            "destino_ausente",
+            "o destino da instalacao ainda nao foi escolhido no Setup",
+            pedido.total,
+        ));
+    };
+    let conferido = resolver::confere_download(pedido, programa, tela).map_err(|e| {
+        ErroDownloadVista::recusado("pedido_divergente", e.to_string(), pedido.total)
+    })?;
+    let mut saida = Pedido::novo(
+        conferido.url,
+        conferido.parcial,
+        conferido.destino,
+        conferido.total,
+    );
+    saida.sha256 = Some(conferido.sha256);
+    saida.espaco_livre = espaco_livre;
+    Ok(saida)
 }
 
 /// Baixa, retoma ou recusa — e devolve a vista da tela.

@@ -21,6 +21,7 @@
 
 use super::artefato::{self, Asset, ErroArtefato};
 use serde::{Deserialize, Serialize};
+use std::path::{Component, Path, PathBuf};
 
 /// O pedido pronto para a casca.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -159,6 +160,157 @@ pub fn confere_pedido(
             recebido: recebido.map(str::to_string),
         }),
     }
+}
+
+/// O que a tela mandou para `setup_download_iniciar` (#2085, revisão do #2191,
+/// achado 5). Nada aqui é usado como veio: serve só de conferência.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadDaTela<'a> {
+    pub url: &'a str,
+    pub parcial: &'a Path,
+    pub destino: &'a Path,
+    pub total: u64,
+    /// Ausente é aceito: o checksum usado é sempre o do pedido.
+    pub sha256: Option<&'a str>,
+}
+
+/// O download que a casca pode executar: todos os campos saem do pedido
+/// resolvido e da raiz gravada nas escolhas, nunca da webview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadConferido {
+    pub url: String,
+    pub parcial: PathBuf,
+    pub destino: PathBuf,
+    pub total: u64,
+    /// Sempre presente: sem checksum o transporte publicaria bytes não
+    /// conferidos.
+    pub sha256: String,
+}
+
+fn de_outro_pedido(
+    campo: &'static str,
+    esperado: impl Into<String>,
+    recebido: impl Into<String>,
+) -> ErroArtefato {
+    ErroArtefato::DownloadDeOutroPedido {
+        campo,
+        esperado: esperado.into(),
+        recebido: recebido.into(),
+    }
+}
+
+/// Onde o artefato do pedido é publicado: `<programa>/<asset>`.
+///
+/// `programa` é a raiz que as escolhas gravadas no disco trazem — lida pelo
+/// Rust, não repassada pela tela. Raiz relativa é recusada (dependeria do cwd)
+/// e o nome do asset tem de ser um único componente normal: ele vem da tabela
+/// fixa de [`artefato::nome_asset`], mas a regra não fica à mercê dela.
+pub fn destino_do_pedido(pedido: &PedidoOficial, programa: &Path) -> Result<PathBuf, ErroArtefato> {
+    if !programa.is_absolute() {
+        return Err(de_outro_pedido(
+            "programa",
+            "caminho absoluto",
+            programa.display().to_string(),
+        ));
+    }
+    let mut partes = Path::new(&pedido.asset).components();
+    match (partes.next(), partes.next()) {
+        (Some(Component::Normal(_)), None) => Ok(programa.join(&pedido.asset)),
+        _ => Err(de_outro_pedido(
+            "asset",
+            "nome de arquivo simples",
+            pedido.asset.clone(),
+        )),
+    }
+}
+
+/// O parcial é o irmão `.part` do destino — o mesmo nome que a tela monta e o
+/// único que a retomada procura.
+fn parcial_de(destino: &Path) -> PathBuf {
+    let mut nome = destino.as_os_str().to_os_string();
+    nome.push(".part");
+    PathBuf::from(nome)
+}
+
+/// Confere o download pedido pela tela contra **o** pedido resolvido (#2085,
+/// revisão do #2191, achado 5).
+///
+/// Antes, `setup_download_iniciar` montava o pedido de transporte com
+/// `url`/`parcial`/`destino`/`total`/`sha256` da webview. A URL já tinha de ser
+/// da release oficial, mas um script da tela ainda escolhia a tag (versão
+/// antiga), omitia o checksum (o transporte publica sem conferir) e apontava
+/// `destino`/`parcial` para qualquer caminho gravável pelo usuário — pasta de
+/// inicialização automática, por exemplo — com um nome à escolha.
+///
+/// Regras, todas por igualdade:
+/// - `url` e `total` são os do pedido;
+/// - `sha256`, se veio, é o do pedido; o devolvido é **sempre** o do pedido;
+/// - `destino` é `<programa>/<asset>` e `parcial` é `destino` + `.part`.
+///
+/// Caminhos são comparados por componente ([`Path`]), sem resolver `..` nem
+/// links: grafias equivalentes do separador passam, travessia não.
+pub fn confere_download(
+    pedido: &PedidoOficial,
+    programa: &Path,
+    tela: &DownloadDaTela<'_>,
+) -> Result<DownloadConferido, ErroArtefato> {
+    if tela.url != pedido.url {
+        return Err(de_outro_pedido("url", pedido.url.clone(), tela.url));
+    }
+    if tela.total != pedido.total {
+        return Err(de_outro_pedido(
+            "total",
+            pedido.total.to_string(),
+            tela.total.to_string(),
+        ));
+    }
+    if let Some(sha256) = tela.sha256
+        && sha256 != pedido.sha256
+    {
+        return Err(de_outro_pedido("sha256", pedido.sha256.clone(), sha256));
+    }
+    let destino = destino_do_pedido(pedido, programa)?;
+    if tela.destino != destino {
+        return Err(de_outro_pedido(
+            "destino",
+            destino.display().to_string(),
+            tela.destino.display().to_string(),
+        ));
+    }
+    let parcial = parcial_de(&destino);
+    if tela.parcial != parcial {
+        return Err(de_outro_pedido(
+            "parcial",
+            parcial.display().to_string(),
+            tela.parcial.display().to_string(),
+        ));
+    }
+    Ok(DownloadConferido {
+        url: pedido.url.clone(),
+        parcial,
+        destino,
+        total: pedido.total,
+        sha256: pedido.sha256.clone(),
+    })
+}
+
+/// Confere que o artefato a preparar é o arquivo que o download publicou
+/// (`<programa>/<asset>`) e devolve o caminho derivado pelo Rust. Sem isto a
+/// tela apontava o preparo para qualquer arquivo legível com o nome certo.
+pub fn confere_artefato(
+    pedido: &PedidoOficial,
+    programa: &Path,
+    artefato: &Path,
+) -> Result<PathBuf, ErroArtefato> {
+    let esperado = destino_do_pedido(pedido, programa)?;
+    if artefato != esperado {
+        return Err(de_outro_pedido(
+            "artefato",
+            esperado.display().to_string(),
+            artefato.display().to_string(),
+        ));
+    }
+    Ok(esperado)
 }
 
 /// A rede que a casca fornece (#2085, S93).

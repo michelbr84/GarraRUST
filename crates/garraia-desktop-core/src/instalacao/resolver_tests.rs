@@ -436,3 +436,169 @@ fn confere_pedido_recusa_sig_quando_a_release_nao_publica_um() {
         ErroArtefato::AssinaturaDeOutroPedido { esperado: None, .. }
     ));
 }
+
+// ── Download amarrado ao pedido resolvido (#2085, revisão do #2191, achado 5) ──
+
+use std::path::{Path, PathBuf};
+
+/// Raiz do programa como as escolhas gravadas a entregam: absoluta em
+/// qualquer alvo (no Windows `/opt/garra` não é absoluto).
+fn programa() -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(r"C:\Garra")
+    } else {
+        PathBuf::from("/opt/garra")
+    }
+}
+
+fn tela_do<'a>(
+    pedido: &'a PedidoOficial,
+    parcial: &'a Path,
+    destino: &'a Path,
+) -> DownloadDaTela<'a> {
+    DownloadDaTela {
+        url: &pedido.url,
+        parcial,
+        destino,
+        total: pedido.total,
+        sha256: Some(&pedido.sha256),
+    }
+}
+
+fn campo_recusado(erro: ErroArtefato) -> &'static str {
+    match erro {
+        ErroArtefato::DownloadDeOutroPedido { campo, .. } => campo,
+        outro => panic!("esperado DownloadDeOutroPedido, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn confere_download_aceita_o_proprio_pedido_e_devolve_os_valores_do_rust() {
+    let pedido = pedido_com_sig();
+    let destino = programa().join(ASSET);
+    let parcial = programa().join(format!("{ASSET}.part"));
+    let conferido = confere_download(&pedido, &programa(), &tela_do(&pedido, &parcial, &destino))
+        .expect("o proprio pedido passa");
+    assert_eq!(
+        conferido,
+        DownloadConferido {
+            url: pedido.url.clone(),
+            parcial,
+            destino,
+            total: pedido.total,
+            sha256: pedido.sha256.clone(),
+        }
+    );
+}
+
+#[test]
+fn confere_download_nunca_sai_sem_checksum_mesmo_que_a_tela_omita() {
+    let pedido = pedido_com_sig();
+    let destino = programa().join(ASSET);
+    let parcial = programa().join(format!("{ASSET}.part"));
+    let mut tela = tela_do(&pedido, &parcial, &destino);
+    tela.sha256 = None;
+    let conferido = confere_download(&pedido, &programa(), &tela).expect("omitir e aceito");
+    // Sem isto o transporte deixaria de conferir os bytes antes de publicar.
+    assert_eq!(conferido.sha256, HASH);
+}
+
+#[test]
+fn confere_download_recusa_url_de_tag_antiga() {
+    let pedido = pedido_com_sig();
+    let destino = programa().join(ASSET);
+    let parcial = programa().join(format!("{ASSET}.part"));
+    let antiga = url_do_em("v0.5.4", ASSET);
+    let mut tela = tela_do(&pedido, &parcial, &destino);
+    tela.url = &antiga;
+    let erro = confere_download(&pedido, &programa(), &tela).expect_err("url de outra tag");
+    assert_eq!(campo_recusado(erro), "url");
+}
+
+#[test]
+fn confere_download_recusa_total_e_checksum_que_nao_sao_os_do_pedido() {
+    let pedido = pedido_com_sig();
+    let destino = programa().join(ASSET);
+    let parcial = programa().join(format!("{ASSET}.part"));
+
+    let mut tela = tela_do(&pedido, &parcial, &destino);
+    tela.total = pedido.total + 1;
+    let erro = confere_download(&pedido, &programa(), &tela).expect_err("total inventado");
+    assert_eq!(campo_recusado(erro), "total");
+
+    let outro = "f".repeat(64);
+    let mut tela = tela_do(&pedido, &parcial, &destino);
+    tela.sha256 = Some(&outro);
+    let erro = confere_download(&pedido, &programa(), &tela).expect_err("checksum inventado");
+    assert_eq!(campo_recusado(erro), "sha256");
+}
+
+#[test]
+fn confere_download_recusa_destino_fora_da_raiz_escolhida() {
+    let pedido = pedido_com_sig();
+    let fora = if cfg!(windows) {
+        PathBuf::from(r"C:\Users\u\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup")
+    } else {
+        PathBuf::from("/home/u/.config/autostart")
+    };
+    let destino = fora.join(ASSET);
+    let parcial = fora.join(format!("{ASSET}.part"));
+    let erro = confere_download(&pedido, &programa(), &tela_do(&pedido, &parcial, &destino))
+        .expect_err("destino arbitrario nao passa");
+    assert_eq!(campo_recusado(erro), "destino");
+}
+
+#[test]
+fn confere_download_recusa_outro_nome_e_travessia_dentro_da_raiz() {
+    let pedido = pedido_com_sig();
+
+    // Mesmo diretório, outro nome: a tela não batiza o arquivo.
+    let destino = programa().join("garra.desktop");
+    let parcial = programa().join("garra.desktop.part");
+    let erro = confere_download(&pedido, &programa(), &tela_do(&pedido, &parcial, &destino))
+        .expect_err("nome escolhido pela tela");
+    assert_eq!(campo_recusado(erro), "destino");
+
+    // `..` não é resolvido para "parecer" igual: a comparação é por componente.
+    let destino = programa().join("..").join("garra").join(ASSET);
+    let parcial = programa().join(format!("{ASSET}.part"));
+    let erro = confere_download(&pedido, &programa(), &tela_do(&pedido, &parcial, &destino))
+        .expect_err("travessia nao passa");
+    assert_eq!(campo_recusado(erro), "destino");
+}
+
+#[test]
+fn confere_download_recusa_parcial_que_nao_e_o_irmao_do_destino() {
+    let pedido = pedido_com_sig();
+    let destino = programa().join(ASSET);
+    let parcial = std::env::temp_dir().join("qualquer.part");
+    let erro = confere_download(&pedido, &programa(), &tela_do(&pedido, &parcial, &destino))
+        .expect_err("parcial arbitrario seria sobrescrito/truncado");
+    assert_eq!(campo_recusado(erro), "parcial");
+}
+
+#[test]
+fn confere_download_recusa_raiz_relativa() {
+    let pedido = pedido_com_sig();
+    let raiz = PathBuf::from("garra");
+    let destino = raiz.join(ASSET);
+    let parcial = raiz.join(format!("{ASSET}.part"));
+    let erro = confere_download(&pedido, &raiz, &tela_do(&pedido, &parcial, &destino))
+        .expect_err("raiz relativa dependeria do cwd");
+    assert_eq!(campo_recusado(erro), "programa");
+}
+
+#[test]
+fn confere_artefato_so_aceita_o_arquivo_que_o_download_publicou() {
+    let pedido = pedido_com_sig();
+    let certo = programa().join(ASSET);
+    assert_eq!(
+        confere_artefato(&pedido, &programa(), &certo),
+        Ok(certo.clone())
+    );
+
+    let outro = std::env::temp_dir().join(ASSET);
+    let erro = confere_artefato(&pedido, &programa(), &outro)
+        .expect_err("artefato de outro diretorio nao e o baixado");
+    assert_eq!(campo_recusado(erro), "artefato");
+}

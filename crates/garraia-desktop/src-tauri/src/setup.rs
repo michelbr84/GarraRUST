@@ -30,7 +30,7 @@ use garraia_desktop_core::instalacao::canais_pareamento;
 use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa};
 use garraia_desktop_core::instalacao::canais_vista::{EstadoDaAssociacao, estado_da_associacao};
 use garraia_desktop_core::instalacao::download_casca::{
-    self, ErroDownloadVista, Pedido, ProgressoDownload, VistaDownload,
+    self, ErroDownloadVista, ProgressoDownload, VistaDownload,
 };
 use garraia_desktop_core::instalacao::executor_sistema;
 use garraia_desktop_core::instalacao::hardware::{
@@ -44,7 +44,9 @@ use garraia_desktop_core::instalacao::preparo::RegistroPreparos;
 use garraia_desktop_core::instalacao::provedor_online;
 use garraia_desktop_core::instalacao::provedor_prova;
 use garraia_desktop_core::instalacao::provedor_requisicao;
-use garraia_desktop_core::instalacao::resolver::{self, FonteRelease, PedidoOficial};
+use garraia_desktop_core::instalacao::resolver::{
+    self, DownloadDaTela, FonteRelease, PedidoOficial,
+};
 use garraia_desktop_core::instalacao::sonda_host::{HostReal, LeitorHost, RaizesHost, sondar};
 use garraia_desktop_core::instalacao::{nuvem_fluxo, nuvem_login};
 use garraia_desktop_core::setup::{
@@ -379,12 +381,19 @@ pub async fn setup_verificar_computador() -> Result<Diagnostico, String> {
 /// artefato por vez e um botão "cancelar" ambíguo seria pior que nenhum.
 static CANCELAR_DOWNLOAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Raiz do programa nas escolhas gravadas no disco — a única origem dos
+/// caminhos de download, preparo e cópia (revisão do #2191, achado 5). A tela
+/// grava as escolhas pelo comando validado; ela não repassa caminho aqui.
+fn programa_gravado() -> Result<Option<PathBuf>, String> {
+    Ok(escolhas_ler_em(&dir_do_produto())?.map(|e| e.destino.programa))
+}
+
 /// Baixa (ou retoma) o artefato e reporta progresso para a janela.
 ///
 /// Toda a matriz de falhas — espaço, permissão, Range, corpo curto, checksum,
 /// cancelamento — está em `download_casca`, que roda nos gates normais. Este
-/// comando é só o adaptador: monta o pedido, liga o progresso a um evento e
-/// devolve a vista.
+/// comando é só o adaptador: confere o pedido da tela contra o pedido
+/// resolvido, liga o progresso a um evento e devolve a vista.
 #[tauri::command]
 pub async fn setup_download_iniciar(
     app: tauri::AppHandle,
@@ -399,9 +408,23 @@ pub async fn setup_download_iniciar(
     use tauri::Emitter;
 
     CANCELAR_DOWNLOAD.store(false, Ordering::Relaxed);
-    let mut pedido = Pedido::novo(url, parcial, destino, total);
-    pedido.sha256 = sha256;
-    pedido.espaco_livre = espaco_livre;
+    // Achado 5 da revisão do #2191: nada do que a tela manda vira pedido de
+    // transporte. O pedido sai do que `setup_download_resolver` guardou e da
+    // raiz gravada nas escolhas; os argumentos servem só de conferência.
+    let oficial = com_pedido(|p| p.clone());
+    let programa = programa_gravado().map_err(ErroDownloadVista::interna)?;
+    let pedido = download_casca::pedido_da_tela(
+        oficial.as_ref(),
+        programa.as_deref(),
+        &DownloadDaTela {
+            url: &url,
+            parcial: Path::new(&parcial),
+            destino: Path::new(&destino),
+            total,
+            sha256: sha256.as_deref(),
+        },
+        espaco_livre,
+    )?;
 
     tauri::async_runtime::spawn_blocking(move || {
         download_casca::baixar_da_release(&pedido, &CANCELAR_DOWNLOAD, |baixados, total| {
@@ -618,6 +641,12 @@ pub async fn setup_instalacao_preparar(
     })?;
     resolver::confere_pedido(&pedido, &asset, assinatura_url.as_deref())
         .map_err(|e| e.to_string())?;
+    // Achado 5: o artefato preparado é o que o download publicou sob a raiz
+    // gravada, não um caminho escolhido pela tela.
+    let programa = programa_gravado()?
+        .ok_or_else(|| "o destino da instalacao ainda nao foi escolhido no Setup".to_owned())?;
+    let artefato = resolver::confere_artefato(&pedido, &programa, Path::new(&artefato))
+        .map_err(|e| e.to_string())?;
     let assinatura = match pedido.assinatura_url.clone() {
         Some(url) => Some(
             tauri::async_runtime::spawn_blocking(move || {
@@ -659,7 +688,7 @@ pub async fn setup_instalacao_preparar(
         ),
         None => None,
     };
-    preparar_instalacao(&asset, Path::new(&artefato), assinatura.as_deref())
+    preparar_instalacao(&asset, &artefato, assinatura.as_deref())
 }
 
 /// Comando da tela: executa a ação já preparada e autenticada (#2085, S100).
@@ -671,8 +700,9 @@ pub async fn setup_instalacao_preparar(
 ///
 /// A elevação **não** acontece aqui: `Rodar { eleva: true }` volta como erro
 /// (`ElevacaoNecessaria`) e a tela conduz o passo aprovado. Quando a ação é
-/// cópia e a tela não informou destino, ele é derivado do artefato sob a base
-/// do produto — a mesma regra do núcleo, sem caminho alternativo na casca.
+/// cópia, o destino é o do artefato sob a raiz gravada nas escolhas
+/// (`passo_execucao::destino_conferido`); `destino`/`base` vindos da tela são
+/// só conferência e divergência recusa (revisão do #2191, achado 5).
 #[tauri::command]
 pub fn setup_instalacao_executar(
     preparo: String,
@@ -684,17 +714,17 @@ pub fn setup_instalacao_executar(
     let origem = liberado.artefato.as_path();
     let acao = &liberado.acao;
     let saida = (|| -> Result<Executado, String> {
-        let destino = match (acao, destino, base) {
-            (_, Some(destino), _) => Some(PathBuf::from(destino)),
-            (Acao::Copiar { .. }, None, Some(base)) => Some(
-                passo_execucao::destino_padrao(origem, Path::new(&base))
-                    .map_err(|e| e.to_string())?,
-            ),
-            (Acao::Copiar { .. }, None, None) => {
-                return Err("copia sem destino: informe o destino ou a base do produto".to_owned());
-            }
-            _ => None,
-        };
+        // Achado 5: o destino da cópia sai da raiz gravada; `destino`/`base`
+        // da tela só conferem.
+        let programa = programa_gravado()?;
+        let destino = passo_execucao::destino_conferido(
+            acao,
+            origem,
+            programa.as_deref(),
+            destino.as_deref().map(Path::new),
+            base.as_deref().map(Path::new),
+        )
+        .map_err(|e| e.to_string())?;
         executor_sistema::executar_instalacao(origem, acao, destino.as_deref())
             .map_err(|e| e.to_string())
     })();

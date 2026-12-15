@@ -313,3 +313,105 @@ fn alvo_interno_tem_codigo_proprio_e_nao_oferece_repetir() {
         erro.mensagem
     );
 }
+
+// ── Pedido amarrado ao resolver (#2085, revisão do #2191, achado 5) ─────────
+
+mod pedido_da_tela {
+    use std::path::{Path, PathBuf};
+
+    use crate::instalacao::download_casca::pedido_da_tela;
+    use crate::instalacao::resolver::{DownloadDaTela, PedidoOficial};
+
+    const ASSET: &str = "garraia-linux-x86_64";
+    const HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    fn oficial() -> PedidoOficial {
+        PedidoOficial {
+            asset: ASSET.to_owned(),
+            url: format!(
+                "https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/{ASSET}"
+            ),
+            sha256: HASH.to_owned(),
+            total: 12_345,
+            assinatura_url: None,
+        }
+    }
+
+    fn programa() -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(r"C:\Garra")
+        } else {
+            PathBuf::from("/opt/garra")
+        }
+    }
+
+    fn tela<'a>(p: &'a PedidoOficial, parcial: &'a Path, destino: &'a Path) -> DownloadDaTela<'a> {
+        DownloadDaTela {
+            url: &p.url,
+            parcial,
+            destino,
+            total: p.total,
+            sha256: None,
+        }
+    }
+
+    #[test]
+    fn pedido_conferido_sai_com_checksum_e_espaco_mesmo_sem_a_tela_mandar() {
+        let p = oficial();
+        let destino = programa().join(ASSET);
+        let parcial = programa().join(format!("{ASSET}.part"));
+        let pedido = pedido_da_tela(
+            Some(&p),
+            Some(&programa()),
+            &tela(&p, &parcial, &destino),
+            Some(99),
+        )
+        .expect("o proprio pedido passa");
+        assert_eq!(pedido.url, p.url);
+        assert_eq!(pedido.destino, destino);
+        assert_eq!(pedido.parcial, parcial);
+        assert_eq!(pedido.total, 12_345);
+        assert_eq!(pedido.sha256.as_deref(), Some(HASH));
+        assert_eq!(pedido.espaco_livre, Some(99));
+    }
+
+    #[test]
+    fn sem_pedido_resolvido_nada_e_baixado() {
+        let p = oficial();
+        let destino = programa().join(ASSET);
+        let parcial = programa().join(format!("{ASSET}.part"));
+        let erro = pedido_da_tela(None, Some(&programa()), &tela(&p, &parcial, &destino), None)
+            .expect_err("a tela nao inventa pedido");
+        assert_eq!(erro.codigo, "pedido_ausente");
+        assert_eq!(erro.acao, None);
+    }
+
+    #[test]
+    fn sem_destino_gravado_nada_e_baixado() {
+        let p = oficial();
+        let destino = programa().join(ASSET);
+        let parcial = programa().join(format!("{ASSET}.part"));
+        let erro = pedido_da_tela(Some(&p), None, &tela(&p, &parcial, &destino), None)
+            .expect_err("destino vem das escolhas gravadas");
+        assert_eq!(erro.codigo, "destino_ausente");
+    }
+
+    #[test]
+    fn destino_escolhido_pela_tela_e_recusado_sem_oferecer_repetir() {
+        let p = oficial();
+        let fora = std::env::temp_dir().join("autostart");
+        let destino = fora.join("garra.desktop");
+        let parcial = fora.join("garra.desktop.part");
+        let erro = pedido_da_tela(
+            Some(&p),
+            Some(&programa()),
+            &tela(&p, &parcial, &destino),
+            None,
+        )
+        .expect_err("destino arbitrario nao vira pedido");
+        assert_eq!(erro.codigo, "pedido_divergente");
+        assert_eq!(erro.acao, None);
+        assert_eq!(erro.total, 12_345);
+        assert!(erro.mensagem.contains("destino"), "{}", erro.mensagem);
+    }
+}
