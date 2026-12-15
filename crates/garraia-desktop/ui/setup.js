@@ -583,6 +583,101 @@
     }
   }
 
+  // ── Teste de conversa (#2092, S09) ─────────────────────────────────────
+  //
+  // Regras da tela:
+  //   1. o identificador vem do core (`setup_conversa_convidar`) e aparece UMA
+  //      vez — a mensagem que a pessoa envia e exatamente esse id;
+  //   2. validar so habilita depois de um convite emitido neste processo:
+  //      sem convite nao existe teste que possa fechar;
+  //   3. nem o canal nem o desfecho vem da tela: `setup_conversa_validar` le
+  //      o vinculo e a evidencia do disco; aqui so se mostra o resultado, e
+  //      um checkpoint sem a etapa validada NAO passa por aprovacao.
+  let ultimoConvite = null;
+  let ultimoResultadoConversa = null;
+  let ultimoErroTeste = null;
+  let testeEmAndamento = false;
+
+  function habilitarTeste() {
+    $('btn-teste-convidar').disabled = testeEmAndamento;
+    $('btn-teste-validar').disabled = testeEmAndamento || !ultimoConvite;
+  }
+
+  function pintarConvite(convite) {
+    texto($('teste-mensagem'), convite.id);
+    mostrar($('teste-convite'), true);
+  }
+
+  function etapaDoTesteValidada(checkpoint) {
+    return Boolean(
+      checkpoint && checkpoint.etapas &&
+        checkpoint.etapas.teste_conversa === 'validado',
+    );
+  }
+
+  function pintarResultadoConversa(resultado) {
+    texto($('teste-canal'), rotuloCanal(resultado.canal));
+    texto($('teste-etapa'), t('teste_ok'));
+    mostrar($('teste-resultado'), true);
+  }
+
+  function erroDoTeste(chave, erro) {
+    ultimoErroTeste = mensagem(erro);
+    texto($('teste-erro'), t(chave, { msg: ultimoErroTeste }));
+    mostrar($('teste-erro'), true);
+  }
+
+  async function convidarParaTeste() {
+    mostrar($('teste-erro'), false);
+    mostrar($('teste-resultado'), false);
+    ultimoErroTeste = null;
+    ultimoResultadoConversa = null;
+    testeEmAndamento = true;
+    habilitarTeste();
+    try {
+      const invoke = ponte();
+      const convite = await invoke('setup_conversa_convidar');
+      ultimoConvite = convite;
+      pintarConvite(convite);
+    } catch (erro) {
+      ultimoConvite = null;
+      mostrar($('teste-convite'), false);
+      erroDoTeste('teste_erro_convidar', erro);
+    } finally {
+      testeEmAndamento = false;
+      habilitarTeste();
+    }
+  }
+
+  async function validarConversa() {
+    if (!ultimoConvite) return;
+    mostrar($('teste-erro'), false);
+    ultimoErroTeste = null;
+    testeEmAndamento = true;
+    habilitarTeste();
+    mostrar($('teste-status'), true);
+    try {
+      const invoke = ponte();
+      const resultado = await invoke('setup_conversa_validar');
+      if (!etapaDoTesteValidada(resultado && resultado.checkpoint)) {
+        // A casca respondeu, mas o checkpoint nao declara a etapa validada:
+        // isso nao e aprovacao e nao pode aparecer como tal.
+        ultimoErroTeste = t('teste_etapa_ausente');
+        texto($('teste-erro'), ultimoErroTeste);
+        mostrar($('teste-erro'), true);
+      } else {
+        ultimoResultadoConversa = resultado;
+        pintarResultadoConversa(resultado);
+      }
+    } catch (erro) {
+      erroDoTeste('teste_erro_validar', erro);
+    } finally {
+      mostrar($('teste-status'), false);
+      testeEmAndamento = false;
+      habilitarTeste();
+    }
+  }
+
   // ---- Atualização (#2085, S02) ------------------------------------------
   // A tela não decide se a atualização é possível nem o que herdar: chama
   // `setup_atualizacao_preparar` (que lê escolhas/checkpoint e grava o novo
@@ -856,6 +951,12 @@
       renderizarCatalogo(ultimoCatalogo, $('provedor-servico').value, $('provedor-metodo').value);
     }
     if (ultimoRelatorio) pintarRelatorio(ultimoRelatorio);
+    if (ultimoConvite) pintarConvite(ultimoConvite);
+    if (ultimoErroTeste) {
+      texto($('teste-erro'), ultimoErroTeste);
+      mostrar($('teste-erro'), true);
+    }
+    if (ultimoResultadoConversa) pintarResultadoConversa(ultimoResultadoConversa);
   }
 
   function idiomaInicial() {
@@ -881,6 +982,9 @@
     $('provedor-servico').addEventListener('change', function () { pintarMetodos(true); });
     $('provedor-metodo').addEventListener('change', function () { pintarMetodos(); });
     $('btn-provedor-testar').addEventListener('click', testarProvedor);
+    $('btn-teste-convidar').addEventListener('click', convidarParaTeste);
+    $('btn-teste-validar').addEventListener('click', validarConversa);
+    habilitarTeste();
     lerIdiomaDoCore();
     lerNuvem();
     carregarCanais();

@@ -149,6 +149,18 @@
     metodo_chave: 'Chave de API',
     metodo_navegador: 'Login no navegador',
 
+    teste_titulo: 'Teste de conversa',
+    teste_intro: 'O canal só é aprovado por uma conversa de verdade: inicie o teste, envie ao Garra a mensagem com o identificador e valide quando a resposta chegar. A tela não declara o canal nem o desfecho — ambos vêm do vínculo gravado e da evidência que o canal registra.',
+    teste_convite_rotulo: 'Envie esta mensagem ao Garra',
+    teste_espera: 'Depois de enviar, aguarde a resposta do Garra no mesmo chat e clique em validar.',
+    teste_status: 'Validando a conversa…',
+    btn_teste_convidar: 'Iniciar teste de conversa',
+    btn_teste_validar: 'Validar conversa',
+    teste_resultado_rotulo: 'Conversa de teste',
+    teste_ok: 'Teste de conversa validado',
+    teste_etapa_ausente: 'A casca respondeu, mas a etapa do teste de conversa não está validada no checkpoint; nada foi aprovado.',
+    teste_erro_convidar: 'Não foi possível iniciar o teste: {msg}',
+    teste_erro_validar: 'Não foi possível validar a conversa: {msg}',
     nuvem_titulo: 'Garra Cloud',
     nuvem_intro:
       'A conexão com o Garra Cloud só vale com a conta, a instância e o modelo ' +
@@ -300,6 +312,18 @@
     metodo_chave: 'API key',
     metodo_navegador: 'Browser login',
 
+    teste_titulo: 'Conversation test',
+    teste_intro: 'A channel is only approved by a real conversation: start the test, send Garra the message with the identifier, and validate once the reply arrives. The screen declares neither the channel nor the outcome — both come from the saved link and the evidence the channel records.',
+    teste_convite_rotulo: 'Send this message to Garra',
+    teste_espera: 'After sending, wait for Garra to reply in the same chat and click validate.',
+    teste_status: 'Validating the conversation…',
+    btn_teste_convidar: 'Start conversation test',
+    btn_teste_validar: 'Validate conversation',
+    teste_resultado_rotulo: 'Test conversation',
+    teste_ok: 'Conversation test validated',
+    teste_etapa_ausente: 'The shell answered, but the conversation test stage is not validated in the checkpoint; nothing was approved.',
+    teste_erro_convidar: 'Could not start the test: {msg}',
+    teste_erro_validar: 'Could not validate the conversation: {msg}',
     nuvem_titulo: 'Garra Cloud',
     nuvem_intro:
       'The Garra Cloud connection is only valid with the authorized account, instance ' +
@@ -451,6 +475,18 @@
     metodo_chave: 'Clave de API',
     metodo_navegador: 'Inicio de sesión en navegador',
 
+    teste_titulo: 'Prueba de conversación',
+    teste_intro: 'El canal solo se aprueba con una conversación real: inicie la prueba, envíe a Garra el mensaje con el identificador y valide cuando llegue la respuesta. La pantalla no declara ni el canal ni el desenlace — ambos vienen del vínculo guardado y de la evidencia que el canal registra.',
+    teste_convite_rotulo: 'Envíe este mensaje a Garra',
+    teste_espera: 'Después de enviar, espere la respuesta de Garra en el mismo chat y pulse validar.',
+    teste_status: 'Validando la conversación…',
+    btn_teste_convidar: 'Iniciar prueba de conversación',
+    btn_teste_validar: 'Validar conversación',
+    teste_resultado_rotulo: 'Conversación de prueba',
+    teste_ok: 'Prueba de conversación validada',
+    teste_etapa_ausente: 'La capa respondió, pero la etapa de la prueba de conversación no está validada en el checkpoint; nada fue aprobado.',
+    teste_erro_convidar: 'No fue posible iniciar la prueba: {msg}',
+    teste_erro_validar: 'No fue posible validar la conversación: {msg}',
     nuvem_titulo: 'Garra Cloud',
     nuvem_intro:
       'La conexión con Garra Cloud solo vale con la cuenta, la instancia y el modelo ' +
@@ -602,6 +638,18 @@
     metodo_chave: 'Clé d’API',
     metodo_navegador: 'Connexion par navigateur',
 
+    teste_titulo: 'Test de conversation',
+    teste_intro: 'Un canal n’est approuvé que par une vraie conversation : lancez le test, envoyez à Garra le message avec l’identifiant et validez dès que la réponse arrive. L’écran ne déclare ni le canal ni l’issue — les deux viennent du lien enregistré et de la preuve que le canal consigne.',
+    teste_convite_rotulo: 'Envoyez ce message à Garra',
+    teste_espera: 'Après l’envoi, attendez la réponse de Garra dans le même chat puis cliquez sur valider.',
+    teste_status: 'Validation de la conversation…',
+    btn_teste_convidar: 'Lancer le test de conversation',
+    btn_teste_validar: 'Valider la conversation',
+    teste_resultado_rotulo: 'Conversation de test',
+    teste_ok: 'Test de conversation validé',
+    teste_etapa_ausente: 'La coque a répondu, mais l’étape du test de conversation n’est pas validée dans le checkpoint ; rien n’a été approuvé.',
+    teste_erro_convidar: 'Impossible de lancer le test : {msg}',
+    teste_erro_validar: 'Impossible de valider la conversation : {msg}',
     nuvem_titulo: 'Garra Cloud',
     nuvem_intro:
       'La connexion à Garra Cloud n’est valable qu’avec le compte, l’instance et le modèle ' +

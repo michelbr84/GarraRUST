@@ -3406,6 +3406,7 @@ dependencies = [
  "garraia-common",
  "garraia-config",
  "garraia-db",
+ "garraia-desktop-core",
  "garraia-glob",
  "garraia-hardware",
  "garraia-learning",

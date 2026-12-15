@@ -65,6 +65,24 @@ pub use assistente::{Assistente, Resumo, Textos};
 pub mod conversa;
 pub mod selo;
 
+mod vinculo;
+pub use vinculo::{
+    ARQUIVO_VINCULO, CHAT_MAX_CHARS, ErroVinculo, ErroVinculoDisco, VERSAO_VINCULO, VinculoGravado,
+    arquivo_vinculo, gravar_vinculo, ler_vinculo,
+};
+
+pub mod evidencia;
+pub use evidencia::{
+    ARQUIVO_EVIDENCIA, ErroEvidencia, ErroEvidenciaDisco, EvidenciaGravada, MotivoIgnorado,
+    Observado, TEXTO_MAX_CHARS, VERSAO_EVIDENCIA, arquivo_evidencia, chat_do_vinculo,
+    gravar_evidencia, id_no_texto, ler_evidencia, observar_resposta_do_canal,
+};
+
+mod da_tela;
+pub use da_tela::{
+    ErroCheckpointDaTela, RecusaDaTela, aceitar_checkpoint_da_tela, gravar_checkpoint_da_tela,
+};
+
 mod escolhas;
 pub use escolhas::{
     ARQUIVO_ESCOLHAS, Backend, Campo, Canal, ConfigEfetiva, Destino, ErroEscolha,
@@ -1042,10 +1060,17 @@ pub(crate) fn gravar_bytes_atomico(
             nanos,
             SEQUENCIA_TMP.fetch_add(1, Ordering::Relaxed),
         );
-        let aberto = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp);
+        let mut opcoes = std::fs::OpenOptions::new();
+        opcoes.write(true).create_new(true);
+        // Estes documentos guardam o chat do dono (telefone) e o estado do
+        // Setup: so o proprio usuario le. O `rename` preserva o modo do
+        // temporario, entao o destino nasce 0600 mesmo em diretorio 0755.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opcoes.mode(0o600);
+        }
+        let aberto = opcoes.open(&tmp);
         match aberto {
             Ok(mut f) => {
                 // Daqui em diante o temporario e nosso: erro o apaga.
@@ -1112,6 +1137,10 @@ pub fn ler_checkpoint(config_dir: &Path) -> Result<Option<CheckpointSetup>, Erro
 mod tests;
 
 #[cfg(test)]
+#[path = "setup/da_tela_tests.rs"]
+mod da_tela_tests;
+
+#[cfg(test)]
 #[path = "setup/escolhas_tests.rs"]
 mod escolhas_tests;
 
@@ -1124,5 +1153,13 @@ mod assistente_tests;
 mod conversa_tests;
 
 #[cfg(test)]
+#[path = "setup/evidencia_tests.rs"]
+mod evidencia_tests;
+
+#[cfg(test)]
 #[path = "setup/selo_tests.rs"]
 mod selo_tests;
+
+#[cfg(test)]
+#[path = "setup/vinculo_tests.rs"]
+mod vinculo_tests;
