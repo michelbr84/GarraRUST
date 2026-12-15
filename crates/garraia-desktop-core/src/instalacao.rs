@@ -478,6 +478,8 @@ pub mod canais_pareamento;
 mod canais_pareamento_tests;
 pub mod canais_persistencia;
 #[cfg(test)]
+mod canais_persistencia_bot_tests;
+#[cfg(test)]
 mod canais_persistencia_tests;
 pub mod canais_vista;
 #[cfg(test)]
