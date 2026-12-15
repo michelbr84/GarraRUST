@@ -286,6 +286,9 @@
     card.classList.toggle('estado-insuficiente', codigo === 'contrato_incompativel' || codigo === 'indisponivel');
     card.classList.toggle('estado-ausente', codigo === 'desconectado' || codigo === 'cancelada');
     mostrar($('nuvem-atualizar'), v.acao === 'atualizar_aplicativo');
+    // "Desconectar / trocar de conta" so faz sentido com uma conta conectada:
+    // oferecer antes disso seria um botao que nao tem o que encerrar.
+    mostrar($('btn-nuvem-desconectar'), codigo === 'conectada');
   }
 
   async function lerNuvem() {
@@ -296,6 +299,26 @@
     try {
       const invoke = ponte();
       const vista = await invoke('setup_nuvem_estado');
+      ultimaNuvem = vista || {};
+      pintarNuvem(ultimaNuvem);
+    } catch (erro) {
+      texto($('nuvem-erro'), t('erro_nuvem', { msg: mensagem(erro) }));
+      mostrar($('nuvem-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  // Logout/troca de conta (#2090): o core encerra a conexao e descarta um
+  // retorno tardio do navegador; a tela redesenha o que o core devolveu.
+  async function desconectarNuvem() {
+    const botao = $('btn-nuvem-desconectar');
+    mostrar($('nuvem-erro'), false);
+    texto($('nuvem-erro'), '');
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const vista = await invoke('setup_nuvem_desconectar');
       ultimaNuvem = vista || {};
       pintarNuvem(ultimaNuvem);
     } catch (erro) {
@@ -915,6 +938,7 @@
     $('btn-canais-resumo').addEventListener('click', resumoDosCanais);
     $('btn-canais-telegram-verificar').addEventListener('click', verificarBotDoTelegram);
     $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);
+    $('btn-nuvem-desconectar').addEventListener('click', desconectarNuvem);
     $('provedor-servico').addEventListener('change', function () { pintarMetodos(true); });
     $('provedor-metodo').addEventListener('change', function () { pintarMetodos(); });
     $('btn-provedor-testar').addEventListener('click', testarProvedor);

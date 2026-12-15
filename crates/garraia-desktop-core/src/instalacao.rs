@@ -407,7 +407,13 @@ mod callback_tests;
 #[cfg(test)]
 mod canais_prova_tests;
 #[cfg(test)]
+mod canais_pulso_tests;
+#[cfg(test)]
 mod canais_tests;
+#[cfg(test)]
+mod canais_updates_tests;
+#[cfg(test)]
+mod canais_vista_guia_tests;
 #[cfg(test)]
 mod catalogo_tests;
 #[cfg(test)]
@@ -470,8 +476,16 @@ pub mod canais;
 pub mod canais_pareamento;
 #[cfg(test)]
 mod canais_pareamento_tests;
+pub mod canais_persistencia;
+#[cfg(test)]
+mod canais_persistencia_bot_tests;
+#[cfg(test)]
+mod canais_persistencia_tests;
 pub mod canais_vista;
 pub mod catalogo;
+pub mod credenciais_vista;
+#[cfg(test)]
+mod credenciais_vista_tests;
 pub mod download;
 pub mod execucao;
 pub mod hardware;

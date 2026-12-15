@@ -425,6 +425,15 @@ pub fn setup_nuvem_cancelar() -> Vista {
     com_sessao(|sessao| sessao.cancelar())
 }
 
+/// Logout / troca de conta do Garra Cloud (#2090).
+///
+/// Encerra a conexão e invalida um login pendente: o retorno do navegador que
+/// chegar depois é descartado e a tela volta a "desconectado".
+#[tauri::command]
+pub fn setup_nuvem_desconectar() -> Vista {
+    com_sessao(|sessao| sessao.desconectar())
+}
+
 /// Prazo do retorno do navegador. Curto o bastante para o usuário ver a falha
 /// e recomeçar; longo o bastante para senha, 2FA e troca de conta.
 const PRAZO_LOGIN: std::time::Duration = std::time::Duration::from_secs(300);
@@ -793,13 +802,19 @@ pub async fn setup_canais_whatsapp_iniciar(
     app: AppHandle,
     window: tauri::WebviewWindow,
     numero: String,
+    modo: String,
     confirmo_externo: Option<bool>,
 ) -> Result<canais_pareamento::Vista, String> {
     so_da_janela_do_setup(&window)?;
+    // A tela pergunta a mesma decisão do assistente (próprio/dedicado). Um
+    // valor desconhecido é erro da tela, não escolha silenciosa. O mapa mora
+    // no core (`modo_de_codigo`), testado no CI contra `codigo_de_modo`.
+    let modo = canais_pareamento::modo_de_codigo(&modo)
+        .ok_or_else(|| format!("modo de WhatsApp desconhecido: {modo}"))?;
     // Valida o número ANTES de lançar processo: um erro de digitação não pode
     // abrir um pareamento órfão.
-    let mut vinculo =
-        canais_pareamento::Vinculo::novo(&numero).map_err(|e| format!("número inválido: {e}"))?;
+    let mut vinculo = canais_pareamento::Vinculo::novo(&numero, modo)
+        .map_err(|e| format!("número inválido: {e}"))?;
     let liberado = crate::onboarding::guardar_config_alheia(
         confirmo_externo,
         garraia_desktop_core::config_alheia::Passo::Pareamento,
@@ -828,6 +843,9 @@ pub async fn setup_canais_whatsapp_iniciar(
         let mesmo_numero = vg.as_ref().is_some_and(|a| a.numero() == vinculo.numero());
         if mesmo_numero {
             let atual = vg.as_mut().expect("checado acima");
+            // Trocar de modo com o mesmo número não preserva o vínculo: muda a
+            // política de acesso que o acompanha. `trocar_modo` é quem decide.
+            atual.trocar_modo(vinculo.modo());
             atual.iniciar();
             atual.vista()
         } else {

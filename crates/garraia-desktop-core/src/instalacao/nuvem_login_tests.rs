@@ -274,3 +274,63 @@ fn login_mais_recente_invalida_o_anterior() {
     let conexao = espera.join().expect("thread").expect("retorno aceito");
     assert!(sessao.adotar_reservado(antiga, conexao).is_err());
 }
+
+/// Desconectar é o gesto de "sair"/"trocar de conta" que a tela oferece
+/// depois de conectada: a conexão atual some, o pedido antigo não pode ser
+/// reaberto e a tela volta a `Desconectado` — nunca fica "meio conectada".
+#[test]
+fn desconectar_descarta_a_conta_e_nao_reabre_o_pedido_antigo() {
+    let mut sessao = Sessao::nova();
+    let conexao = Conexao::iniciar(BASE, STATE, "desafio", agora_unix()).expect("conexao");
+    sessao.adotar(conexao);
+    assert!(sessao.url().is_some(), "pre-condicao: pedido em andamento");
+
+    let vista = sessao.desconectar();
+
+    assert_eq!(vista.codigo, "desconectado", "vista: {vista:?}");
+    assert_eq!(sessao.vista().codigo, "desconectado");
+    assert!(
+        sessao.url().is_none(),
+        "URL do pedido antigo nao pode sobreviver ao desconectar"
+    );
+}
+
+/// O navegador pode responder depois do clique em desconectar. Esse retorno
+/// tardio não pode reconectar sozinho: a reserva morreu junto com a sessão.
+#[test]
+fn desconectar_durante_login_descarta_o_retorno_que_chegar_depois() {
+    let mut sessao = Sessao::nova();
+    let reserva = sessao.reservar_login();
+    let conexao =
+        Conexao::iniciar(BASE, "outro-estado-123", "desafio", agora_unix()).expect("conexao");
+
+    let vista = sessao.desconectar();
+    let adotado = sessao.adotar_reservado(reserva, conexao);
+
+    assert_eq!(vista.codigo, "desconectado", "vista: {vista:?}");
+    assert!(
+        adotado.is_err(),
+        "retorno apos desconectar nao pode ser adotado: {adotado:?}"
+    );
+    assert_eq!(sessao.vista().codigo, "desconectado");
+}
+
+/// Depois de desconectar, um login novo começa do zero (troca de conta),
+/// sem herdar reserva, prazo ou cancelamento do pedido anterior.
+#[test]
+fn apos_desconectar_um_login_novo_comeca_do_zero() {
+    let mut sessao = Sessao::nova();
+    let _velha = sessao.reservar_login();
+    sessao.desconectar();
+
+    let url = sessao
+        .iniciar(BASE, STATE, "desafio", agora_unix())
+        .expect("login novo");
+
+    assert!(url.contains("state="), "url: {url}");
+    assert_eq!(
+        sessao.vista().codigo,
+        "aguardando_navegador",
+        "login novo comeca como pedido em andamento, sem herdar o anterior"
+    );
+}

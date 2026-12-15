@@ -69,6 +69,11 @@
       background: var(--garra-gold); color: #241f00; font-weight: 700;
       padding: 13px 18px; font-size: 15px; width: 100%;
     }
+    .btn-secundario {
+      background: transparent; color: var(--garra-fg, inherit); font-weight: 600;
+      border-color: var(--garra-border); padding: 11px 18px; font-size: 14px; width: 100%;
+      margin-top: 8px;
+    }
     .cards { display: flex; flex-direction: column; gap: 10px; }
     .card {
       background: var(--garra-surface);
@@ -326,6 +331,10 @@
 
     <button class="btn-primario" id="btn-nuvem-atualizar" data-testid="btn-nuvem-atualizar" data-i18n="btn_nuvem_ler">
       Ler estado da conexão
+    </button>
+
+    <button class="btn-secundario hidden" id="btn-nuvem-desconectar" data-testid="btn-nuvem-desconectar" data-i18n="btn_nuvem_desconectar">
+      Desconectar e trocar de conta
     </button>
 
     <h2 data-i18n="provedor_titulo">Provedor online</h2>

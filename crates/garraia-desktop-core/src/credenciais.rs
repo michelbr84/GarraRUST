@@ -20,6 +20,7 @@
 
 use std::fmt;
 
+use serde::Serialize;
 use zeroize::Zeroizing;
 
 /// Campo logico da credencial. O valor nunca aparece fora do cofre.
@@ -108,7 +109,8 @@ impl fmt::Debug for Segredo {
 
 /// Estado do cofre no SO/contexto atual. `Disponivel` e o unico que permite
 /// leitura e escrita; os demais exigem fluxo grafico de desbloqueio.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum EstadoCofre {
     /// Cofre acessivel neste contexto.
     Disponivel,
@@ -246,7 +248,8 @@ pub fn revogar(cofre: &mut dyn Cofre, alvo: &Alvo) -> Result<(), ErroCofre> {
 
 /// Estado da credencial como a UI pode mostra-lo. Nunca carrega o valor: a
 /// interface so precisa saber se ha credencial e se ela esta utilizavel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum EstadoCredencial {
     /// Credencial presente e utilizavel neste contexto.
     Configurado,
@@ -274,7 +277,8 @@ impl fmt::Display for EstadoCredencial {
 
 /// Proxima acao que a UI deve oferecer. Nao existe variante que grave em texto
 /// aberto: a queda silenciosa para arquivo/.env e impossivel por construcao.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AcaoRecuperacao {
     /// Nada a fazer: credencial valida.
     Nenhuma,

@@ -255,6 +255,7 @@ pub(super) fn associacao() -> Associacao {
 
 pub(super) fn inicio(codigo: &str, usuario_id: i64) -> Inicio {
     Inicio {
+        update_id: 1,
         codigo: codigo.to_owned(),
         usuario_id,
         chat_id: usuario_id,
