@@ -108,6 +108,8 @@ pub enum RecusaVinculo {
     NaoIniciado,
     /// O canal deste vínculo não está escolhido no Setup (foi pulado).
     CanalNaoEscolhido,
+    /// A linha veio de um processo de pareamento que já não é o corrente.
+    DeOutraGeracao,
 }
 
 /// O vínculo do WhatsApp durante o Setup: situação do canal + fase do QR.
@@ -123,6 +125,8 @@ pub struct Vinculo {
     ativo: bool,
     qr: Option<MatrizQr>,
     qr_expirou: bool,
+    /// Qual processo de pareamento é o corrente (ver [`Self::iniciar_geracao`]).
+    geracao: u64,
 }
 
 impl Vinculo {
@@ -142,6 +146,7 @@ impl Vinculo {
             ativo: false,
             qr: None,
             qr_expirou: false,
+            geracao: 0,
         })
     }
 
@@ -162,8 +167,9 @@ impl Vinculo {
     /// O que isto **não** cobre: quem chama `trocar_modo` e `iniciar` em
     /// seguida (é o que `setup_canais_whatsapp_iniciar` faz) reabre a janela,
     /// e um `done` ainda no buffer do processo anterior seria aplicado ao
-    /// pareamento novo. Separar eventos por geração de processo é tarefa de
-    /// quem tem o processo — a casca —, e vale igual para troca de número.
+    /// pareamento novo. Quem separa é a geração do processo: a casca reabre
+    /// com [`Self::iniciar_geracao`] e entrega cada linha por
+    /// [`Self::aplicar_da_geracao`], e vale igual para troca de número.
     pub fn trocar_modo(&mut self, modo: Modo) {
         if self.modo == modo {
             return;
@@ -183,6 +189,65 @@ impl Vinculo {
         self.ativo = true;
         self.qr = None;
         self.qr_expirou = false;
+    }
+
+    /// Começa (ou reinicia) um pareamento **de um processo específico**.
+    ///
+    /// A casca pode ter dois sidecars vivos ao mesmo tempo: o "Iniciar" de
+    /// novo sobe o processo novo antes de o antigo terminar, e o vínculo é um
+    /// só. `geracao` é o número que a casca dá a cada processo lançado; daqui
+    /// em diante só as linhas e o fim **dessa** geração valem
+    /// ([`Self::aplicar_da_geracao`], [`Self::encerrar`]).
+    ///
+    /// O número é opaco para o núcleo: basta a casca nunca repetir um valor
+    /// entre dois processos que possam coexistir.
+    pub fn iniciar_geracao(&mut self, geracao: u64) {
+        self.geracao = geracao;
+        self.iniciar();
+    }
+
+    /// `geracao` é a do pareamento corrente?
+    ///
+    /// Vale também depois de o pareamento terminar: a casca usa para decidir
+    /// se o fim de um processo ainda interessa à tela.
+    pub fn da_geracao(&self, geracao: u64) -> bool {
+        self.geracao == geracao
+    }
+
+    /// Aplica uma linha NDJSON vinda do processo da `geracao` dada.
+    ///
+    /// Linha de processo que já não é o corrente devolve
+    /// [`RecusaVinculo::DeOutraGeracao`] sem alterar nada: o `done` (ou o
+    /// `error`) ainda no buffer de um processo substituído não conclui nem
+    /// derruba o pareamento novo.
+    pub fn aplicar_da_geracao(
+        &mut self,
+        geracao: u64,
+        evento: &EventoNdjson,
+    ) -> Result<(), RecusaVinculo> {
+        if !self.da_geracao(geracao) {
+            return Err(RecusaVinculo::DeOutraGeracao);
+        }
+        self.aplicar(evento)
+    }
+
+    /// O processo da `geracao` dada terminou.
+    ///
+    /// Devolve `true` quando isso mudou a vista: era o processo corrente e o
+    /// pareamento ainda estava em andamento — ele morreu sem `done` e sem
+    /// `error`. O pareamento para (`ativo = false`) e a matriz sai; a fase
+    /// fica onde estava, sem código de falha inventado. É o mesmo retrato de
+    /// [`Self::cancelar`], e quem sabe se a pessoa pediu o cancelamento é a
+    /// tela. Um vínculo já concluído permanece.
+    ///
+    /// Devolve `false`, sem alterar nada, para o fim de um processo antigo e
+    /// para o fim que chega depois de `done`, `error` ou cancelamento.
+    pub fn encerrar(&mut self, geracao: u64) -> bool {
+        if !self.da_geracao(geracao) || !self.ativo {
+            return false;
+        }
+        self.cancelar();
+        true
     }
 
     /// Cancela o pareamento em andamento. Um vínculo já concluído permanece.
