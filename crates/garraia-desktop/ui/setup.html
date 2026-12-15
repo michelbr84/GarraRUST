@@ -273,6 +273,48 @@
       </div>
     </div>
 
+    <h2 data-i18n="wa_titulo">WhatsApp</h2>
+    <p data-i18n="wa_intro">
+      O WhatsApp pareia por um QR que aparece aqui dentro — nada de instalar
+      Node ou abrir terminal. Antes de parear, diga se o número é o seu próprio
+      ou um número dedicado ao Garra.
+    </p>
+
+    <label class="telegram-token">
+      <span class="rotulo" data-i18n="wa_numero_rotulo">Número do WhatsApp</span>
+      <input type="tel" id="canais-wa-numero" data-testid="canais-wa-numero"
+             autocomplete="off" spellcheck="false" />
+    </label>
+
+    <div class="telegram-token">
+      <span class="rotulo" data-i18n="wa_modo_rotulo">Este número é</span>
+      <select id="canais-wa-modo" data-testid="canais-wa-modo">
+        <option value="" data-i18n="wa_modo_escolha">Escolha…</option>
+        <option value="proprio" data-i18n="wa_modo_proprio">Meu próprio número</option>
+        <option value="dedicado" data-i18n="wa_modo_dedicado">Um número dedicado ao Garra</option>
+      </select>
+    </div>
+
+    <div class="cards hidden" id="canais-wa" data-testid="canais-wa" aria-live="polite">
+      <div class="card">
+        <span class="rotulo" data-i18n="wa_qr_rotulo">Leia o QR no WhatsApp</span>
+        <canvas id="canais-wa-qr" data-testid="canais-wa-qr" width="252" height="252" class="hidden"></canvas>
+        <span class="detalhe" id="canais-wa-status" data-testid="canais-wa-status"></span>
+      </div>
+    </div>
+
+    <div class="erro hidden" id="canais-wa-erro" data-testid="canais-wa-erro" role="alert"></div>
+
+    <button class="btn-primario" id="btn-canais-wa-iniciar" data-testid="btn-canais-wa-iniciar"
+            data-i18n="btn_wa_iniciar">
+      Iniciar pareamento
+    </button>
+
+    <button class="btn-primario hidden" id="btn-canais-wa-cancelar" data-testid="btn-canais-wa-cancelar"
+            data-i18n="btn_wa_cancelar">
+      Cancelar pareamento
+    </button>
+
     <h2 data-i18n="teste_titulo">Teste de conversa</h2>
     <p data-i18n="teste_intro">
       O canal só é aprovado por uma conversa de verdade: inicie o teste, envie
