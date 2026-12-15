@@ -72,6 +72,20 @@ pub enum ErroArtefato {
     /// sem total não há progresso nem retomada, então não vira pedido.
     #[error("release manifest has no usable size for {nome}")]
     TamanhoAusente { nome: String },
+    /// A tela pediu preparo de um asset diferente do que o resolver entregou:
+    /// aceitar isso deixaria instalar outro arquivo sob a mesma assinatura.
+    #[error("preparo pede o asset {recebido}, mas o pedido resolvido e {esperado}")]
+    AssetDeOutroPedido { esperado: String, recebido: String },
+    /// A URL do `.sig` não é a do pedido resolvido — outra tag, outro asset
+    /// (versão antiga assinada de verdade) ou uma release que não publica
+    /// assinatura. A tela não escolhe de onde vem a assinatura.
+    #[error(
+        "assinatura nao e a do pedido resolvido (esperado {esperado:?}, recebido {recebido:?})"
+    )]
+    AssinaturaDeOutroPedido {
+        esperado: Option<String>,
+        recebido: Option<String>,
+    },
 }
 
 /// Um asset como o manifesto da release o descreve.

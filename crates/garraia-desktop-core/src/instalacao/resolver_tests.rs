@@ -6,6 +6,7 @@
 //! + tamanho positivo) vira pedido, e que qualquer ambiguidade aborta.
 
 use super::resolver::*;
+use crate::instalacao::artefato::ErroArtefato;
 
 const TAG: &str = "v0.6.0";
 const ASSET: &str = "garraia-linux-x86_64";
@@ -344,4 +345,94 @@ fn plataforma_nao_suportada_falha_sem_tocar_a_rede() {
         "esperado PlataformaNaoSuportada, veio {erro:?}"
     );
     assert!(fonte.urls.borrow().is_empty());
+}
+
+// ── Amarração do pedido à tela (#2085, revisão do #2191, achados 1 e 2) ─────
+//
+// O pedido resolvido é a única fonte de asset e de URL do `.sig`: a tela não
+// pode trocar a tag (instalar uma versão mais velha, assinada de verdade) nem
+// apontar o `.sig` para outro pedido.
+
+fn manifesto_com_sig() -> String {
+    manifesto(&[
+        (ASSET, &url_do(ASSET), Some(12_345)),
+        (
+            "garraia-linux-x86_64.sha256",
+            &url_do("garraia-linux-x86_64.sha256"),
+            Some(80),
+        ),
+        (
+            "garraia-linux-x86_64.sig",
+            &url_do("garraia-linux-x86_64.sig"),
+            Some(320),
+        ),
+    ])
+}
+
+fn pedido_com_sig() -> PedidoOficial {
+    resolver(&manifesto_com_sig(), &checksum_de(ASSET), "linux", "x86_64")
+        .expect("manifesto oficial com .sig vira pedido")
+}
+
+fn url_do_em(tag: &str, nome: &str) -> String {
+    format!("https://github.com/michelbr84/GarraRUST/releases/download/{tag}/{nome}")
+}
+
+#[test]
+fn confere_pedido_aceita_o_asset_e_o_sig_do_proprio_pedido() {
+    let pedido = pedido_com_sig();
+    assert_eq!(
+        confere_pedido(&pedido, ASSET, pedido.assinatura_url.as_deref()),
+        Ok(())
+    );
+    // A tela pode omitir a URL: o pedido já a tem, e a casca deve usá-la.
+    assert_eq!(confere_pedido(&pedido, ASSET, None), Ok(()));
+}
+
+#[test]
+fn confere_pedido_recusa_asset_diferente_do_pedido() {
+    let pedido = pedido_com_sig();
+    let erro = confere_pedido(&pedido, "garraia-linux-x86_64.deb", None)
+        .expect_err("asset de outro pedido nao passa");
+    match erro {
+        ErroArtefato::AssetDeOutroPedido { esperado, recebido } => {
+            assert_eq!(esperado, ASSET);
+            assert_eq!(recebido, "garraia-linux-x86_64.deb");
+        }
+        outro => panic!("esperado AssetDeOutroPedido, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn confere_pedido_recusa_sig_de_tag_antiga() {
+    let pedido = pedido_com_sig();
+    let antiga = url_do_em("v0.5.4", "garraia-linux-x86_64.sig");
+    let erro =
+        confere_pedido(&pedido, ASSET, Some(&antiga)).expect_err("sig de outra tag nao passa");
+    match erro {
+        ErroArtefato::AssinaturaDeOutroPedido { esperado, recebido } => {
+            assert_eq!(esperado.as_deref(), pedido.assinatura_url.as_deref());
+            assert_eq!(recebido.as_deref(), Some(antiga.as_str()));
+        }
+        outro => panic!("esperado AssinaturaDeOutroPedido, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn confere_pedido_recusa_sig_quando_a_release_nao_publica_um() {
+    let pedido = resolver(
+        &manifesto_completo(),
+        &checksum_de(ASSET),
+        "linux",
+        "x86_64",
+    )
+    .expect("pedido sem .sig");
+    assert_eq!(pedido.assinatura_url, None);
+    let inventada = url_do_em(TAG, "garraia-linux-x86_64.sig");
+    let erro = confere_pedido(&pedido, ASSET, Some(&inventada))
+        .expect_err("release sem .sig nao aceita URL de assinatura");
+    assert!(matches!(
+        erro,
+        ErroArtefato::AssinaturaDeOutroPedido { esperado: None, .. }
+    ));
 }

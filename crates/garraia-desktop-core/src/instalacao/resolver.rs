@@ -126,6 +126,41 @@ fn pedido_de(
     })
 }
 
+/// Confere que o preparo pedido pela tela é **o** pedido resolvido (#2085,
+/// revisão do #2191, achados 1 e 2).
+///
+/// O resolver é a única autoridade sobre asset e tag: a tela recebe o pedido e
+/// devolve o nome do asset junto com (opcionalmente) a URL do `.sig`. Sem esta
+/// conferência, um script da tela apontava o preparo para o asset de uma tag
+/// **antiga** com o `.sig` dela — assinado de verdade — e o `.sig` era buscado
+/// com a política de redirect padrão, sem teto de tamanho.
+///
+/// Regras, todas por igualdade (nada de prefixo):
+/// - o asset tem de ser exatamente o do pedido;
+/// - `assinatura_url` ausente é aceita: a casca usa a URL do próprio pedido;
+/// - `assinatura_url` presente só passa se for **igual** à do pedido — inclusive
+///   a recusa quando a release não publica assinatura (`None`).
+pub fn confere_pedido(
+    pedido: &PedidoOficial,
+    asset: &str,
+    assinatura_url: Option<&str>,
+) -> Result<(), ErroArtefato> {
+    if asset != pedido.asset {
+        return Err(ErroArtefato::AssetDeOutroPedido {
+            esperado: pedido.asset.clone(),
+            recebido: asset.to_string(),
+        });
+    }
+    match (pedido.assinatura_url.as_deref(), assinatura_url) {
+        (None, None) | (Some(_), None) => Ok(()),
+        (esperado, recebido) if esperado == recebido => Ok(()),
+        (esperado, recebido) => Err(ErroArtefato::AssinaturaDeOutroPedido {
+            esperado: esperado.map(str::to_string),
+            recebido: recebido.map(str::to_string),
+        }),
+    }
+}
+
 /// A rede que a casca fornece (#2085, S93).
 ///
 /// O core não abre socket: ele pede o manifesto publicado e o texto do

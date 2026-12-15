@@ -432,11 +432,33 @@ impl FonteRelease for GithubReleaseHttp {
     }
 }
 
+/// Pedido resolvido nesta sessão da janela (#2085, revisão do #2191, achados 1
+/// e 2). Guardado no Rust para que o preparo da instalação se amarre ao asset e
+/// à tag que o resolver entregou: a tela não escolhe de onde vem a assinatura
+/// nem qual asset é preparado.
+static PEDIDO_RESOLVIDO: std::sync::Mutex<Option<PedidoOficial>> = std::sync::Mutex::new(None);
+
+/// Teto do corpo do `.sig` (revisão do #2191, achado 1): a assinatura Minisign
+/// é um punhado de linhas; corpo maior não é assinatura e não é lido inteiro.
+const TETO_ASSINATURA: u64 = 8192;
+
+/// Envenenar o mutex não pode derrubar a tela: o pior caso é resolver de novo.
+fn com_pedido<T>(f: impl FnOnce(&Option<PedidoOficial>) -> T) -> T {
+    let guard = PEDIDO_RESOLVIDO.lock().unwrap_or_else(|e| e.into_inner());
+    f(&guard)
+}
+
+fn definir_pedido(pedido: PedidoOficial) {
+    let mut guard = PEDIDO_RESOLVIDO.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some(pedido);
+}
+
 /// Resolve o pedido do artefato oficial desta plataforma (#2085, S93).
 ///
 /// Devolve asset, URL canônica, sha256 e total prontos para
 /// `setup_download_iniciar`. Nada é baixado nem gravado aqui; a tela decide
-/// onde salvar e chama o comando de download em seguida.
+/// onde salvar e chama o comando de download em seguida. O pedido fica
+/// guardado no Rust: é ele que autoriza o preparo depois.
 #[tauri::command]
 pub async fn setup_download_resolver() -> Result<PedidoOficial, String> {
     let tarefa = tauri::async_runtime::spawn_blocking(|| {
@@ -446,10 +468,12 @@ pub async fn setup_download_resolver() -> Result<PedidoOficial, String> {
             std::env::consts::ARCH,
         )
     });
-    tarefa
+    let pedido = tarefa
         .await
         .map_err(|_| "a consulta a release foi interrompida".to_owned())?
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    definir_pedido(pedido.clone());
+    Ok(pedido)
 }
 
 /// Ação de instalação pronta para a tela (#2085, S98).
@@ -541,27 +565,31 @@ pub fn preparar_instalacao(
 /// Comando da tela: busca o `.sig` quando o pedido traz a URL e devolve a ação
 /// autenticada. A recusa por assinatura ausente é a resposta correta — nunca um
 /// caminho alternativo.
+///
+/// O preparo é conferido contra o pedido que o resolver guardou (#2085, revisão
+/// do #2191, achados 1 e 2): asset e URL do `.sig` têm de ser **os do pedido**,
+/// senão a tela instalaria o asset de uma tag antiga com a assinatura dela. A
+/// URL usada é a do pedido; o valor vindo da tela serve só de conferência.
+/// A consulta ao `.sig` não segue redirect e tem teto de corpo — o `.sig` é
+/// texto curto e um corpo grande não é assinatura.
 #[tauri::command]
 pub async fn setup_instalacao_preparar(
     asset: String,
     artefato: String,
     assinatura_url: Option<String>,
 ) -> Result<PreparoVista, String> {
-    // A URL vem da tela: só o `.sig` de um asset da release oficial (revisão
-    // de segurança do #2191). A verificação usa a chave do produto de
-    // qualquer forma; isto impede a tela de apontar a consulta para outro host.
-    if let Some(url) = &assinatura_url
-        && !(url.ends_with(".sig") && artefato::url_de_release_oficial(url))
-    {
-        return Err(
-            "a assinatura nao vem da release oficial; obtenha o artefato de novo".to_owned(),
-        );
-    }
-    let assinatura = match assinatura_url {
+    let pedido = com_pedido(|p| p.clone()).ok_or_else(|| {
+        "resolva o download oficial de novo antes de preparar a instalacao".to_owned()
+    })?;
+    resolver::confere_pedido(&pedido, &asset, assinatura_url.as_deref())
+        .map_err(|e| e.to_string())?;
+    let assinatura = match pedido.assinatura_url.clone() {
         Some(url) => Some(
             tauri::async_runtime::spawn_blocking(move || {
+                use std::io::Read;
                 let cliente = reqwest::blocking::Client::builder()
                     .timeout(std::time::Duration::from_secs(20))
+                    .redirect(reqwest::redirect::Policy::none())
                     .user_agent(concat!("garra-desktop/", env!("CARGO_PKG_VERSION")))
                     .build()
                     .map_err(|_| "nao foi possivel preparar a consulta a assinatura".to_owned())?;
@@ -575,9 +603,21 @@ pub async fn setup_instalacao_preparar(
                         resposta.status().as_u16()
                     ));
                 }
+                if resposta
+                    .content_length()
+                    .is_some_and(|t| t > TETO_ASSINATURA)
+                {
+                    return Err("a assinatura oficial e maior que o esperado".to_owned());
+                }
+                let mut corpo = Vec::new();
                 resposta
-                    .text()
-                    .map_err(|_| "a assinatura veio ilegivel".to_owned())
+                    .take(TETO_ASSINATURA + 1)
+                    .read_to_end(&mut corpo)
+                    .map_err(|_| "a assinatura veio ilegivel".to_owned())?;
+                if corpo.len() as u64 > TETO_ASSINATURA {
+                    return Err("a assinatura oficial e maior que o esperado".to_owned());
+                }
+                String::from_utf8(corpo).map_err(|_| "a assinatura veio ilegivel".to_owned())
             })
             .await
             .map_err(|_| "a consulta a assinatura foi interrompida".to_owned())??,
