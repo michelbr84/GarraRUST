@@ -37,7 +37,11 @@ pub const VERSAO: u32 = 1;
 const CONTA_DO_COFRE: &str = "garra-cloud";
 
 /// A sessão como ela é gravada e relida.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// O `Debug` é manual e redige `conta` (e-mail do usuário): a mesma regra de
+/// "sem dado pessoal em diagnóstico" que o cofre aplica a
+/// [`crate::credenciais::Segredo`]. Vale por tabela para [`EstadoSessao`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessaoPersistida {
     /// Contrato do serviço que autorizou. Um cliente que não fala este
@@ -51,6 +55,18 @@ pub struct SessaoPersistida {
     pub modelos: Vec<String>,
     /// Instante (epoch) em que a autorização vence.
     pub expira_em: u64,
+}
+
+impl std::fmt::Debug for SessaoPersistida {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessaoPersistida")
+            .field("contrato", &self.contrato)
+            .field("conta", &"<redigido>")
+            .field("instancia", &self.instancia)
+            .field("modelos", &self.modelos)
+            .field("expira_em", &self.expira_em)
+            .finish()
+    }
 }
 
 /// O que existe no cofre agora.
@@ -74,8 +90,11 @@ pub enum ErroSessao {
     #[error("cofre: {0}")]
     Cofre(#[from] ErroCofre),
     /// O conteúdo gravado não é o formato deste cliente.
+    ///
+    /// `motivo` é uma categoria fixa, nunca a mensagem do desserializador:
+    /// ela cita o valor ofensor, que é conteúdo do cofre.
     #[error("sessao persistida ilegivel: {motivo}")]
-    Ilegivel { motivo: String },
+    Ilegivel { motivo: &'static str },
     /// Formato de outra versão: recusa nomeada, não interpretação parcial.
     #[error("esquema de sessao desconhecido: v{v}")]
     VersaoDesconhecida { v: u32 },
@@ -127,7 +146,7 @@ pub fn gravar(cofre: &mut dyn Cofre, sessao: &SessaoPersistida) -> Result<(), Er
         expira_em: sessao.expira_em,
     };
     let texto = serde_json::to_string(&envelope).map_err(|e| ErroSessao::Ilegivel {
-        motivo: e.to_string(),
+        motivo: categoria(&e),
     })?;
 
     if cofre.estado() != EstadoCofre::Disponivel {
@@ -179,8 +198,20 @@ pub fn apagar(cofre: &mut dyn Cofre) -> Result<bool, ErroSessao> {
     Ok(existia)
 }
 
+/// Por que o JSON foi recusado, sem repetir nada do conteúdo.
+fn categoria(erro: &serde_json::Error) -> &'static str {
+    use serde_json::error::Category;
+    match erro.classify() {
+        Category::Syntax | Category::Eof => "json invalido",
+        Category::Data => "campos fora do formato",
+        Category::Io => "falha de leitura",
+    }
+}
+
 /// Envelope serializado: `v` primeiro e nenhum campo fora do formato.
-#[derive(Debug, Serialize, Deserialize)]
+///
+/// Sem `Debug`: carrega `conta`.
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Envelope {
     v: u32,
@@ -193,7 +224,7 @@ struct Envelope {
 
 fn decodificar(texto: &str) -> Result<SessaoPersistida, ErroSessao> {
     let envelope: Envelope = serde_json::from_str(texto).map_err(|e| ErroSessao::Ilegivel {
-        motivo: e.to_string(),
+        motivo: categoria(&e),
     })?;
     if envelope.v != VERSAO {
         return Err(ErroSessao::VersaoDesconhecida { v: envelope.v });

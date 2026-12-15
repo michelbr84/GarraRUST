@@ -234,3 +234,46 @@ fn desconectar_apaga_a_sessao_persistida() {
         "nada a apagar"
     );
 }
+
+#[test]
+fn debug_da_sessao_nao_imprime_a_conta() {
+    let s = sessao();
+    for texto in [
+        format!("{s:?}"),
+        format!("{:?}", EstadoSessao::Ativa(s.clone())),
+        format!("{:?}", EstadoSessao::Expirada(s.clone())),
+    ] {
+        assert!(
+            !texto.contains(&s.conta),
+            "a conta (e-mail) apareceu no Debug: {texto}"
+        );
+        assert!(texto.contains(&s.instancia), "instancia segue visivel");
+    }
+}
+
+#[test]
+fn erro_de_conteudo_ilegivel_nao_cita_o_que_estava_no_cofre() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    // Tipo errado em `modelos`: o desserializador citaria o valor ofensor.
+    cofre.semear(
+        r#"{"v":1,"contrato":2,"conta":"a@b.test","instancia":"i","modelos":"valor-do-cofre","expira_em":9}"#,
+    );
+    let erro = ler(&cofre, 10).expect_err("tipo errado e ilegivel");
+    assert!(matches!(erro, ErroSessao::Ilegivel { .. }), "veio {erro:?}");
+    for texto in [erro.to_string(), format!("{erro:?}")] {
+        assert!(!texto.contains("valor-do-cofre"), "vazou conteudo: {texto}");
+        assert!(!texto.contains("a@b.test"), "vazou a conta: {texto}");
+    }
+}
+
+#[test]
+fn campo_fora_do_formato_no_cofre_e_ilegivel() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    cofre.semear(
+        r#"{"v":1,"contrato":2,"conta":"a@b.test","instancia":"i","modelos":["m"],"expira_em":9,"token":"x"}"#,
+    );
+    match ler(&cofre, 1) {
+        Err(ErroSessao::Ilegivel { .. }) => {}
+        outro => panic!("campo extra tem de ser Ilegivel, veio {outro:?}"),
+    }
+}
