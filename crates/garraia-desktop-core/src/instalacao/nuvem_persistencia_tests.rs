@@ -13,7 +13,9 @@
 
 use std::collections::BTreeMap;
 
-use super::nuvem_persistencia::{ErroSessao, EstadoSessao, SessaoPersistida, apagar, gravar, ler};
+use super::nuvem_persistencia::{
+    Decisao, ErroSessao, EstadoSessao, Intencao, SessaoPersistida, apagar, decidir, gravar, ler,
+};
 use crate::credenciais::{Alvo, CampoCredencial, Cofre, ErroCofre, EstadoCofre, Segredo};
 
 #[derive(Default)]
@@ -275,5 +277,130 @@ fn campo_fora_do_formato_no_cofre_e_ilegivel() {
     match ler(&cofre, 1) {
         Err(ErroSessao::Ilegivel { .. }) => {}
         outro => panic!("campo extra tem de ser Ilegivel, veio {outro:?}"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// S07 (#2090): mesma conta em outra instância sem intenção explícita
+// ---------------------------------------------------------------------------
+
+#[test]
+fn sem_sessao_guardada_conecta_sem_exigir_intencao() {
+    assert_eq!(
+        decidir(
+            &EstadoSessao::SemSessao,
+            "pessoa@example.test",
+            "instancia-7",
+            Intencao::Padrao,
+        ),
+        Ok(Decisao::Conectar)
+    );
+}
+
+#[test]
+fn mesma_conta_e_instancia_mantem_a_sessao() {
+    for estado in [
+        EstadoSessao::Ativa(sessao()),
+        EstadoSessao::Expirada(sessao()),
+    ] {
+        assert_eq!(
+            decidir(
+                &estado,
+                "pessoa@example.test",
+                "instancia-7",
+                Intencao::Padrao
+            ),
+            Ok(Decisao::MesmaInstancia),
+            "estado {estado:?}"
+        );
+    }
+}
+
+#[test]
+fn mesma_conta_outra_instancia_recusa_sem_intencao_explicita() {
+    for estado in [
+        EstadoSessao::Ativa(sessao()),
+        EstadoSessao::Expirada(sessao()),
+    ] {
+        let erro = decidir(
+            &estado,
+            "pessoa@example.test",
+            "instancia-9",
+            Intencao::Padrao,
+        )
+        .expect_err("duas instancias da mesma conta exigem intencao");
+        assert!(matches!(erro, ErroSessao::Recusada(_)), "veio {erro:?}");
+    }
+}
+
+#[test]
+fn mesma_conta_outra_instancia_com_intencao_explicita_troca() {
+    assert_eq!(
+        decidir(
+            &EstadoSessao::Ativa(sessao()),
+            "pessoa@example.test",
+            "instancia-9",
+            Intencao::OutraInstanciaConfirmada,
+        ),
+        Ok(Decisao::TrocarDeInstancia)
+    );
+}
+
+#[test]
+fn conta_com_caixa_ou_espaco_diferente_e_a_mesma_conta() {
+    // O servico pode devolver o e-mail com outra caixa: nao e conta nova, e a
+    // mesma conta noutra instancia — logo cai na mesma guarda. Com intencao
+    // explicita ela **troca de instancia**; tratar como conta diferente
+    // mandaria o usuario desconectar sem motivo.
+    let erro = decidir(
+        &EstadoSessao::Ativa(sessao()),
+        "  PESSOA@Example.TEST ",
+        "instancia-9",
+        Intencao::Padrao,
+    )
+    .expect_err("caixa nao cria conta nova");
+    assert!(matches!(erro, ErroSessao::Recusada(_)), "veio {erro:?}");
+    assert_eq!(
+        decidir(
+            &EstadoSessao::Ativa(sessao()),
+            "  PESSOA@Example.TEST ",
+            "instancia-9",
+            Intencao::OutraInstanciaConfirmada,
+        ),
+        Ok(Decisao::TrocarDeInstancia),
+        "caixa/espaco nao pode virar 'conta diferente'"
+    );
+}
+
+#[test]
+fn conta_diferente_exige_desconectar_antes_de_conectar() {
+    // Troca de conta e a S26 (desconectar); conectar por cima deixaria a
+    // sessao anterior valida sem o usuario ter pedido.
+    for intencao in [Intencao::Padrao, Intencao::OutraInstanciaConfirmada] {
+        let erro = decidir(
+            &EstadoSessao::Ativa(sessao()),
+            "outra@example.test",
+            "instancia-7",
+            intencao,
+        )
+        .expect_err("conta diferente sem logout");
+        assert!(matches!(erro, ErroSessao::Recusada(_)), "veio {erro:?}");
+    }
+}
+
+#[test]
+fn recusa_de_outra_instancia_nao_cita_a_conta() {
+    let erro = decidir(
+        &EstadoSessao::Ativa(sessao()),
+        "pessoa@example.test",
+        "instancia-9",
+        Intencao::Padrao,
+    )
+    .expect_err("recusa");
+    for texto in [erro.to_string(), format!("{erro:?}")] {
+        assert!(
+            !texto.contains("pessoa@example.test"),
+            "a conta apareceu na recusa: {texto}"
+        );
     }
 }
