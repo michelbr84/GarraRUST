@@ -425,3 +425,106 @@ fn fabrica_com_backend_trancado_devolve_bloqueado() {
     });
     assert_eq!(c.estado(), EstadoCofre::Bloqueado);
 }
+
+// ---------------------------------------------------------------------------
+// Windows: codificacao do alvo e do blob do Credential Manager (#2087, S04).
+// A parte pura roda aqui; a chamada Win32 (`CredReadW`/`CredWriteW`...) so
+// compila no alvo Windows e e validada por `cargo check --target`.
+// ---------------------------------------------------------------------------
+
+use crate::cofre_servico::credenciais_windows::{
+    BLOB_MAXIMO, atributos_do_nome, blob_de, nome_alvo, valor_do_blob,
+};
+
+fn atr(pares: &[(&str, &str)]) -> Vec<(String, String)> {
+    pares
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+#[test]
+fn nome_do_alvo_faz_ida_e_volta_e_ordena() {
+    let pares = atr(&[
+        ("campo", "provedor.api"),
+        ("application", "garraia-setup"),
+        ("conta", "openai"),
+    ]);
+    let nome = nome_alvo(&pares);
+    assert_eq!(
+        nome,
+        "garraia-setup/application=garraia-setup;campo=provedor.api;conta=openai"
+    );
+    let devolta = atributos_do_nome(&nome).expect("nome canonico tem de voltar");
+    assert_eq!(
+        devolta,
+        atr(&[
+            ("application", "garraia-setup"),
+            ("campo", "provedor.api"),
+            ("conta", "openai"),
+        ])
+    );
+}
+
+#[test]
+fn nome_do_alvo_escapa_separadores_e_unicode() {
+    let pares = atr(&[
+        ("conta", "usuário ç"),
+        ("chave", "a/b;c=d%e"),
+        ("application", "garraia-setup"),
+    ]);
+    let nome = nome_alvo(&pares);
+    assert!(nome.starts_with("garraia-setup/"), "{nome}");
+    assert_eq!(nome.matches('/').count(), 1, "{nome}");
+    assert_eq!(nome.matches(';').count(), 2, "{nome}");
+    assert_eq!(nome.matches('=').count(), 3, "{nome}");
+    assert!(!nome.contains('á') && !nome.contains('ç'), "{nome}");
+    assert_eq!(atributos_do_nome(&nome).expect("escapado volta"), {
+        let mut esperado = pares;
+        esperado.sort();
+        esperado
+    });
+}
+
+#[test]
+fn nome_do_alvo_rejeita_nome_malformado() {
+    for ruim in [
+        "",
+        "outra-app/application=x",
+        "garraia-setup/",
+        "garraia-setup/a",
+        "garraia-setup/a=b;c",
+        "garraia-setup/a=b;a=c",
+        "garraia-setup/a=%zz",
+        "garraia-setup/%61=b",
+        "garraia-setup/:b=c",
+    ] {
+        assert!(
+            atributos_do_nome(ruim).is_none(),
+            "aceitou nome nao canonico: {ruim:?}"
+        );
+    }
+}
+
+#[test]
+fn blob_ida_e_volta_em_utf16le_sem_bom() {
+    let bytes = blob_de("olá").expect("cabe no limite");
+    assert_eq!(bytes, vec![b'o', 0, b'l', 0, 0xE1, 0]);
+    assert_eq!(valor_do_blob(&bytes).expect("utf-16le valido"), "olá");
+}
+
+#[test]
+fn blob_rejeita_tamanho_impar_e_surrogate_orfao() {
+    assert_eq!(valor_do_blob(&[0x41]).unwrap_err(), Falha::Recusado);
+    assert_eq!(valor_do_blob(&[0x00, 0xD8]).unwrap_err(), Falha::Recusado);
+    assert_eq!(valor_do_blob(&[0x00, 0xDC]).unwrap_err(), Falha::Recusado);
+    assert_eq!(valor_do_blob(&[0x3D, 0xD8, 0x00, 0xDE]).unwrap(), "😀");
+}
+
+#[test]
+fn blob_respeita_o_limite_do_credential_manager() {
+    let exato = "a".repeat(BLOB_MAXIMO / 2);
+    assert_eq!(blob_de(&exato).expect("limite incluido").len(), BLOB_MAXIMO);
+    let excedente = "a".repeat(BLOB_MAXIMO / 2 + 1);
+    assert_eq!(blob_de(&excedente).unwrap_err(), Falha::Recusado);
+}

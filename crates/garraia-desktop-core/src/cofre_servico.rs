@@ -25,9 +25,10 @@
 //! consegue ler o item, so quem observa o trafego do barramento. Negociar a
 //! sessao cifrada fica como endurecimento em aberto na #2087.
 //!
-//! Windows (Credential Manager) e macOS (Keychain) ainda nao tem adaptador —
-//! [`cofre_do_sistema`] devolve [`CofreIndisponivel`] honesto nesses alvos em
-//! vez de fingir um cofre; a issue #2087 segue aberta para essas plataformas.
+//! Windows (Credential Manager) entra por [`credenciais_windows`]; macOS
+//! (Keychain) ainda nao tem adaptador — [`cofre_do_sistema`] devolve
+//! [`CofreIndisponivel`] honesto nesse alvo em vez de fingir um cofre; a issue
+//! #2087 segue aberta para o macOS.
 
 use std::cell::RefCell;
 
@@ -315,7 +316,11 @@ pub fn conectar_transporte() -> Option<Box<dyn Transporte>> {
     {
         dbus::Dbus::conectar().map(|d| Box::new(d) as Box<dyn Transporte>)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        Some(Box::new(credenciais_windows::CredenciaisWindows::novo()) as Box<dyn Transporte>)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         None
     }
@@ -336,11 +341,15 @@ pub fn cofre_com(conector: impl FnOnce() -> Option<Box<dyn Transporte>>) -> Box<
 
 /// Cofre do sistema no alvo atual.
 ///
-/// Linux: Secret Service via D-Bus. Demais alvos: [`CofreIndisponivel`] ate o
-/// adaptador da plataforma existir (#2087 segue aberta).
+/// Linux: Secret Service via D-Bus. Windows: Credential Manager. Demais alvos:
+/// [`CofreIndisponivel`] ate o adaptador da plataforma existir (#2087 segue
+/// aberta para o macOS).
 pub fn cofre_do_sistema() -> Box<dyn Cofre> {
     cofre_com(conectar_transporte)
 }
+
+#[cfg(any(target_os = "windows", test))]
+pub mod credenciais_windows;
 
 #[cfg(target_os = "linux")]
 pub mod dbus;
