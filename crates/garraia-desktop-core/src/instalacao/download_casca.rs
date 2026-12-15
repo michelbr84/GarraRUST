@@ -184,6 +184,8 @@ pub fn pedido_da_tela(
         conferido.total,
     );
     saida.sha256 = Some(conferido.sha256);
+    // Consultivo de proposito: vem da tela e so antecipa a recusa por espaco.
+    // Mentir aqui pula um aviso, nao a conferencia do checksum.
     saida.espaco_livre = espaco_livre;
     Ok(saida)
 }
