@@ -413,6 +413,8 @@ mod canais_tests;
 #[cfg(test)]
 mod canais_updates_tests;
 #[cfg(test)]
+mod canais_vista_guia_tests;
+#[cfg(test)]
 mod catalogo_tests;
 #[cfg(test)]
 mod download_tests;
@@ -476,6 +478,11 @@ pub mod canais;
 pub mod canais_pareamento;
 #[cfg(test)]
 mod canais_pareamento_tests;
+pub mod canais_persistencia;
+#[cfg(test)]
+mod canais_persistencia_bot_tests;
+#[cfg(test)]
+mod canais_persistencia_tests;
 pub mod canais_vista;
 pub mod catalogo;
 pub mod download;
