@@ -648,18 +648,25 @@ pub fn setup_instalacao_executar(
         com_preparos(|registro| registro.liberar(&preparo)).map_err(|e| e.to_string())?;
     let origem = liberado.artefato.as_path();
     let acao = &liberado.acao;
-    let destino = match (acao, destino, base) {
-        (_, Some(destino), _) => Some(PathBuf::from(destino)),
-        (Acao::Copiar { .. }, None, Some(base)) => Some(
-            passo_execucao::destino_padrao(origem, Path::new(&base)).map_err(|e| e.to_string())?,
-        ),
-        (Acao::Copiar { .. }, None, None) => {
-            return Err("copia sem destino: informe o destino ou a base do produto".to_owned());
-        }
-        _ => None,
-    };
-    executor_sistema::executar_instalacao(origem, acao, destino.as_deref())
-        .map_err(|e| e.to_string())
+    let saida = (|| -> Result<Executado, String> {
+        let destino = match (acao, destino, base) {
+            (_, Some(destino), _) => Some(PathBuf::from(destino)),
+            (Acao::Copiar { .. }, None, Some(base)) => Some(
+                passo_execucao::destino_padrao(origem, Path::new(&base))
+                    .map_err(|e| e.to_string())?,
+            ),
+            (Acao::Copiar { .. }, None, None) => {
+                return Err("copia sem destino: informe o destino ou a base do produto".to_owned());
+            }
+            _ => None,
+        };
+        executor_sistema::executar_instalacao(origem, acao, destino.as_deref())
+            .map_err(|e| e.to_string())
+    })();
+    // A copia encenada e descartavel: execucao concluida ou recusada, o
+    // diretorio privado nao serve mais (o preparo e de uso unico).
+    liberado.limpar();
+    saida
 }
 
 // ── Garra Cloud (#2090, S07) ────────────────────────────────────────────────

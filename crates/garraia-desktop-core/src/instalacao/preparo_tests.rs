@@ -51,8 +51,13 @@ fn preparo_assinado_devolve_id_e_a_acao_que_sera_executada() {
     assert_eq!(acao, Acao::Copiar { executavel: true });
 
     let liberado = reg.liberar(&id).expect("preparo existente libera");
-    assert_eq!(liberado.artefato, art);
+    assert_ne!(liberado.artefato, art, "executar usa a copia encenada");
+    assert_eq!(
+        std::fs::read(&liberado.artefato).expect("ler copia encenada"),
+        CONTEUDO
+    );
     assert_eq!(liberado.acao, Acao::Copiar { executavel: true });
+    liberado.limpar();
 }
 
 #[test]
@@ -121,6 +126,120 @@ fn arquivo_trocado_depois_do_preparo_e_recusado() {
 }
 
 #[test]
+fn liberar_encena_copia_privada_e_limpa_depois() {
+    // Achado 4 da auditoria: a reverificacao estreitava o TOCTOU, mas o
+    // arquivo executado continuava sendo o do diretorio gravavel pela tela.
+    // Liberar passa a encenar os bytes numa copia com nome imprevisivel, fora
+    // do diretorio que a tela conhece, e a execucao usa essa copia.
+    let art = artefato_temporario("Garra_0.6.0_amd64.AppImage", CONTEUDO);
+    let mut reg = registro();
+    let (id, _) = reg
+        .preparar("Garra_0.6.0_amd64.AppImage", &art, Some(ASSINATURA_VALIDA))
+        .expect("prepara");
+
+    let liberado = reg.liberar(&id).expect("libera");
+    assert_ne!(
+        liberado.artefato, art,
+        "a execucao nao usa o arquivo do diretorio da tela"
+    );
+    assert_eq!(
+        std::fs::read(&liberado.artefato).expect("ler copia encenada"),
+        CONTEUDO,
+        "a copia encenada tem exatamente os bytes verificados"
+    );
+    assert_eq!(
+        liberado.artefato.file_name(),
+        art.file_name(),
+        "o nome do artefato e preservado (a copia final depende dele)"
+    );
+    assert_ne!(
+        liberado.artefato.parent(),
+        art.parent(),
+        "a copia vive fora do diretorio escolhido pela tela"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let modo_arquivo = std::fs::metadata(&liberado.artefato)
+            .expect("metadata da copia")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(modo_arquivo, 0o600, "a copia encenada nasce 0600");
+        let dir = liberado.artefato.parent().expect("diretorio da copia");
+        let modo_dir = std::fs::metadata(dir)
+            .expect("metadata do diretorio")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(modo_dir, 0o700, "o diretorio da encenacao nasce 0700");
+    }
+
+    let dir = liberado
+        .artefato
+        .parent()
+        .expect("diretorio da encenacao")
+        .to_path_buf();
+    liberado.limpar();
+    assert!(
+        !dir.exists(),
+        "limpar remove o diretorio da encenacao depois de executar"
+    );
+}
+
+#[test]
+fn troca_da_origem_depois_de_liberar_nao_chega_a_execucao() {
+    // O escritor concorrente que troca o arquivo depois do preparo nao muda o
+    // que sera executado: a copia encenada ja existe e e a unica origem da
+    // execucao (verificacao e execucao olham o mesmo arquivo).
+    let art = artefato_temporario("garraia-linux-x86_64", CONTEUDO);
+    let mut reg = registro();
+    let (id, _) = reg
+        .preparar("garraia-linux-x86_64", &art, Some(ASSINATURA_VALIDA))
+        .expect("prepara");
+    let liberado = reg.liberar(&id).expect("libera");
+
+    std::fs::write(&art, b"#!/bin/sh\necho payload de terceiro\n").expect("troca da origem");
+
+    assert_eq!(
+        std::fs::read(&liberado.artefato).expect("ler copia encenada"),
+        CONTEUDO,
+        "a copia encenada segue sendo o conteudo assinado"
+    );
+    liberado.limpar();
+}
+
+#[test]
+fn artefato_acima_do_teto_de_encenacao_e_recusado_sem_deixar_copia() {
+    let art = artefato_temporario("garraia-linux-x86_64", CONTEUDO);
+    let mut reg = registro();
+    let (id, _) = reg
+        .preparar("garraia-linux-x86_64", &art, Some(ASSINATURA_VALIDA))
+        .expect("prepara");
+    // Cresce o arquivo depois do preparo: liberar recusa antes de copiar,
+    // porque a copia encenada nao pode consumir o disco sem teto.
+    let grande = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&art)
+        .expect("abrir para crescer");
+    grande
+        .set_len(super::preparo::MAX_ENCENACAO + 1)
+        .expect("crescer o artefato");
+    drop(grande);
+
+    let erro = reg
+        .liberar(&id)
+        .map(|_| ())
+        .expect_err("recusa acima do teto");
+    assert_eq!(
+        erro,
+        ErroPreparo::Encenacao("artefato acima do teto".to_string())
+    );
+    assert_eq!(reg.pendentes(), 0, "recusa consome o preparo");
+}
+
+#[test]
 fn ids_de_preparos_distintos_nao_colidem() {
     let a = artefato_temporario("garraia-linux-x86_64", CONTEUDO);
     let b = artefato_temporario("garraia-linux-x86_64", CONTEUDO);
@@ -132,8 +251,22 @@ fn ids_de_preparos_distintos_nao_colidem() {
         .preparar("garraia-linux-x86_64", &b, Some(ASSINATURA_VALIDA))
         .expect("b");
     assert_ne!(id_a, id_b);
-    assert_eq!(reg.liberar(&id_b).expect("b").artefato, b);
-    assert_eq!(reg.liberar(&id_a).expect("a").artefato, a);
+    let liberado_b = reg.liberar(&id_b).expect("b");
+    let liberado_a = reg.liberar(&id_a).expect("a");
+    assert_ne!(
+        liberado_a.artefato, liberado_b.artefato,
+        "cada preparo encena no proprio diretorio"
+    );
+    assert_eq!(
+        std::fs::read(&liberado_a.artefato).expect("ler a"),
+        CONTEUDO
+    );
+    assert_eq!(
+        std::fs::read(&liberado_b.artefato).expect("ler b"),
+        CONTEUDO
+    );
+    liberado_a.limpar();
+    liberado_b.limpar();
 }
 
 #[test]
