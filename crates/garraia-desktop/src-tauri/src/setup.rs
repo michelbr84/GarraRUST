@@ -758,13 +758,16 @@ pub async fn setup_canais_whatsapp_iniciar(
     let pid = child.pid();
     let (vista, geracao) = {
         let st = app.state::<SetupState>();
-        // Contador proprio, e nao o pid: o sistema reaproveita pid.
+        let mut proc = st.pareamento.lock().unwrap_or_else(|e| e.into_inner());
+        // Contador proprio, e nao o pid: o sistema reaproveita pid. Sorteado
+        // com o lock do processo na mao, que fica preso ate o vinculo ser
+        // gravado: a ordem do contador e a ordem em que os processos viram o
+        // corrente, mesmo com dois `iniciar` concorrentes.
         let geracao = st
             .geracao
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             + 1;
         vinculo.iniciar_geracao(geracao);
-        let mut proc = st.pareamento.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(antigo) = proc.replace(child) {
             let _ = antigo.kill();
         }
