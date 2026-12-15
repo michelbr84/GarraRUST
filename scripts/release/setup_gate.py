@@ -13,10 +13,10 @@ falta. Manifesto ausente, ilegivel ou de outro contrato **nao** libera 0.6.0 —
 "sem manifesto" nunca e "sem exigencia". Mudanca de binario/pacote invalida a
 evidencia que citava o hash antigo.
 
-Uso:
+Uso (no workflow e o caminho real; manifesto gerado no run sobre o staging):
     python3 scripts/release/setup_gate.py --versao 0.6.0 \
-        --manifesto release/setup-0.6.0.json --canal stable \
-        --artefatos release --latest-json release/latest.json
+        --manifesto release-setup/setup-0.6.0.json --canal stable \
+        --artefatos release-setup/artefatos --latest-json release/latest.json
 
 Saida 0 quando o gate passa; 1 listando cada bloqueio por codigo.
 O relatorio imprime codigos e alvos, nunca identidade de assinatura, token,

@@ -2064,6 +2064,17 @@ impl GatewaySink {
                 state
                     .persist_turn(&sid, Some(CONFIG_KEY), Some(&remetente), &texto, &resposta)
                     .await;
+                // #2092: o Setup le a evidencia do teste de conversa deste
+                // mesmo canal. O observador so grava quando a mensagem traz o
+                // identificador do convite e o chat e o do vinculo; qualquer
+                // outra mensagem nao escreve nada e nao muda a resposta.
+                let _ = crate::setup_observa::observar_resposta(
+                    state.config_dir(),
+                    "whatsapp",
+                    msg.chat_jid.as_str(),
+                    &texto,
+                    &resposta,
+                );
                 Self::responder(&outbound, &msg.chat_jid, msg.self_chat, resposta).await;
             }
             Err(e) => {

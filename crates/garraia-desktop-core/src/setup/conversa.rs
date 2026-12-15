@@ -121,6 +121,18 @@ pub struct Contexto {
 pub enum Recusa {
     /// O Setup nao escolheu canal externo nenhum.
     SemCanal,
+    /// O canal escolhido ainda nao tem chat vinculado (pareamento pendente).
+    ///
+    /// Sem vinculo nao existe chat autorizado: o teste de conversa nao pode
+    /// receber esse valor do chamador (#2092, revisao da #2199).
+    SemVinculo,
+    /// O vinculo guardado e de outro canal, nao do escolhido.
+    VinculoDeOutroCanal {
+        /// Canal escolhido no Setup.
+        esperado: Canal,
+        /// Canal do vinculo guardado.
+        recebido: String,
+    },
     /// A evidencia veio de outro canal.
     CanalDiferente {
         /// Canal escolhido.
@@ -276,7 +288,8 @@ pub fn desfecho_de_prova(
 ///
 /// O `chat` autorizado vem de quem fez o pareamento do canal — o Setup o
 /// conhece antes do teste; usar o chat da propria evidencia seria circular e
-/// aceitaria resposta de qualquer conversa.
+/// aceitaria resposta de qualquer conversa. O caminho ligado usa
+/// [`contexto_para_teste_do_vinculo`].
 pub fn contexto_para_teste(
     escolhas: &super::escolhas::Escolhas,
     instalacao: &str,
@@ -293,6 +306,85 @@ pub fn contexto_para_teste(
         revisao_config: super::selo::revisao_das_escolhas(escolhas),
         agora,
     }
+}
+
+/// Monta o [`Contexto`] derivando o chat autorizado do vinculo real do canal.
+///
+/// Fecha a circularidade apontada na revisao da #2199 (item 1): o chat nao vem
+/// de quem manda a evidencia, vem da `Situacao` que so ganha vinculo no
+/// pareamento (`instalacao::canais`). Recusa antes de montar o contexto:
+///
+/// - sem canal externo escolhido → [`Recusa::SemCanal`];
+/// - vinculo guardado de outro canal → [`Recusa::VinculoDeOutroCanal`];
+/// - canal escolhido sem vinculo → [`Recusa::SemVinculo`].
+///
+/// O canal do contexto e o do vinculo; `Canal::Ambos` conclui pelo canal que
+/// efetivamente pareou. Com o chat derivado daqui, uma resposta em outro chat
+/// cai em [`Recusa::ChatDiferente`], que antes era inalcancavel no caminho
+/// ligado.
+pub fn contexto_para_teste_do_vinculo(
+    escolhas: &super::escolhas::Escolhas,
+    situacao: &crate::instalacao::canais::Situacao,
+    instalacao: &str,
+    versao_programa: &str,
+    agora: u64,
+) -> Result<Contexto, Recusa> {
+    use crate::instalacao::canais::{TELEGRAM, WHATSAPP};
+
+    if escolhas.canal == Canal::Nenhum {
+        return Err(Recusa::SemCanal);
+    }
+    let canal_do_vinculo = match situacao.canal() {
+        TELEGRAM => Canal::Telegram,
+        WHATSAPP => Canal::Whatsapp,
+        outro => {
+            return Err(Recusa::VinculoDeOutroCanal {
+                esperado: escolhas.canal,
+                recebido: outro.to_owned(),
+            });
+        }
+    };
+    let escolhido = match escolhas.canal {
+        Canal::Telegram => Canal::Telegram,
+        Canal::Whatsapp => Canal::Whatsapp,
+        Canal::Ambos => canal_do_vinculo,
+        Canal::Nenhum => return Err(Recusa::SemCanal),
+    };
+    if escolhido != canal_do_vinculo {
+        return Err(Recusa::VinculoDeOutroCanal {
+            esperado: escolhas.canal,
+            recebido: situacao.canal().to_owned(),
+        });
+    }
+    let chat = situacao.chat_vinculado().ok_or(Recusa::SemVinculo)?;
+    let mut ctx = contexto_para_teste(escolhas, instalacao, versao_programa, chat, agora);
+    ctx.canal = canal_do_vinculo;
+    Ok(ctx)
+}
+
+/// Contexto do teste de conversa a partir do vinculo **persistido** do Setup.
+///
+/// O chat autorizado vem do arquivo que a casca gravou depois do pareamento
+/// (WhatsApp) ou do `/start` do dono (Telegram), nunca de um parametro da
+/// tela (#2092, item 1 da revisao da #2199). Sem arquivo, com canal sem
+/// vinculo proprio ou com chat invalido nao ha contexto: o teste de conversa
+/// recusa em vez de aceitar um chat informado de fora.
+pub fn contexto_para_teste_do_vinculo_gravado(
+    escolhas: &super::escolhas::Escolhas,
+    vinculo: &super::VinculoGravado,
+    instalacao: &str,
+    versao_programa: &str,
+    agora: u64,
+) -> Result<Contexto, Recusa> {
+    use crate::instalacao::canais::{Situacao, TELEGRAM, WHATSAPP};
+
+    let canal = match vinculo.canal {
+        Canal::Telegram => TELEGRAM,
+        Canal::Whatsapp => WHATSAPP,
+        Canal::Nenhum | Canal::Ambos => return Err(Recusa::SemVinculo),
+    };
+    let situacao = Situacao::de_vinculo(canal, &vinculo.chat).ok_or(Recusa::SemVinculo)?;
+    contexto_para_teste_do_vinculo(escolhas, &situacao, instalacao, versao_programa, agora)
 }
 
 /// Um identificador de teste emitido e ainda nao consumido.

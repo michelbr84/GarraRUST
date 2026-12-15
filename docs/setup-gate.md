@@ -11,7 +11,8 @@ manifesto **não** libera a 0.6.0: sem manifesto, o gate reprova.
 
 ## Contrato
 
-O manifesto é um JSON versionado cujo campo `contrato` deve ser exatamente
+O manifesto é um JSON gerado no run (não escrito à mão) cujo campo `contrato`
+deve ser exatamente
 `garra-setup/v0.6.0`. Qualquer outro valor é `CONTRATO_INVALIDO`.
 
 ```json
@@ -54,21 +55,29 @@ O manifesto é um JSON versionado cujo campo `contrato` deve ser exatamente
 
 ## Onde o manifesto mora e quem o executa
 
-O manifesto do candidato fica versionado em `release-setup/setup-<versao>.json`
-(sem o `v` da tag: `release-setup/setup-0.6.0.json`). Ele **nao** entra no
-diretorio `release/`, que e o que vai anexado a Release: o manifesto descreve
-os pacotes, nao e um deles.
+O que é versionado é o contrato do escopo: `release-setup/matriz-v0.6.0.json`
+(alvos e formatos) e `release-setup/promessas-v0.6.0.json` (idiomas,
+modalidades e canais). O manifesto em si **não** é escrito à mão nem
+versionado: o job `release` do `.github/workflows/release.yml` o gera no próprio
+run, a partir dos pacotes realmente construídos, e o portão o lê no mesmo run.
 
-O job `release` do `.github/workflows/release.yml` executa o portao antes do
-`softprops/action-gh-release`, com `--artefatos release` (os arquivos que
-serao publicados). O passo nao tem `if:` de versao: o proprio script devolve OK
-para a serie 0.5.x, e um `if:` que erre o formato da tag sumiria com o gate em
-silencio. Versao com `-` (pré-release) e avaliada como canal `rc`; o resto,
-como `stable`.
+O `release/` é misto (assets da CLI, `SHA256SUMS`, `.sha256` irmãos,
+`install.sh`/`install.ps1`, `latest.json`, APK). Por isso o run encena antes,
+com `scripts/release/stage_setup_artifacts.py`, apenas os pacotes que
+`setup_manifest.classificar()` aceita, em `release-setup/artefatos`, e aponta
+**gerador e portão** para esse diretório — sem lista de exceções que esconderia
+um pacote mal nomeado.
 
-A ligacao e verificada por `scripts/release/tests/test_release_wiring.py`, que
-le o workflow e reprova se o passo sumir, perder a versao/manifesto ou for
-movido para depois da publicacao.
+O portão roda no job de publicação depois de `latest.json` (entrada do gerador)
+e do manifesto, e antes de `softprops/action-gh-release`. O passo não tem `if:`
+de versão: o próprio script devolve OK para a série 0.5.x, e um `if:` que erre o
+formato da tag sumiria com o gate em silêncio. Versão com `-` (pré-release) é
+avaliada como canal `rc`; o resto, como `stable`.
+
+A ligação é verificada por `scripts/release/tests/test_release_wiring.py` e
+`test_manifest_wiring.py`, que leem o workflow e reprovam se um passo sumir,
+perder a versão/manifesto/artefatos encenados ou for movido para depois da
+publicação. `test_stage_setup_artifacts.py` cobre o staging.
 
 ## O que o gate exige
 
@@ -102,12 +111,26 @@ movido para depois da publicacao.
 
 ## Uso
 
+No workflow, o portão recebe o manifesto gerado e o staging do mesmo run:
+
 ```bash
 python3 scripts/release/setup_gate.py \
+  --versao "${VERSION#v}" \
+  --manifesto "release-setup/setup-${VERSION#v}.json" \
+  --canal "${CANAL}" \
+  --artefatos release-setup/artefatos
+```
+
+Fora do workflow, sobre um diretório já encenado:
+
+```bash
+python3 scripts/release/stage_setup_artifacts.py \
+  --origem release --destino release-setup/artefatos
+python3 scripts/release/setup_gate.py \
   --versao 0.6.0 \
-  --manifesto release/setup-0.6.0.json \
+  --manifesto release-setup/setup-0.6.0.json \
   --canal stable \
-  --artefatos release \
+  --artefatos release-setup/artefatos \
   --latest-json release/latest.json
 ```
 
@@ -115,10 +138,58 @@ Saída `0` quando passa; `1` listando um bloqueio por linha, no formato
 `CODIGO: detalhe`. O relatório imprime códigos e alvos — nunca identidade de
 assinatura, token ou caminho privado.
 
+## Como registrar a evidência real
+
+As evidências por plataforma (`instalacao-limpa`, `atualizacao`) e as gerais
+(`idiomas`, `modalidades`, `canais`, `retomada`) vêm de **execuções reais** em
+máquina/VM limpa. Job de build do CI não produz instalação: um `cargo tauri
+build` verde não instala nada, então nenhum job de build grava esse relatório.
+
+Quem executa o teste de aceite grava o relatório com o emissor — sem editar
+JSON à mão e já validado contra a matriz:
+
+```bash
+python3 scripts/release/setup_evidence_report.py \
+  --commit <sha40> \
+  --matriz release-setup/matriz-v0.6.0.json \
+  --artefatos release-setup/artefatos \
+  --saida evidencias-brutos/windows-instalacao.json \
+  --tipo instalacao-limpa --plataforma windows --status success \
+  --artefato Garra_0.6.0_x64-setup.exe \
+  --detalhe "VM limpa Windows 11 23H2; wizard completo"
+```
+
+O emissor recusa, **antes de gravar**: SHA que não é o inteiro de 40 hex,
+tipo fora da matriz para aquela plataforma (ou tipo de plataforma sem
+`--plataforma`), artefato que não é o nome simples de um arquivo do diretório
+encenado (caminho, `..` e symlink recusam, pela mesma regra do gerador),
+evidência geral que cita artefato, `idiomas`/`modalidades`/`canais` sem
+`--cobertura`, `--status` fora de `success`/`failure`/`skipped`, `--saida` que
+não termina em `.json` e `--saida` que já existe (substituir um relatório
+gravado pede `--forcar`). O status é o resultado **real**: uma falha é
+gravada como falha e quem reprova é o gerador/portão — o emissor não converte
+falha em sucesso. Saída `0` grava; `1` entrada não sustenta a evidência;
+`2` ambiente ilegível (matriz ausente ou malformada, diretório de artefatos
+inexistente).
+
+Depois, `setup_evidence.py` compõe `evidencias-<versao>.json` a partir desses
+relatórios medindo o sha256 dos pacotes no staging encenado.
+
 ## Estado da implementação
 
-Esta entrega contém o módulo, os testes e este documento. O passo de **chamar
-o gate no `release.yml` antes da publicação** é o restante da S13 e depende da
-matriz real das etapas S10–S12; até lá, o gate é executado pelos testes de
-`scripts/release/tests` no CI. Nenhuma tag ou publicação é autorizada por este
-documento.
+O portão, o gerador do manifesto, o staging e o dispatch de staging (input
+`publish` desmarcado por padrão: constrói e roda o portão sem criar tag nem
+Release) estão na `main` e cobertos por `scripts/release/tests`. A geração de
+evidências (`setup_evidence.py`) e o emissor de relatórios
+(`setup_evidence_report.py`) também estão entregues com testes.
+
+**Bloqueio conhecido da 0.6.0, não resolvido aqui:** o run lê a evidência de
+`release-setup/evidencias-<versao>.json` e exige `commit` igual ao SHA do próprio
+commit do tag — um arquivo versionado nesse commit não pode carregar o SHA dele
+mesmo. O `setup_evidence.py` compõe esse arquivo dentro do run, mas nenhum passo
+do `release.yml` o chama ainda, e a evidência física (assinatura Windows/Apple,
+instalação em máquina limpa e upgrade real em cada plataforma) não existe.
+Enquanto isso, o passo do manifesto derruba staging e publicação antes do
+portão — por desenho. Registro e opções:
+[#2096](https://github.com/michelbr84/GarraRUST/issues/2096#issuecomment-7676172319).
+Nenhuma tag ou publicação é autorizada por este documento.

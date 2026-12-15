@@ -364,3 +364,196 @@ fn evidencia_serializada_nao_carrega_texto_da_conversa() {
     assert!(!bruto.contains("token"));
     assert!(!bruto.contains("mensagem"));
 }
+
+// ---- #2092 / #2199 item 1: o chat autorizado vem do vinculo do canal ------
+//
+// A revisao da #2199 apontou a circularidade: `contexto_para_teste` recebia o
+// chat da mesma webview que mandava a evidencia, entao `ChatDiferente` nunca
+// disparava no caminho ligado. Aqui o contexto e derivado da `Situacao` do
+// canal (`instalacao::canais`), que so tem vinculo depois do pareamento real.
+
+use crate::instalacao::canais::{Situacao, WHATSAPP};
+use crate::setup::Intencao;
+use crate::setup::escolhas::{Destino, Escolhas};
+
+fn destino() -> Destino {
+    let raiz = std::env::temp_dir().join(format!("garra-vinculo-{}", std::process::id()));
+    Destino::novo(raiz.join("prog"), raiz.join("dados"), raiz.join("modelos"))
+        .expect("destino de teste valido")
+}
+
+fn escolhas_com(canal: Canal) -> Escolhas {
+    let mut e = Escolhas::nova(Intencao::Instalar, destino());
+    e.canal = canal;
+    e
+}
+
+fn situacao_whatsapp_conectada(numero: &str) -> Situacao {
+    let mut sit = Situacao::escolhido(WHATSAPP);
+    assert!(sit.conectar(numero), "vinculo do numero tem de valer");
+    sit
+}
+
+#[test]
+fn chat_autorizado_vem_do_vinculo_do_canal() {
+    let sit = situacao_whatsapp_conectada("5531999998888");
+    let ctx = contexto_para_teste_do_vinculo(
+        &escolhas_com(Canal::Whatsapp),
+        &sit,
+        "inst-1",
+        "0.6.0",
+        1_000,
+    )
+    .expect("vinculo fechado vale como fonte do chat");
+    assert_eq!(ctx.chat, "5531999998888");
+    assert_eq!(ctx.canal, Canal::Whatsapp);
+    assert_eq!(ctx.versao_programa, "0.6.0");
+}
+
+#[test]
+fn canal_escolhido_sem_vinculo_nao_produz_contexto() {
+    let sit = Situacao::escolhido(WHATSAPP);
+    assert_eq!(
+        contexto_para_teste_do_vinculo(
+            &escolhas_com(Canal::Whatsapp),
+            &sit,
+            "inst-1",
+            "0.6.0",
+            1_000
+        ),
+        Err(Recusa::SemVinculo)
+    );
+}
+
+#[test]
+fn vinculo_de_outro_canal_nao_produz_contexto() {
+    let sit = situacao_whatsapp_conectada("5531999998888");
+    assert_eq!(
+        contexto_para_teste_do_vinculo(
+            &escolhas_com(Canal::Telegram),
+            &sit,
+            "inst-1",
+            "0.6.0",
+            1_000
+        ),
+        Err(Recusa::VinculoDeOutroCanal {
+            esperado: Canal::Telegram,
+            recebido: WHATSAPP.to_string(),
+        })
+    );
+}
+
+#[test]
+fn sem_canal_escolhido_nao_produz_contexto() {
+    let sit = situacao_whatsapp_conectada("5531999998888");
+    assert_eq!(
+        contexto_para_teste_do_vinculo(
+            &escolhas_com(Canal::Nenhum),
+            &sit,
+            "inst-1",
+            "0.6.0",
+            1_000
+        ),
+        Err(Recusa::SemCanal)
+    );
+}
+
+#[test]
+fn resposta_em_outro_chat_do_vinculo_e_recusada() {
+    // `ChatDiferente` alcancavel no caminho ligado: o contexto vem do vinculo,
+    // nao do chamador, e a evidencia que responde em outro chat nao conclui.
+    let sit = situacao_whatsapp_conectada("5531999998888");
+    let ctx = contexto_para_teste_do_vinculo(
+        &escolhas_com(Canal::Whatsapp),
+        &sit,
+        "inst-1",
+        "0.6.0",
+        1_000,
+    )
+    .expect("vinculo vale");
+    let mut ev = evidencia(Desfecho::Entregue {
+        eco_do_id: Some("garra-setup-0000000000000001".to_string()),
+        resposta_vazia: false,
+    });
+    ev.canal = Canal::Whatsapp;
+    ev.chat = "5531000000000".to_string();
+    assert_eq!(
+        verificar(&ev, &ctx),
+        Err(Recusa::ChatDiferente {
+            esperado: "5531999998888".to_string(),
+            recebido: "5531000000000".to_string(),
+        })
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Contexto a partir do vinculo PERSISTIDO (#2092, item 1 da revisao da #2199)
+// ---------------------------------------------------------------------------
+
+fn vinculo_gravado(canal: Canal, chat: &str) -> crate::setup::VinculoGravado {
+    crate::setup::VinculoGravado::novo(canal, chat).expect("vinculo de teste valido")
+}
+
+#[test]
+fn contexto_do_vinculo_persistido_usa_o_chat_do_pareamento() {
+    let v = vinculo_gravado(Canal::Whatsapp, "5531999998888");
+    let ctx = contexto_para_teste_do_vinculo_gravado(
+        &escolhas_com(Canal::Whatsapp),
+        &v,
+        "inst-1",
+        "0.6.0",
+        1_000,
+    )
+    .expect("vinculo persistido vale como fonte do chat");
+    assert_eq!(ctx.chat, "5531999998888");
+    assert_eq!(ctx.canal, Canal::Whatsapp);
+}
+
+#[test]
+fn contexto_do_vinculo_persistido_de_ambos_usa_o_canal_do_vinculo() {
+    // `Ambos` nao tem vinculo proprio: quem diz o canal e o arquivo.
+    let v = vinculo_gravado(Canal::Whatsapp, "5531999998888");
+    let ctx = contexto_para_teste_do_vinculo_gravado(
+        &escolhas_com(Canal::Ambos),
+        &v,
+        "inst-1",
+        "0.6.0",
+        1_000,
+    )
+    .expect("vinculo de um dos canais de Ambos vale");
+    assert_eq!(ctx.canal, Canal::Whatsapp);
+    assert_eq!(ctx.chat, "5531999998888");
+}
+
+#[test]
+fn vinculo_persistido_de_outro_canal_nao_produz_contexto() {
+    let v = vinculo_gravado(Canal::Whatsapp, "5531999998888");
+    assert_eq!(
+        contexto_para_teste_do_vinculo_gravado(
+            &escolhas_com(Canal::Telegram),
+            &v,
+            "inst-1",
+            "0.6.0",
+            1_000
+        ),
+        Err(Recusa::VinculoDeOutroCanal {
+            esperado: Canal::Telegram,
+            recebido: "whatsapp".to_string(),
+        })
+    );
+}
+
+#[test]
+fn vinculo_persistido_de_canal_pulado_nao_produz_contexto() {
+    let v = vinculo_gravado(Canal::Whatsapp, "5531999998888");
+    assert_eq!(
+        contexto_para_teste_do_vinculo_gravado(
+            &escolhas_com(Canal::Nenhum),
+            &v,
+            "inst-1",
+            "0.6.0",
+            1_000
+        ),
+        Err(Recusa::SemCanal)
+    );
+}

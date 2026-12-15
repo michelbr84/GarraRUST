@@ -286,6 +286,9 @@
     card.classList.toggle('estado-insuficiente', codigo === 'contrato_incompativel' || codigo === 'indisponivel');
     card.classList.toggle('estado-ausente', codigo === 'desconectado' || codigo === 'cancelada');
     mostrar($('nuvem-atualizar'), v.acao === 'atualizar_aplicativo');
+    // "Desconectar / trocar de conta" so faz sentido com uma conta conectada:
+    // oferecer antes disso seria um botao que nao tem o que encerrar.
+    mostrar($('btn-nuvem-desconectar'), codigo === 'conectada');
   }
 
   async function lerNuvem() {
@@ -296,6 +299,26 @@
     try {
       const invoke = ponte();
       const vista = await invoke('setup_nuvem_estado');
+      ultimaNuvem = vista || {};
+      pintarNuvem(ultimaNuvem);
+    } catch (erro) {
+      texto($('nuvem-erro'), t('erro_nuvem', { msg: mensagem(erro) }));
+      mostrar($('nuvem-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  // Logout/troca de conta (#2090): o core encerra a conexao e descarta um
+  // retorno tardio do navegador; a tela redesenha o que o core devolveu.
+  async function desconectarNuvem() {
+    const botao = $('btn-nuvem-desconectar');
+    mostrar($('nuvem-erro'), false);
+    texto($('nuvem-erro'), '');
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const vista = await invoke('setup_nuvem_desconectar');
       ultimaNuvem = vista || {};
       pintarNuvem(ultimaNuvem);
     } catch (erro) {
@@ -486,6 +509,45 @@
     );
   }
 
+  // ---- Associação persistida do Telegram (#2091, S28) --------------------
+  // A tela nao decide se ha dono: `setup_canais_associacao_estado` le o
+  // documento com esquema fechado no core. `associado` mostra o bot; qualquer
+  // duvida chega como `recomecar` e a tela pede o pareamento de novo — documento
+  // ilegivel nunca herda acesso. Leitura que falha nao afirma nada.
+
+  let ultimaAssociacao = null;
+
+  function pintarAssociacaoTelegram(estado) {
+    const alvo = $('canais-telegram-associacao');
+    if (!estado || !estado.estado || estado.estado === 'primeiro_pareamento') {
+      mostrar(alvo, false);
+      texto(alvo, '');
+      return;
+    }
+    if (estado.estado === 'associado') {
+      texto(alvo, t('telegram_associacao_ativa', { usuario: stateUsuario(estado) }));
+    } else {
+      texto(alvo, t('telegram_associacao_recomecar'));
+    }
+    mostrar(alvo, true);
+  }
+
+  function stateUsuario(estado) {
+    return estado && estado.bot_usuario ? String(estado.bot_usuario) : '';
+  }
+
+  async function lerAssociacaoDoTelegram() {
+    try {
+      const estado = await window.__TAURI__.core.invoke('setup_canais_associacao_estado');
+      ultimaAssociacao = estado && estado.estado ? estado : null;
+      pintarAssociacaoTelegram(ultimaAssociacao);
+    } catch (_) {
+      // Nao conseguiu ler: nao afirma associacao nem recomeco.
+      ultimaAssociacao = null;
+      mostrar($('canais-telegram-associacao'), false);
+    }
+  }
+
   async function verificarBotDoTelegram() {
     const botao = $('btn-canais-telegram-verificar');
     const campo = $('canais-telegram-token');
@@ -518,6 +580,101 @@
       mostrar($('canais-telegram-erro'), true);
     } finally {
       botao.disabled = false;
+    }
+  }
+
+  // ── Teste de conversa (#2092, S09) ─────────────────────────────────────
+  //
+  // Regras da tela:
+  //   1. o identificador vem do core (`setup_conversa_convidar`) e aparece UMA
+  //      vez — a mensagem que a pessoa envia e exatamente esse id;
+  //   2. validar so habilita depois de um convite emitido neste processo:
+  //      sem convite nao existe teste que possa fechar;
+  //   3. nem o canal nem o desfecho vem da tela: `setup_conversa_validar` le
+  //      o vinculo e a evidencia do disco; aqui so se mostra o resultado, e
+  //      um checkpoint sem a etapa validada NAO passa por aprovacao.
+  let ultimoConvite = null;
+  let ultimoResultadoConversa = null;
+  let ultimoErroTeste = null;
+  let testeEmAndamento = false;
+
+  function habilitarTeste() {
+    $('btn-teste-convidar').disabled = testeEmAndamento;
+    $('btn-teste-validar').disabled = testeEmAndamento || !ultimoConvite;
+  }
+
+  function pintarConvite(convite) {
+    texto($('teste-mensagem'), convite.id);
+    mostrar($('teste-convite'), true);
+  }
+
+  function etapaDoTesteValidada(checkpoint) {
+    return Boolean(
+      checkpoint && checkpoint.etapas &&
+        checkpoint.etapas.teste_conversa === 'validado',
+    );
+  }
+
+  function pintarResultadoConversa(resultado) {
+    texto($('teste-canal'), rotuloCanal(resultado.canal));
+    texto($('teste-etapa'), t('teste_ok'));
+    mostrar($('teste-resultado'), true);
+  }
+
+  function erroDoTeste(chave, erro) {
+    ultimoErroTeste = mensagem(erro);
+    texto($('teste-erro'), t(chave, { msg: ultimoErroTeste }));
+    mostrar($('teste-erro'), true);
+  }
+
+  async function convidarParaTeste() {
+    mostrar($('teste-erro'), false);
+    mostrar($('teste-resultado'), false);
+    ultimoErroTeste = null;
+    ultimoResultadoConversa = null;
+    testeEmAndamento = true;
+    habilitarTeste();
+    try {
+      const invoke = ponte();
+      const convite = await invoke('setup_conversa_convidar');
+      ultimoConvite = convite;
+      pintarConvite(convite);
+    } catch (erro) {
+      ultimoConvite = null;
+      mostrar($('teste-convite'), false);
+      erroDoTeste('teste_erro_convidar', erro);
+    } finally {
+      testeEmAndamento = false;
+      habilitarTeste();
+    }
+  }
+
+  async function validarConversa() {
+    if (!ultimoConvite) return;
+    mostrar($('teste-erro'), false);
+    ultimoErroTeste = null;
+    testeEmAndamento = true;
+    habilitarTeste();
+    mostrar($('teste-status'), true);
+    try {
+      const invoke = ponte();
+      const resultado = await invoke('setup_conversa_validar');
+      if (!etapaDoTesteValidada(resultado && resultado.checkpoint)) {
+        // A casca respondeu, mas o checkpoint nao declara a etapa validada:
+        // isso nao e aprovacao e nao pode aparecer como tal.
+        ultimoErroTeste = t('teste_etapa_ausente');
+        texto($('teste-erro'), ultimoErroTeste);
+        mostrar($('teste-erro'), true);
+      } else {
+        ultimoResultadoConversa = resultado;
+        pintarResultadoConversa(resultado);
+      }
+    } catch (erro) {
+      erroDoTeste('teste_erro_validar', erro);
+    } finally {
+      mostrar($('teste-status'), false);
+      testeEmAndamento = false;
+      habilitarTeste();
     }
   }
 
@@ -1080,6 +1237,195 @@
     }
   }
 
+  // ---- WhatsApp na tela (#2091, S25) --------------------------------------
+  // O QR e o estado vem do core/casca (`setup_canais_whatsapp_*`); a tela so
+  // desenha a matriz e repassa o numero digitado. Regras travadas pelos testes:
+  //   1. reabrir a tela com pareamento em andamento redesenha o QR;
+  //   2. parear exige numero e a escolha explicita do modo (proprio/dedicado):
+  //      a casca recusa modo desconhecido e a tela nao escolhe por ninguem.
+  //      `confirmoExterno` NAO vai: e a confirmacao do #1824 para gravar na
+  //      config de outra instalacao, e o pareamento com gateway de fora e
+  //      recusado sempre — marca-la aqui seria um consentimento que o texto
+  //      da tela nao pede;
+  //   3. QR novo (expiracao) chega por `setup://wa-estado` e redesenha;
+  //   4. falha mostra o codigo e o botao vira "Reconectar";
+  //   5. cancelar limpa a matriz — nunca sobra QR de um vinculo morto.
+
+  let ultimaWa = null;
+  // O erro fica guardado como chave + valores, nao como texto: trocar de
+  // idioma repinta a mensagem em vez de apaga-la (mesma regra do Telegram).
+  let ultimoErroWa = null;
+  // So a tela sabe que foi a pessoa quem cancelou: a vista do core nao tem
+  // codigo de cancelamento — `cancelar()` zera `ativo` e o QR e deixa a fase
+  // como estava.
+  let waCanceladoAqui = false;
+
+  function desenharMatrizWa(qr) {
+    const canvas = $('canais-wa-qr');
+    const ctx = canvas.getContext('2d');
+    const modulos = qr && Array.isArray(qr.modulos) ? qr.modulos : [];
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (!modulos.length) return;
+    const quiet = 4;
+    // O lado sai do que sera desenhado (as linhas), nao de `largura`: se os
+    // dois divergirem a matriz nao vaza do canvas.
+    const total = modulos.length + quiet * 2;
+    const cell = Math.floor(canvas.width / total);
+    if (cell < 1) return;
+    const origem = Math.floor((canvas.width - cell * total) / 2) + quiet * cell;
+    ctx.fillStyle = '#000000';
+    for (let y = 0; y < modulos.length; y++) {
+      const linha = modulos[y] || '';
+      for (let x = 0; x < linha.length && x < modulos.length; x++) {
+        if (linha[x] === '1') ctx.fillRect(origem + x * cell, origem + y * cell, cell, cell);
+      }
+    }
+  }
+
+  function pintarErroWa() {
+    const caixa = $('canais-wa-erro');
+    if (!ultimoErroWa) {
+      mostrar(caixa, false);
+      return;
+    }
+    texto(caixa, t(ultimoErroWa.chave, ultimoErroWa.valores));
+    mostrar(caixa, true);
+  }
+
+  function erroWa(chave, valores) {
+    ultimoErroWa = { chave, valores };
+    pintarErroWa();
+  }
+
+  // `manterErro` e so para a repintura de idioma: uma vista nova (resposta de
+  // comando ou evento da casca) substitui o erro que estava na tela.
+  function pintarWa(vista, manterErro) {
+    ultimaWa = vista || null;
+    if (!manterErro) ultimoErroWa = null;
+    const caixa = $('canais-wa');
+    const qr = $('canais-wa-qr');
+    const iniciar = $('btn-canais-wa-iniciar');
+    const cancelar = $('btn-canais-wa-cancelar');
+
+    if (!vista) {
+      mostrar(caixa, false);
+      mostrar(qr, false);
+      mostrar(cancelar, false);
+      iniciar.textContent = t('btn_wa_iniciar');
+      pintarErroWa();
+      return;
+    }
+
+    mostrar(caixa, true);
+    // Reabrir com vinculo em andamento devolve o modo dele ao seletor — mas
+    // so quando o seletor ainda esta vazio. Toda vista traz `modo`, inclusive
+    // a de cada QR novo: sobrescrever sempre desfaria, a cada QR, a troca que
+    // a pessoa acabou de fazer para reconectar em outro modo.
+    const seletorModo = $('canais-wa-modo');
+    if (!seletorModo.value && (vista.modo === 'proprio' || vista.modo === 'dedicado')) {
+      seletorModo.value = vista.modo;
+    }
+    mostrar(qr, Boolean(vista.qr));
+    if (vista.qr) desenharMatrizWa(vista.qr);
+
+    const falha = vista.fase === 'falhou';
+    // `estado` e o campo autoritativo do canal: um vinculo ja concluido
+    // sobrevive a um novo pareamento cancelado (`Vinculo::cancelar`), e a tela
+    // nao pode trocar "conectado" por "cancelado" nesse caso.
+    const concluido = vista.fase === 'concluido' ||
+      (!vista.ativo && !falha && vista.estado === 'conectado');
+    // Parado sem concluir nem falhar: a pessoa cancelou, ou a casca diz que
+    // nao ha pareamento rodando. A tela nao pode seguir dizendo "conectando".
+    const parado = !vista.ativo && !falha && !concluido;
+    iniciar.textContent = falha ? t('btn_wa_reconectar') : t('btn_wa_iniciar');
+    mostrar(cancelar, Boolean(vista.ativo));
+
+    let status;
+    if (falha) {
+      status = t('wa_falhou', { codigo: vista.codigo_falha || '' });
+    } else if (concluido) {
+      status = t('wa_concluido');
+    } else if (parado) {
+      status = waCanceladoAqui ? t('wa_cancelado') : t('wa_parado');
+    } else if (vista.fase === 'aguardando_qr' && vista.qr) {
+      status = t('wa_qr_contagem', { tentativa: vista.qr.tentativa, max: vista.qr.max });
+      // A marca vem da casca e ja se limpa no QR seguinte: a tela so repete.
+      if (vista.qr_expirou === true) status += ' — ' + t('wa_qr_expirou');
+    } else {
+      // `conectando` e `autenticado`: leu o QR, mas o vinculo so vale no
+      // `concluido`.
+      status = t('wa_aguardando');
+    }
+    texto($('canais-wa-status'), status);
+
+    if (falha) {
+      ultimoErroWa = { chave: 'wa_falhou', valores: { codigo: vista.codigo_falha || '' } };
+    }
+    pintarErroWa();
+  }
+
+  async function iniciarWa() {
+    const botao = $('btn-canais-wa-iniciar');
+    const numero = $('canais-wa-numero').value.trim();
+    if (!numero) {
+      erroWa('wa_sem_numero');
+      return;
+    }
+    const modo = $('canais-wa-modo').value;
+    if (modo !== 'proprio' && modo !== 'dedicado') {
+      erroWa('wa_sem_modo');
+      return;
+    }
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const vista = await invoke('setup_canais_whatsapp_iniciar', { numero, modo });
+      waCanceladoAqui = false;
+      pintarWa(vista);
+    } catch (erro) {
+      erroWa('erro_wa_iniciar', { msg: mensagem(erro) });
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  async function cancelarWa() {
+    const botao = $('btn-canais-wa-cancelar');
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const vista = await invoke('setup_canais_whatsapp_cancelar');
+      waCanceladoAqui = true;
+      pintarWa(vista);
+    } catch (erro) {
+      erroWa('erro_wa_cancelar', { msg: mensagem(erro) });
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  async function lerWa() {
+    try {
+      const invoke = ponte();
+      // Sem pareamento a casca devolve `null`, nao erro: rejeicao aqui e
+      // ponte ausente ou comando recusado, e isso a pessoa precisa ver.
+      pintarWa(await invoke('setup_canais_whatsapp_estado'));
+    } catch (erro) {
+      erroWa('erro_wa_estado', { msg: mensagem(erro) });
+    }
+  }
+
+  function assinarEventosWa() {
+    if (!window.__TAURI__ || !window.__TAURI__.event || !window.__TAURI__.event.listen) return;
+    window.__TAURI__.event.listen('setup://wa-estado', function (e) { pintarWa(e.payload); });
+    // Um processo de pareamento acabou. O evento so traz o codigo de saida,
+    // sem dizer DE QUAL processo: reiniciar o pareamento mata o anterior, e o
+    // fim dele chega com o novo ja rodando. A tela nao tem como saber, entao
+    // nao inventa estado — pergunta a casca, que e quem tem o vinculo.
+    window.__TAURI__.event.listen('setup://wa-fim', function () { lerWa(); });
+  }
+
   // ---- Repintura ao trocar de idioma (#2086/S03) --------------------------
   // Trocar a lingua repinta o que ja estava na tela, nunca apaga resultado.
   function repintar() {
@@ -1094,12 +1440,20 @@
     if (ultimoPicker) renderizarOpcoes(ultimoPicker);
     if (ultimoResumo) pintarResumo(ultimoResumo);
     if (ultimaNuvem) pintarNuvem(ultimaNuvem);
+    pintarWa(ultimaWa, true);
     if (ultimoBotTelegram) pintarBotTelegram(ultimoBotTelegram);
     if (ultimoErroTelegram) pintarErroTelegram(ultimoErroTelegram);
+    if (ultimaAssociacao) pintarAssociacaoTelegram(ultimaAssociacao);
     if (ultimoCatalogo) {
       renderizarCatalogo(ultimoCatalogo, $('provedor-servico').value, $('provedor-metodo').value);
     }
     if (ultimoRelatorio) pintarRelatorio(ultimoRelatorio);
+    if (ultimoConvite) pintarConvite(ultimoConvite);
+    if (ultimoErroTeste) {
+      texto($('teste-erro'), ultimoErroTeste);
+      mostrar($('teste-erro'), true);
+    }
+    if (ultimoResultadoConversa) pintarResultadoConversa(ultimoResultadoConversa);
   }
 
   function idiomaInicial() {
@@ -1121,12 +1475,21 @@
     $('btn-canais-resumo').addEventListener('click', resumoDosCanais);
     $('btn-canais-telegram-verificar').addEventListener('click', verificarBotDoTelegram);
     $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);
+    $('btn-nuvem-desconectar').addEventListener('click', desconectarNuvem);
     $('provedor-servico').addEventListener('change', function () { pintarMetodos(true); });
     $('provedor-metodo').addEventListener('change', function () { pintarMetodos(); });
     $('btn-provedor-testar').addEventListener('click', testarProvedor);
+    $('btn-canais-wa-iniciar').addEventListener('click', iniciarWa);
+    $('btn-canais-wa-cancelar').addEventListener('click', cancelarWa);
+    $('btn-teste-convidar').addEventListener('click', convidarParaTeste);
+    $('btn-teste-validar').addEventListener('click', validarConversa);
+    habilitarTeste();
     lerIdiomaDoCore();
     lerNuvem();
     carregarCanais();
+    lerAssociacaoDoTelegram();
     carregarProvedores();
+    assinarEventosWa();
+    lerWa();
   });
 })();

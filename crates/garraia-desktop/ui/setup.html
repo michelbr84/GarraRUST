@@ -69,6 +69,11 @@
       background: var(--garra-gold); color: #241f00; font-weight: 700;
       padding: 13px 18px; font-size: 15px; width: 100%;
     }
+    .btn-secundario {
+      background: transparent; color: var(--garra-fg, inherit); font-weight: 600;
+      border-color: var(--garra-border); padding: 11px 18px; font-size: 14px; width: 100%;
+      margin-top: 8px;
+    }
     .cards { display: flex; flex-direction: column; gap: 10px; }
     .card {
       background: var(--garra-surface);
@@ -310,6 +315,9 @@
 
     <div class="erro hidden" id="canais-telegram-erro" data-testid="canais-telegram-erro" role="alert"></div>
 
+    <div class="detalhe hidden" id="canais-telegram-associacao"
+         data-testid="canais-telegram-associacao" aria-live="polite"></div>
+
     <button class="btn-primario" id="btn-canais-telegram-verificar" data-testid="btn-canais-telegram-verificar"
             data-i18n="btn_telegram_verificar">
       Verificar bot
@@ -319,6 +327,90 @@
       <div class="card">
         <span class="rotulo" data-i18n="telegram_bot_verificado">Bot verificado</span>
         <span class="detalhe" id="canais-telegram-bot" data-testid="canais-telegram-bot"></span>
+      </div>
+    </div>
+
+    <h2 data-i18n="wa_titulo">WhatsApp</h2>
+    <p data-i18n="wa_intro">
+      O WhatsApp pareia por um QR que aparece aqui dentro — nada de instalar
+      Node ou abrir terminal. Antes de parear, diga se o número é o seu próprio
+      ou um número dedicado ao Garra.
+    </p>
+
+    <label class="telegram-token">
+      <span class="rotulo" data-i18n="wa_numero_rotulo">Número do WhatsApp</span>
+      <input type="tel" id="canais-wa-numero" data-testid="canais-wa-numero"
+             autocomplete="off" spellcheck="false" />
+    </label>
+
+    <div class="telegram-token">
+      <span class="rotulo" data-i18n="wa_modo_rotulo">Este número é</span>
+      <select id="canais-wa-modo" data-testid="canais-wa-modo">
+        <option value="" data-i18n="wa_modo_escolha">Escolha…</option>
+        <option value="proprio" data-i18n="wa_modo_proprio">Meu próprio número</option>
+        <option value="dedicado" data-i18n="wa_modo_dedicado">Um número dedicado ao Garra</option>
+      </select>
+    </div>
+
+    <div class="cards hidden" id="canais-wa" data-testid="canais-wa" aria-live="polite">
+      <div class="card">
+        <span class="rotulo" data-i18n="wa_qr_rotulo">Leia o QR no WhatsApp</span>
+        <canvas id="canais-wa-qr" data-testid="canais-wa-qr" width="252" height="252" class="hidden"></canvas>
+        <span class="detalhe" id="canais-wa-status" data-testid="canais-wa-status"></span>
+      </div>
+    </div>
+
+    <div class="erro hidden" id="canais-wa-erro" data-testid="canais-wa-erro" role="alert"></div>
+
+    <button class="btn-primario" id="btn-canais-wa-iniciar" data-testid="btn-canais-wa-iniciar"
+            data-i18n="btn_wa_iniciar">
+      Iniciar pareamento
+    </button>
+
+    <button class="btn-primario hidden" id="btn-canais-wa-cancelar" data-testid="btn-canais-wa-cancelar"
+            data-i18n="btn_wa_cancelar">
+      Cancelar pareamento
+    </button>
+
+    <h2 data-i18n="teste_titulo">Teste de conversa</h2>
+    <p data-i18n="teste_intro">
+      O canal só é aprovado por uma conversa de verdade: inicie o teste, envie
+      ao Garra a mensagem com o identificador e valide quando a resposta
+      chegar. A tela não declara o canal nem o desfecho — ambos vêm do vínculo
+      gravado e da evidência que o canal registra.
+    </p>
+
+    <div class="erro hidden" id="teste-erro" data-testid="teste-erro" role="alert"></div>
+
+    <button class="btn-primario" id="btn-teste-convidar" data-testid="btn-teste-convidar"
+            data-i18n="btn_teste_convidar">
+      Iniciar teste de conversa
+    </button>
+
+    <div class="cards hidden" id="teste-convite" data-testid="teste-convite" aria-live="polite">
+      <div class="card recomendacao">
+        <span class="rotulo" data-i18n="teste_convite_rotulo">Envie esta mensagem ao Garra</span>
+        <span class="valor" id="teste-mensagem" data-testid="teste-mensagem"></span>
+        <span class="detalhe" data-i18n="teste_espera">
+          Depois de enviar, aguarde a resposta do Garra no mesmo chat e clique em validar.
+        </span>
+      </div>
+    </div>
+
+    <div class="status hidden" id="teste-status" data-testid="teste-status" role="status">
+      <span data-i18n="teste_status">Validando a conversa…</span>
+    </div>
+
+    <button class="btn-primario" id="btn-teste-validar" data-testid="btn-teste-validar"
+            data-i18n="btn_teste_validar" disabled>
+      Validar conversa
+    </button>
+
+    <div class="cards hidden" id="teste-resultado" data-testid="teste-resultado" aria-live="polite">
+      <div class="card">
+        <span class="rotulo" data-i18n="teste_resultado_rotulo">Conversa de teste</span>
+        <span class="valor" id="teste-canal" data-testid="teste-canal"></span>
+        <span class="detalhe" id="teste-etapa" data-testid="teste-etapa"></span>
       </div>
     </div>
 
@@ -341,6 +433,10 @@
 
     <button class="btn-primario" id="btn-nuvem-atualizar" data-testid="btn-nuvem-atualizar" data-i18n="btn_nuvem_ler">
       Ler estado da conexão
+    </button>
+
+    <button class="btn-secundario hidden" id="btn-nuvem-desconectar" data-testid="btn-nuvem-desconectar" data-i18n="btn_nuvem_desconectar">
+      Desconectar e trocar de conta
     </button>
 
     <h2 data-i18n="provedor_titulo">Provedor online</h2>

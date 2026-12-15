@@ -28,6 +28,7 @@ use garraia_desktop_core::instalacao::artefato;
 use garraia_desktop_core::instalacao::canais;
 use garraia_desktop_core::instalacao::canais_pareamento;
 use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa};
+use garraia_desktop_core::instalacao::canais_vista::{EstadoDaAssociacao, estado_da_associacao};
 use garraia_desktop_core::instalacao::download_casca::{
     self, ErroDownloadVista, Pedido, ProgressoDownload, VistaDownload,
 };
@@ -47,7 +48,8 @@ use garraia_desktop_core::instalacao::resolver::{self, FonteRelease, PedidoOfici
 use garraia_desktop_core::instalacao::sonda_host::{HostReal, LeitorHost, RaizesHost, sondar};
 use garraia_desktop_core::instalacao::{nuvem_fluxo, nuvem_login};
 use garraia_desktop_core::setup::{
-    self, CheckpointSetup, Divergencia, Escolhas, EstadoEtapa, Etapa, Observacao, Setup,
+    self, Canal, CheckpointSetup, Divergencia, Escolhas, EstadoEtapa, Etapa, Observacao, Setup,
+    VinculoGravado,
 };
 use garraia_desktop_core::setup::{conversa, selo};
 use uuid::Uuid;
@@ -81,6 +83,28 @@ pub fn checkpoint_ler_em(dir: &Path) -> Result<Option<CheckpointSetup>, String> 
 /// Grava o checkpoint de execução de forma atômica.
 pub fn checkpoint_gravar_em(dir: &Path, cp: &CheckpointSetup) -> Result<(), String> {
     setup::gravar_checkpoint(dir, cp).map_err(|e| format!("gravar checkpoint do Setup: {e}"))
+}
+
+/// Lê o vínculo autorizado do canal que o próprio Setup persistiu.
+///
+/// `Ok(None)` = nenhum canal pareado ainda. Presente e inválido é erro: um
+/// documento adulterado não vira chat autorizado (#2092).
+pub fn vinculo_ler_em(dir: &Path) -> Result<Option<setup::VinculoGravado>, String> {
+    setup::ler_vinculo(dir).map_err(|e| format!("ler vinculo do Setup: {e}"))
+}
+
+/// Grava o vínculo autorizado de forma atômica, validando antes do disco.
+pub fn vinculo_gravar_em(dir: &Path, vinculo: &setup::VinculoGravado) -> Result<(), String> {
+    setup::gravar_vinculo(dir, vinculo).map_err(|e| format!("gravar vinculo do Setup: {e}"))
+}
+
+/// Lê a evidência do teste de conversa que o **canal** observou e gravou.
+///
+/// `Ok(None)` = o canal ainda não observou resposta para um teste. A casca não
+/// aceita desfecho vindo da tela: a prova é lida do fato persistido, e a
+/// webview não tem como forjar `Entregue` nem o eco do identificador (#2092).
+pub fn evidencia_ler_em(dir: &Path) -> Result<Option<setup::EvidenciaGravada>, String> {
+    setup::ler_evidencia(dir).map_err(|e| format!("ler evidencia do teste de conversa: {e}"))
 }
 
 // ── Janela ──────────────────────────────────────────────────────────────────
@@ -128,9 +152,20 @@ pub fn setup_checkpoint_ler() -> Result<Option<CheckpointSetup>, String> {
     checkpoint_ler_em(&dir_do_produto())
 }
 
+/// Grava o checkpoint que a **tela** mandou.
+///
+/// O documento vem da webview e nao e confiavel: passa por
+/// `setup::gravar_checkpoint_da_tela`, que recusa etapa promovida a `validado`
+/// e aceite final que o disco nao tem. Validacao so entra pelos comandos que
+/// conferem evidencia no Rust (#2092).
+pub fn checkpoint_da_tela_gravar_em(dir: &Path, cp: &CheckpointSetup) -> Result<(), String> {
+    setup::gravar_checkpoint_da_tela(dir, cp)
+        .map_err(|e| format!("gravar checkpoint do Setup: {e}"))
+}
+
 #[tauri::command]
 pub fn setup_checkpoint_gravar(checkpoint: CheckpointSetup) -> Result<(), String> {
-    checkpoint_gravar_em(&dir_do_produto(), &checkpoint)
+    checkpoint_da_tela_gravar_em(&dir_do_produto(), &checkpoint)
 }
 
 /// Canais que a tela pode oferecer (#2091, S08).
@@ -730,6 +765,15 @@ pub fn setup_nuvem_cancelar() -> Vista {
     com_sessao(|sessao| sessao.cancelar())
 }
 
+/// Logout / troca de conta do Garra Cloud (#2090).
+///
+/// Encerra a conexão e invalida um login pendente: o retorno do navegador que
+/// chegar depois é descartado e a tela volta a "desconectado".
+#[tauri::command]
+pub fn setup_nuvem_desconectar() -> Vista {
+    com_sessao(|sessao| sessao.desconectar())
+}
+
 /// Prazo do retorno do navegador. Curto o bastante para o usuário ver a falha
 /// e recomeçar; longo o bastante para senha, 2FA e troca de conta.
 const PRAZO_LOGIN: std::time::Duration = std::time::Duration::from_secs(300);
@@ -877,6 +921,22 @@ pub async fn setup_canais_verificar_telegram(token: String) -> Result<BotDoToken
         .map_err(|e| e.to_string())
 }
 
+/// Estado da associação do Telegram **já persistida** (#2091, S28).
+///
+/// A tela abre sabendo se já há dono — sem parear de novo e sem herdar acesso
+/// de documento ilegível: `recomecar` (com motivo) manda refazer o pareamento.
+/// Só leitura: não grava, não abre canal, não devolve o código (que nunca vai
+/// ao disco).
+#[tauri::command]
+pub fn setup_canais_associacao_estado() -> EstadoDaAssociacao {
+    associacao_estado_em(&dir_do_produto())
+}
+
+/// Versão testável sem subir o Tauri: recebe o diretório em vez de resolvê-lo.
+pub fn associacao_estado_em(dir: &Path) -> EstadoDaAssociacao {
+    estado_da_associacao(dir)
+}
+
 // ── Teste de conversa (#2092, S09) ──────────────────────────────────────────
 
 /// Convites emitidos neste processo, por id. A prova vale uma vez; guardar o
@@ -934,34 +994,46 @@ pub struct ResultadoConversa {
     pub canal: String,
 }
 
-/// Valida a evidencia do teste de conversa e persiste o checkpoint.
+/// Valida a evidência do teste de conversa e persiste o checkpoint.
 ///
 /// Regras que a casca **nao** decide: o core confere canal, chat autorizado,
 /// backend/modelo, versao, identidade da instalacao, revisao da configuracao,
-/// validade e eco do identificador (`conversa::verificar`). Aqui so se monta o
-/// contexto com fatos reais e se grava o checkpoint depois do aceite; recusa
-/// nao toca no disco. O convite e consumido apenas no sucesso (uso unico).
+/// validade e eco do identificador (`conversa::verificar`). O chat autorizado
+/// **nao e parametro deste comando**: vem do vinculo que este mesmo modulo
+/// persistiu depois do pareamento do WhatsApp ou do `/start` do dono (#2092,
+/// item 1 da revisao da #2199) — no WhatsApp, com o numero informado ao
+/// iniciar o pareamento (ver `persistir_vinculo_do_pareamento`). Sem vinculo
+/// gravado o teste recusa. A evidencia tambem **nao vem
+/// da tela**: o canal a grava ao observar a resposta, e aqui ela e lida do
+/// disco — a webview nao tem como declarar `Entregue` (#2092). Sem evidencia
+/// gravada o teste recusa por ausencia. Aqui so se monta o contexto com fatos
+/// reais e se grava o checkpoint depois do aceite; recusa nao toca no disco. O
+/// convite e consumido apenas no sucesso (uso unico).
 pub fn conversa_validar_em(
     dir: &Path,
-    ev: &conversa::EvidenciaConversa,
-    chat_autorizado: &str,
     versao_programa: &str,
     agora: u64,
 ) -> Result<ResultadoConversa, String> {
     let escolhas = escolhas_ler_em(dir)?
         .ok_or_else(|| "o Setup ainda nao tem escolhas gravadas".to_string())?;
-    if chat_autorizado.trim().is_empty() {
-        return Err("o chat autorizado do canal nao foi informado".to_string());
-    }
+    let vinculo = vinculo_ler_em(dir)?.ok_or_else(|| {
+        "o Setup nao tem vinculo do canal gravado; refaca o pareamento antes do teste".to_string()
+    })?;
+    let evidencia = evidencia_ler_em(dir)?.ok_or_else(|| {
+        "o canal ainda nao observou a resposta do teste; envie a mensagem com o identificador e aguarde a resposta".to_string()
+    })?;
+    let ev = evidencia.para_conversa();
+
     let instalacao = selo::identidade_com(dir, &Uuid::new_v4().simple().to_string())
         .map_err(|e| format!("identidade da instalacao: {e}"))?;
-    let ctx = conversa::contexto_para_teste(
+    let ctx = conversa::contexto_para_teste_do_vinculo_gravado(
         &escolhas,
+        &vinculo,
         &instalacao,
         versao_programa,
-        chat_autorizado,
         agora,
-    );
+    )
+    .map_err(|e| format!("contexto do teste de conversa: {e:?}"))?;
 
     let checkpoint = checkpoint_ler_em(dir)?;
     let mut setup = match checkpoint {
@@ -977,7 +1049,7 @@ pub fn conversa_validar_em(
             .map_err(|e| format!("iniciar o teste de conversa: {e}"))?;
     }
     setup
-        .validar_teste_conversa(ev, &ctx)
+        .validar_teste_conversa(&ev, &ctx)
         .map_err(|e| format!("teste de conversa nao provado: {e}"))?;
     // Uso unico: so consome depois de a evidencia valer.
     convites(|r| r.consumir(&ev.id_teste, agora))
@@ -990,30 +1062,53 @@ pub fn conversa_validar_em(
     })
 }
 
-/// Comando da tela: valida a evidencia com a versao que o gateway reporta.
+/// Comando da tela: valida a evidência que o canal gravou, com a versão que o
+/// gateway reporta.
 ///
 /// Versao desconhecida recusa: sem ela a evidencia nao se amarra ao programa
 /// que executou o teste, e "sem versao" nao pode passar por "mesma versao".
+/// Nem o chat autorizado nem o desfecho sao parametros da tela: o chat sai do
+/// vinculo persistido e a evidencia do arquivo que o canal gravou (#2092).
 #[tauri::command]
-pub async fn setup_conversa_validar(
-    evidencia: conversa::EvidenciaConversa,
-    chat_autorizado: String,
-) -> Result<ResultadoConversa, String> {
+pub async fn setup_conversa_validar() -> Result<ResultadoConversa, String> {
     let saude = crate::onboarding::gateway_saude().await;
     let versao = saude.versao.ok_or_else(|| {
         "o gateway nao respondeu com a versao; teste de conversa recusado".to_string()
     })?;
     let dir = dir_do_produto();
-    conversa_validar_em(
-        &dir,
-        &evidencia,
-        &chat_autorizado,
-        &versao,
-        agora_segundos(),
-    )
+    conversa_validar_em(&dir, &versao, agora_segundos())
 }
 
 // ── WhatsApp na tela de canais (#2091, S89) ─────────────────────────────────
+
+/// Persiste o chat autorizado depois do `done` do pareamento (#2092).
+///
+/// O `done` do sidecar e o fato que autoriza o chat do WhatsApp: quando ele
+/// fecha, o vinculo vai para o disco, e o teste de conversa le de la — a tela
+/// nao escolhe o chat **na hora do teste**. Limite conhecido: o numero gravado
+/// e o que foi informado na tela ao iniciar o pareamento
+/// (`setup_canais_whatsapp_iniciar`), e o `done` nao traz numero para
+/// conferir; o vinculo nasce na tela e so fica fora do alcance dela depois de
+/// persistido. Falha de escrita nao vira vinculo: o teste recusara por
+/// ausencia em vez de aceitar um chat de fora.
+fn persistir_vinculo_do_pareamento(v: &canais_pareamento::Vinculo) {
+    use garraia_desktop_core::onboarding::FaseQr;
+
+    if !matches!(v.fase(), FaseQr::Concluido) {
+        return;
+    }
+    let Some(chat) = v.situacao().chat_vinculado() else {
+        return;
+    };
+    match VinculoGravado::novo(Canal::Whatsapp, chat) {
+        Ok(vinculo) => {
+            if let Err(e) = vinculo_gravar_em(&dir_do_produto(), &vinculo) {
+                eprintln!("Setup: {e}");
+            }
+        }
+        Err(e) => eprintln!("Setup: vinculo recusado: {e}"),
+    }
+}
 
 /// Evento com cada linha NDJSON crua do sidecar de pareamento.
 const EVENTO_WA_NDJSON: &str = "setup://wa-ndjson";
@@ -1030,6 +1125,10 @@ const EVENTO_WA_FIM: &str = "setup://wa-fim";
 pub struct SetupState {
     pareamento: std::sync::Mutex<Option<tauri_plugin_shell::process::CommandChild>>,
     vinculo: std::sync::Mutex<Option<canais_pareamento::Vinculo>>,
+    /// Numero do ultimo sidecar de pareamento lancado. Dois processos podem
+    /// coexistir (o "Iniciar" de novo sobe o novo antes de o antigo sair); o
+    /// vinculo so aceita linhas e fim da geracao corrente.
+    geracao: std::sync::atomic::AtomicU64,
 }
 
 /// Só a janela do Setup pareia: no Tauri v2 todo comando do app vale para
@@ -1063,13 +1162,19 @@ pub async fn setup_canais_whatsapp_iniciar(
     app: AppHandle,
     window: tauri::WebviewWindow,
     numero: String,
+    modo: String,
     confirmo_externo: Option<bool>,
 ) -> Result<canais_pareamento::Vista, String> {
     so_da_janela_do_setup(&window)?;
+    // A tela pergunta a mesma decisão do assistente (próprio/dedicado). Um
+    // valor desconhecido é erro da tela, não escolha silenciosa. O mapa mora
+    // no core (`modo_de_codigo`), testado no CI contra `codigo_de_modo`.
+    let modo = canais_pareamento::modo_de_codigo(&modo)
+        .ok_or_else(|| format!("modo de WhatsApp desconhecido: {modo}"))?;
     // Valida o número ANTES de lançar processo: um erro de digitação não pode
     // abrir um pareamento órfão.
-    let mut vinculo =
-        canais_pareamento::Vinculo::novo(&numero).map_err(|e| format!("número inválido: {e}"))?;
+    let mut vinculo = canais_pareamento::Vinculo::novo(&numero, modo)
+        .map_err(|e| format!("número inválido: {e}"))?;
     let liberado = crate::onboarding::guardar_config_alheia(
         confirmo_externo,
         garraia_desktop_core::config_alheia::Passo::Pareamento,
@@ -1084,27 +1189,41 @@ pub async fn setup_canais_whatsapp_iniciar(
     #[cfg(windows)]
     crate::gateway::contain_in_kill_on_close_job(&child);
 
-    vinculo.iniciar();
     let pid = child.pid();
-    let vista = {
+    let (vista, geracao) = {
         let st = app.state::<SetupState>();
         let mut proc = st.pareamento.lock().unwrap_or_else(|e| e.into_inner());
+        // Contador proprio, e nao o pid: o sistema reaproveita pid. Sorteado
+        // com o lock do processo na mao, que fica preso ate o vinculo ser
+        // gravado: a ordem do contador e a ordem em que os processos viram o
+        // corrente, mesmo com dois `iniciar` concorrentes.
+        let geracao = st
+            .geracao
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        vinculo.iniciar_geracao(geracao);
         if let Some(antigo) = proc.replace(child) {
             let _ = antigo.kill();
         }
         let mut vg = st.vinculo.lock().unwrap_or_else(|e| e.into_inner());
         // Reparear o MESMO número preserva o vínculo já concluído até um novo
         // `done` confirmar; trocar de número começa um vínculo novo.
-        let mesmo_numero = vg.as_ref().is_some_and(|a| a.numero() == vinculo.numero());
-        if mesmo_numero {
-            let atual = vg.as_mut().expect("checado acima");
-            atual.iniciar();
-            atual.vista()
-        } else {
-            let vista = vinculo.vista();
-            *vg = Some(vinculo);
-            vista
-        }
+        let vista = match vg.as_mut() {
+            Some(atual) if atual.numero() == vinculo.numero() => {
+                // Trocar de modo com o mesmo número não preserva o vínculo:
+                // muda a política de acesso que o acompanha. `trocar_modo` é
+                // quem decide.
+                atual.trocar_modo(vinculo.modo());
+                atual.iniciar_geracao(geracao);
+                atual.vista()
+            }
+            _ => {
+                let vista = vinculo.vista();
+                *vg = Some(vinculo);
+                vista
+            }
+        };
+        (vista, geracao)
     };
 
     let app_ev = app.clone();
@@ -1130,9 +1249,13 @@ pub async fn setup_canais_whatsapp_iniciar(
                         let snapshot = {
                             let mut vg = st.vinculo.lock().unwrap_or_else(|e| e.into_inner());
                             match vg.as_mut() {
-                                Some(v) => match v.aplicar(&evento) {
-                                    Ok(()) => Some(v.vista()),
-                                    // Evento atrasado/canal pulado: sem efeito.
+                                Some(v) => match v.aplicar_da_geracao(geracao, &evento) {
+                                    Ok(()) => {
+                                        persistir_vinculo_do_pareamento(v);
+                                        Some(v.vista())
+                                    }
+                                    // Evento atrasado, de processo antigo ou
+                                    // de canal pulado: sem efeito.
                                     Err(_) => None,
                                 },
                                 None => None,
@@ -1144,11 +1267,32 @@ pub async fn setup_canais_whatsapp_iniciar(
                     }
                 }
                 tauri_plugin_shell::process::CommandEvent::Terminated(payload) => {
-                    let _ = app_ev.emit(EVENTO_WA_FIM, payload.code);
                     let st = app_ev.state::<SetupState>();
-                    let mut proc = st.pareamento.lock().unwrap_or_else(|e| e.into_inner());
-                    if proc.as_ref().map(|c| c.pid()) == Some(pid) {
-                        *proc = None;
+                    {
+                        let mut proc = st.pareamento.lock().unwrap_or_else(|e| e.into_inner());
+                        if proc.as_ref().map(|c| c.pid()) == Some(pid) {
+                            *proc = None;
+                        }
+                    }
+                    // So o fim do processo CORRENTE interessa a tela: o de um
+                    // processo substituido chegaria com o novo ainda vivo. E
+                    // quem morre sem `done` nem `error` para o pareamento no
+                    // vinculo — senao `setup_canais_whatsapp_estado` seguiria
+                    // dizendo `ativo` para um processo que nao existe.
+                    let (corrente, parou) = {
+                        let mut vg = st.vinculo.lock().unwrap_or_else(|e| e.into_inner());
+                        match vg.as_mut() {
+                            Some(v) if v.da_geracao(geracao) => {
+                                (true, v.encerrar(geracao).then(|| v.vista()))
+                            }
+                            _ => (false, None),
+                        }
+                    };
+                    if let Some(vista) = parou {
+                        let _ = app_ev.emit(EVENTO_WA_ESTADO, vista);
+                    }
+                    if corrente {
+                        let _ = app_ev.emit(EVENTO_WA_FIM, payload.code);
                     }
                     break;
                 }
