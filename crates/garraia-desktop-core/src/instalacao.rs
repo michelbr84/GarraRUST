@@ -433,6 +433,8 @@ mod nuvem_fluxo_tests;
 #[cfg(test)]
 mod nuvem_login_tests;
 #[cfg(test)]
+mod nuvem_persistencia_tests;
+#[cfg(test)]
 mod nuvem_tests;
 #[cfg(test)]
 mod nuvem_vista_tests;
@@ -496,6 +498,7 @@ pub mod modelo_local;
 pub mod nuvem;
 pub mod nuvem_fluxo;
 pub mod nuvem_login;
+pub mod nuvem_persistencia;
 pub mod nuvem_sessao;
 pub mod nuvem_vista;
 pub mod oauth;
