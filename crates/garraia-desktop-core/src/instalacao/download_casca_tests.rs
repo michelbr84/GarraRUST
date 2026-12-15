@@ -295,3 +295,21 @@ fn url_fora_da_release_oficial_e_recusada_antes_do_socket() {
     assert!(!pedido.parcial.exists());
     assert!(!pedido.destino.exists());
 }
+
+/// Alvo cujo DNS resolve para rede interna (achado 3 do #2191) tem código
+/// próprio e **não** oferece "tentar de novo": repetir a mesma URL só repete a
+/// recusa.
+#[test]
+fn alvo_interno_tem_codigo_proprio_e_nao_oferece_repetir() {
+    let erro = ErroDownloadVista::de(
+        &ErroTransporte::AlvoInterno("artefato.exemplo -> 169.254.169.254:443".to_string()),
+        1024,
+    );
+    assert_eq!(erro.codigo, "alvo_interno");
+    assert_eq!(erro.acao, None);
+    assert!(
+        erro.mensagem.contains("169.254.169.254"),
+        "a tela precisa dizer qual endereco foi recusado: {}",
+        erro.mensagem
+    );
+}

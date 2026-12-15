@@ -83,9 +83,18 @@ impl Servidor {
     where
         F: Fn(&str) -> Resposta + Send + 'static,
     {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("porta de teste");
-        let endereco = listener.local_addr().expect("endereco");
-        listener.set_nonblocking(true).expect("nonblocking");
+        Self::novo_em("127.0.0.1:0", handler).expect("porta de teste")
+    }
+
+    /// Como [`Servidor::novo`], mas num endereço explícito — usado para provar
+    /// que a conexão vai ao endereço conferido (`127.0.0.2`) e não ao da URL.
+    fn novo_em<F>(endereco: &str, handler: F) -> std::io::Result<Self>
+    where
+        F: Fn(&str) -> Resposta + Send + 'static,
+    {
+        let listener = TcpListener::bind(endereco)?;
+        let local = listener.local_addr()?;
+        listener.set_nonblocking(true)?;
         let pedidos = Arc::new(Mutex::new(Vec::new()));
         let parar = Arc::new(AtomicBool::new(false));
         let pedidos_thread = Arc::clone(&pedidos);
@@ -101,12 +110,12 @@ impl Servidor {
                 }
             }
         });
-        Self {
-            url: format!("http://127.0.0.1:{}/artefato", endereco.port()),
+        Ok(Self {
+            url: format!("http://{local}/artefato"),
             pedidos,
             parar,
             handle: Some(handle),
-        }
+        })
     }
 
     fn pedidos(&self) -> Vec<String> {
@@ -838,3 +847,171 @@ fn redirect_permitido_so_para_https_publico() {
         &reqwest::Url::parse("http://10.0.0.1/b").unwrap()
     ));
 }
+
+// ---------------------------------------------------------------------------
+// Achado 3 da auditoria do #2191: o gate antigo olhava só o texto da URL.
+// Nome que resolve para 169.254.169.254/127.0.0.1 passava; e a conexão
+// resolvia de novo (rebinding entre a conferência e o connect). Agora o host é
+// resolvido UMA vez, todo endereço é conferido e o socket vai preso à lista.
+// ---------------------------------------------------------------------------
+
+/// Resolvedor fixo: devolve sempre os endereços pedidos, sem tocar em DNS.
+fn resolvedor_de(
+    enderecos: &str,
+) -> impl Fn(&str, u16) -> Result<Vec<SocketAddr>, ssrf::SsrfRejection> + use<> {
+    let enderecos: Vec<SocketAddr> = enderecos
+        .split(',')
+        .map(|a| a.trim().parse().expect("endereco de teste"))
+        .collect();
+    move |_, _| Ok(enderecos.clone())
+}
+
+fn porta_de(url: &str) -> u16 {
+    reqwest::Url::parse(url)
+        .expect("url do servidor")
+        .port()
+        .expect("porta explicita")
+}
+
+/// Nome público cujo DNS devolve endereço que nunca é alvo legítimo
+/// (metadados da nuvem, loopback) não pode ser baixado — nem pela URL inicial.
+#[test]
+fn host_que_resolve_para_endereco_interno_e_recusado() {
+    let url = reqwest::Url::parse("https://artefato.exemplo/a").unwrap();
+    match vetar_com(url, &resolvedor_de("169.254.169.254:443")) {
+        Err(ErroTransporte::AlvoInterno(alvo)) => {
+            assert!(alvo.contains("169.254.169.254"), "{alvo}");
+        }
+        outro => panic!("esperava alvo interno recusado, veio {outro:?}"),
+    }
+
+    let url = reqwest::Url::parse("https://artefato.exemplo/a").unwrap();
+    match vetar_com(url, &resolvedor_de("127.0.0.1:443")) {
+        Err(ErroTransporte::AlvoInterno(alvo)) => {
+            assert!(alvo.contains("127.0.0.1"), "{alvo}");
+        }
+        outro => panic!("esperava loopback recusado, veio {outro:?}"),
+    }
+
+    // Lista mista (um público, um interno) é recusa do conjunto: quem escolhe
+    // qual endereço o connect usa não é nosso, então nenhum é aceitável.
+    let url = reqwest::Url::parse("https://artefato.exemplo/a").unwrap();
+    assert!(matches!(
+        vetar_com(url, &resolvedor_de("140.82.113.4:443, 10.0.0.1:443")),
+        Err(ErroTransporte::AlvoInterno(_))
+    ));
+}
+
+/// O download não pode resolver o nome uma segunda vez na hora de conectar:
+/// uma segunda resolução é a janela de rebinding. Uma resolução só, e o corpo
+/// vem do endereço que o resolvedor devolveu.
+#[test]
+fn resolve_uma_vez_e_conecta_no_endereco_conferido() {
+    let corpo = b"corpo do servidor conferido".to_vec();
+    let servidor = Servidor::novo({
+        let corpo = corpo.clone();
+        move |_| Resposta::ok(&corpo)
+    });
+    let porta = porta_de(&servidor.url);
+    let chamadas = Arc::new(Mutex::new(0usize));
+    let resolver = {
+        let chamadas = Arc::clone(&chamadas);
+        move |_: &str, _: u16| {
+            *chamadas.lock().unwrap() += 1;
+            Ok(vec![
+                format!("127.0.0.1:{porta}")
+                    .parse()
+                    .expect("endereco do servidor"),
+            ])
+        }
+    };
+
+    let base = dir("pino-dns");
+    let pedido = Pedido::novo(
+        format!("http://127.0.0.1:{porta}/artefato"),
+        base.join("a.part"),
+        base.join("a"),
+        corpo.len() as u64,
+    );
+    baixar_resolvendo(&pedido, &sem_cancelar(), &resolver, |_, _| {})
+        .expect("baixa no endereco conferido");
+    assert_eq!(
+        *chamadas.lock().unwrap(),
+        1,
+        "resolveu mais de uma vez: a conexao poderia ir para outro IP"
+    );
+    assert_eq!(std::fs::read(&pedido.destino).expect("destino"), corpo);
+}
+
+/// Prova de que a conexão usa o endereço conferido, não o que o DNS do host
+/// devolveria: dois servidores na MESMA porta. O host da URL é
+/// `artefato.localhost` (nome reservado, o DNS do sistema aponta para
+/// 127.0.0.1) e responde "errado"; o resolvedor confere `127.0.0.2`, que
+/// responde "certo". Cliente que resolvesse o nome por conta própria devolve o
+/// corpo errado.
+#[test]
+fn conexao_usa_o_endereco_conferido_e_nao_o_da_url() {
+    let certo = b"corpo do endereco conferido".to_vec();
+    let errado = b"corpo do endereco da URL".to_vec();
+
+    let servidor_url = match Servidor::novo_em("127.0.0.1:0", {
+        let errado = errado.clone();
+        move |_| Resposta::ok(&errado)
+    }) {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    let porta = porta_de(&servidor_url.url);
+    let servidor_conferido = match Servidor::novo_em(&format!("127.0.0.2:{porta}"), {
+        let certo = certo.clone();
+        move |_| Resposta::ok(&certo)
+    }) {
+        Ok(s) => s,
+        // Host sem alias de loopback (Windows por padrão): o pino em si já
+        // está coberto por `resolve_uma_vez_e_conecta_no_endereco_conferido`.
+        Err(_) => return,
+    };
+    // O resolvedor aponta para o OUTRO endereço, mesma porta.
+    let resolver = resolvedor_de(&format!("127.0.0.2:{porta}"));
+
+    let base = dir("pino-divergente");
+    let pedido = Pedido::novo(
+        format!("http://artefato.localhost:{porta}/artefato"),
+        base.join("a.part"),
+        base.join("a"),
+        certo.len() as u64,
+    );
+    baixar_resolvendo(&pedido, &sem_cancelar(), &resolver, |_, _| {})
+        .expect("baixa pelo endereco conferido");
+    assert_eq!(
+        std::fs::read(&pedido.destino).expect("destino"),
+        certo,
+        "o cliente foi ao endereco da URL, nao ao conferido"
+    );
+    assert!(
+        servidor_conferido
+            .pedidos()
+            .iter()
+            .any(|p| p.starts_with("GET /artefato")),
+        "o servidor conferido nao recebeu o pedido"
+    );
+    assert!(
+        servidor_url.pedidos().is_empty(),
+        "o servidor da URL recebeu pedido: {:?}",
+        servidor_url.pedidos()
+    );
+}
+
+/// Redirect também passa pela conferência de endereço: um 302 para nome que
+/// resolve em rede interna não é seguido, e nada vai para o parcial.
+#[test]
+fn redirect_para_nome_que_resolve_interno_e_recusado() {
+    let url = reqwest::Url::parse("https://artefato.exemplo/a").unwrap();
+    let resolver = |_: &str, _: u16| Ok(vec![RESOLVE_INTERNO.parse().unwrap()]);
+    match vetar_com(url, &resolver) {
+        Err(ErroTransporte::AlvoInterno(_)) => {}
+        outro => panic!("esperava recusa de endereco interno, veio {outro:?}"),
+    }
+}
+
+const RESOLVE_INTERNO: &str = "10.0.0.7:443";

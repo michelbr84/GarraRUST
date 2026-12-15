@@ -21,9 +21,11 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use garraia_common::ssrf;
 use sha2::{Digest, Sha256};
 
 /// Tamanho do bloco de cópia. Pequeno o bastante para o cancelamento aparecer
@@ -44,6 +46,10 @@ pub enum ErroTransporte {
     /// segurança do #2191, regra 14): nada é baixado desse alvo.
     #[error("redirect recusado para {0}")]
     RedirectRecusado(String),
+    /// Host cujo DNS devolve endereço que nunca é alvo legítimo — metadados da
+    /// nuvem, loopback, LAN, link-local (achado 3 da auditoria do #2191).
+    #[error("alvo interno recusado: {0}")]
+    AlvoInterno(String),
     #[error("falha de rede: {0}")]
     Rede(String),
     #[error("servidor respondeu http {0}")]
@@ -124,6 +130,23 @@ pub fn baixar(pedido: &Pedido, cancelado: &AtomicBool) -> Result<Baixado, ErroTr
 pub fn baixar_observando(
     pedido: &Pedido,
     cancelado: &AtomicBool,
+    ao_progredir: impl FnMut(u64, u64),
+) -> Result<Baixado, ErroTransporte> {
+    baixar_resolvendo(pedido, cancelado, &ssrf::resolve_addrs, ao_progredir)
+}
+
+/// Resolvedor de nomes: endereços para `host:porta`, ou a recusa do DNS.
+///
+/// É um parâmetro (e não uma chamada fixa) para o teste poder provar duas
+/// coisas sem tocar em DNS real: que o nome é resolvido **uma vez** e que o
+/// socket vai para o endereço conferido — não para outro que o resolvedor
+/// devolveria numa segunda consulta.
+type Resolvedor = dyn Fn(&str, u16) -> Result<Vec<SocketAddr>, ssrf::SsrfRejection>;
+
+fn baixar_resolvendo(
+    pedido: &Pedido,
+    cancelado: &AtomicBool,
+    resolver: &Resolvedor,
     mut ao_progredir: impl FnMut(u64, u64),
 ) -> Result<Baixado, ErroTransporte> {
     if pedido.total == 0 {
@@ -176,7 +199,14 @@ pub fn baixar_observando(
     ao_progredir(baixado, pedido.total);
 
     if baixado < pedido.total {
-        baixado = transferir(pedido, &mut arquivo, baixado, cancelado, &mut ao_progredir)?;
+        baixado = transferir(
+            pedido,
+            &mut arquivo,
+            baixado,
+            cancelado,
+            resolver,
+            &mut ao_progredir,
+        )?;
     }
 
     arquivo.flush().map_err(|e| io_de(&pedido.parcial, e))?;
@@ -275,31 +305,88 @@ fn copiar_e_publicar(parcial: &Path, destino: &Path) -> Result<(), ErroTransport
 /// Saltos de redirect aceitos (o GitHub usa um).
 const MAX_REDIRECTS: usize = 5;
 
-/// Alvo recusado pela política de redirect, carregado no erro do reqwest.
+/// Alvo de uma requisição: a URL, o host e os endereços já conferidos.
+///
+/// Segurar esta estrutura é a prova de que a conexão só pode ir para um
+/// endereço que passou pelo gate — o cliente é construído com
+/// `resolve_to_addrs`, então o reqwest não consulta o DNS de novo no connect.
 #[derive(Debug)]
-struct RedirectRecusadoPara(String);
-
-impl std::fmt::Display for RedirectRecusadoPara {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "redirect recusado para {}", self.0)
-    }
+struct Alvo {
+    url: reqwest::Url,
+    host: String,
+    addrs: Vec<SocketAddr>,
+    /// Origem no loopback (teste, servidor local): só ali `http` é aceito.
+    local: bool,
 }
 
-impl std::error::Error for RedirectRecusadoPara {}
-
-fn erro_de_redirect(e: &reqwest::Error) -> ErroTransporte {
-    let mut fonte = std::error::Error::source(e);
-    while let Some(atual) = fonte {
-        if let Some(recusa) = atual.downcast_ref::<RedirectRecusadoPara>() {
-            return ErroTransporte::RedirectRecusado(recusa.0.clone());
-        }
-        fonte = atual.source();
+/// Confere esquema, resolve o nome **uma vez** e recusa o conjunto inteiro se
+/// algum endereço não puder ser alvo.
+///
+/// Antes (achado 3 da auditoria do #2191) o gate inspecionava o texto da URL:
+/// `https://interno.exemplo` com DNS para `169.254.169.254` passava, e a
+/// conexão resolvia de novo — janela de rebinding entre a conferência e o
+/// socket. Agora o que é conferido é exatamente o endereço que será conectado.
+fn vetar_com(url: reqwest::Url, resolver: &Resolvedor) -> Result<Alvo, ErroTransporte> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(ErroTransporte::EsquemaInseguro(url.to_string()));
     }
-    ErroTransporte::RedirectRecusado(
-        e.url()
-            .map(|u| u.to_string())
-            .unwrap_or_else(|| "alvo desconhecido".to_string()),
-    )
+    let host = url
+        .host_str()
+        .ok_or_else(|| ErroTransporte::UrlInvalida(format!("url sem host: {url}")))?
+        .to_string();
+    let local = eh_loopback(&url);
+    // `http` custa o TLS; só é aceito onde a origem é o próprio loopback.
+    if url.scheme() == "http" && !local {
+        return Err(ErroTransporte::EsquemaInseguro(url.to_string()));
+    }
+
+    let porta = url
+        .port_or_known_default()
+        .unwrap_or(if url.scheme() == "http" { 80 } else { 443 });
+    let addrs = resolver(&host, porta).map_err(|e| ErroTransporte::Rede(e.to_string()))?;
+    if addrs.is_empty() {
+        return Err(ErroTransporte::Rede(format!(
+            "host '{host}' nao resolveu nenhum endereco"
+        )));
+    }
+
+    if local {
+        // Origem no loopback continua no loopback: nada de LAN, CGNAT ou
+        // metadados, mesmo que o nome resolva para lá.
+        for addr in &addrs {
+            if !addr.ip().is_loopback() {
+                return Err(ErroTransporte::AlvoInterno(addr.to_string()));
+            }
+        }
+    } else {
+        // Público: `validate_addrs` é tudo-ou-nada — quem escolhe qual
+        // endereço o connect usa não é nosso.
+        ssrf::validate_addrs(&addrs, &host)
+            .map_err(|e| ErroTransporte::AlvoInterno(e.to_string()))?;
+    }
+
+    Ok(Alvo {
+        url,
+        host,
+        addrs,
+        local,
+    })
+}
+
+/// Cliente preso aos endereços conferidos, sem seguir redirect sozinho.
+///
+/// `redirect::none()` é deliberado: cada salto passa por [`vetar_com`] e ganha
+/// seu próprio cliente preso — com o `Policy::custom` anterior o reqwest
+/// resolvia o host de cada salto por conta própria, fora da conferência.
+fn cliente_para(alvo: &Alvo) -> Result<reqwest::blocking::Client, ErroTransporte> {
+    reqwest::blocking::Client::builder()
+        .resolve_to_addrs(&alvo.host, &alvo.addrs)
+        .redirect(reqwest::redirect::Policy::none())
+        .https_only(!alvo.local)
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(600))
+        .build()
+        .map_err(|e| ErroTransporte::Rede(e.to_string()))
 }
 
 /// Host da URL como IP, quando é um literal (IPv6 vem entre colchetes).
@@ -314,9 +401,14 @@ fn ip_do_host(url: &reqwest::Url) -> Option<std::net::IpAddr> {
 fn eh_loopback(url: &reqwest::Url) -> bool {
     match ip_do_host(url) {
         Some(ip) => ip.is_loopback(),
-        None => url
-            .host_str()
-            .is_some_and(|d| d.eq_ignore_ascii_case("localhost")),
+        // `localhost` e `*.localhost` são nomes reservados (RFC 6761): o
+        // resolvedor do sistema os aponta para o loopback, e o teste de
+        // fixação de DNS usa um deles para provar que a conexão vai ao
+        // endereço conferido e não ao que o DNS devolveria.
+        None => url.host_str().is_some_and(|d| {
+            let d = d.trim_end_matches('.').to_ascii_lowercase();
+            d == "localhost" || d.ends_with(".localhost")
+        }),
     }
 }
 
@@ -376,61 +468,81 @@ fn transferir(
     arquivo: &mut File,
     baixado: u64,
     cancelado: &AtomicBool,
+    resolver: &Resolvedor,
     ao_progredir: &mut dyn FnMut(u64, u64),
 ) -> Result<u64, ErroTransporte> {
     let origem =
         reqwest::Url::parse(&pedido.url).map_err(|e| ErroTransporte::UrlInvalida(e.to_string()))?;
-    let cliente = reqwest::blocking::Client::builder()
-        // O gate de esquema da URL inicial vale para cada salto: o GitHub
-        // redireciona o asset para o CDN (https público), mas um redirect não
-        // pode rebaixar para http nem levar a rede interna/metadados.
-        .redirect(reqwest::redirect::Policy::custom(move |tentativa| {
-            if tentativa.previous().len() >= MAX_REDIRECTS {
-                tentativa.error("redirects demais")
-            } else if redirect_permitido(&origem, tentativa.url()) {
-                tentativa.follow()
-            } else {
-                let alvo = tentativa.url().to_string();
-                tentativa.error(RedirectRecusadoPara(alvo))
-            }
-        }))
-        .connect_timeout(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(600))
-        .build()
-        .map_err(|e| ErroTransporte::Rede(e.to_string()))?;
+    let mut atual = vetar_com(origem.clone(), resolver)?;
 
-    let mut req = cliente.get(&pedido.url);
-    if baixado > 0 {
-        req = req.header("Range", format!("bytes={baixado}-"));
-    }
-    // Conexão derrubada antes do status não escreve byte nenhum: repetir é
-    // seguro e cobre recusa transitória do runner/proxy. Depois do status,
-    // quem retoma é a próxima tentativa do chamador, com o parcial no disco.
-    const TENTATIVAS_DE_CONEXAO: u32 = 3;
-    let mut ultimo_erro = None;
-    let mut resposta = None;
-    for tentativa in 0..TENTATIVAS_DE_CONEXAO {
-        match req
-            .try_clone()
-            .unwrap_or_else(|| cliente.get(&pedido.url))
-            .send()
-        {
-            Ok(r) => {
-                resposta = Some(r);
-                break;
-            }
-            Err(e) if e.is_redirect() => return Err(erro_de_redirect(&e)),
-            Err(e) if e.is_connect() || e.is_request() => {
-                ultimo_erro = Some(e.to_string());
-                if tentativa + 1 < TENTATIVAS_DE_CONEXAO {
-                    std::thread::sleep(std::time::Duration::from_millis(150));
-                }
-            }
-            Err(e) => return Err(ErroTransporte::Rede(e.to_string())),
+    // Redirect é seguido à mão: cada salto é resolvido e conferido por
+    // `vetar_com`, e o cliente seguinte nasce preso aos endereços daquele
+    // salto. Deixar o reqwest seguir sozinho significava que o host do salto
+    // era resolvido por ele, fora de qualquer conferência de endereço.
+    let mut salto = 0usize;
+    let mut resposta = loop {
+        let cliente = cliente_para(&atual)?;
+        let mut req = cliente.get(atual.url.clone());
+        if baixado > 0 {
+            req = req.header("Range", format!("bytes={baixado}-"));
         }
-    }
-    let mut resposta =
-        resposta.ok_or_else(|| ErroTransporte::Rede(ultimo_erro.unwrap_or_default()))?;
+        // Conexão derrubada antes do status não escreve byte nenhum: repetir é
+        // seguro e cobre recusa transitória do runner/proxy. Depois do status,
+        // quem retoma é a próxima tentativa do chamador, com o parcial no disco.
+        const TENTATIVAS_DE_CONEXAO: u32 = 3;
+        let mut ultimo_erro = None;
+        let mut recebida = None;
+        for tentativa in 0..TENTATIVAS_DE_CONEXAO {
+            match req
+                .try_clone()
+                .unwrap_or_else(|| cliente.get(atual.url.clone()))
+                .send()
+            {
+                Ok(r) => {
+                    recebida = Some(r);
+                    break;
+                }
+                Err(e) if e.is_connect() || e.is_request() => {
+                    ultimo_erro = Some(e.to_string());
+                    if tentativa + 1 < TENTATIVAS_DE_CONEXAO {
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                    }
+                }
+                Err(e) => return Err(ErroTransporte::Rede(e.to_string())),
+            }
+        }
+        let resposta =
+            recebida.ok_or_else(|| ErroTransporte::Rede(ultimo_erro.unwrap_or_default()))?;
+
+        let status = resposta.status().as_u16();
+        if !(300..400).contains(&status) {
+            break resposta;
+        }
+
+        let local = resposta
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+            .ok_or_else(|| {
+                ErroTransporte::RedirectRecusado(format!("http {status} sem Location"))
+            })?;
+        let proximo = atual
+            .url
+            .join(&local)
+            .map_err(|e| ErroTransporte::RedirectRecusado(format!("{local}: {e}")))?;
+        salto += 1;
+        if salto > MAX_REDIRECTS {
+            return Err(ErroTransporte::RedirectRecusado(proximo.to_string()));
+        }
+        // Nome/esquema primeiro (barato, e mantém a mensagem do alvo recusado);
+        // depois o endereço que o nome resolve.
+        if !redirect_permitido(&origem, &proximo) {
+            return Err(ErroTransporte::RedirectRecusado(proximo.to_string()));
+        }
+        atual = vetar_com(proximo.clone(), resolver)
+            .map_err(|_| ErroTransporte::RedirectRecusado(proximo.to_string()))?;
+    };
     let status = resposta.status().as_u16();
 
     // 206 continua de onde parou; 200 só é aceitável quando nada foi baixado

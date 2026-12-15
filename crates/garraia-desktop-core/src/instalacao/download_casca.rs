@@ -86,6 +86,9 @@ impl ErroDownloadVista {
             ErroTransporte::UrlInvalida(_) => ("url_invalida", None),
             ErroTransporte::EsquemaInseguro(_) => ("esquema_inseguro", None),
             ErroTransporte::RedirectRecusado(_) => ("redirect_recusado", None),
+            // O DNS entregou endereço que nunca é alvo legítimo (achado 3 do
+            // #2191): repetir a mesma URL só repete a recusa.
+            ErroTransporte::AlvoInterno(_) => ("alvo_interno", None),
             ErroTransporte::SemEspaco { .. } => ("sem_espaco", Some(ACAO_LIBERAR_ESPACO)),
             ErroTransporte::Permissao(_) => ("sem_permissao", Some(ACAO_ESCOLHER_PASTA)),
             ErroTransporte::ChecksumInvalido { .. } => {
