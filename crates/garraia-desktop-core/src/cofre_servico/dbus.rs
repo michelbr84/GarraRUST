@@ -98,7 +98,15 @@ impl Dbus {
 
     /// Espera o `Completed` do dialogo do SO, com prazo. Sem prazo a UI ficaria
     /// presa para sempre se o usuario fechasse o dialogo.
-    fn aguardar_prompt(&self, prompt: &OwnedObjectPath) -> Result<bool, Falha> {
+    ///
+    /// O primeiro argumento de `Completed` e `dismissed` (especificacao do
+    /// Secret Service): `true` quer dizer que o usuario **cancelou**. Ver
+    /// [`desfecho_do_prompt`].
+    ///
+    /// Estourado o prazo, chama `Prompt.Dismiss`: o servico emite `Completed`
+    /// e a thread que esperava o sinal termina, em vez de ficar presa em
+    /// `sinais.next()` com a conexao para sempre.
+    fn aguardar_prompt(&self, prompt: &OwnedObjectPath) -> Result<(), Falha> {
         let proxy = Proxy::new(&self.conexao, SERVICO, prompt.clone(), IFACE_PROMPT)
             .map_err(|e| classificar(&e))?;
         let mut sinais = proxy
@@ -110,20 +118,35 @@ impl Dbus {
 
         let (tx, rx) = std::sync::mpsc::channel::<Option<bool>>();
         std::thread::spawn(move || {
-            let resultado = sinais.next().map(|msg| {
+            // `None` = corpo ilegivel ou fluxo encerrado: tratado como recusa.
+            let dispensado = sinais.next().and_then(|msg| {
                 msg.body()
                     .deserialize::<(bool, zbus::zvariant::OwnedValue)>()
-                    .map(|(ok, _)| ok)
-                    .unwrap_or(false)
+                    .ok()
+                    .map(|(dispensado, _)| dispensado)
             });
-            let _ = tx.send(resultado);
+            let _ = tx.send(dispensado);
         });
 
         match rx.recv_timeout(ESPERA_PROMPT) {
-            Ok(Some(ok)) => Ok(ok),
-            Ok(None) => Err(Falha::Recusado),
-            Err(_) => Err(Falha::Recusado),
+            Ok(dispensado) => desfecho_do_prompt(dispensado),
+            Err(_) => {
+                // Best-effort: se o servico ja caiu, a conexao fecha e o
+                // iterador de sinais termina sozinho.
+                let _ = proxy.call_method("Dismiss", &());
+                Err(Falha::Recusado)
+            }
         }
+    }
+}
+
+/// Traduz o `dismissed` do sinal `Completed`: so `Some(false)` (o usuario
+/// concluiu o dialogo) desbloqueia. Cancelado (`Some(true)`) ou sinal ilegivel
+/// (`None`) e recusa — nunca sucesso.
+fn desfecho_do_prompt(dispensado: Option<bool>) -> Result<(), Falha> {
+    match dispensado {
+        Some(false) => Ok(()),
+        Some(true) | None => Err(Falha::Recusado),
     }
 }
 
@@ -303,17 +326,35 @@ impl Transporte for Dbus {
         if prompt.as_str() == "/" {
             return Err(Falha::Recusado);
         }
-        if self.aguardar_prompt(&prompt)? {
-            Ok(())
-        } else {
-            Err(Falha::Recusado)
-        }
+        self.aguardar_prompt(&prompt)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::dentro_da_colecao;
+    use super::{Falha, dentro_da_colecao, desfecho_do_prompt};
+
+    /// `Completed(dismissed, result)`: `dismissed = false` e o usuario que
+    /// concluiu o desbloqueio.
+    #[test]
+    fn prompt_concluido_desbloqueia() {
+        assert!(desfecho_do_prompt(Some(false)).is_ok());
+    }
+
+    /// Regressao: o primeiro argumento era lido como "ok", e cancelar o
+    /// dialogo virava desbloqueio.
+    #[test]
+    fn prompt_cancelado_e_recusa() {
+        assert!(matches!(
+            desfecho_do_prompt(Some(true)),
+            Err(Falha::Recusado)
+        ));
+    }
+
+    #[test]
+    fn sinal_ilegivel_e_recusa() {
+        assert!(matches!(desfecho_do_prompt(None), Err(Falha::Recusado)));
+    }
 
     const PADRAO: &str = "/org/freedesktop/secrets/collection/login";
 

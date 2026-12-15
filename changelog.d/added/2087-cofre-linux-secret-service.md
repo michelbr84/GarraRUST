@@ -7,3 +7,5 @@
   sessao do usuario (limite declarado no modulo; nada vai para disco em texto
   aberto). So conta item da colecao padrao, item sem valor aparece como
   ausente, e acesso negado vira "sem permissao" em vez de "sem cofre".
+  No desbloqueio, cancelar o dialogo do SO e recusa (o `Completed` traz
+  `dismissed`), e estourado o prazo o prompt e dispensado com `Dismiss`.
