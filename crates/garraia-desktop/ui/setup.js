@@ -286,6 +286,9 @@
     card.classList.toggle('estado-insuficiente', codigo === 'contrato_incompativel' || codigo === 'indisponivel');
     card.classList.toggle('estado-ausente', codigo === 'desconectado' || codigo === 'cancelada');
     mostrar($('nuvem-atualizar'), v.acao === 'atualizar_aplicativo');
+    // "Desconectar / trocar de conta" so faz sentido com uma conta conectada:
+    // oferecer antes disso seria um botao que nao tem o que encerrar.
+    mostrar($('btn-nuvem-desconectar'), codigo === 'conectada');
   }
 
   async function lerNuvem() {
@@ -296,6 +299,26 @@
     try {
       const invoke = ponte();
       const vista = await invoke('setup_nuvem_estado');
+      ultimaNuvem = vista || {};
+      pintarNuvem(ultimaNuvem);
+    } catch (erro) {
+      texto($('nuvem-erro'), t('erro_nuvem', { msg: mensagem(erro) }));
+      mostrar($('nuvem-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  // Logout/troca de conta (#2090): o core encerra a conexao e descarta um
+  // retorno tardio do navegador; a tela redesenha o que o core devolveu.
+  async function desconectarNuvem() {
+    const botao = $('btn-nuvem-desconectar');
+    mostrar($('nuvem-erro'), false);
+    texto($('nuvem-erro'), '');
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const vista = await invoke('setup_nuvem_desconectar');
       ultimaNuvem = vista || {};
       pintarNuvem(ultimaNuvem);
     } catch (erro) {
@@ -484,6 +507,45 @@
       $('canais-telegram-erro'),
       erro.vazio ? t('erro_telegram_vazio') : t('erro_telegram', { msg: erro.msg }),
     );
+  }
+
+  // ---- Associação persistida do Telegram (#2091, S28) --------------------
+  // A tela nao decide se ha dono: `setup_canais_associacao_estado` le o
+  // documento com esquema fechado no core. `associado` mostra o bot; qualquer
+  // duvida chega como `recomecar` e a tela pede o pareamento de novo — documento
+  // ilegivel nunca herda acesso. Leitura que falha nao afirma nada.
+
+  let ultimaAssociacao = null;
+
+  function pintarAssociacaoTelegram(estado) {
+    const alvo = $('canais-telegram-associacao');
+    if (!estado || !estado.estado || estado.estado === 'primeiro_pareamento') {
+      mostrar(alvo, false);
+      texto(alvo, '');
+      return;
+    }
+    if (estado.estado === 'associado') {
+      texto(alvo, t('telegram_associacao_ativa', { usuario: stateUsuario(estado) }));
+    } else {
+      texto(alvo, t('telegram_associacao_recomecar'));
+    }
+    mostrar(alvo, true);
+  }
+
+  function stateUsuario(estado) {
+    return estado && estado.bot_usuario ? String(estado.bot_usuario) : '';
+  }
+
+  async function lerAssociacaoDoTelegram() {
+    try {
+      const estado = await window.__TAURI__.core.invoke('setup_canais_associacao_estado');
+      ultimaAssociacao = estado && estado.estado ? estado : null;
+      pintarAssociacaoTelegram(ultimaAssociacao);
+    } catch (_) {
+      // Nao conseguiu ler: nao afirma associacao nem recomeco.
+      ultimaAssociacao = null;
+      mostrar($('canais-telegram-associacao'), false);
+    }
   }
 
   async function verificarBotDoTelegram() {
@@ -979,6 +1041,7 @@
     pintarWa(ultimaWa, true);
     if (ultimoBotTelegram) pintarBotTelegram(ultimoBotTelegram);
     if (ultimoErroTelegram) pintarErroTelegram(ultimoErroTelegram);
+    if (ultimaAssociacao) pintarAssociacaoTelegram(ultimaAssociacao);
     if (ultimoCatalogo) {
       renderizarCatalogo(ultimoCatalogo, $('provedor-servico').value, $('provedor-metodo').value);
     }
@@ -1004,6 +1067,7 @@
     $('btn-canais-resumo').addEventListener('click', resumoDosCanais);
     $('btn-canais-telegram-verificar').addEventListener('click', verificarBotDoTelegram);
     $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);
+    $('btn-nuvem-desconectar').addEventListener('click', desconectarNuvem);
     $('provedor-servico').addEventListener('change', function () { pintarMetodos(true); });
     $('provedor-metodo').addEventListener('change', function () { pintarMetodos(); });
     $('btn-provedor-testar').addEventListener('click', testarProvedor);
@@ -1012,6 +1076,7 @@
     lerIdiomaDoCore();
     lerNuvem();
     carregarCanais();
+    lerAssociacaoDoTelegram();
     carregarProvedores();
     assinarEventosWa();
     lerWa();

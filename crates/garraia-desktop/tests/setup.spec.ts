@@ -477,6 +477,38 @@ test.describe('#2091 — bot do Telegram verificado na tela', () => {
     expect(corpo).not.toContain('AAFakeToken');
   });
 
+  test('associacao persistida mostra o bot dono sem pedir o token de novo', async ({ page }) => {
+    await comTelegram(page, {
+      setup_canais_associacao_estado: [
+        { estado: 'associado', bot_usuario: 'GarraDoMichel_bot', dono_usuario_id: 42424 },
+      ],
+    });
+
+    const linha = page.getByTestId('canais-telegram-associacao');
+    await expect(linha).toBeVisible();
+    await expect(linha).toContainText('@GarraDoMichel_bot');
+    await expect(page.getByTestId('canais-telegram-resultado')).toBeHidden();
+  });
+
+  test('documento ilegivel aparece como recomecar e nunca como associado', async ({ page }) => {
+    await comTelegram(page, {
+      setup_canais_associacao_estado: [{ estado: 'recomecar', motivo: 'documento_invalido' }],
+    });
+
+    const linha = page.getByTestId('canais-telegram-associacao');
+    await expect(linha).toBeVisible();
+    await expect(linha).toContainText('refaça o pareamento');
+    await expect(linha).not.toContainText('Associação ativa');
+  });
+
+  test('sem documento a linha nao afirma associacao', async ({ page }) => {
+    await comTelegram(page, {
+      setup_canais_associacao_estado: [{ estado: 'primeiro_pareamento' }],
+    });
+
+    await expect(page.getByTestId('canais-telegram-associacao')).toBeHidden();
+  });
+
   test('falha da verificacao pede conferir o token sem repeti-lo na tela', async ({ page }) => {
     await comTelegram(page, {
       setup_canais_verificar_telegram: [
@@ -571,6 +603,50 @@ test.describe('#2090 — conexão Cloud na tela', () => {
 
     await expect(page.getByTestId('nuvem-valor')).toHaveText('Sem conexão');
     await expect(page.getByTestId('nuvem-atualizar')).toBeHidden();
+    // Sem conta conectada não há o que desconectar (o botão existe na tela,
+    // apenas não é oferecido).
+    await expect(page.getByTestId('btn-nuvem-desconectar')).toHaveCount(1);
+    await expect(page.getByTestId('btn-nuvem-desconectar')).toBeHidden();
+  });
+
+  test('conectado oferece desconectar e o clique devolve a tela a sem conexão', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'conectada',
+              codigo: 'conectada',
+              mensagem: 'Conta e modelo autorizados.',
+              acao: null,
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_desconectar: [
+            {
+              estado: 'desconectado',
+              codigo: 'desconectado',
+              mensagem: 'Sem conexão com o Garra Cloud.',
+              acao: 'conectar',
+              contrato_cliente: 1,
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Conectado');
+    await expect(page.getByTestId('btn-nuvem-desconectar')).toBeVisible();
+    await page.getByTestId('btn-nuvem-desconectar').click();
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Sem conexão');
+    await expect(page.getByTestId('btn-nuvem-desconectar')).toBeHidden();
+    const invokes = await page.evaluate(
+      () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+    );
+    expect(invokes.filter((i) => i.cmd === 'setup_nuvem_desconectar')).toHaveLength(1);
   });
 
   test('falha do comando mostra erro e mantém o botão utilizável', async ({ page }) => {

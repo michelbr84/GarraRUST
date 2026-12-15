@@ -425,3 +425,136 @@ fn trocar_de_modo_refaz_o_vinculo_porque_a_politica_muda() {
     assert!(vista.qr.is_none(), "QR do modo antigo nao fica na tela");
     assert!(!vista.qr_expirou);
 }
+
+// ── Geração do processo de pareamento (#2091) ──────────────────────────────
+//
+// A casca lança um sidecar por pareamento e pode ter dois vivos ao mesmo
+// tempo: clicar em "Iniciar" de novo sobe o processo novo antes de o antigo
+// terminar. O vínculo é um só. Sem separar as linhas por processo, o `done`
+// ainda no buffer do antigo vincula o pareamento novo, e o fim do antigo é
+// lido como fim do corrente.
+
+#[test]
+fn evento_de_processo_antigo_nao_toca_o_pareamento_novo() {
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar_geracao(1);
+    v.aplicar_da_geracao(1, &qr(1)).unwrap();
+    // Reinício: o processo 2 já é o corrente e o 1 ainda despeja o buffer.
+    v.iniciar_geracao(2);
+    assert_eq!(
+        v.aplicar_da_geracao(1, &status("done")),
+        Err(RecusaVinculo::DeOutraGeracao),
+        "o done do processo antigo não pode concluir o pareamento novo"
+    );
+    assert_eq!(v.estado(), Estado::Pendente);
+    assert!(v.ativo(), "o pareamento novo segue em andamento");
+    assert_eq!(*v.fase(), FaseQr::Conectando);
+
+    v.aplicar_da_geracao(2, &status("done")).unwrap();
+    assert_eq!(v.estado(), Estado::Conectado);
+}
+
+#[test]
+fn falha_de_processo_antigo_nao_derruba_o_pareamento_novo() {
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar_geracao(1);
+    v.iniciar_geracao(2);
+    v.aplicar_da_geracao(2, &qr(1)).unwrap();
+    assert_eq!(
+        v.aplicar_da_geracao(
+            1,
+            &EventoNdjson::Error {
+                code: "bridge_crashed".to_owned(),
+                message: None,
+            }
+        ),
+        Err(RecusaVinculo::DeOutraGeracao)
+    );
+    assert!(v.ativo());
+    assert!(v.vista().qr.is_some(), "o QR do processo corrente fica");
+}
+
+#[test]
+fn processo_que_morre_sem_concluir_para_o_pareamento() {
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar_geracao(7);
+    v.aplicar_da_geracao(7, &qr(2)).unwrap();
+
+    assert!(v.encerrar(7), "o fim do processo corrente muda a vista");
+    let vista = v.vista();
+    assert!(!vista.ativo, "não há mais processo: nada está pareando");
+    assert!(
+        vista.qr.is_none(),
+        "QR de processo morto não fica desenhado"
+    );
+    assert!(!vista.qr_expirou);
+    assert_eq!(vista.estado, "pendente", "morrer não é vincular");
+    assert_ne!(vista.fase, "falhou", "sem `error` não há código de falha");
+    assert_ne!(vista.fase, "concluido");
+    assert_eq!(
+        v.aplicar_da_geracao(7, &status("done")),
+        Err(RecusaVinculo::NaoIniciado),
+        "linha que chega depois do fim do processo não vincula"
+    );
+}
+
+#[test]
+fn fim_de_processo_antigo_nao_para_o_pareamento_novo() {
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar_geracao(1);
+    v.iniciar_geracao(2);
+    v.aplicar_da_geracao(2, &qr(1)).unwrap();
+
+    assert!(!v.encerrar(1), "o fim do antigo não é o fim do corrente");
+    assert!(v.ativo());
+    assert!(v.vista().qr.is_some());
+    assert!(v.da_geracao(2));
+    assert!(!v.da_geracao(1));
+}
+
+#[test]
+fn fim_do_processo_depois_de_concluir_ou_cancelar_nao_muda_nada() {
+    // `done` e depois o processo sai: o vínculo continua concluído.
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar_geracao(3);
+    v.aplicar_da_geracao(3, &status("done")).unwrap();
+    let antes = v.clone();
+    assert!(!v.encerrar(3));
+    assert_eq!(v, antes);
+    assert_eq!(v.vista().fase, "concluido");
+
+    // Falha anunciada e depois o processo sai: o código de falha fica.
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar_geracao(4);
+    v.aplicar_da_geracao(
+        4,
+        &EventoNdjson::Error {
+            code: "qr_expired".to_owned(),
+            message: None,
+        },
+    )
+    .unwrap();
+    assert!(!v.encerrar(4));
+    assert_eq!(v.vista().codigo_falha.as_deref(), Some("qr_expired"));
+
+    // Cancelado pela pessoa: o fim do processo morto não é novidade.
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar_geracao(5);
+    v.cancelar();
+    assert!(!v.encerrar(5));
+}
+
+#[test]
+fn processo_que_morre_preserva_o_vinculo_ja_concluido() {
+    let mut v = Vinculo::novo(NUMERO, Modo::Proprio).unwrap();
+    v.iniciar_geracao(1);
+    v.aplicar_da_geracao(1, &status("done")).unwrap();
+    v.iniciar_geracao(2);
+    assert!(v.encerrar(2));
+    assert_eq!(
+        v.estado(),
+        Estado::Conectado,
+        "um novo pareamento que morre não desfaz o vínculo existente"
+    );
+    assert!(!v.ativo());
+}

@@ -129,11 +129,14 @@ pub fn run() {
             setup::setup_nuvem_retorno,
             setup::setup_nuvem_vincular,
             setup::setup_nuvem_cancelar,
+            setup::setup_nuvem_desconectar,
             setup::setup_nuvem_login,
             // #2091 (S08): picker e resumo da etapa de canais, sem rede.
             setup::setup_canais_opcoes,
             setup::setup_canais_resumo,
             setup::setup_canais_verificar_telegram,
+            // #2091 (S28): estado da associacao persistida ao abrir a etapa.
+            setup::setup_canais_associacao_estado,
             // #2092 (S09): convite/validacao do teste de conversa real.
             setup::setup_conversa_convidar,
             setup::setup_conversa_validar,

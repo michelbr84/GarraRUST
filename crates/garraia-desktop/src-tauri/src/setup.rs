@@ -26,6 +26,7 @@ use garraia_config::ConfigLoader;
 use garraia_desktop_core::instalacao::canais;
 use garraia_desktop_core::instalacao::canais_pareamento;
 use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa};
+use garraia_desktop_core::instalacao::canais_vista::{EstadoDaAssociacao, estado_da_associacao};
 use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
 };
@@ -391,6 +392,15 @@ pub fn setup_nuvem_cancelar() -> Vista {
     com_sessao(|sessao| sessao.cancelar())
 }
 
+/// Logout / troca de conta do Garra Cloud (#2090).
+///
+/// Encerra a conexão e invalida um login pendente: o retorno do navegador que
+/// chegar depois é descartado e a tela volta a "desconectado".
+#[tauri::command]
+pub fn setup_nuvem_desconectar() -> Vista {
+    com_sessao(|sessao| sessao.desconectar())
+}
+
 /// Prazo do retorno do navegador. Curto o bastante para o usuário ver a falha
 /// e recomeçar; longo o bastante para senha, 2FA e troca de conta.
 const PRAZO_LOGIN: std::time::Duration = std::time::Duration::from_secs(300);
@@ -536,6 +546,22 @@ pub async fn setup_canais_verificar_telegram(token: String) -> Result<BotDoToken
             usuario: bot.usuario,
         })
         .map_err(|e| e.to_string())
+}
+
+/// Estado da associação do Telegram **já persistida** (#2091, S28).
+///
+/// A tela abre sabendo se já há dono — sem parear de novo e sem herdar acesso
+/// de documento ilegível: `recomecar` (com motivo) manda refazer o pareamento.
+/// Só leitura: não grava, não abre canal, não devolve o código (que nunca vai
+/// ao disco).
+#[tauri::command]
+pub fn setup_canais_associacao_estado() -> EstadoDaAssociacao {
+    associacao_estado_em(&dir_do_produto())
+}
+
+/// Versão testável sem subir o Tauri: recebe o diretório em vez de resolvê-lo.
+pub fn associacao_estado_em(dir: &Path) -> EstadoDaAssociacao {
+    estado_da_associacao(dir)
 }
 
 // ── Teste de conversa (#2092, S09) ──────────────────────────────────────────
@@ -691,6 +717,10 @@ const EVENTO_WA_FIM: &str = "setup://wa-fim";
 pub struct SetupState {
     pareamento: std::sync::Mutex<Option<tauri_plugin_shell::process::CommandChild>>,
     vinculo: std::sync::Mutex<Option<canais_pareamento::Vinculo>>,
+    /// Numero do ultimo sidecar de pareamento lancado. Dois processos podem
+    /// coexistir (o "Iniciar" de novo sobe o novo antes de o antigo sair); o
+    /// vinculo so aceita linhas e fim da geracao corrente.
+    geracao: std::sync::atomic::AtomicU64,
 }
 
 /// Só a janela do Setup pareia: no Tauri v2 todo comando do app vale para
@@ -751,30 +781,41 @@ pub async fn setup_canais_whatsapp_iniciar(
     #[cfg(windows)]
     crate::gateway::contain_in_kill_on_close_job(&child);
 
-    vinculo.iniciar();
     let pid = child.pid();
-    let vista = {
+    let (vista, geracao) = {
         let st = app.state::<SetupState>();
         let mut proc = st.pareamento.lock().unwrap_or_else(|e| e.into_inner());
+        // Contador proprio, e nao o pid: o sistema reaproveita pid. Sorteado
+        // com o lock do processo na mao, que fica preso ate o vinculo ser
+        // gravado: a ordem do contador e a ordem em que os processos viram o
+        // corrente, mesmo com dois `iniciar` concorrentes.
+        let geracao = st
+            .geracao
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        vinculo.iniciar_geracao(geracao);
         if let Some(antigo) = proc.replace(child) {
             let _ = antigo.kill();
         }
         let mut vg = st.vinculo.lock().unwrap_or_else(|e| e.into_inner());
         // Reparear o MESMO número preserva o vínculo já concluído até um novo
         // `done` confirmar; trocar de número começa um vínculo novo.
-        let mesmo_numero = vg.as_ref().is_some_and(|a| a.numero() == vinculo.numero());
-        if mesmo_numero {
-            let atual = vg.as_mut().expect("checado acima");
-            // Trocar de modo com o mesmo número não preserva o vínculo: muda a
-            // política de acesso que o acompanha. `trocar_modo` é quem decide.
-            atual.trocar_modo(vinculo.modo());
-            atual.iniciar();
-            atual.vista()
-        } else {
-            let vista = vinculo.vista();
-            *vg = Some(vinculo);
-            vista
-        }
+        let vista = match vg.as_mut() {
+            Some(atual) if atual.numero() == vinculo.numero() => {
+                // Trocar de modo com o mesmo número não preserva o vínculo:
+                // muda a política de acesso que o acompanha. `trocar_modo` é
+                // quem decide.
+                atual.trocar_modo(vinculo.modo());
+                atual.iniciar_geracao(geracao);
+                atual.vista()
+            }
+            _ => {
+                let vista = vinculo.vista();
+                *vg = Some(vinculo);
+                vista
+            }
+        };
+        (vista, geracao)
     };
 
     let app_ev = app.clone();
@@ -800,9 +841,10 @@ pub async fn setup_canais_whatsapp_iniciar(
                         let snapshot = {
                             let mut vg = st.vinculo.lock().unwrap_or_else(|e| e.into_inner());
                             match vg.as_mut() {
-                                Some(v) => match v.aplicar(&evento) {
+                                Some(v) => match v.aplicar_da_geracao(geracao, &evento) {
                                     Ok(()) => Some(v.vista()),
-                                    // Evento atrasado/canal pulado: sem efeito.
+                                    // Evento atrasado, de processo antigo ou
+                                    // de canal pulado: sem efeito.
                                     Err(_) => None,
                                 },
                                 None => None,
@@ -814,11 +856,32 @@ pub async fn setup_canais_whatsapp_iniciar(
                     }
                 }
                 tauri_plugin_shell::process::CommandEvent::Terminated(payload) => {
-                    let _ = app_ev.emit(EVENTO_WA_FIM, payload.code);
                     let st = app_ev.state::<SetupState>();
-                    let mut proc = st.pareamento.lock().unwrap_or_else(|e| e.into_inner());
-                    if proc.as_ref().map(|c| c.pid()) == Some(pid) {
-                        *proc = None;
+                    {
+                        let mut proc = st.pareamento.lock().unwrap_or_else(|e| e.into_inner());
+                        if proc.as_ref().map(|c| c.pid()) == Some(pid) {
+                            *proc = None;
+                        }
+                    }
+                    // So o fim do processo CORRENTE interessa a tela: o de um
+                    // processo substituido chegaria com o novo ainda vivo. E
+                    // quem morre sem `done` nem `error` para o pareamento no
+                    // vinculo — senao `setup_canais_whatsapp_estado` seguiria
+                    // dizendo `ativo` para um processo que nao existe.
+                    let (corrente, parou) = {
+                        let mut vg = st.vinculo.lock().unwrap_or_else(|e| e.into_inner());
+                        match vg.as_mut() {
+                            Some(v) if v.da_geracao(geracao) => {
+                                (true, v.encerrar(geracao).then(|| v.vista()))
+                            }
+                            _ => (false, None),
+                        }
+                    };
+                    if let Some(vista) = parou {
+                        let _ = app_ev.emit(EVENTO_WA_ESTADO, vista);
+                    }
+                    if corrente {
+                        let _ = app_ev.emit(EVENTO_WA_FIM, payload.code);
                     }
                     break;
                 }
