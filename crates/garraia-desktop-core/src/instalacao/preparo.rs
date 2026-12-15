@@ -249,12 +249,21 @@ fn nome_unico() -> String {
 }
 
 fn criar_dir_privado(dir: &Path) -> Result<(), ErroPreparo> {
-    let mut construtor = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        construtor.mode(0o700);
-    }
+    // `mut` só existe no ramo unix, onde `.mode()` exige `&mut self`; construir
+    // o valor em blocos cfg evita `unused_mut` no Windows (clippy `-D warnings`).
+    let construtor = {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            let mut c = std::fs::DirBuilder::new();
+            c.mode(0o700);
+            c
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::DirBuilder::new()
+        }
+    };
     construtor
         .create(dir)
         .map_err(|e| ErroPreparo::Encenacao(format!("{}: {e}", dir.display())))
