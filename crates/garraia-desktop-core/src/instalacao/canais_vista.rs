@@ -164,6 +164,69 @@ pub fn validacao_de_telegram(id_do_token: i64, status: u16, corpo: &str) -> Vali
     }
 }
 
+/// O que a etapa do Telegram mostra ao abrir, a partir do que está no disco.
+///
+/// A casca **não** decide se o documento vale: `estado_da_associacao` só
+/// devolve `associado` depois de [`super::canais_persistencia::ler_associacao`]
+/// aceitar o esquema fechado; qualquer dúvida é `recomecar`, com motivo, e a
+/// tela refaz o pareamento. Documento ilegível nunca herda acesso.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "estado", rename_all = "snake_case")]
+pub enum EstadoDaAssociacao {
+    /// Não há documento: primeiro pareamento.
+    PrimeiroPareamento,
+    /// Documento válido: já existe dono autorizado.
+    Associado {
+        bot_usuario: String,
+        dono_usuario_id: i64,
+    },
+    /// O documento existe mas não é confiável: refazer o pareamento.
+    Recomecar { motivo: &'static str },
+}
+
+/// Lê a associação persistida e traduz para a tela.
+///
+/// `Ok(None)` da persistência é primeiro pareamento, não erro. Os motivos de
+/// recusa são códigos estáveis (`documento_invalido`, `versao_desconhecida`,
+/// `de_outro_bot`, `falha_de_disco`); a tela hoje mostra a mesma frase para
+/// todos e não compara texto.
+pub fn estado_da_associacao(config_dir: &std::path::Path) -> EstadoDaAssociacao {
+    use super::canais_persistencia::{ErroAssociacaoDisco, ler_associacao};
+
+    match ler_associacao(config_dir) {
+        Ok(None) => EstadoDaAssociacao::PrimeiroPareamento,
+        Ok(Some(associacao)) => match associacao.dono() {
+            // Sem dono a persistência não gravaria; se um documento assim
+            // chegasse aqui, o estado não pode ser "associado".
+            None => EstadoDaAssociacao::Recomecar {
+                motivo: "documento_invalido",
+            },
+            Some(dono) => EstadoDaAssociacao::Associado {
+                bot_usuario: associacao.bot().usuario.clone(),
+                dono_usuario_id: dono.usuario_id,
+            },
+        },
+        Err(ErroAssociacaoDisco::VersaoDesconhecida) => EstadoDaAssociacao::Recomecar {
+            motivo: "versao_desconhecida",
+        },
+        Err(ErroAssociacaoDisco::DocumentoInvalido) => EstadoDaAssociacao::Recomecar {
+            motivo: "documento_invalido",
+        },
+        Err(ErroAssociacaoDisco::SemDono) => EstadoDaAssociacao::Recomecar {
+            motivo: "documento_invalido",
+        },
+        // `ler_associacao` nao confere o bot (quem confere e
+        // `associacao_do_bot`, #2247); se um dia conferir, dono de outro bot
+        // e pareamento novo, nunca "associado".
+        Err(ErroAssociacaoDisco::DeOutroBot) => EstadoDaAssociacao::Recomecar {
+            motivo: "de_outro_bot",
+        },
+        Err(ErroAssociacaoDisco::Io(_)) => EstadoDaAssociacao::Recomecar {
+            motivo: "falha_de_disco",
+        },
+    }
+}
+
 /// Codigo estavel do erro de associacao do Telegram (#2091, S08).
 ///
 /// A tela escolhe a mensagem no idioma do assistente a partir daqui; o texto

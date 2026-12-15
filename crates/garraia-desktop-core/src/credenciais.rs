@@ -32,6 +32,10 @@ pub enum CampoCredencial {
     CanalBot,
     /// Material de sessao de canal que exige reconexao (ex.: WhatsApp).
     CanalSessao,
+    /// Sessao autorizada do Garra Cloud (conta, instancia, modelos, validade).
+    /// Nao guarda `state`, desafio nem token de login: ver
+    /// [`crate::instalacao::nuvem_persistencia`].
+    NuvemSessao,
 }
 
 impl CampoCredencial {
@@ -40,6 +44,7 @@ impl CampoCredencial {
             CampoCredencial::ProvedorApi => "provedor_api",
             CampoCredencial::CanalBot => "canal_bot",
             CampoCredencial::CanalSessao => "canal_sessao",
+            CampoCredencial::NuvemSessao => "nuvem_sessao",
         }
     }
 }
