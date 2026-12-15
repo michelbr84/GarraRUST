@@ -188,7 +188,8 @@ pub enum EstadoDaAssociacao {
 ///
 /// `Ok(None)` da persistência é primeiro pareamento, não erro. Os motivos de
 /// recusa são códigos estáveis (`documento_invalido`, `versao_desconhecida`,
-/// `falha_de_disco`); a tela traduz, não compara texto.
+/// `de_outro_bot`, `falha_de_disco`); a tela hoje mostra a mesma frase para
+/// todos e não compara texto.
 pub fn estado_da_associacao(config_dir: &std::path::Path) -> EstadoDaAssociacao {
     use super::canais_persistencia::{ErroAssociacaoDisco, ler_associacao};
 
@@ -213,6 +214,12 @@ pub fn estado_da_associacao(config_dir: &std::path::Path) -> EstadoDaAssociacao 
         },
         Err(ErroAssociacaoDisco::SemDono) => EstadoDaAssociacao::Recomecar {
             motivo: "documento_invalido",
+        },
+        // `ler_associacao` nao confere o bot (quem confere e
+        // `associacao_do_bot`, #2247); se um dia conferir, dono de outro bot
+        // e pareamento novo, nunca "associado".
+        Err(ErroAssociacaoDisco::DeOutroBot) => EstadoDaAssociacao::Recomecar {
+            motivo: "de_outro_bot",
         },
         Err(ErroAssociacaoDisco::Io(_)) => EstadoDaAssociacao::Recomecar {
             motivo: "falha_de_disco",
