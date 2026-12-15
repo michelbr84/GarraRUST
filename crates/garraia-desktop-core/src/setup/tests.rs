@@ -1402,3 +1402,27 @@ fn reteste_com_evidencia_nova_atualiza_etapa_ja_validada() {
     );
     assert_eq!(s.estado(Etapa::TesteConversa), EstadoEtapa::Validado);
 }
+
+#[cfg(unix)]
+#[test]
+fn documento_gravado_nasce_legivel_so_pelo_dono() {
+    use std::os::unix::fs::PermissionsExt;
+    // Checkpoint, escolhas, selo, vinculo e evidencia passam pela mesma
+    // gravacao atomica; vinculo e evidencia guardam o telefone do dono.
+    let dir = std::env::temp_dir().join(format!(
+        "garra-setup-modo-0600-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).expect("dir de teste");
+    super::gravar_bytes_atomico(&dir, "doc.json", b"{}", 1).expect("gravar");
+    let modo = std::fs::metadata(dir.join("doc.json"))
+        .expect("metadata")
+        .permissions()
+        .mode();
+    assert_eq!(modo & 0o777, 0o600, "modo {modo:o}");
+    std::fs::remove_dir_all(&dir).ok();
+}

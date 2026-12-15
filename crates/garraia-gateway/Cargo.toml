@@ -18,6 +18,9 @@ garraia-agents = { workspace = true, features = ["mcp"] }
 # #1612: o núcleo one-shot de `garra_ask`, compartilhado com a CLI. O gateway
 # não pode depender de `garraia` (a CLI), por isso o núcleo mora em `garraia-ask`.
 garraia-ask = { workspace = true }
+# #2092: o observador do teste de conversa do Setup. A crate e minimo de
+# dependencias (ADR 0021) e ja esta no workspace; aqui so a costura do turno.
+garraia-desktop-core = { workspace = true }
 # ADR 0020 (epic #1124): o registry de dispositivos que alimenta as tools
 # device_list/read/execute. Sem adapter registrado, fica vazio (#1128 liga
 # o boot de adapters via config). As features de transporte (`mqtt`,

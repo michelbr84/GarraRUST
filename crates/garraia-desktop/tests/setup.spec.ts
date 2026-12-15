@@ -1299,3 +1299,152 @@ test('trocar de idioma repinta o erro do WhatsApp em vez de apaga-lo', async ({ 
     'Enter the WhatsApp number before pairing.',
   );
 });
+
+test.describe('#2092 — teste de conversa na tela', () => {
+  const ID = 'garra-setup-0123456789abcdef0123456789abcdef';
+
+  function checkpointComTesteValidado(estado = 'validado') {
+    return {
+      versao: 1,
+      intencao: 'instalar',
+      etapas: { teste_conversa: estado },
+      concluido: false,
+      versao_programa: '0.6.0',
+    };
+  }
+
+  test('iniciar o teste mostra o identificador do convite e habilita a validacao', async ({ page }) => {
+    await comPicker(page, {
+      setup_conversa_convidar: [{ id: ID, emitido_em: 1765000000 }],
+    });
+
+    await expect(page.getByTestId('btn-teste-validar')).toBeDisabled();
+
+    await page.getByTestId('btn-teste-convidar').click();
+
+    await expect(page.getByTestId('teste-convite')).toBeVisible();
+    await expect(page.getByTestId('teste-mensagem')).toHaveText(ID);
+    await expect(page.getByTestId('btn-teste-convidar')).toBeEnabled();
+    await expect(page.getByTestId('btn-teste-validar')).toBeEnabled();
+    await expect(page.getByTestId('teste-erro')).toBeHidden();
+
+    const invokes = await page.evaluate(
+      () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+    );
+    expect(invokes.filter((i) => i.cmd === 'setup_conversa_convidar')).toHaveLength(1);
+    // O identificador aparece UMA vez: a tela nao o repete em outro rotulo.
+    const corpo = await page.locator('body').innerText();
+    expect(corpo.split(ID).length - 1).toBe(1);
+  });
+
+  test('falha ao emitir o convite pede nova tentativa e mantem a validacao desabilitada', async ({ page }) => {
+    await comPicker(page, {
+      setup_conversa_convidar: [
+        { __rejeitar: 'o Setup nao escolheu canal externo; use o chat do app' },
+      ],
+    });
+
+    await page.getByTestId('btn-teste-convidar').click();
+
+    await expect(page.getByTestId('teste-erro')).toBeVisible();
+    await expect(page.getByTestId('teste-erro')).toContainText('canal externo');
+    await expect(page.getByTestId('btn-teste-convidar')).toBeEnabled();
+    await expect(page.getByTestId('btn-teste-validar')).toBeDisabled();
+    await expect(page.getByTestId('teste-convite')).toBeHidden();
+  });
+
+  test('conversa validada mostra o canal provado e a etapa do checkpoint', async ({ page }) => {
+    await comPicker(page, {
+      setup_conversa_convidar: [{ id: ID, emitido_em: 1765000000 }],
+      setup_conversa_validar: [
+        { canal: 'whatsapp', checkpoint: checkpointComTesteValidado() },
+      ],
+    });
+
+    await page.getByTestId('btn-teste-convidar').click();
+    await page.getByTestId('btn-teste-validar').click();
+
+    await expect(page.getByTestId('teste-resultado')).toBeVisible();
+    await expect(page.getByTestId('teste-canal')).toHaveText('WhatsApp');
+    await expect(page.getByTestId('teste-etapa')).toHaveText('Teste de conversa validado');
+    await expect(page.getByTestId('teste-erro')).toBeHidden();
+    await expect(page.getByTestId('btn-teste-validar')).toBeEnabled();
+
+    const invokes = await page.evaluate(
+      () => (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> }).__invokes,
+    );
+    // Nenhum fato vem da tela: o invoke de validar nao carrega chat nem desfecho.
+    const validar = invokes.filter((i) => i.cmd === 'setup_conversa_validar');
+    expect(validar).toHaveLength(1);
+    expect(validar[0].args).toBeUndefined();
+    expect(invokes.filter((i) => i.cmd === 'setup_conversa_convidar')).toHaveLength(1);
+  });
+
+  test('recusa do teste mostra o motivo e nao finge aprovacao', async ({ page }) => {
+    await comPicker(page, {
+      setup_conversa_convidar: [{ id: ID, emitido_em: 1765000000 }],
+      setup_conversa_validar: [
+        { __rejeitar: 'teste de conversa nao provado: canal da resposta nao confere' },
+      ],
+    });
+
+    await page.getByTestId('btn-teste-convidar').click();
+    await page.getByTestId('btn-teste-validar').click();
+
+    await expect(page.getByTestId('teste-erro')).toBeVisible();
+    await expect(page.getByTestId('teste-erro')).toContainText('nao confere');
+    await expect(page.getByTestId('teste-resultado')).toBeHidden();
+    await expect(page.getByTestId('btn-teste-validar')).toBeEnabled();
+    const corpo = await page.locator('body').innerText();
+    expect(corpo).not.toContain('Teste de conversa validado');
+  });
+
+  test('resposta sem a etapa validada no checkpoint nao aparece como aprovacao', async ({ page }) => {
+    await comPicker(page, {
+      setup_conversa_convidar: [{ id: ID, emitido_em: 1765000000 }],
+      setup_conversa_validar: [
+        { canal: 'whatsapp', checkpoint: checkpointComTesteValidado('falhou') },
+      ],
+    });
+
+    await page.getByTestId('btn-teste-convidar').click();
+    await page.getByTestId('btn-teste-validar').click();
+
+    await expect(page.getByTestId('teste-erro')).toBeVisible();
+    await expect(page.getByTestId('teste-erro')).toContainText('não está validada');
+    await expect(page.getByTestId('teste-resultado')).toBeHidden();
+    const corpo = await page.locator('body').innerText();
+    expect(corpo).not.toContain('Teste de conversa validado');
+  });
+
+  test('durante a validacao os botoes ficam desabilitados e o status visivel', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(
+      (cfg: unknown) => {
+        (window as unknown as { __cfg: unknown }).__cfg = cfg;
+      },
+      {
+        delayMs: 1200,
+        porComando: {
+          setup_conversa_convidar: [{ id: ID, emitido_em: 1765000000 }],
+          setup_conversa_validar: [
+            { canal: 'telegram', checkpoint: checkpointComTesteValidado() },
+          ],
+        },
+      },
+    );
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('btn-teste-convidar').click();
+    await expect(page.getByTestId('teste-convite')).toBeVisible();
+
+    await page.getByTestId('btn-teste-validar').click();
+    await expect(page.getByTestId('teste-status')).toBeVisible();
+    await expect(page.getByTestId('btn-teste-validar')).toBeDisabled();
+    await expect(page.getByTestId('btn-teste-convidar')).toBeDisabled();
+
+    await expect(page.getByTestId('teste-canal')).toHaveText('Telegram');
+    await expect(page.getByTestId('teste-status')).toBeHidden();
+    await expect(page.getByTestId('btn-teste-convidar')).toBeEnabled();
+  });
+});

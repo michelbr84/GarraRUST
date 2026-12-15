@@ -1044,6 +1044,23 @@ impl Situacao {
         }
     }
 
+    /// Reconstrói a situação a partir de um vínculo **já verificado** e
+    /// persistido pelo Setup (#2092, item 1 da revisão da #2199).
+    ///
+    /// A fonte é o arquivo que a casca grava depois do `done` do pareamento do
+    /// WhatsApp ou do `/start` do dono do Telegram — nunca a tela. Só Telegram
+    /// e WhatsApp têm vínculo próprio; canal desconhecido ou chat que não é
+    /// identificador devolve `None`, e sem vínculo não há chat autorizado.
+    #[must_use]
+    pub fn de_vinculo(canal: &str, chat: &str) -> Option<Self> {
+        let canal = canal.trim();
+        if canal != TELEGRAM && canal != WHATSAPP {
+            return None;
+        }
+        let mut situacao = Self::escolhido(canal);
+        situacao.vincular(chat).then_some(situacao)
+    }
+
     /// Aceita a prova de conversa. Só vale fechada, deste canal e do chat
     /// vinculado; devolve se aprovou.
     #[must_use]

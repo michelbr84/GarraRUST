@@ -277,3 +277,41 @@ fn garra_cloud_nao_sobe_ponte_local() {
     assert!(inicia_ponte_local(Executor::Local));
     assert!(!inicia_ponte_local(Executor::Nuvem));
 }
+
+// ---------------------------------------------------------------------------
+// Vínculo persistido (#2092, item 1 da revisão da #2199)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn de_vinculo_reconstroi_o_chat_do_pareamento() {
+    let sit = Situacao::de_vinculo(WHATSAPP, "5531999998888").expect("pareamento vale");
+    assert_eq!(sit.canal(), WHATSAPP);
+    assert_eq!(sit.chat_vinculado(), Some("5531999998888"));
+    assert_eq!(sit.estado(), Estado::Conectado);
+}
+
+#[test]
+fn de_vinculo_aceita_o_dono_do_telegram() {
+    // O vínculo do Telegram é o dono verificado; o arquivo persistido não
+    // passa pela tela nem pelo `conectar` (que é só do WhatsApp).
+    let sit = Situacao::de_vinculo(TELEGRAM, "123456789").expect("dono persistido vale");
+    assert_eq!(sit.canal(), TELEGRAM);
+    assert_eq!(sit.chat_vinculado(), Some("123456789"));
+    assert_eq!(sit.estado(), Estado::Conectado);
+}
+
+#[test]
+fn de_vinculo_recusa_canal_desconhecido_ou_chat_vazio() {
+    for canal in ["", " ", "discord", "chat_local"] {
+        assert!(
+            Situacao::de_vinculo(canal, "5531999998888").is_none(),
+            "{canal:?} nao tem vinculo"
+        );
+    }
+    for chat in ["", "   "] {
+        assert!(
+            Situacao::de_vinculo(WHATSAPP, chat).is_none(),
+            "chat vazio nao e vinculo"
+        );
+    }
+}

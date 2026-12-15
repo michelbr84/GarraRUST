@@ -485,3 +485,75 @@ fn resposta_em_outro_chat_do_vinculo_e_recusada() {
         })
     );
 }
+
+// ---------------------------------------------------------------------------
+// Contexto a partir do vinculo PERSISTIDO (#2092, item 1 da revisao da #2199)
+// ---------------------------------------------------------------------------
+
+fn vinculo_gravado(canal: Canal, chat: &str) -> crate::setup::VinculoGravado {
+    crate::setup::VinculoGravado::novo(canal, chat).expect("vinculo de teste valido")
+}
+
+#[test]
+fn contexto_do_vinculo_persistido_usa_o_chat_do_pareamento() {
+    let v = vinculo_gravado(Canal::Whatsapp, "5531999998888");
+    let ctx = contexto_para_teste_do_vinculo_gravado(
+        &escolhas_com(Canal::Whatsapp),
+        &v,
+        "inst-1",
+        "0.6.0",
+        1_000,
+    )
+    .expect("vinculo persistido vale como fonte do chat");
+    assert_eq!(ctx.chat, "5531999998888");
+    assert_eq!(ctx.canal, Canal::Whatsapp);
+}
+
+#[test]
+fn contexto_do_vinculo_persistido_de_ambos_usa_o_canal_do_vinculo() {
+    // `Ambos` nao tem vinculo proprio: quem diz o canal e o arquivo.
+    let v = vinculo_gravado(Canal::Whatsapp, "5531999998888");
+    let ctx = contexto_para_teste_do_vinculo_gravado(
+        &escolhas_com(Canal::Ambos),
+        &v,
+        "inst-1",
+        "0.6.0",
+        1_000,
+    )
+    .expect("vinculo de um dos canais de Ambos vale");
+    assert_eq!(ctx.canal, Canal::Whatsapp);
+    assert_eq!(ctx.chat, "5531999998888");
+}
+
+#[test]
+fn vinculo_persistido_de_outro_canal_nao_produz_contexto() {
+    let v = vinculo_gravado(Canal::Whatsapp, "5531999998888");
+    assert_eq!(
+        contexto_para_teste_do_vinculo_gravado(
+            &escolhas_com(Canal::Telegram),
+            &v,
+            "inst-1",
+            "0.6.0",
+            1_000
+        ),
+        Err(Recusa::VinculoDeOutroCanal {
+            esperado: Canal::Telegram,
+            recebido: "whatsapp".to_string(),
+        })
+    );
+}
+
+#[test]
+fn vinculo_persistido_de_canal_pulado_nao_produz_contexto() {
+    let v = vinculo_gravado(Canal::Whatsapp, "5531999998888");
+    assert_eq!(
+        contexto_para_teste_do_vinculo_gravado(
+            &escolhas_com(Canal::Nenhum),
+            &v,
+            "inst-1",
+            "0.6.0",
+            1_000
+        ),
+        Err(Recusa::SemCanal)
+    );
+}
