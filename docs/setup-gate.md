@@ -153,7 +153,7 @@ python3 scripts/release/setup_evidence_report.py \
   --commit <sha40> \
   --matriz release-setup/matriz-v0.6.0.json \
   --artefatos release-setup/artefatos \
-  --saida evidencias-brutos/windows-instalacao.json \
+  --saida relatorios-do-setup/v0.6.0/windows-instalacao.json \
   --tipo instalacao-limpa --plataforma windows --status success \
   --artefato Garra_0.6.0_x64-setup.exe \
   --detalhe "VM limpa Windows 11 23H2; wizard completo"
@@ -175,21 +175,54 @@ inexistente).
 Depois, `setup_evidence.py` compõe `evidencias-<versao>.json` a partir desses
 relatórios medindo o sha256 dos pacotes no staging encenado.
 
+### Onde os relatórios vivem
+
+Um relatório carrega `commit`, que é o commit **testado** — e o checkout da
+release roda exatamente nesse commit. Nenhum commit pode conter o seu próprio
+SHA, então um diretório versionado no commit do tag nunca satisfaz
+`--commit $SHA`: o gerador recusaria toda entrada. Por isso os relatórios
+ficam no ref dedicado **`evidencias/setup`**, um diretório por versão
+(`v0.6.0/`), e entram no run só como cópia de trabalho:
+
+- o passo *Buscar relatorios do Setup (v0.6.0+)* faz
+  `git fetch --depth=1 origin refs/heads/evidencias/setup` e
+  `git restore --source=… --worktree -- relatorios-do-setup`, sem mover
+  `github.sha` nem tocar no histórico da release;
+- o gerador lê `--relatorios "relatorios-do-setup/v${VERSION}"`.
+
+Ref ausente aborta o job no `git fetch` (rc 128); ref sem
+`relatorios-do-setup/` aborta no `git restore` (rc 1). Ref com esse diretório
+mas sem o da versão (`v<versao>/`) passa pelo `git restore` e reprova no passo
+seguinte: o gerador sai com rc 2 ("diretorio de relatorios ... nao existe",
+falta de ambiente). Nos três casos o corte reprova em vez de gerar conjunto
+parcial. O
+ref guarda apenas os relatórios do candidato corrente; relatório de outro
+commit continua sendo recusado pelo gerador.
+
+**O ref `evidencias/setup` é raiz de confiança e precisa de proteção antes do
+primeiro tag `>= 0.6.0`.** O relatório prova *qual commit* foi testado, não
+*quem* testou: quem consegue dar push direto nesse ref consegue publicar um
+JSON citando o SHA do candidato e aprovar o portão. Enquanto o ref não existe
+o corte falha fechado; ao criá-lo, o dono do repositório precisa aplicar um
+ruleset (push restrito, ou PR com revisão obrigatória) — é configuração do
+GitHub, fora do alcance deste repositório, e nenhum teste daqui a verifica.
+
 ## Estado da implementação
 
-O portão, o gerador do manifesto, o staging e o dispatch de staging (input
+O portão, o gerador do manifesto, o staging, o dispatch de staging (input
 `publish` desmarcado por padrão: constrói e roda o portão sem criar tag nem
 Release) estão na `main` e cobertos por `scripts/release/tests`. A geração de
 evidências (`setup_evidence.py`) e o emissor de relatórios
 (`setup_evidence_report.py`) também estão entregues com testes.
 
-**Bloqueio conhecido da 0.6.0, não resolvido aqui:** o run lê a evidência de
-`release-setup/evidencias-<versao>.json` e exige `commit` igual ao SHA do próprio
-commit do tag — um arquivo versionado nesse commit não pode carregar o SHA dele
-mesmo. O `setup_evidence.py` compõe esse arquivo dentro do run, mas nenhum passo
-do `release.yml` o chama ainda, e a evidência física (assinatura Windows/Apple,
-instalação em máquina limpa e upgrade real em cada plataforma) não existe.
-Enquanto isso, o passo do manifesto derruba staging e publicação antes do
-portão — por desenho. Registro e opções:
-[#2096](https://github.com/michelbr84/GarraRUST/issues/2096#issuecomment-7676172319).
-Nenhuma tag ou publicação é autorizada por este documento.
+Com esta PR, o `release.yml` executa, para versões `>= 0.6.0`, staging dos
+pacotes → busca dos relatórios reais no ref `evidencias/setup` → geração de
+`release-setup/evidencias-<versao>.json` a partir deles → manifesto → portão,
+nessa ordem e antes da publicação. Um teste de fiação lê o próprio workflow e
+reprova passo ausente, caminho divergente do consumido pelo manifesto, ordem
+trocada e falha engolida.
+
+O que **não** está entregue é a evidência física (assinatura Windows/Apple,
+instalação em máquina limpa e upgrade real em cada plataforma): sem esses
+relatórios no ref `evidencias/setup` o gerador reprova e a 0.6.0 não publica —
+por desenho. Nenhuma tag ou publicação é autorizada por este documento.

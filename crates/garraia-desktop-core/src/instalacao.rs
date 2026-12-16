@@ -496,10 +496,18 @@ pub mod hardware;
 pub mod macos_dmg;
 pub mod modelo_local;
 pub mod nuvem;
+pub mod nuvem_canais;
+#[cfg(test)]
+mod nuvem_canais_tests;
 pub mod nuvem_fluxo;
 pub mod nuvem_login;
 pub mod nuvem_persistencia;
+pub mod nuvem_restauracao;
+#[cfg(test)]
+mod nuvem_restauracao_tests;
 pub mod nuvem_sessao;
+#[cfg(test)]
+mod nuvem_sessao_decide_tests;
 #[cfg(test)]
 mod nuvem_sessao_tests;
 pub mod nuvem_vista;

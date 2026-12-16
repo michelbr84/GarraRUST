@@ -1,172 +1,342 @@
-//! #2090 (S07/S26): a sessão em memória não deixa uma segunda conta — nem a
-//! mesma conta em outra instância — substituir a conexão sem gesto explícito.
+//! Sessão Cloud conectada ↔ cofre (#2090, S07/S29).
 //!
-//! A decisão é a mesma de [`super::nuvem_persistencia::decidir`]; aqui se prova
-//! que ela vale também para a sessão que a tela desenha: recusa não vincula
-//! nada, não perde a conexão anterior e não cria caminho de "conectado".
+//! O que os testes travam:
+//!
+//! 1. só sessão **provada** (estado `Conectada`) vira sessão persistida — pedido
+//!    em andamento ou conta apenas autorizada não sobrescreve o cofre;
+//! 2. o que foi gravado é exatamente o autorizado pelo serviço (contrato,
+//!    conta, instância, modelos) com o prazo da conexão, e a releitura o
+//!    devolve como `Ativa`;
+//! 3. logout apaga a sessão do cofre, e um cofre indisponível não deixa a
+//!    memória conectada nem finge que o logout persistiu.
 
-use super::nuvem::{Autorizacao, Estado};
-use super::nuvem_persistencia::Intencao;
+use std::collections::BTreeMap;
+
+use super::nuvem::{Autorizacao, CONTRATO, Estado, VALIDADE_SEGUNDOS};
+use super::nuvem_persistencia::{ErroSessao, EstadoSessao, SessaoPersistida, ler};
 use super::nuvem_sessao::Sessao;
+use crate::credenciais::{Alvo, CampoCredencial, Cofre, ErroCofre, EstadoCofre, Segredo};
 
 const BASE: &str = "https://garra.cloud";
-const STATE: &str = "st-abc123";
-const DESAFIO: &str = "challenge-de-prova";
+const STATE: &str = "st-sessao-1";
+const DESAFIO: &str = "desafio-de-prova";
 const AGORA: u64 = 1_800_000_000;
 const MODELO: &str = "garra-cloud-mini";
+const INSTANCIA: &str = "inst-01";
+const CONTA: &str = "conta@teste.invalid";
 
-fn autorizacao(conta: &str, instancia: &str) -> Autorizacao {
+#[derive(Default)]
+struct CofreEmMemoria {
+    estado: Option<EstadoCofre>,
+    valores: BTreeMap<String, String>,
+}
+
+impl CofreEmMemoria {
+    fn disponivel() -> Self {
+        Self {
+            estado: None,
+            valores: BTreeMap::new(),
+        }
+    }
+
+    fn com(estado: EstadoCofre) -> Self {
+        Self {
+            estado: Some(estado),
+            valores: BTreeMap::new(),
+        }
+    }
+
+    fn bruto(&self) -> Option<&String> {
+        self.valores
+            .get(&Alvo::new("garra-cloud", CampoCredencial::NuvemSessao).chave())
+    }
+}
+
+impl Cofre for CofreEmMemoria {
+    fn estado(&self) -> EstadoCofre {
+        self.estado.unwrap_or(EstadoCofre::Disponivel)
+    }
+
+    fn ler(&self, alvo: &Alvo) -> Result<Option<Segredo>, ErroCofre> {
+        if self.estado() != EstadoCofre::Disponivel {
+            return Err(ErroCofre::Indisponivel {
+                estado: self.estado(),
+            });
+        }
+        Ok(self.valores.get(&alvo.chave()).map(Segredo::novo))
+    }
+
+    fn gravar(&mut self, alvo: &Alvo, segredo: Segredo) -> Result<(), ErroCofre> {
+        if self.estado() != EstadoCofre::Disponivel {
+            return Err(ErroCofre::Indisponivel {
+                estado: self.estado(),
+            });
+        }
+        self.valores
+            .insert(alvo.chave(), segredo.expor().to_owned());
+        Ok(())
+    }
+
+    fn apagar(&mut self, alvo: &Alvo) -> Result<(), ErroCofre> {
+        if self.estado() != EstadoCofre::Disponivel {
+            return Err(ErroCofre::Indisponivel {
+                estado: self.estado(),
+            });
+        }
+        self.valores.remove(&alvo.chave());
+        Ok(())
+    }
+}
+
+/// Cofre disponível que recusa a escrita (backend recusou a operação):
+/// uma renovação que não chegou ao cofre não pode ficar estendida na memória.
+struct CofreRecusaEscrita {
+    cofre: CofreEmMemoria,
+}
+
+impl Cofre for CofreRecusaEscrita {
+    fn estado(&self) -> EstadoCofre {
+        self.cofre.estado()
+    }
+
+    fn ler(&self, alvo: &Alvo) -> Result<Option<Segredo>, ErroCofre> {
+        self.cofre.ler(alvo)
+    }
+
+    fn gravar(&mut self, _alvo: &Alvo, _segredo: Segredo) -> Result<(), ErroCofre> {
+        Err(ErroCofre::Recusado)
+    }
+
+    fn apagar(&mut self, alvo: &Alvo) -> Result<(), ErroCofre> {
+        self.cofre.apagar(alvo)
+    }
+}
+
+fn autorizacao() -> Autorizacao {
     Autorizacao {
-        contrato: super::nuvem::CONTRATO,
-        conta: conta.to_string(),
-        instancia: instancia.to_string(),
+        contrato: CONTRATO,
+        conta: CONTA.to_string(),
+        instancia: INSTANCIA.to_string(),
         modelos: vec![MODELO.to_string()],
     }
 }
 
-/// Sessão com um login aceito, esperando o vínculo da conta.
+/// Sessão que só falta a prova de sessão (conta vinculada, ainda não conectada).
 fn aguardando_conta() -> Sessao {
     let mut s = Sessao::nova();
-    s.iniciar(BASE, STATE, DESAFIO, AGORA)
-        .expect("inicio valido");
-    s.retorno(&format!("code=uma-vez&state={STATE}"), AGORA + 5)
-        .expect("retorno aceito");
+    s.iniciar(BASE, STATE, DESAFIO, AGORA).expect("pedido");
+    s.retorno(&format!("code=abc&state={STATE}"), AGORA + 1)
+        .expect("retorno");
+    s.vincular(autorizacao()).expect("vincular");
     s
 }
 
-/// Sessão conectada na conta/instância dadas.
-fn conectada(conta: &str, instancia: &str) -> Sessao {
+fn conectada() -> Sessao {
     let mut s = aguardando_conta();
-    s.vincular(autorizacao(conta, instancia))
-        .expect("vinculo aceito");
-    assert!(s.testar_sessao(MODELO, instancia).conectada());
+    let vista = s.testar_sessao(MODELO, INSTANCIA);
+    assert_eq!(vista.estado, Estado::Conectada, "pre-condicao do teste");
     s
 }
 
-/// Novo login na mesma sessão: volta a `AguardandoConta`.
-fn novo_login(s: &mut Sessao) {
-    s.iniciar(BASE, STATE, DESAFIO, AGORA + 100)
-        .expect("inicio valido");
-    s.retorno(&format!("code=outra-vez&state={STATE}"), AGORA + 101)
-        .expect("retorno aceito");
+fn sessao_esperada() -> SessaoPersistida {
+    SessaoPersistida {
+        contrato: CONTRATO,
+        conta: CONTA.to_string(),
+        instancia: INSTANCIA.to_string(),
+        modelos: vec![MODELO.to_string()],
+        expira_em: AGORA + VALIDADE_SEGUNDOS,
+    }
 }
 
 #[test]
-fn outra_conta_nao_substitui_a_conectada_sem_desconectar() {
-    let mut s = conectada("ana@teste.invalid", "inst-01");
-    novo_login(&mut s);
+fn sessao_conectada_grava_no_cofre_e_reabre_ativa() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    conectada().gravar_no_cofre(&mut cofre).expect("gravar");
 
-    let erro = s
-        .vincular(autorizacao("bia@teste.invalid", "inst-01"))
-        .expect_err("outra conta exige desconectar");
-
-    assert_eq!(erro.codigo, "conta_diferente_exige_desconectar", "{erro:?}");
-    assert_eq!(erro.estado, Estado::AguardandoConta);
-    assert!(!erro.conectada());
-    // Nada foi vinculado: a prova de sessão continua não conectando.
-    assert!(!s.testar_sessao(MODELO, "inst-01").conectada());
-    assert_eq!(s.vista().codigo, "aguardando_conta");
+    let estado = ler(&cofre, AGORA + 10).expect("ler");
+    assert_eq!(estado, EstadoSessao::Ativa(sessao_esperada()));
 }
 
 #[test]
-fn depois_de_desconectar_outra_conta_conecta() {
-    let mut s = conectada("ana@teste.invalid", "inst-01");
-    s.desconectar();
-    novo_login(&mut s);
+fn sessao_nao_provada_nao_grava_no_cofre() {
+    let mut cofre = CofreEmMemoria::disponivel();
 
-    let vista = s
-        .vincular(autorizacao("bia@teste.invalid", "inst-01"))
-        .expect("sem sessao anterior, conecta");
-    assert_eq!(vista.codigo, "aguardando_conta");
-    assert!(s.testar_sessao(MODELO, "inst-01").conectada());
-}
-
-#[test]
-fn mesma_conta_em_outra_instancia_exige_confirmacao() {
-    let mut s = conectada("ana@teste.invalid", "inst-01");
-    novo_login(&mut s);
-
-    let erro = s
-        .vincular(autorizacao("ana@teste.invalid", "inst-02"))
-        .expect_err("outra instancia exige confirmacao");
-
-    assert_eq!(erro.codigo, "outra_instancia_exige_confirmacao", "{erro:?}");
-    assert_eq!(erro.acao, Some("confirmar_outra_instancia"));
-    assert!(!erro.conectada());
-    // A recusa não consome o vínculo: com a confirmação, a mesma autorização entra.
-    let vista = s
-        .vincular_com(
-            autorizacao("ana@teste.invalid", "inst-02"),
-            Intencao::OutraInstanciaConfirmada,
-        )
-        .expect("confirmada");
-    assert_eq!(vista.codigo, "aguardando_conta");
-    assert!(s.testar_sessao(MODELO, "inst-02").conectada());
-}
-
-#[test]
-fn mesma_conta_e_mesma_instancia_reutiliza_com_caixa_e_espaco_diferentes() {
-    let mut s = conectada("Ana@Teste.Invalid", "inst-01");
-    novo_login(&mut s);
-
-    let vista = s
-        .vincular(autorizacao("  ana@teste.invalid ", "inst-01"))
-        .expect("mesma conta e mesma instancia");
-    assert_eq!(vista.codigo, "aguardando_conta");
-    assert!(s.testar_sessao(MODELO, "inst-01").conectada());
-}
-
-#[test]
-fn recusa_nao_cita_a_conta_na_mensagem() {
-    let mut s = conectada("ana@teste.invalid", "inst-01");
-    novo_login(&mut s);
-
-    let erro = s
-        .vincular(autorizacao("segredo@teste.invalid", "inst-01"))
-        .expect_err("outra conta recusada");
+    let recusa = aguardando_conta()
+        .gravar_no_cofre(&mut cofre)
+        .expect_err("conta vinculada sem prova de sessao nao persiste");
     assert!(
-        !erro.mensagem.contains("segredo@teste.invalid") && !erro.mensagem.contains("ana@"),
-        "mensagem vazou conta: {}",
-        erro.mensagem
+        matches!(recusa, ErroSessao::Recusada(_)),
+        "recusa nomeada, veio {recusa:?}"
+    );
+    assert_eq!(
+        ler(&cofre, AGORA + 10).expect("ler"),
+        EstadoSessao::SemSessao
+    );
+
+    let recusa = Sessao::nova()
+        .gravar_no_cofre(&mut cofre)
+        .expect_err("sem conexao nao persiste");
+    assert!(matches!(recusa, ErroSessao::Recusada(_)));
+    assert!(
+        cofre.bruto().is_none(),
+        "nada foi escrito no cofre por recusa"
     );
 }
 
 #[test]
-fn vincular_fora_de_aguardando_conta_nao_reescreve_a_guarda() {
-    // Uma autorização que a conexão ignora (no-op fora de `AguardandoConta`,
-    // aqui com contrato estranho) não pode virar a conta/instância guardada:
-    // senão o login seguinte da outra conta passaria como "mesma conta".
-    let mut s = conectada("ana@teste.invalid", "inst-01");
-    let mut estranha = autorizacao("bia@teste.invalid", "inst-02");
-    estranha.contrato = super::nuvem::CONTRATO + 998;
-    let _ = s.vincular(estranha);
-    let _ = s.vincular_com(
-        autorizacao("bia@teste.invalid", "inst-02"),
-        Intencao::OutraInstanciaConfirmada,
-    );
+fn logout_apaga_a_sessao_do_cofre() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    let mut sessao = conectada();
+    sessao.gravar_no_cofre(&mut cofre).expect("gravar");
 
-    novo_login(&mut s);
-    let erro = s
-        .vincular(autorizacao("bia@teste.invalid", "inst-02"))
-        .expect_err("a guarda continua sendo a da ana");
-    assert_eq!(erro.codigo, "conta_diferente_exige_desconectar", "{erro:?}");
-    assert_eq!(erro.acao, Some("desconectar"));
-    assert!(!s.testar_sessao(MODELO, "inst-02").conectada());
+    let vista = sessao
+        .desconectar_apagando(&mut cofre)
+        .expect("desconectar");
+    assert_eq!(vista.estado, Estado::Desconectado);
+    assert_eq!(
+        ler(&cofre, AGORA + 10).expect("ler"),
+        EstadoSessao::SemSessao,
+        "logout nao deixa sessao no cofre"
+    );
+    assert!(cofre.bruto().is_none());
+
+    // Repetir o logout é idempotente: não havia mais o que apagar.
+    let vista = sessao
+        .desconectar_apagando(&mut cofre)
+        .expect("segundo logout");
+    assert_eq!(vista.estado, Estado::Desconectado);
 }
 
 #[test]
-fn confirmar_instancia_com_conexao_ja_conectada_nao_move_a_guarda() {
-    // Confirmação fora de `AguardandoConta` não vincula nada; a guarda segue
-    // na instância realmente conectada.
-    let mut s = conectada("ana@teste.invalid", "inst-01");
-    let _ = s.vincular_com(
-        autorizacao("ana@teste.invalid", "inst-02"),
-        Intencao::OutraInstanciaConfirmada,
-    );
+fn renovar_sessao_estende_o_prazo_e_grava_no_cofre() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    let mut sessao = conectada();
+    sessao.gravar_no_cofre(&mut cofre).expect("gravar");
 
-    novo_login(&mut s);
-    let erro = s
-        .vincular(autorizacao("ana@teste.invalid", "inst-02"))
-        .expect_err("inst-02 nunca foi vinculada");
-    assert_eq!(erro.codigo, "outra_instancia_exige_confirmacao", "{erro:?}");
+    let vista = sessao
+        .renovar_no_cofre(AGORA + 500, &mut cofre)
+        .expect("renovar conectada");
+    assert_eq!(vista.estado, Estado::Conectada);
+
+    let esperado = SessaoPersistida {
+        expira_em: AGORA + 500 + VALIDADE_SEGUNDOS,
+        ..sessao_esperada()
+    };
+    // O prazo novo vale para além do prazo antigo: a reabertura não expira
+    // no horário em que a sessão antiga venceria.
+    assert_eq!(
+        ler(&cofre, AGORA + VALIDADE_SEGUNDOS + 100).expect("ler"),
+        EstadoSessao::Ativa(esperado)
+    );
+}
+
+#[test]
+fn renovar_com_escrita_recusada_no_cofre_nao_estende_a_memoria() {
+    let mut sessao = conectada();
+    let mut cofre = CofreRecusaEscrita {
+        cofre: CofreEmMemoria::disponivel(),
+    };
+
+    let erro = sessao
+        .renovar_no_cofre(AGORA + 500, &mut cofre)
+        .expect_err("cofre recusou a escrita da renovacao");
+    assert!(matches!(erro, ErroSessao::Cofre(_)), "veio {erro:?}");
+    assert_eq!(sessao.vista().estado, Estado::Conectada);
+    assert!(cofre.cofre.bruto().is_none());
+
+    // A memoria continua com o prazo original: além dele a sessão expira.
+    let mut livre = CofreEmMemoria::disponivel();
+    let erro = sessao
+        .renovar_no_cofre(AGORA + VALIDADE_SEGUNDOS + 1, &mut livre)
+        .expect_err("memoria nao pode ter sido estendida sem o cofre");
+    assert!(matches!(erro, ErroSessao::Recusada(_)), "veio {erro:?}");
+    assert_eq!(sessao.vista().estado, Estado::Expirada);
+}
+
+#[test]
+fn renovar_expirada_recusa_e_nao_toca_no_cofre() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    let mut sessao = conectada();
+    sessao.gravar_no_cofre(&mut cofre).expect("gravar");
+    let antes = cofre.bruto().cloned();
+
+    let erro = sessao
+        .renovar_no_cofre(AGORA + VALIDADE_SEGUNDOS + 1, &mut cofre)
+        .expect_err("expirada nao renova");
+    assert!(matches!(erro, ErroSessao::Recusada(_)), "veio {erro:?}");
+    assert_eq!(sessao.vista().estado, Estado::Expirada);
+    assert_eq!(
+        cofre.bruto(),
+        antes.as_ref(),
+        "recusa nao pode sobrescrever a sessao persistida"
+    );
+    assert_eq!(
+        ler(&cofre, AGORA + 10).expect("ler"),
+        EstadoSessao::Ativa(sessao_esperada())
+    );
+}
+
+#[test]
+fn renovar_com_cofre_indisponivel_nao_estende_a_memoria() {
+    let mut bloqueado = CofreEmMemoria::com(EstadoCofre::Bloqueado);
+    let mut sessao = conectada();
+    let erro = sessao
+        .renovar_no_cofre(AGORA + 500, &mut bloqueado)
+        .expect_err("cofre bloqueado nao persiste a renovacao");
+    assert!(matches!(erro, ErroSessao::Cofre(_)), "veio {erro:?}");
+    assert!(bloqueado.bruto().is_none());
+
+    // O prazo em memória não pode ter sido estendido por uma renovação que
+    // não chegou ao cofre: no instante além do prazo original a sessão já
+    // não renova.
+    let mut cofre = CofreEmMemoria::disponivel();
+    let erro = sessao
+        .renovar_no_cofre(AGORA + VALIDADE_SEGUNDOS + 1, &mut cofre)
+        .expect_err("memoria nao foi estendida sem o cofre");
+    assert!(matches!(erro, ErroSessao::Recusada(_)), "veio {erro:?}");
+    assert_eq!(sessao.vista().estado, Estado::Expirada);
+    assert_eq!(
+        ler(&cofre, AGORA + 10).expect("ler"),
+        EstadoSessao::SemSessao,
+        "renovacao recusada nao grava nada"
+    );
+}
+
+#[test]
+fn sessao_nao_conectada_nao_renova() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    let mut sessao = aguardando_conta();
+    let erro = sessao
+        .renovar_no_cofre(AGORA + 10, &mut cofre)
+        .expect_err("conta apenas autorizada nao renova");
+    assert!(matches!(erro, ErroSessao::Recusada(_)), "veio {erro:?}");
+    assert!(cofre.bruto().is_none());
+
+    let mut vazia = Sessao::nova();
+    let erro = vazia
+        .renovar_no_cofre(AGORA + 10, &mut cofre)
+        .expect_err("sem conexao nao renova");
+    assert!(matches!(erro, ErroSessao::Recusada(_)), "veio {erro:?}");
+    assert!(cofre.bruto().is_none());
+}
+
+#[test]
+fn cofre_indisponivel_propaga_e_logout_limpa_a_memoria() {
+    let mut bloqueado = CofreEmMemoria::com(EstadoCofre::Bloqueado);
+    conectada()
+        .gravar_no_cofre(&mut bloqueado)
+        .expect_err("cofre bloqueado nao grava");
+    assert!(bloqueado.bruto().is_none());
+
+    let mut sessao = conectada();
+    let erro = sessao
+        .desconectar_apagando(&mut bloqueado)
+        .expect_err("cofre bloqueado nao confirma o logout");
+    assert!(matches!(erro, ErroSessao::Cofre(_)), "veio {erro:?}");
+    assert_eq!(
+        sessao.vista().estado,
+        Estado::Desconectado,
+        "a memoria desconecta mesmo sem o cofre"
+    );
+    assert!(!sessao.vista().conectada());
 }
