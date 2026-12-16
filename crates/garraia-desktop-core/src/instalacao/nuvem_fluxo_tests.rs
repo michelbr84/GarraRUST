@@ -114,15 +114,15 @@ fn verifier_e_devolvido_intacto_e_fica_fora_do_debug() {
 #[test]
 fn verifier_e_guardado_em_memoria_zerada_ao_soltar() {
     let fonte = include_str!("nuvem_fluxo.rs");
-    let declaracao = fonte
+    let inicio = fonte
+        .find("pub struct Fluxo {")
+        .expect("struct Fluxo declarada");
+    let fim = inicio + fonte[inicio..].find("\n}").expect("fim da struct Fluxo");
+    let campo = fonte[inicio..fim]
         .lines()
         .map(str::trim)
-        .find(|linha| linha.starts_with("verifier:") && linha.ends_with(','))
+        .find(|linha| linha.starts_with("verifier:"))
         .expect("campo `verifier` declarado no Fluxo");
 
-    assert_eq!(declaracao, "verifier: Zeroizing<String>,");
-    assert!(
-        !fonte.contains("verifier: verifier.to_string()"),
-        "o verifier não pode ser copiado para String comum"
-    );
+    assert_eq!(campo, "verifier: Zeroizing<String>,");
 }

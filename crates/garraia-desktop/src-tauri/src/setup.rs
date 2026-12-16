@@ -491,6 +491,8 @@ pub async fn setup_nuvem_login(
     let verifier = garraia_desktop_core::provedor::Zeroizing::new(verifier);
     let fluxo = nuvem_fluxo::preparar(&base, &state, &verifier, agora_segundos())
         .map_err(|e| nuvem_login::vista_de_erro_fluxo(&e))?;
+    // O `Fluxo` guarda a própria cópia zerada: esta não espera o navegador.
+    drop(verifier);
     // Reserva antes de esperar: "cancelar" (ou outro login) durante a espera
     // invalida a reserva, e o retorno que chegar depois é descartado.
     // Toda saída sem retorno adotável devolve a reserva: sem isso a sessão
