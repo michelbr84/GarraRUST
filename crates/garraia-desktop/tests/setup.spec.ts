@@ -649,6 +649,34 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     expect(invokes.filter((i) => i.cmd === 'setup_nuvem_desconectar')).toHaveLength(1);
   });
 
+  test('conta diferente nomeia o estado e oferece desconectar para trocar de conta', async ({ page }) => {
+    await comVista(page, {
+      estado: 'conectada',
+      codigo: 'conta_diferente_exige_desconectar',
+      mensagem:
+        'Este login é de outra conta. Desconecte a conta atual antes de conectar esta.',
+      acao: 'desconectar',
+      contrato_cliente: 1,
+    });
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Outra conta conectada');
+    await expect(page.getByTestId('btn-nuvem-desconectar')).toBeVisible();
+  });
+
+  test('mesma conta em outra instância nomeia o estado sem oferecer desconectar', async ({ page }) => {
+    await comVista(page, {
+      estado: 'conectada',
+      codigo: 'outra_instancia_exige_confirmacao',
+      mensagem:
+        'Esta conta já está conectada em outra instância. Confirme para trocar de instância.',
+      acao: 'confirmar_outra_instancia',
+      contrato_cliente: 1,
+    });
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Conta em outra instância');
+    await expect(page.getByTestId('btn-nuvem-desconectar')).toBeHidden();
+  });
+
   test('falha do comando mostra erro e mantém o botão utilizável', async ({ page }) => {
     await instalarTauriFalso(page);
     await page.addInitScript(() => {
