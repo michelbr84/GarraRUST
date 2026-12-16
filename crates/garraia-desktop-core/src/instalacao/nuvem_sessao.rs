@@ -86,6 +86,13 @@ impl Sessao {
         match Conexao::iniciar(base, state, desafio, agora) {
             Ok(conexao) => {
                 let url = conexao.url_autorizacao();
+                // Pedido novo pelo comando da casca supera qualquer login
+                // reservado (espera do navegador) e o "cancelada" anterior:
+                // retorno antigo não sobrescreve este pedido e a vista não
+                // fica presa em "aguardando navegador".
+                self.geracao = self.geracao.wrapping_add(1);
+                self.pendente = None;
+                self.cancelado_sem_conexao = false;
                 self.atual = Some(conexao);
                 Ok(url)
             }
