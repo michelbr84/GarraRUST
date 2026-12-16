@@ -126,10 +126,9 @@ pub fn valor_do_blob(bytes: &[u8]) -> Result<String, Falha> {
     if !bytes.len().is_multiple_of(2) {
         return Err(Falha::Recusado);
     }
-    let unidades: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|par| u16::from_le_bytes([par[0], par[1]]))
-        .collect();
+    // Tamanho par já conferido acima: o resto de `as_chunks` é vazio.
+    let (pares, _resto) = bytes.as_chunks::<2>();
+    let unidades: Vec<u16> = pares.iter().map(|par| u16::from_le_bytes(*par)).collect();
     String::from_utf16(&unidades).map_err(|_| Falha::Recusado)
 }
 
@@ -242,13 +241,29 @@ mod win32 {
             if ok == 0 {
                 return Err(ultimo_erro());
             }
-            let blob = unsafe {
-                let credencial = &*credencial;
-                std::slice::from_raw_parts(
-                    credencial.CredentialBlob,
-                    credencial.CredentialBlobSize as usize,
-                )
-            };
+            // `CredReadW` com sucesso devolve um ponteiro alocado pela API;
+            // nulo aqui seria backend quebrado, nunca "credencial vazia".
+            if credencial.is_null() {
+                return Err(Falha::Recusado);
+            }
+            // SAFETY: não nulo e vindo de `CredReadW` bem-sucedido; vale até o
+            // `CredFree` abaixo, e nada dele sobrevive a essa liberação.
+            let registro = unsafe { &*credencial };
+            // Credencial vazia vem com `CredentialBlob` nulo e tamanho 0, e
+            // `from_raw_parts` exige ponteiro não nulo mesmo com tamanho 0.
+            let blob: &[u8] =
+                if registro.CredentialBlob.is_null() || registro.CredentialBlobSize == 0 {
+                    &[]
+                } else {
+                    // SAFETY: ponteiro não nulo e tamanho informados pela API para
+                    // o mesmo registro, válidos até o `CredFree`.
+                    unsafe {
+                        std::slice::from_raw_parts(
+                            registro.CredentialBlob,
+                            registro.CredentialBlobSize as usize,
+                        )
+                    }
+                };
             let valor = valor_do_blob(blob);
             unsafe { CredFree(credencial as *const c_void) };
             valor
@@ -268,13 +283,15 @@ mod win32 {
             let blob = blob_de(valor)?;
             let mut alvo = larga(&destino);
             let mut comentario = larga(rotulo);
-            let mut credencial = CREDENTIALW::default();
-            credencial.Type = CRED_TYPE_GENERIC;
-            credencial.TargetName = alvo.as_mut_ptr();
-            credencial.Comment = comentario.as_mut_ptr();
-            credencial.CredentialBlobSize = blob.len() as u32;
-            credencial.CredentialBlob = blob.as_ptr() as *mut u8;
-            credencial.Persist = CRED_PERSIST_LOCAL_MACHINE;
+            let credencial = CREDENTIALW {
+                Type: CRED_TYPE_GENERIC,
+                TargetName: alvo.as_mut_ptr(),
+                Comment: comentario.as_mut_ptr(),
+                CredentialBlobSize: blob.len() as u32,
+                CredentialBlob: blob.as_ptr() as *mut u8,
+                Persist: CRED_PERSIST_LOCAL_MACHINE,
+                ..Default::default()
+            };
             let ok = unsafe { CredWriteW(&credencial, 0) };
             if ok == 0 {
                 return Err(ultimo_erro());
