@@ -407,6 +407,8 @@ mod atalhos_tests;
 #[cfg(test)]
 mod atualizacao_tests;
 #[cfg(test)]
+mod backup_tests;
+#[cfg(test)]
 mod callback_tests;
 #[cfg(test)]
 mod canais_prova_tests;
@@ -493,6 +495,7 @@ pub mod artefato;
 pub mod assinatura;
 pub mod atalhos;
 pub mod atualizacao;
+pub mod backup;
 pub mod callback;
 pub mod canais;
 pub mod canais_pareamento;
