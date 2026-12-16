@@ -49,6 +49,7 @@ use garraia_desktop_core::instalacao::resolver::{
     self, DownloadDaTela, FonteRelease, PedidoOficial,
 };
 use garraia_desktop_core::instalacao::sonda_host::{HostReal, LeitorHost, RaizesHost, sondar};
+use garraia_desktop_core::instalacao::trava;
 use garraia_desktop_core::instalacao::{nuvem_fluxo, nuvem_login};
 use garraia_desktop_core::setup::{
     self, Canal, CheckpointSetup, Divergencia, Escolhas, EstadoEtapa, Etapa, Observacao, Setup,
@@ -602,6 +603,44 @@ pub struct PreparoVista {
     pub acao: AcaoVista,
 }
 
+/// Trava do fluxo de instalação (#2085, S105). O core decide (arquivo
+/// exclusivo, recuperação só de processo morto, falha fechada em ilegível);
+/// aqui só se guarda a aquisição entre preparar → executar/elevar, para que
+/// duas janelas do Setup ou o updater não instalem ao mesmo tempo no mesmo
+/// diretório. Liberada no fim do passo ou, na morte do processo, pelo `Drop`
+/// (e a próxima abertura recupera a órfã com o teste de vida real de PID).
+static PORTAO_INSTALACAO: std::sync::Mutex<Option<trava::Trava>> = std::sync::Mutex::new(None);
+
+fn abrir_portao_instalacao() -> Result<(), String> {
+    let mut guard = PORTAO_INSTALACAO.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_some() {
+        // Reentrar no mesmo processo é voltar uma etapa, não concorrência:
+        // `Trava::adquirir` já é idempotente para o mesmo PID.
+        return Ok(());
+    }
+    let dir = dir_do_produto();
+    let aberta =
+        trava::portao_de_instalacao(&dir, std::process::id(), agora_segundos(), trava::pid_vivo)
+            .map_err(|e| match e {
+                trava::ErroTrava::Ocupada(dono) => format!(
+                    "outra instalacao do Garra esta em andamento (PID {})",
+                    dono.pid
+                ),
+                outro => format!("nao foi possivel travar a instalacao: {outro}"),
+            })?;
+    *guard = Some(aberta);
+    Ok(())
+}
+
+fn fechar_portao_instalacao() {
+    let mut guard = PORTAO_INSTALACAO.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(aberta) = guard.take() {
+        if let Err(e) = aberta.liberar() {
+            eprintln!("[garra] liberar trava de instalacao falhou: {e}");
+        }
+    }
+}
+
 /// Prepara a instalação do artefato já baixado e assinado.
 ///
 /// `assinatura` é o texto do `.sig` publicado; `None` (release sem `.sig`) é
@@ -613,12 +652,18 @@ pub fn preparar_instalacao(
     artefato: &Path,
     assinatura: Option<&str>,
 ) -> Result<PreparoVista, String> {
-    com_preparos(|registro| registro.preparar(asset, artefato, assinatura))
+    abrir_portao_instalacao()?;
+    let resultado = com_preparos(|registro| registro.preparar(asset, artefato, assinatura))
         .map(|(preparo, acao)| PreparoVista {
             preparo,
             acao: AcaoVista::de(&acao),
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string());
+    if resultado.is_err() {
+        // Nada pendente: o portão não precisa ficar ocupado para uma recusa.
+        fechar_portao_instalacao();
+    }
+    resultado
 }
 
 /// Comando da tela: busca o `.sig` quando o pedido traz a URL e devolve a ação
@@ -732,6 +777,7 @@ pub fn setup_instalacao_executar(
     // A copia encenada e descartavel: execucao concluida ou recusada, o
     // diretorio privado nao serve mais (o preparo e de uso unico).
     liberado.limpar();
+    fechar_portao_instalacao();
     saida
 }
 
@@ -751,6 +797,7 @@ pub fn setup_instalacao_elevar(preparo: String) -> Result<passo_elevacao::Elevac
     let acao = liberado.acao.clone();
     let saida = passo_elevacao::elevar_no_sistema(&acao).map_err(|e| e.to_string());
     liberado.limpar();
+    fechar_portao_instalacao();
     saida
 }
 

@@ -209,3 +209,92 @@ fn disputa_real_entre_threads_deixa_exatamente_um_vencedor() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ── Portão do fluxo de instalação (#2085, S105) ─────────────────────────────
+//
+// A trava existia no core mas nenhum caminho real a adquiria: duas janelas do
+// Setup ainda podiam preparar/executar a instalação ao mesmo tempo. O portão
+// compõe recuperação de trava órfã e aquisição, e o teste de vida de PID que a
+// casca injeta precisa dizer a verdade sobre o sistema operacional.
+
+#[test]
+fn portao_recupera_trava_de_processo_morto_e_adquire() {
+    let dir = dir_teste("portao-morto");
+    let _antiga = Trava::adquirir(&dir, 424242, 500).expect("trava antiga");
+    std::mem::forget(_antiga); // o processo morreu sem liberar
+
+    let nova = portao_de_instalacao(&dir, 777, 1_000, |_| false).expect("portao abre");
+    assert_eq!(nova.dono().pid, 777);
+    assert_eq!(
+        ler(&dir).expect("leitura").map(|d| d.pid),
+        Some(777),
+        "o arquivo de trava passa a ser do novo dono"
+    );
+
+    nova.liberar().expect("liberar");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn portao_recusa_dono_vivo_e_preserva_o_arquivo() {
+    let dir = dir_teste("portao-vivo");
+    let antiga = Trava::adquirir(&dir, 424242, 500).expect("trava antiga");
+    let caminho = dir.join(ARQUIVO_TRAVA);
+    let antes = std::fs::read(&caminho).expect("bytes da trava");
+
+    match portao_de_instalacao(&dir, 777, 1_000, |_| true) {
+        Err(ErroTrava::Ocupada(dono)) => assert_eq!(dono.pid, 424242),
+        outro => panic!("dono vivo deveria recusar, veio {outro:?}"),
+    }
+    assert_eq!(
+        std::fs::read(&caminho).expect("bytes depois"),
+        antes,
+        "recusa nao pode apagar nem reescrever a trava de outro processo"
+    );
+
+    antiga.liberar().expect("liberar");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn portao_arquivo_corrompido_falha_fechado_sem_apagar() {
+    let dir = dir_teste("portao-corrompido");
+    std::fs::create_dir_all(&dir).expect("dir");
+    let caminho = dir.join(ARQUIVO_TRAVA);
+    std::fs::write(&caminho, b"{isto nao e um dono").expect("grava lixo");
+
+    match portao_de_instalacao(&dir, 777, 1_000, |_| false) {
+        Err(ErroTrava::Corrompida) => {}
+        outro => panic!("arquivo ilegivel deveria falhar fechado, veio {outro:?}"),
+    }
+    assert!(
+        caminho.exists(),
+        "trava ilegivel nao e de ninguem: nao pode ser apagada por suposicao"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pid_vivo_ve_o_processo_atual() {
+    assert!(
+        pid_vivo(std::process::id()),
+        "o proprio processo tem de estar vivo"
+    );
+}
+
+#[test]
+fn pid_vivo_rejeita_zero() {
+    assert!(!pid_vivo(0), "PID 0 nao identifica processo");
+}
+
+#[cfg(unix)]
+#[test]
+fn pid_vivo_rejeita_filho_ja_encerrado() {
+    let mut filho = std::process::Command::new("true")
+        .spawn()
+        .expect("spawn true");
+    let pid = filho.id();
+    let _ = filho.wait();
+    assert!(!pid_vivo(pid), "PID {pid} foi colhido e nao esta mais vivo");
+}
