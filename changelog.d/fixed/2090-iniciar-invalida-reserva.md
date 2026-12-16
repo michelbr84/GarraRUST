@@ -1,0 +1,1 @@
+- **Garra Setup: pedido novo de login Cloud invalida reserva antiga (#2090).** `Sessao::iniciar` agora incrementa a geração e limpa a reserva pendente e o estado "cancelada": um retorno de navegador da tentativa anterior não sobrescreve o pedido novo (`adotar_reservado` recusa a reserva velha) e a vista do pedido novo não fica presa em "aguardando navegador" depois do retorno.

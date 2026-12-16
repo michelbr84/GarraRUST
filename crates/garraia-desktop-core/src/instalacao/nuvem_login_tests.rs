@@ -275,6 +275,34 @@ fn login_mais_recente_invalida_o_anterior() {
     assert!(sessao.adotar_reservado(antiga, conexao).is_err());
 }
 
+/// Iniciar um pedido pelo comando da casca também invalida a reserva em
+/// espera: o retorno do navegador antigo não pode adotar sobre o pedido novo,
+/// e a vista do pedido novo não pode ficar presa em "aguardando navegador".
+#[test]
+fn iniciar_pelo_comando_invalida_a_reserva_em_espera() {
+    let mut sessao = Sessao::nova();
+    let antiga = sessao.reservar_login();
+    sessao
+        .iniciar(BASE, "estado-novo-456", "desafio-novo", agora_unix())
+        .expect("pedido novo");
+    let conexao_antiga = Conexao::iniciar(BASE, STATE, "desafio", agora_unix()).expect("conexao");
+    assert!(
+        sessao.adotar_reservado(antiga, conexao_antiga).is_err(),
+        "reserva anterior nao pode sobrescrever o pedido novo"
+    );
+    let consulta = "code=codigo-1&state=estado-novo-456";
+    let vista = sessao
+        .retorno(consulta, agora_unix())
+        .expect("retorno do pedido novo");
+    assert_eq!(vista.estado, Estado::AguardandoConta, "vista: {vista:?}");
+    assert_eq!(
+        sessao.vista().estado,
+        Estado::AguardandoConta,
+        "vista presa: {:?}",
+        sessao.vista()
+    );
+}
+
 /// Desconectar é o gesto de "sair"/"trocar de conta" que a tela oferece
 /// depois de conectada: a conexão atual some, o pedido antigo não pode ser
 /// reaberto e a tela volta a `Desconectado` — nunca fica "meio conectada".
