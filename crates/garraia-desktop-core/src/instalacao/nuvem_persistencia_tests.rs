@@ -317,6 +317,23 @@ fn mesma_conta_e_instancia_mantem_a_sessao() {
 }
 
 #[test]
+fn instancia_guardada_com_espaco_nas_bordas_e_a_mesma_instancia() {
+    // `gravar` persiste a instancia verbatim; a comparacao normaliza os dois
+    // lados, senao o mesmo login cairia na guarda de "outra instancia".
+    let mut guardada = sessao();
+    guardada.instancia = " instancia-7 ".to_owned();
+    assert_eq!(
+        decidir(
+            &EstadoSessao::Ativa(guardada),
+            "pessoa@example.test",
+            "instancia-7",
+            Intencao::Padrao
+        ),
+        Ok(Decisao::MesmaInstancia)
+    );
+}
+
+#[test]
 fn mesma_conta_outra_instancia_recusa_sem_intencao_explicita() {
     for estado in [
         EstadoSessao::Ativa(sessao()),

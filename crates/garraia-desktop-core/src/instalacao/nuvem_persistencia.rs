@@ -135,7 +135,9 @@ pub fn decidir(
     if conta_normalizada(&guardada.conta) != conta_normalizada(conta) {
         return Err(ErroSessao::Recusada("conta diferente exige desconectar"));
     }
-    if guardada.instancia == instancia.trim() {
+    // Normaliza os dois lados: `validar`/`gravar` aceitam e persistem o valor
+    // verbatim, entao espaco nas bordas do lado guardado nao cria instancia nova.
+    if guardada.instancia.trim() == instancia.trim() {
         return Ok(Decisao::MesmaInstancia);
     }
     match intencao {
