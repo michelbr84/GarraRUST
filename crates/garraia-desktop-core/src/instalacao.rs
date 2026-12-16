@@ -499,6 +499,9 @@ pub mod nuvem;
 pub mod nuvem_fluxo;
 pub mod nuvem_login;
 pub mod nuvem_persistencia;
+pub mod nuvem_restauracao;
+#[cfg(test)]
+mod nuvem_restauracao_tests;
 pub mod nuvem_sessao;
 pub mod nuvem_vista;
 pub mod oauth;
