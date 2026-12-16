@@ -282,6 +282,12 @@ impl Conexao {
         self.autorizacao.as_ref().map(|a| a.conta.as_str())
     }
 
+    /// Autorização vinculada, se alguma. A sessão usa para gravar no cofre
+    /// somente o que o serviço autorizou.
+    pub(crate) fn autorizacao(&self) -> Option<&Autorizacao> {
+        self.autorizacao.as_ref()
+    }
+
     /// Processa a query string devolvida pelo navegador.
     ///
     /// A ordem importa: replay é recusado antes de qualquer avanço, prazo
