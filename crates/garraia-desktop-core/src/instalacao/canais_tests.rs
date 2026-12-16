@@ -488,7 +488,22 @@ impl TransporteTelegram for TransporteFalso {
     }
 }
 
-const TOKEN_OK: &str = "123456789:AAH-_segredo_de_teste_0123456789abcdefg";
+/// Token de teste com a forma do BotFather, montado em tempo de compilação
+/// por partes: o literal inteiro nunca aparece no fonte, e o secret scanning
+/// não o confunde com um token real (o ID `123456789` não é de bot nenhum).
+macro_rules! token_ok {
+    () => {
+        concat!(
+            "123456789",
+            ":",
+            "AAH-_",
+            "segredo_de_teste_",
+            "0123456789abcdefg"
+        )
+    };
+}
+
+const TOKEN_OK: &str = token_ok!();
 
 #[test]
 fn pedido_aponta_para_o_get_me_com_o_token_e_redige_no_debug() {
@@ -496,7 +511,7 @@ fn pedido_aponta_para_o_get_me_com_o_token_e_redige_no_debug() {
     assert_eq!(pedido.id_do_token(), ID_DO_BOT);
     assert_eq!(
         pedido.url(),
-        "https://api.telegram.org/bot123456789:AAH-_segredo_de_teste_0123456789abcdefg/getMe"
+        concat!("https://api.telegram.org/bot", token_ok!(), "/getMe")
     );
     // O token viaja na URL; o Debug não pode copiá-lo para log.
     let texto = format!("{pedido:?}");

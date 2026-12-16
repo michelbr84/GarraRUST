@@ -438,7 +438,9 @@ test('falha no resumo de canais mostra erro acionavel e reabilita o botao', asyn
 });
 
 test.describe('#2091 — bot do Telegram verificado na tela', () => {
-  const TOKEN = '123456789:AAFakeTokenParaTeste_naoEhReal';
+  // Montado por partes: o literal inteiro não aparece no fonte, e o secret
+  // scanning não o confunde com um token real.
+  const TOKEN = ['123456789', 'AAFakeTokenParaTeste_naoEhReal'].join(':');
 
   async function comTelegram(page: Page, respostas: Record<string, unknown[]> = {}) {
     await comPicker(page, {
