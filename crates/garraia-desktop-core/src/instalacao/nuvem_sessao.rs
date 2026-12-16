@@ -6,8 +6,11 @@
 //! Assim a regra que o usuário vê — inclusive "incompatível não é conectado" —
 //! roda nos gates normais, onde a casca Tauri não é compilada.
 
-use super::nuvem::{Autorizacao, Conexao, ErroNuvem, Estado, VALIDADE_SEGUNDOS};
-use super::nuvem_persistencia::{self, ErroSessao, SessaoPersistida};
+use super::nuvem::{Autorizacao, CONTRATO, Conexao, ErroNuvem, Estado, VALIDADE_SEGUNDOS};
+use super::nuvem_persistencia::{
+    self, ErroSessao, EstadoSessao, Intencao, MOTIVO_CONTA_DIFERENTE, MOTIVO_OUTRA_INSTANCIA,
+    SessaoPersistida, decidir,
+};
 use super::nuvem_vista::Vista;
 use crate::credenciais::{Cofre, ErroCofre, EstadoCofre};
 
@@ -15,6 +18,11 @@ use crate::credenciais::{Cofre, ErroCofre, EstadoCofre};
 #[derive(Default)]
 pub struct Sessao {
     atual: Option<Conexao>,
+    /// Conta/instância da última sessão vinculada (S07/S26): é a guarda que
+    /// impede outra conta — ou a mesma conta noutra instância — de substituir
+    /// a conexão sem desconectar/confirmar. Vive só em memória; o cofre é da
+    /// persistência (#2090, S29).
+    autorizada: Option<SessaoPersistida>,
     /// Sobe a cada "cancelar" e a cada login reservado. Um login que esperou o
     /// navegador fora da trava só é adotado se nada disso aconteceu no meio.
     geracao: u64,
@@ -25,6 +33,33 @@ pub struct Sessao {
     /// Último gesto foi cancelar um login que ainda não tinha conexão: a tela
     /// que reabre continua vendo "cancelada" até um login novo começar.
     cancelado_sem_conexao: bool,
+}
+
+/// Traduz a recusa de [`decidir`] para o erro que a vista desenha.
+fn motivo_de(erro: &ErroSessao) -> ErroNuvem {
+    match erro {
+        ErroSessao::Recusada(motivo) if *motivo == MOTIVO_CONTA_DIFERENTE => {
+            ErroNuvem::ContaDiferente
+        }
+        ErroSessao::Recusada(motivo) if *motivo == MOTIVO_OUTRA_INSTANCIA => {
+            ErroNuvem::OutraInstanciaSemConfirmacao
+        }
+        // Recusa nova de `decidir` não vira "confirmar outra instância": o
+        // botão de confirmar não resolveria. Cai no lado conservador.
+        _ => ErroNuvem::ContaDiferente,
+    }
+}
+
+/// Registro em memória do que foi vinculado: só o que a guarda compara e o
+/// que a sessão já autoriza (nunca `state`, código ou token de login).
+fn guardar(autorizacao: &Autorizacao, expira_em: u64) -> SessaoPersistida {
+    SessaoPersistida {
+        contrato: autorizacao.contrato,
+        conta: autorizacao.conta.clone(),
+        instancia: autorizacao.instancia.clone(),
+        modelos: autorizacao.modelos.clone(),
+        expira_em,
+    }
 }
 
 /// Reserva de um login cuja espera acontece fora da trava da sessão.
@@ -134,13 +169,59 @@ impl Sessao {
     /// Vincula a conta/instância/modelos autorizados pelo serviço.
     ///
     /// Contrato diferente não vincula: a sessão fica `Incompativel` e a vista
-    /// manda atualizar o aplicativo — nunca "conectado".
+    /// manda atualizar o aplicativo — nunca "conectado". Com uma sessão já
+    /// vinculada, é o caminho de [`Self::vincular_com`] com `Intencao::Padrao`:
+    /// outra conta exige desconectar e outra instância da mesma conta exige
+    /// confirmação explícita.
     pub fn vincular(&mut self, autorizacao: Autorizacao) -> Result<Vista, Vista> {
+        self.vincular_com(autorizacao, Intencao::Padrao)
+    }
+
+    /// Igual a [`Self::vincular`], com a intenção declarada pelo usuário.
+    ///
+    /// A guarda roda pela mesma [`decidir`] da persistência (S07/S26): recusa
+    /// não toca na conexão em andamento — a autorização recusada não vincula
+    /// nada e o login continua em `AguardandoConta`.
+    pub fn vincular_com(
+        &mut self,
+        autorizacao: Autorizacao,
+        intencao: Intencao,
+    ) -> Result<Vista, Vista> {
         let Some(conexao) = self.atual.as_mut() else {
             return Err(Vista::de(Estado::Desconectado, None));
         };
-        match conexao.vincular(autorizacao) {
-            Ok(()) => Ok(Vista::de(conexao.estado(), None)),
+        // A guarda roda para qualquer contrato: um contrato estranho também não
+        // vincula, e pular a guarda aqui não protege nada.
+        if let Some(guardada) = self.autorizada.as_ref() {
+            let estado = EstadoSessao::Ativa(guardada.clone());
+            if let Err(erro) = decidir(
+                &estado,
+                &autorizacao.conta,
+                &autorizacao.instancia,
+                intencao,
+            ) {
+                let erro = motivo_de(&erro);
+                return Err(Vista::de(conexao.estado(), Some(&erro)));
+            }
+        }
+        // `Conexao::vincular` é no-op fora de `AguardandoConta`: só nessa etapa a
+        // autorização de entrada é a que a conexão aceitou. Sem isso, uma
+        // chamada ignorada reescreveria a guarda com outra conta/instância.
+        let aceita_etapa = conexao.estado() == Estado::AguardandoConta;
+        let resultado = conexao.vincular(autorizacao.clone());
+        let estado = conexao.estado();
+        let expira_em = conexao.expira_em();
+        let vinculada = aceita_etapa
+            && autorizacao.contrato == CONTRATO
+            && conexao.conta().is_some()
+            && estado != Estado::Incompativel;
+        match resultado {
+            Ok(()) => {
+                if vinculada {
+                    self.autorizada = Some(guardar(&autorizacao, expira_em));
+                }
+                Ok(Vista::de(estado, None))
+            }
             Err(e) => Err(self.erro_de(&e)),
         }
     }
@@ -169,6 +250,9 @@ impl Sessao {
             conexao.desconectar();
         }
         self.atual = None;
+        // Logout encerra a sessão vinculada: a próxima conta (ou instância)
+        // começa limpa, sem herdar a guarda de S07/S26.
+        self.autorizada = None;
         Vista::de(Estado::Desconectado, None)
     }
 

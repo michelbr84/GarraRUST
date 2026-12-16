@@ -33,6 +33,10 @@ pub struct Vista {
 
 /// Ação exibida quando o serviço fala outro contrato.
 pub const ACAO_ATUALIZAR: &str = "atualizar_aplicativo";
+/// Ação exibida quando o login é de outra conta com uma sessão ainda montada.
+pub const ACAO_DESCONECTAR: &str = "desconectar";
+/// Ação exibida quando é a mesma conta em outra instância.
+pub const ACAO_CONFIRMAR_OUTRA_INSTANCIA: &str = "confirmar_outra_instancia";
 
 impl Vista {
     /// Converte estado + erro opcional na vista da tela.
@@ -89,6 +93,18 @@ impl Vista {
                 "etapa_invalida",
                 "A conexão não está nesta etapa; nada foi alterado. Comece de novo.".to_string(),
                 Some("recomecar"),
+            ),
+            Some(ErroNuvem::ContaDiferente) => (
+                "conta_diferente_exige_desconectar",
+                "Este login é de outra conta. Desconecte a conta atual antes de conectar esta."
+                    .to_string(),
+                Some(ACAO_DESCONECTAR),
+            ),
+            Some(ErroNuvem::OutraInstanciaSemConfirmacao) => (
+                "outra_instancia_exige_confirmacao",
+                "Esta conta já está conectada em outra instância. Confirme para trocar de instância."
+                    .to_string(),
+                Some(ACAO_CONFIRMAR_OUTRA_INSTANCIA),
             ),
             None => match estado {
                 Estado::Iniciada => (

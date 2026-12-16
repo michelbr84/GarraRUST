@@ -507,6 +507,8 @@ pub mod nuvem_restauracao;
 mod nuvem_restauracao_tests;
 pub mod nuvem_sessao;
 #[cfg(test)]
+mod nuvem_sessao_decide_tests;
+#[cfg(test)]
 mod nuvem_sessao_tests;
 pub mod nuvem_vista;
 pub mod oauth;

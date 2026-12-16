@@ -58,6 +58,15 @@ pub enum ErroNuvem {
     Replay,
     #[error("conexao ainda nao aceita esta etapa")]
     EtapaInvalida,
+    /// A autorização é de outra conta e a sessão vigente não foi encerrada
+    /// (S26: trocar de conta é desconectar antes, nunca por cima).
+    #[error("conta diferente exige desconectar")]
+    ContaDiferente,
+    /// Mesma conta, outra instância, sem o gesto explícito do usuário: a mesma
+    /// conta em duas instâncias cria duas sessões e não pode acontecer por
+    /// acidente.
+    #[error("mesma conta em outra instancia sem confirmacao")]
+    OutraInstanciaSemConfirmacao,
     #[error("contrato incompativel: cliente fala {cliente}, servico respondeu {servico}")]
     ContratoIncompativel { cliente: u32, servico: u32 },
 }
