@@ -39,6 +39,7 @@ use garraia_desktop_core::instalacao::hardware::{
 use garraia_desktop_core::instalacao::nuvem::{self, Autorizacao};
 use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
+use garraia_desktop_core::instalacao::passo_elevacao;
 use garraia_desktop_core::instalacao::passo_execucao::{self, Executado};
 use garraia_desktop_core::instalacao::preparo::RegistroPreparos;
 use garraia_desktop_core::instalacao::provedor_online;
@@ -730,6 +731,25 @@ pub fn setup_instalacao_executar(
     })();
     // A copia encenada e descartavel: execucao concluida ou recusada, o
     // diretorio privado nao serve mais (o preparo e de uso unico).
+    liberado.limpar();
+    saida
+}
+
+// ── Passo aprovado de elevação (#2085, S104) ────────────────────────────────
+/// Comando da tela: eleva a ação já preparada e autenticada, depois do gesto
+/// do usuário.
+///
+/// Recebe só o identificador do preparo (uso único), nunca programa nem
+/// argumentos. Ação sem `eleva: true` é recusada (`NaoPrecisaElevar`) antes de
+/// pedir senha; o argv entregue ao mecanismo do sistema é o mesmo da ação
+/// autenticada (`passo_elevacao::preparar`). Falha ou prompt cancelado voltam
+/// como erro — nunca sucesso silencioso.
+#[tauri::command]
+pub fn setup_instalacao_elevar(preparo: String) -> Result<passo_elevacao::Elevacao, String> {
+    let liberado =
+        com_preparos(|registro| registro.liberar(&preparo)).map_err(|e| e.to_string())?;
+    let acao = liberado.acao.clone();
+    let saida = passo_elevacao::elevar_no_sistema(&acao).map_err(|e| e.to_string());
     liberado.limpar();
     saida
 }

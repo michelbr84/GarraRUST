@@ -140,6 +140,8 @@ pub fn run() {
             setup::setup_download_cancelar,
             setup::setup_download_resolver,
             setup::setup_instalacao_preparar,
+            // #2085 (S104): passo aprovado de elevação, só para ação `eleva: true`.
+            setup::setup_instalacao_elevar,
             // #2085 (S100): executa a ação já preparada — sem elevação implícita.
             setup::setup_instalacao_executar,
             setup::setup_canais_verificar_telegram,
