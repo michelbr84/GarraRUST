@@ -8,7 +8,8 @@
 
 use super::atualizacao::Atualizacao;
 use super::atualizacao_backup::{
-    ErroBackupAtualizacao, registrar_backup_com, registrar_backup_verificado,
+    ErroBackupAtualizacao, conferir_backup_registrado, registrar_backup_com,
+    registrar_backup_verificado,
 };
 use super::backup::{self, ErroBackup};
 use super::execucao::{EstadoTransacao, ManifestoBackup};
@@ -181,5 +182,78 @@ fn destino_ocupado_anterior_e_preservado_byte_a_byte() {
         b"ponto de retorno anterior"
     );
     assert_eq!(a.transacao().backup(), None);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn conferir_confirma_o_backup_registrado_que_continua_intacto() {
+    let base = base_teste("conferir-ok");
+    let origem = origem_com_dados(&base);
+    let destino = base.join("backup");
+    let mut a = atualizacao_nova();
+    let registrado =
+        registrar_backup_verificado(&mut a, &origem, &destino).expect("backup registrado");
+
+    let agora = conferir_backup_registrado(&a, &destino).expect("backup intacto confere");
+    assert_eq!(agora, registrado);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn conferir_recusa_sem_backup_registrado_mesmo_com_diretorio_valido() {
+    let base = base_teste("conferir-sem-registro");
+    let origem = origem_com_dados(&base);
+    let destino = base.join("backup");
+    let mut a = atualizacao_nova();
+    registrar_backup_verificado(&mut a, &origem, &destino).expect("backup registrado");
+
+    // Outra atualizacao (outro processo, apos reinicio sem checkpoint) nao
+    // herda o registro: o diretorio existe, mas nao e ponto de retorno dela.
+    let outra = atualizacao_nova();
+    let erro = conferir_backup_registrado(&outra, &destino)
+        .expect_err("sem registro nao ha prova para rollback");
+    assert!(matches!(erro, ErroBackupAtualizacao::NaoRegistrado));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn conferir_recusa_backup_alterado_depois_de_registrado() {
+    let base = base_teste("conferir-alterado");
+    let origem = origem_com_dados(&base);
+    let destino = base.join("backup");
+    let mut a = atualizacao_nova();
+    registrar_backup_verificado(&mut a, &origem, &destino).expect("backup registrado");
+
+    std::fs::write(destino.join("dados").join("config.yml"), b"nome: Outro\n")
+        .expect("altera arquivo do backup");
+    let erro = conferir_backup_registrado(&a, &destino)
+        .expect_err("arquivo alterado nao pode aprovar rollback");
+    assert!(matches!(
+        erro,
+        ErroBackupAtualizacao::Backup(ErroBackup::ArquivoAlterado { .. })
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn conferir_recusa_backup_de_outro_conteudo_que_nao_e_o_registrado() {
+    let base = base_teste("conferir-outro");
+    let origem = origem_com_dados(&base);
+    let primeiro = base.join("backup1");
+    let segundo = base.join("backup2");
+    let mut a = atualizacao_nova();
+    registrar_backup_verificado(&mut a, &origem, &primeiro).expect("primeiro backup");
+
+    // Backup genuino e verificavel, mas de outro conteudo: o manifesto medido
+    // nao e o que esta atualizacao registrou, entao nao aprova o rollback dela.
+    let outra_origem = base.join("origem2");
+    std::fs::create_dir_all(&outra_origem).expect("origem2");
+    std::fs::write(outra_origem.join("config.yml"), b"nome: Outro\n").expect("config2");
+    let mut outra = atualizacao_nova();
+    registrar_backup_verificado(&mut outra, &outra_origem, &segundo).expect("segundo backup");
+
+    let erro = conferir_backup_registrado(&a, &segundo)
+        .expect_err("backup de outro conteudo nao aprova esta atualizacao");
+    assert!(matches!(erro, ErroBackupAtualizacao::Divergente));
     let _ = std::fs::remove_dir_all(&base);
 }

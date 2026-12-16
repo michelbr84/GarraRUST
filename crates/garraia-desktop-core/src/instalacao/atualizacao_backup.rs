@@ -40,6 +40,10 @@ pub enum ErroBackupAtualizacao {
     /// do próprio manifesto).
     #[error("registrar o backup na atualizacao: {0}")]
     Registro(#[from] ErroAtualizacao),
+    /// Esta atualização não tem backup registrado: um diretório no disco, por
+    /// si, não é ponto de retorno dela.
+    #[error("a atualizacao nao tem backup registrado")]
+    NaoRegistrado,
 }
 
 /// Cria um backup protegido de `origem` em `destino`, verifica no disco o que
@@ -84,4 +88,30 @@ pub(crate) fn registrar_backup_com(
         return Err(ErroBackupAtualizacao::Registro(e));
     }
     Ok(medido)
+}
+
+/// Confere que `destino` continua sendo **o** backup que esta atualização
+/// registrou, e devolve a medição fresca.
+///
+/// É a prova que a casca usa para preencher
+/// `PedidoRollback.backup_dados_verificado` (`super::recuperacao`): diretório
+/// existente sem registro nesta jornada, ou cujo manifesto medido não é o
+/// registrado, não aprova rollback. A leitura é feita agora, não no momento da
+/// cópia — o diretório pode ter sido alterado entre a troca de versão e a
+/// falha que dispara o rollback.
+pub fn conferir_backup_registrado(
+    atualizacao: &Atualizacao,
+    destino: &Path,
+) -> Result<ManifestoBackup, ErroBackupAtualizacao> {
+    let registrado = atualizacao
+        .transacao()
+        .backup()
+        .cloned()
+        .ok_or(ErroBackupAtualizacao::NaoRegistrado)?;
+    let medido = backup::verificar(destino)?;
+    if medido == registrado {
+        Ok(medido)
+    } else {
+        Err(ErroBackupAtualizacao::Divergente)
+    }
 }
