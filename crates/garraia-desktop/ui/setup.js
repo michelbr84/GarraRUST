@@ -336,8 +336,9 @@
     }
   }
 
-  // Onde o Garra Cloud responde. O contrato exige https; o core recusa outro
-  // endereço (`url_insegura`) antes de qualquer pedido sair.
+  // Onde o Garra Cloud responde. O core só confere que a base é segura
+  // (https, host, sem userinfo/consulta/fragmento — `url_insegura`); ele NÃO
+  // restringe o host, então este valor é a única escolha do destino.
   const NUVEM_BASE = 'https://garra.cloud';
 
   // 16 ou 32 bytes em hexadecimal: só [0-9a-f], alfabeto aceito pelo PKCE
@@ -367,7 +368,17 @@
       ultimaNuvem = vista || {};
       pintarNuvem(ultimaNuvem);
     } catch (erro) {
-      texto($('nuvem-erro'), t('erro_nuvem', { msg: mensagem(erro) }));
+      // `setup_nuvem_login` é `Result<Vista, Vista>`: a recusa do core chega
+      // como a Vista serializada (com `codigo`/`mensagem`/`acao`), não como
+      // `Error`. Ela é o estado que o core conhece — desenhá-la mantém a
+      // mensagem e a ação dele. Só falha de ponte cai no texto genérico.
+      const recusa = erro && typeof erro === 'object' && typeof erro.codigo === 'string';
+      if (recusa) {
+        ultimaNuvem = erro;
+        pintarNuvem(ultimaNuvem);
+      }
+      const msg = recusa ? erro.mensagem || erro.codigo : mensagem(erro);
+      texto($('nuvem-erro'), t('erro_nuvem_conectar', { msg }));
       mostrar($('nuvem-erro'), true);
     } finally {
       botao.disabled = false;

@@ -51,9 +51,15 @@ async function instalarTauriFalso(page: Page) {
             const proxima = fila.length > 0 ? fila.shift() : undefined;
             return new Promise((resolve, reject) => {
               setTimeout(() => {
-                const marcada = proxima as { __rejeitar?: string } | undefined;
+                const marcada = proxima as
+                  | { __rejeitar?: string; __rejeitarCom?: unknown }
+                  | undefined;
                 if (marcada && marcada.__rejeitar !== undefined) {
                   reject(new Error(marcada.__rejeitar));
+                } else if (marcada && marcada.__rejeitarCom !== undefined) {
+                  // Comando `Result<_, Vista>`: o Tauri rejeita com o objeto
+                  // serializado, não com um `Error`.
+                  reject(marcada.__rejeitarCom);
                 } else {
                   resolve(proxima);
                 }
@@ -766,6 +772,46 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     await expect(botao).toBeEnabled();
     // O estado da conexão continua o que o core conhece: falha não inventa "conectado".
     await expect(page.getByTestId('nuvem-valor')).toHaveText('Sem conexão');
+  });
+
+  test('recusa do core (Vista) mostra a mensagem dela, nunca [object Object]', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'desconectado',
+              codigo: 'desconectado',
+              mensagem: 'Sem conexão com o Garra Cloud.',
+              acao: 'conectar',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_login: [
+            {
+              __rejeitarCom: {
+                estado: 'desconectado',
+                codigo: 'porta_local_indisponivel',
+                mensagem: 'A porta local de retorno não abriu. Tente de novo.',
+                acao: 'tentar_de_novo',
+                contrato_cliente: 1,
+              },
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    const botao = page.getByTestId('btn-nuvem-conectar');
+    await botao.click();
+    await expect(page.getByTestId('nuvem-erro')).toBeVisible();
+    await expect(page.getByTestId('nuvem-erro')).toContainText('A porta local de retorno não abriu');
+    await expect(page.getByTestId('nuvem-erro')).not.toContainText('[object Object]');
+    await expect(page.getByTestId('nuvem-erro')).not.toContainText('ler o estado');
+    await expect(page.getByTestId('nuvem-mensagem')).toContainText('A porta local de retorno não abriu');
+    await expect(botao).toBeEnabled();
   });
 });
 
