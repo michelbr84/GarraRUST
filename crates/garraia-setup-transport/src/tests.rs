@@ -348,7 +348,7 @@ fn conexao_sem_resposta_tenta_de_novo() {
     assert_eq!(std::fs::read(&pedido.destino).unwrap(), corpo);
     assert!(!baixado.retomou, "nada foi escrito na primeira tentativa");
     assert_eq!(
-        servidor.pedidos().len(),
+        pedidos_reais(&servidor).len(),
         2,
         "uma conexao recusada e uma entrega"
     );

@@ -288,7 +288,7 @@ fn alvo_que_e_link_simbolico_recusa() {
     #[cfg(not(unix))]
     {
         // Sem links simbólicos no volume do teste: o caso fica para o gate físico.
-        let _ = (&backup_dir, &real);
+        let _ = (&backup_dir, &real, &alvo);
     }
 }
 
