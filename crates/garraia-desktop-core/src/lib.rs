@@ -69,6 +69,10 @@ pub mod setup;
 pub mod credenciais;
 #[cfg(test)]
 mod credenciais_tests;
+// #2087 (S04): adaptador de producao do cofre sobre o Secret Service do SO.
+pub mod cofre_servico;
+#[cfg(test)]
+mod cofre_servico_tests;
 pub mod state;
 pub mod supervise;
 
