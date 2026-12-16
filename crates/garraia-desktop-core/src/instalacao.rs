@@ -525,6 +525,9 @@ pub mod canais_vista;
 #[cfg(test)]
 mod canais_vista_associacao_tests;
 pub mod catalogo;
+pub mod conferencia_execucao;
+#[cfg(test)]
+mod conferencia_execucao_tests;
 pub mod credenciais_vista;
 #[cfg(test)]
 mod credenciais_vista_tests;
