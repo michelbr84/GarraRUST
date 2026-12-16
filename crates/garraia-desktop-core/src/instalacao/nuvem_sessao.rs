@@ -7,7 +7,9 @@
 //! roda nos gates normais, onde a casca Tauri não é compilada.
 
 use super::nuvem::{Autorizacao, Conexao, ErroNuvem, Estado};
+use super::nuvem_persistencia::{self, ErroSessao, SessaoPersistida};
 use super::nuvem_vista::Vista;
+use crate::credenciais::Cofre;
 
 /// Uma conexão Cloud por vez.
 #[derive(Default)]
@@ -191,6 +193,44 @@ impl Sessao {
             Some(conexao) => Vista::de(conexao.estado(), None),
             None => Vista::de(Estado::Desconectado, None),
         }
+    }
+
+    /// Grava no cofre a sessão **provada** para a reabertura não pedir novo
+    /// pareamento (#2090, S29).
+    ///
+    /// Só estado [`Estado::Conectada`]: pedido em andamento, conta apenas
+    /// autorizada ou recusa de contrato não sobrescrevem o cofre. O payload
+    /// sai da autorização vinculada e do prazo atual da conexão — nada vem da
+    /// tela.
+    pub fn gravar_no_cofre(&self, cofre: &mut dyn Cofre) -> Result<(), ErroSessao> {
+        let conexao = self
+            .atual
+            .as_ref()
+            .ok_or(ErroSessao::Recusada("sessao nao conectada"))?;
+        if conexao.estado() != Estado::Conectada {
+            return Err(ErroSessao::Recusada("sessao nao conectada"));
+        }
+        let autorizacao = conexao
+            .autorizacao()
+            .ok_or(ErroSessao::Recusada("sessao nao conectada"))?;
+        let sessao = SessaoPersistida {
+            contrato: autorizacao.contrato,
+            conta: autorizacao.conta.clone(),
+            instancia: autorizacao.instancia.clone(),
+            modelos: autorizacao.modelos.clone(),
+            expira_em: conexao.expira_em(),
+        };
+        nuvem_persistencia::gravar(cofre, &sessao)
+    }
+
+    /// Logout: encerra a conexão em memória e apaga a sessão do cofre.
+    ///
+    /// A memória é limpa mesmo quando o cofre recusa a remoção; o erro sobe
+    /// para a tela não dar o logout como persistido. Repetir é idempotente.
+    pub fn desconectar_apagando(&mut self, cofre: &mut dyn Cofre) -> Result<Vista, ErroSessao> {
+        let vista = self.desconectar();
+        nuvem_persistencia::apagar(cofre)?;
+        Ok(vista)
     }
 
     /// Erro sempre acompanhado do estado **depois** da recusa: é o estado que

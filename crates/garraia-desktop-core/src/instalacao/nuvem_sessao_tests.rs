@@ -1,0 +1,205 @@
+//! Sessão Cloud conectada ↔ cofre (#2090, S07/S29).
+//!
+//! O que os testes travam:
+//!
+//! 1. só sessão **provada** (estado `Conectada`) vira sessão persistida — pedido
+//!    em andamento ou conta apenas autorizada não sobrescreve o cofre;
+//! 2. o que foi gravado é exatamente o autorizado pelo serviço (contrato,
+//!    conta, instância, modelos) com o prazo da conexão, e a releitura o
+//!    devolve como `Ativa`;
+//! 3. logout apaga a sessão do cofre, e um cofre indisponível não deixa a
+//!    memória conectada nem finge que o logout persistiu.
+
+use std::collections::BTreeMap;
+
+use super::nuvem::{Autorizacao, CONTRATO, Estado, VALIDADE_SEGUNDOS};
+use super::nuvem_persistencia::{ErroSessao, EstadoSessao, SessaoPersistida, ler};
+use super::nuvem_sessao::Sessao;
+use crate::credenciais::{Alvo, CampoCredencial, Cofre, ErroCofre, EstadoCofre, Segredo};
+
+const BASE: &str = "https://garra.cloud";
+const STATE: &str = "st-sessao-1";
+const DESAFIO: &str = "desafio-de-prova";
+const AGORA: u64 = 1_800_000_000;
+const MODELO: &str = "garra-cloud-mini";
+const INSTANCIA: &str = "inst-01";
+const CONTA: &str = "conta@teste.invalid";
+
+#[derive(Default)]
+struct CofreEmMemoria {
+    estado: Option<EstadoCofre>,
+    valores: BTreeMap<String, String>,
+}
+
+impl CofreEmMemoria {
+    fn disponivel() -> Self {
+        Self {
+            estado: None,
+            valores: BTreeMap::new(),
+        }
+    }
+
+    fn com(estado: EstadoCofre) -> Self {
+        Self {
+            estado: Some(estado),
+            valores: BTreeMap::new(),
+        }
+    }
+
+    fn bruto(&self) -> Option<&String> {
+        self.valores
+            .get(&Alvo::new("garra-cloud", CampoCredencial::NuvemSessao).chave())
+    }
+}
+
+impl Cofre for CofreEmMemoria {
+    fn estado(&self) -> EstadoCofre {
+        self.estado.unwrap_or(EstadoCofre::Disponivel)
+    }
+
+    fn ler(&self, alvo: &Alvo) -> Result<Option<Segredo>, ErroCofre> {
+        if self.estado() != EstadoCofre::Disponivel {
+            return Err(ErroCofre::Indisponivel {
+                estado: self.estado(),
+            });
+        }
+        Ok(self.valores.get(&alvo.chave()).map(Segredo::novo))
+    }
+
+    fn gravar(&mut self, alvo: &Alvo, segredo: Segredo) -> Result<(), ErroCofre> {
+        if self.estado() != EstadoCofre::Disponivel {
+            return Err(ErroCofre::Indisponivel {
+                estado: self.estado(),
+            });
+        }
+        self.valores
+            .insert(alvo.chave(), segredo.expor().to_owned());
+        Ok(())
+    }
+
+    fn apagar(&mut self, alvo: &Alvo) -> Result<(), ErroCofre> {
+        if self.estado() != EstadoCofre::Disponivel {
+            return Err(ErroCofre::Indisponivel {
+                estado: self.estado(),
+            });
+        }
+        self.valores.remove(&alvo.chave());
+        Ok(())
+    }
+}
+
+fn autorizacao() -> Autorizacao {
+    Autorizacao {
+        contrato: CONTRATO,
+        conta: CONTA.to_string(),
+        instancia: INSTANCIA.to_string(),
+        modelos: vec![MODELO.to_string()],
+    }
+}
+
+/// Sessão que só falta a prova de sessão (conta vinculada, ainda não conectada).
+fn aguardando_conta() -> Sessao {
+    let mut s = Sessao::nova();
+    s.iniciar(BASE, STATE, DESAFIO, AGORA).expect("pedido");
+    s.retorno(&format!("code=abc&state={STATE}"), AGORA + 1)
+        .expect("retorno");
+    s.vincular(autorizacao()).expect("vincular");
+    s
+}
+
+fn conectada() -> Sessao {
+    let mut s = aguardando_conta();
+    let vista = s.testar_sessao(MODELO, INSTANCIA);
+    assert_eq!(vista.estado, Estado::Conectada, "pre-condicao do teste");
+    s
+}
+
+fn sessao_esperada() -> SessaoPersistida {
+    SessaoPersistida {
+        contrato: CONTRATO,
+        conta: CONTA.to_string(),
+        instancia: INSTANCIA.to_string(),
+        modelos: vec![MODELO.to_string()],
+        expira_em: AGORA + VALIDADE_SEGUNDOS,
+    }
+}
+
+#[test]
+fn sessao_conectada_grava_no_cofre_e_reabre_ativa() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    conectada().gravar_no_cofre(&mut cofre).expect("gravar");
+
+    let estado = ler(&cofre, AGORA + 10).expect("ler");
+    assert_eq!(estado, EstadoSessao::Ativa(sessao_esperada()));
+}
+
+#[test]
+fn sessao_nao_provada_nao_grava_no_cofre() {
+    let mut cofre = CofreEmMemoria::disponivel();
+
+    let recusa = aguardando_conta()
+        .gravar_no_cofre(&mut cofre)
+        .expect_err("conta vinculada sem prova de sessao nao persiste");
+    assert!(
+        matches!(recusa, ErroSessao::Recusada(_)),
+        "recusa nomeada, veio {recusa:?}"
+    );
+    assert_eq!(
+        ler(&cofre, AGORA + 10).expect("ler"),
+        EstadoSessao::SemSessao
+    );
+
+    let recusa = Sessao::nova()
+        .gravar_no_cofre(&mut cofre)
+        .expect_err("sem conexao nao persiste");
+    assert!(matches!(recusa, ErroSessao::Recusada(_)));
+    assert!(
+        cofre.bruto().is_none(),
+        "nada foi escrito no cofre por recusa"
+    );
+}
+
+#[test]
+fn logout_apaga_a_sessao_do_cofre() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    let mut sessao = conectada();
+    sessao.gravar_no_cofre(&mut cofre).expect("gravar");
+
+    let vista = sessao
+        .desconectar_apagando(&mut cofre)
+        .expect("desconectar");
+    assert_eq!(vista.estado, Estado::Desconectado);
+    assert_eq!(
+        ler(&cofre, AGORA + 10).expect("ler"),
+        EstadoSessao::SemSessao,
+        "logout nao deixa sessao no cofre"
+    );
+    assert!(cofre.bruto().is_none());
+
+    // Repetir o logout é idempotente: não havia mais o que apagar.
+    let vista = sessao
+        .desconectar_apagando(&mut cofre)
+        .expect("segundo logout");
+    assert_eq!(vista.estado, Estado::Desconectado);
+}
+
+#[test]
+fn cofre_indisponivel_propaga_e_logout_limpa_a_memoria() {
+    let mut bloqueado = CofreEmMemoria::com(EstadoCofre::Bloqueado);
+    conectada()
+        .gravar_no_cofre(&mut bloqueado)
+        .expect_err("cofre bloqueado nao grava");
+    assert!(bloqueado.bruto().is_none());
+
+    let mut sessao = conectada();
+    let erro = sessao
+        .desconectar_apagando(&mut bloqueado)
+        .expect_err("cofre bloqueado nao confirma o logout");
+    assert!(matches!(erro, ErroSessao::Cofre(_)), "veio {erro:?}");
+    assert_eq!(
+        sessao.vista().estado,
+        Estado::Desconectado,
+        "a memoria desconecta mesmo sem o cofre"
+    );
+    assert!(!sessao.vista().conectada());
+}

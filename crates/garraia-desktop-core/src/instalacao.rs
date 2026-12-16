@@ -500,6 +500,8 @@ pub mod nuvem_fluxo;
 pub mod nuvem_login;
 pub mod nuvem_persistencia;
 pub mod nuvem_sessao;
+#[cfg(test)]
+mod nuvem_sessao_tests;
 pub mod nuvem_vista;
 pub mod oauth;
 pub mod ollama;
