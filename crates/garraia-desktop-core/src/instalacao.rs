@@ -485,6 +485,8 @@ mod rollback_execucao_tests;
 #[cfg(test)]
 mod rollback_plano_tests;
 #[cfg(test)]
+mod rollback_servico_tests;
+#[cfg(test)]
 mod sonda_host_tests;
 #[cfg(test)]
 mod sonda_tests;
@@ -552,6 +554,7 @@ pub mod resolver;
 pub mod restauracao;
 pub mod rollback_execucao;
 pub mod rollback_plano;
+pub mod rollback_servico;
 pub mod sonda;
 pub mod sonda_host;
 pub mod trava;
