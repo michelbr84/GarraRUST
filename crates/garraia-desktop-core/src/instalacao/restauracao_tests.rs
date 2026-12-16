@@ -6,8 +6,13 @@
 //! binário. Restaurar por cima de um alvo vivo, sem preservar o estado atual,
 //! deixaria uma janela em que nem os dados novos nem os antigos existem.
 
+use super::atualizacao::Atualizacao;
+use super::atualizacao_backup::{ErroBackupAtualizacao, registrar_backup_verificado};
 use super::backup;
-use super::restauracao::{ErroRestauracao, restaurar};
+use super::preservacao::{Item, Retrato};
+use super::restauracao::{
+    ErroRestauracao, ErroRestauracaoRegistrada, restaurar, restaurar_do_registro,
+};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -308,4 +313,110 @@ fn alvo_que_e_arquivo_recusa() {
         "erro inesperado: {erro}"
     );
     assert_eq!(ler(&alvo), b"nao sou diretorio".to_vec());
+}
+
+/// Atualização com retrato completo — a transação só abre com os oito itens.
+fn atualizacao_nova() -> Atualizacao {
+    const VALORES: [(Item, &str); 8] = [
+        (Item::Nome, "garra"),
+        (Item::Prompt, "p1"),
+        (Item::Idioma, "pt"),
+        (Item::Credenciais, "k1"),
+        (Item::Canais, "tg"),
+        (Item::Dados, "db1"),
+        (Item::Modelos, "local"),
+        (Item::Permissoes, "always"),
+    ];
+    let mut retrato = Retrato::novo();
+    for (item, valor) in VALORES {
+        retrato.definir(item, valor);
+    }
+    Atualizacao::nova("0.6.0", false, false, retrato, Vec::new()).expect("retrato completo abre")
+}
+
+#[test]
+fn restaura_do_backup_registrado_na_atualizacao() {
+    let base = base_teste("registrado");
+    let origem = origem_com_dados(&base);
+    let backup_dir = base.join("backup");
+    let mut atualizacao = atualizacao_nova();
+    registrar_backup_verificado(&mut atualizacao, &origem, &backup_dir)
+        .expect("backup verificado e registrado");
+    let alvo = alvo_migrado(&base);
+
+    let restauracao =
+        restaurar_do_registro(&atualizacao, &backup_dir, &alvo).expect("registro aprova o passo");
+
+    assert_eq!(restauracao.arquivos, 2);
+    assert_eq!(
+        ler(&alvo.join("config.yml")),
+        ler(&origem.join("config.yml"))
+    );
+    assert!(
+        !alvo.join("novo.db").exists(),
+        "arquivo da versao nova nao sobrevive"
+    );
+    assert!(
+        restauracao.anterior_preservado.is_some(),
+        "estado atual preservado"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn sem_registro_na_atualizacao_nao_toca_no_alvo() {
+    let base = base_teste("sem-registro");
+    let origem = origem_com_dados(&base);
+    let backup_dir = base.join("backup");
+    backup_real(&origem, &backup_dir);
+    let atualizacao = atualizacao_nova();
+    let alvo = alvo_migrado(&base);
+    let antes = ler(&alvo.join("config.yml"));
+
+    let erro = restaurar_do_registro(&atualizacao, &backup_dir, &alvo)
+        .expect_err("backup sem registro nao restaura");
+
+    assert!(
+        matches!(
+            erro,
+            ErroRestauracaoRegistrada::Backup(ErroBackupAtualizacao::NaoRegistrado)
+        ),
+        "erro inesperado: {erro}"
+    );
+    assert_eq!(ler(&alvo.join("config.yml")), antes);
+    assert!(alvo.join("novo.db").exists());
+    assert!(!base.join("dados.restaurando").exists());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn backup_alterado_depois_do_registro_recusa() {
+    let base = base_teste("alterado");
+    let origem = origem_com_dados(&base);
+    let backup_dir = base.join("backup");
+    let mut atualizacao = atualizacao_nova();
+    registrar_backup_verificado(&mut atualizacao, &origem, &backup_dir)
+        .expect("backup verificado e registrado");
+    std::fs::write(
+        backup_dir.join(backup::PASTA_DADOS).join("config.yml"),
+        b"outro conteudo\n",
+    )
+    .expect("altera backup");
+    let alvo = alvo_migrado(&base);
+    let antes = ler(&alvo.join("config.yml"));
+
+    let erro = restaurar_do_registro(&atualizacao, &backup_dir, &alvo)
+        .expect_err("backup alterado nao restaura");
+
+    assert!(
+        matches!(
+            erro,
+            ErroRestauracaoRegistrada::Backup(ErroBackupAtualizacao::Divergente)
+                | ErroRestauracaoRegistrada::Backup(ErroBackupAtualizacao::Backup(_))
+        ),
+        "erro inesperado: {erro}"
+    );
+    assert_eq!(ler(&alvo.join("config.yml")), antes);
+    assert!(alvo.join("novo.db").exists());
+    let _ = std::fs::remove_dir_all(&base);
 }

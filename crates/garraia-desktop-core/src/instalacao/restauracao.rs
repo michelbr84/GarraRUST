@@ -27,6 +27,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use super::atualizacao::Atualizacao;
+use super::atualizacao_backup::{ErroBackupAtualizacao, conferir_backup_registrado};
 use super::backup::{self, ErroBackup, Manifesto};
 
 /// Sufixo do diretório de cópia em preparação.
@@ -93,6 +95,34 @@ pub struct Restauracao {
     pub bytes: u64,
     /// Diretório que guarda o estado atual do alvo, quando havia um.
     pub anterior_preservado: Option<PathBuf>,
+}
+
+/// Por que o passo [`super::recuperacao::PassoRollback::RestaurarDados`] não
+/// foi executado.
+#[derive(Debug, thiserror::Error)]
+pub enum ErroRestauracaoRegistrada {
+    /// O backup no disco não é o que esta atualização registrou agora.
+    #[error("backup registrado na atualizacao: {0}")]
+    Backup(#[from] ErroBackupAtualizacao),
+    /// O backup registrado aprovou, mas a cópia/troca recusou.
+    #[error("restauracao: {0}")]
+    Restauracao(#[from] ErroRestauracao),
+}
+
+/// Executa o passo `RestaurarDados` do rollback a partir do backup que **esta**
+/// atualização registrou.
+///
+/// `conferir_backup_registrado` relê o disco agora: um diretório sem registro
+/// nesta jornada, ou cujo manifesto medido não é o registrado, recusa antes de
+/// qualquer escrita. Só depois disso [`restaurar`] monta a cópia privada, troca
+/// pelo alvo e devolve o estado atual preservado.
+pub fn restaurar_do_registro(
+    atualizacao: &Atualizacao,
+    backup_dir: &Path,
+    alvo: &Path,
+) -> Result<Restauracao, ErroRestauracaoRegistrada> {
+    conferir_backup_registrado(atualizacao, backup_dir)?;
+    Ok(restaurar(backup_dir, alvo)?)
 }
 
 /// Restaura o backup verificado de `backup_dir` sobre o diretório de dados
