@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 
-use super::nuvem::{Autorizacao, CONTRATO, Estado, VALIDADE_SEGUNDOS};
+use super::nuvem::{Autorizacao, CONTRATO, Conexao, Estado, VALIDADE_SEGUNDOS};
 use super::nuvem_persistencia::{ErroSessao, EstadoSessao, SessaoPersistida, ler};
 use super::nuvem_sessao::Sessao;
 use crate::credenciais::{Alvo, CampoCredencial, Cofre, ErroCofre, EstadoCofre, Segredo};
@@ -339,4 +339,124 @@ fn cofre_indisponivel_propaga_e_logout_limpa_a_memoria() {
         "a memoria desconecta mesmo sem o cofre"
     );
     assert!(!sessao.vista().conectada());
+}
+
+// ── Guarda de conta/instancia na adocao (#2267) ──────────────────────────────
+
+/// Conexão já `Conectada`, montada fora da sessão — como a conexão restaurada
+/// do cofre ou uma montada pela API pública (`iniciar`→`retorno`→`vincular`→
+/// `testar_sessao`). É exatamente a que `adotar` precisa guardar: adotá-la é
+/// trocar a conta viva.
+fn conectada_para(conta: &str, instancia: &str) -> Conexao {
+    Conexao::restaurada(
+        Autorizacao {
+            contrato: CONTRATO,
+            conta: conta.to_string(),
+            instancia: instancia.to_string(),
+            modelos: vec![MODELO.to_string()],
+        },
+        AGORA + VALIDADE_SEGUNDOS,
+    )
+}
+
+#[test]
+fn adotar_conexao_restaurada_com_sessao_vazia_conecta_e_fixa_a_guarda() {
+    let mut sessao = Sessao::nova();
+    let vista = sessao
+        .adotar(conectada_para(CONTA, INSTANCIA))
+        .expect("sessao vazia adota a conexao restaurada");
+    assert_eq!(vista.estado, Estado::Conectada);
+    assert!(
+        vista.conectada(),
+        "restauracao do cofre continua conectando"
+    );
+}
+
+#[test]
+fn adotar_mesma_conta_e_instancia_e_aceito() {
+    let mut sessao = Sessao::nova();
+    sessao
+        .adotar(conectada_para(CONTA, INSTANCIA))
+        .expect("primeira adocao fixa a guarda");
+    sessao
+        .adotar(conectada_para(CONTA, INSTANCIA))
+        .expect("mesma conta e instancia reconecta");
+    assert!(sessao.vista().conectada());
+}
+
+#[test]
+fn adotar_outra_conta_por_cima_da_guarda_recusa_e_preserva_a_atual() {
+    let mut sessao = Sessao::nova();
+    sessao
+        .adotar(conectada_para(CONTA, INSTANCIA))
+        .expect("primeira adocao fixa a guarda");
+
+    let recusa = sessao
+        .adotar(conectada_para("outra@teste.invalid", INSTANCIA))
+        .expect_err("conta diferente nao substitui em silencio");
+    assert_ne!(recusa.estado, Estado::Desconectado);
+    assert_eq!(
+        recusa.codigo, "conta_diferente_exige_desconectar",
+        "{recusa:?}"
+    );
+    assert_eq!(sessao.vista().estado, Estado::Conectada);
+
+    // A conexão viva continua a da conta original: o cofre recebe exatamente ela.
+    let mut cofre = CofreEmMemoria::disponivel();
+    sessao
+        .gravar_no_cofre(&mut cofre)
+        .expect("a sessao viva continua conectada na conta original");
+    assert_eq!(
+        ler(&cofre, AGORA + 10).expect("ler"),
+        EstadoSessao::Ativa(sessao_esperada()),
+        "a adocao recusada nao pode ter trocado a conta viva"
+    );
+}
+
+#[test]
+fn adotar_outra_instancia_da_mesma_conta_sem_gesto_recusa() {
+    let mut sessao = Sessao::nova();
+    sessao
+        .adotar(conectada_para(CONTA, INSTANCIA))
+        .expect("primeira adocao fixa a guarda");
+    let recusa = sessao
+        .adotar(conectada_para(CONTA, "inst-99"))
+        .expect_err("outra instancia sem confirmacao nao substitui");
+    assert_ne!(recusa.estado, Estado::Desconectado);
+    assert_eq!(
+        recusa.codigo, "outra_instancia_exige_confirmacao",
+        "{recusa:?}"
+    );
+    assert_eq!(sessao.vista().estado, Estado::Conectada);
+}
+
+#[test]
+fn adotar_reservado_tambem_passa_pela_guarda() {
+    let mut sessao = Sessao::nova();
+    sessao
+        .adotar(conectada_para(CONTA, INSTANCIA))
+        .expect("primeira adocao fixa a guarda");
+    let reserva = sessao.reservar_login();
+    let recusa = sessao
+        .adotar_reservado(reserva, conectada_para("outra@teste.invalid", INSTANCIA))
+        .expect_err("adotar_reservado tambem recusa conta divergente");
+    assert_ne!(recusa.estado, Estado::Desconectado);
+    assert_eq!(
+        recusa.codigo, "conta_diferente_exige_desconectar",
+        "{recusa:?}"
+    );
+}
+
+#[test]
+fn desconectar_libera_a_guarda_para_outra_conta() {
+    let mut sessao = Sessao::nova();
+    sessao
+        .adotar(conectada_para(CONTA, INSTANCIA))
+        .expect("primeira adocao fixa a guarda");
+    sessao.desconectar();
+    // Logout é o gesto que troca de conta: depois dele outra conta conecta.
+    sessao
+        .adotar(conectada_para("outra@teste.invalid", "inst-99"))
+        .expect("apos desconectar a guarda nao bloqueia a conta nova");
+    assert!(sessao.vista().conectada());
 }

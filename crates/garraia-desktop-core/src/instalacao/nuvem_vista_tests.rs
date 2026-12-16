@@ -4,7 +4,7 @@ use super::nuvem::{Autorizacao, CONTRATO, ErroNuvem, Estado};
 use super::nuvem_sessao::Sessao;
 use super::nuvem_vista::{ACAO_ATUALIZAR, Vista};
 
-const BASE: &str = "https://cloud.garra.example";
+const BASE: &str = "https://garra.cloud";
 const STATE: &str = "estado-de-teste";
 const DESAFIO: &str = "desafio-de-teste";
 

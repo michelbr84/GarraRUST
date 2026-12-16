@@ -35,6 +35,14 @@ pub const CONTRATO: u32 = 1;
 /// Prazo da autorização de uso único, em segundos.
 pub const VALIDADE_SEGUNDOS: u64 = 600;
 
+/// Host canônico do Garra Cloud. A base da autorização só pode apontar para
+/// este host ou para um subdomínio `*.garra.cloud` (comparação ASCII sem
+/// distinção de caixa). A decisão de domínio vem do plano 0368 ("O botão abre
+/// https://garra.cloud"): é a allowlist fechada que [`base_segura`] exige, para
+/// um script na webview não conseguir levar o `state`/`challenge` e o
+/// `redirect_uri` loopback para um host de terceiro.
+pub const HOST_NUVEM: &str = "garra.cloud";
+
 /// Falhas de contrato da conexão Cloud.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ErroNuvem {
@@ -165,6 +173,11 @@ fn material_de_url(valor: &str) -> bool {
 /// metacaracteres de shell (`& | ^ < > " ' % \``): a URL termina entregue a
 /// um processo do sistema para abrir o navegador, e nada legítimo numa base
 /// de serviço precisa deles.
+///
+/// Por fim, o host tem de pertencer ao Garra Cloud ([`host_do_garra_cloud`]):
+/// sem essa allowlist fechada, o destino da autorização era qualquer host
+/// https, e um script na webview levava o `state`/`challenge` e o
+/// `redirect_uri` loopback para um terceiro (#2267).
 fn base_segura(base: &str) -> bool {
     let Some(resto) = base.strip_prefix("https://") else {
         return false;
@@ -181,7 +194,39 @@ fn base_segura(base: &str) -> bool {
         return false;
     }
     let host = resto.split('/').next().unwrap_or("");
-    !host.is_empty() && !host.contains('@')
+    if host.is_empty() || host.contains('@') {
+        return false;
+    }
+    host_do_garra_cloud(host)
+}
+
+/// O host é do Garra Cloud: o apex [`HOST_NUVEM`] ou um subdomínio
+/// `*.garra.cloud`, comparação ASCII sem distinção de caixa. O host já chega
+/// sem userinfo e em ASCII ([`base_segura`] recusa os dois antes). Porta
+/// explícita (`garra.cloud:443`), IP, host vazio, falso subdomínio
+/// (`evilgarra.cloud`), sufixo enganoso (`garra.cloud.evil.example`) e rótulo
+/// vazio ou malformado (`.garra.cloud`, `a..garra.cloud`) ficam de fora.
+fn host_do_garra_cloud(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    if host == HOST_NUVEM {
+        return true;
+    }
+    // Subdomínio: `<rótulo>(.<rótulo>)*.garra.cloud`, cada rótulo DNS válido
+    // (não vazio, `[a-z0-9-]`, sem hífen nas pontas). Assim `.garra.cloud`,
+    // `a..garra.cloud` e `-a.garra.cloud` ficam de fora.
+    host.strip_suffix(HOST_NUVEM)
+        .and_then(|prefixo| prefixo.strip_suffix('.'))
+        .is_some_and(|rotulos| rotulos.split('.').all(rotulo_dns))
+}
+
+/// Rótulo DNS em minúsculas: 1..=63 de `[a-z0-9-]`, sem hífen no início/fim.
+fn rotulo_dns(rotulo: &str) -> bool {
+    (1..=63).contains(&rotulo.len())
+        && !rotulo.starts_with('-')
+        && !rotulo.ends_with('-')
+        && rotulo
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 /// Aceita apenas `http://127.0.0.1:<porta>/callback`, porta não nula.
