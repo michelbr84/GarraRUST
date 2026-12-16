@@ -487,6 +487,8 @@ pub async fn setup_nuvem_login(
     state: String,
     verifier: String,
 ) -> Result<Vista, Vista> {
+    // O verifier é segredo do PKCE: zerado ao sair do comando (#2267).
+    let verifier = garraia_desktop_core::provedor::Zeroizing::new(verifier);
     let fluxo = nuvem_fluxo::preparar(&base, &state, &verifier, agora_segundos())
         .map_err(|e| nuvem_login::vista_de_erro_fluxo(&e))?;
     // Reserva antes de esperar: "cancelar" (ou outro login) durante a espera

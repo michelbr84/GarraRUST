@@ -97,3 +97,32 @@ fn retorno_fora_de_loopback_nao_entra_na_url() {
             .is_some()
     );
 }
+
+#[test]
+fn verifier_e_devolvido_intacto_e_fica_fora_do_debug() {
+    let fluxo = preparar(BASE, STATE, VERIFIER, 1_000).expect("fluxo preparado");
+
+    assert_eq!(fluxo.verifier(), VERIFIER);
+    let debug = format!("{fluxo:?}");
+    assert!(!debug.contains(VERIFIER), "debug vazou o verifier: {debug}");
+    assert!(!debug.contains(STATE), "debug vazou o state: {debug}");
+}
+
+/// O `verifier` do PKCE é segredo até a troca do código: o campo do `Fluxo`
+/// precisa ser `Zeroizing`, para a memória ser zerada ao soltar o pedido
+/// (#2267). Campo privado, então a prova é sobre o fonte.
+#[test]
+fn verifier_e_guardado_em_memoria_zerada_ao_soltar() {
+    let fonte = include_str!("nuvem_fluxo.rs");
+    let declaracao = fonte
+        .lines()
+        .map(str::trim)
+        .find(|linha| linha.starts_with("verifier:") && linha.ends_with(','))
+        .expect("campo `verifier` declarado no Fluxo");
+
+    assert_eq!(declaracao, "verifier: Zeroizing<String>,");
+    assert!(
+        !fonte.contains("verifier: verifier.to_string()"),
+        "o verifier não pode ser copiado para String comum"
+    );
+}
