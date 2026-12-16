@@ -206,6 +206,8 @@
     nuvem_cancelada: 'Conexão cancelada',
     nuvem_indisponivel: 'Serviço indisponível',
     nuvem_contrato: 'Atualização necessária',
+    nuvem_conta_diferente: 'Outra conta conectada',
+    nuvem_outra_instancia: 'Conta em outra instância',
     nuvem_desconhecido: 'Estado desconhecido',
   };
 
@@ -397,6 +399,8 @@
     nuvem_cancelada: 'Connection cancelled',
     nuvem_indisponivel: 'Service unavailable',
     nuvem_contrato: 'Update required',
+    nuvem_conta_diferente: 'Another account connected',
+    nuvem_outra_instancia: 'Account on another instance',
     nuvem_desconhecido: 'Unknown state',
   };
 
@@ -588,6 +592,8 @@
     nuvem_cancelada: 'Conexión cancelada',
     nuvem_indisponivel: 'Servicio no disponible',
     nuvem_contrato: 'Actualización necesaria',
+    nuvem_conta_diferente: 'Otra cuenta conectada',
+    nuvem_outra_instancia: 'Cuenta en otra instancia',
     nuvem_desconhecido: 'Estado desconocido',
   };
 
@@ -779,6 +785,8 @@
     nuvem_cancelada: 'Connexion annulée',
     nuvem_indisponivel: 'Service indisponible',
     nuvem_contrato: 'Mise à jour requise',
+    nuvem_conta_diferente: 'Autre compte connecté',
+    nuvem_outra_instancia: 'Compte sur une autre instance',
     nuvem_desconhecido: 'État inconnu',
   };
 

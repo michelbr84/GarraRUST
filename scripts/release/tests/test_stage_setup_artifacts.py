@@ -158,13 +158,16 @@ class ReleaseWorkflowUsaODiretorioEncenado(unittest.TestCase):
         por_nome = {p.get("name"): p for p in passos}
 
         manifesto = por_nome["Generate Setup evidence manifest (v0.6.0+)"]
-        self.assertIn("stage_setup_artifacts.py", manifesto["run"])
         self.assertIn("--artefatos release-setup/artefatos", manifesto["run"])
         self.assertNotIn("--artefatos release \\", manifesto["run"])
-        # O staging tem de rodar antes de o manifesto ser medido neste passo.
+        # O manifesto nao mede nada por conta propria: ele consome o diretorio
+        # encenado, e o staging tem de rodar ANTES dele no mesmo job.
+        self.assertNotIn("stage_setup_artifacts.py", manifesto["run"])
+        nomes = [p.get("name") for p in passos]
         self.assertLess(
-            manifesto["run"].index("stage_setup_artifacts.py"),
-            manifesto["run"].index("setup_manifest.py"),
+            nomes.index("Stage Setup artifacts (v0.6.0+)"),
+            nomes.index("Generate Setup evidence manifest (v0.6.0+)"),
+            "o staging tem de encenar os pacotes antes de o manifesto ser medido",
         )
 
         portao = next(

@@ -240,12 +240,52 @@ impl Conexao {
         self.estado
     }
 
+    /// A conexão conectada autoriza este modelo nesta instância?
+    ///
+    /// Só uma conexão em [`Estado::Conectada`] autoriza; é a pergunta que a
+    /// sessão restaurada do cofre precisa responder sem nova prova de rede.
+    pub fn autoriza(&self, modelo: &str, instancia: &str) -> bool {
+        self.estado == Estado::Conectada
+            && self
+                .autorizacao
+                .as_ref()
+                .map(|a| a.autoriza(modelo, instancia))
+                .unwrap_or(false)
+    }
+
+    /// Reconstrói uma conexão já provada a partir da sessão persistida
+    /// ([`super::nuvem_persistencia`]) — o reinício do aplicativo não refaz o
+    /// pareamento. `state`, desafio e URL do pedido original ficam vazios:
+    /// são material de um único login, não de uma sessão, e nenhuma etapa de
+    /// login (`retorno`, `vincular`) aceita uma conexão já conectada.
+    ///
+    /// Só quem confere o contrato antes de chamar é
+    /// [`super::nuvem_restauracao::restaurar`]; contrato diferente vira
+    /// [`Estado::Incompativel`] lá, nunca uma conexão conectada.
+    pub(crate) fn restaurada(autorizacao: Autorizacao, expira_em: u64) -> Self {
+        Self {
+            base: String::new(),
+            state: String::new(),
+            desafio: String::new(),
+            expira_em,
+            estado: Estado::Conectada,
+            consumido: true,
+            autorizacao: Some(autorizacao),
+        }
+    }
+
     pub fn expira_em(&self) -> u64 {
         self.expira_em
     }
 
     pub fn conta(&self) -> Option<&str> {
         self.autorizacao.as_ref().map(|a| a.conta.as_str())
+    }
+
+    /// Autorização vinculada, se alguma. A sessão usa para gravar no cofre
+    /// somente o que o serviço autorizou.
+    pub(crate) fn autorizacao(&self) -> Option<&Autorizacao> {
+        self.autorizacao.as_ref()
     }
 
     /// Processa a query string devolvida pelo navegador.
