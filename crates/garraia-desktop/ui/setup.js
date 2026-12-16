@@ -289,6 +289,13 @@
     // "Desconectar / trocar de conta" so faz sentido com uma conta conectada:
     // oferecer antes disso seria um botao que nao tem o que encerrar.
     mostrar($('btn-nuvem-desconectar'), codigo === 'conectada');
+    // "Conectar ao Garra Cloud" aparece quando o core pede a abertura do login
+    // (desconectado/expirado/cancelado/recusado com "recomecar"). Incompatível
+    // pede atualizar o aplicativo, não reconectar: tentar de novo não resolve.
+    mostrar(
+      $('btn-nuvem-conectar'),
+      v.acao === 'conectar' || v.acao === 'recomecar' || v.acao === 'tentar_de_novo',
+    );
   }
 
   async function lerNuvem() {
@@ -319,6 +326,44 @@
     try {
       const invoke = ponte();
       const vista = await invoke('setup_nuvem_desconectar');
+      ultimaNuvem = vista || {};
+      pintarNuvem(ultimaNuvem);
+    } catch (erro) {
+      texto($('nuvem-erro'), t('erro_nuvem', { msg: mensagem(erro) }));
+      mostrar($('nuvem-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  // Onde o Garra Cloud responde. O contrato exige https; o core recusa outro
+  // endereço (`url_insegura`) antes de qualquer pedido sair.
+  const NUVEM_BASE = 'https://garra.cloud';
+
+  // 16 ou 32 bytes em hexadecimal: só [0-9a-f], alfabeto aceito pelo PKCE
+  // (state 32 chars; verifier 64, dentro do mínimo RFC 7636). A entropia é do
+  // `crypto.getRandomValues` do WebView; o desafio S256 é derivado no core.
+  function hexAleatorio(bytes) {
+    const b = new Uint8Array(bytes);
+    crypto.getRandomValues(b);
+    return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  }
+
+  // Abre o login do Garra Cloud no navegador do sistema (#2090, S07). O core
+  // reserva a espera fora da trava, abre a porta de retorno e só devolve
+  // `aguardando_conta` depois do retorno aceito — nunca "conectado" aqui.
+  async function conectarNuvem() {
+    const botao = $('btn-nuvem-conectar');
+    mostrar($('nuvem-erro'), false);
+    texto($('nuvem-erro'), '');
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const vista = await invoke('setup_nuvem_login', {
+        base: NUVEM_BASE,
+        state: hexAleatorio(16),
+        verifier: hexAleatorio(32),
+      });
       ultimaNuvem = vista || {};
       pintarNuvem(ultimaNuvem);
     } catch (erro) {
@@ -1168,6 +1213,7 @@
     $('btn-canais-resumo').addEventListener('click', resumoDosCanais);
     $('btn-canais-telegram-verificar').addEventListener('click', verificarBotDoTelegram);
     $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);
+    $('btn-nuvem-conectar').addEventListener('click', conectarNuvem);
     $('btn-nuvem-desconectar').addEventListener('click', desconectarNuvem);
     $('provedor-servico').addEventListener('change', function () { pintarMetodos(true); });
     $('provedor-metodo').addEventListener('change', function () { pintarMetodos(); });

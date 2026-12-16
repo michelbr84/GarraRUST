@@ -662,6 +662,111 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     await expect(page.getByTestId('nuvem-erro')).toContainText('ponte indisponivel');
     await expect(page.getByTestId('btn-nuvem-atualizar')).toBeEnabled();
   });
+
+  test('sem conexão oferece conectar e o clique abre o login no navegador uma vez', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'desconectado',
+              codigo: 'desconectado',
+              mensagem: 'Sem conexão com o Garra Cloud.',
+              acao: 'conectar',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_login: [
+            {
+              estado: 'aguardando_conta',
+              codigo: 'aguardando_conta',
+              mensagem:
+                'Login recebido. Falta confirmar a conta, a instância e o modelo autorizados.',
+              acao: null,
+              contrato_cliente: 1,
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    await expect(page.getByTestId('btn-nuvem-conectar')).toBeVisible();
+    await expect(page.getByTestId('btn-nuvem-conectar')).toHaveText('Conectar ao Garra Cloud');
+    await page.getByTestId('btn-nuvem-conectar').click();
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Aguardando confirmação da conta');
+    await expect(page.getByTestId('btn-nuvem-conectar')).toBeHidden();
+
+    const invokes = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string; args: Record<string, unknown> }> })
+          .__invokes,
+    );
+    const logins = invokes.filter((i) => i.cmd === 'setup_nuvem_login');
+    expect(logins).toHaveLength(1);
+    const args = logins[0].args;
+    expect(args.base).toBe('https://garra.cloud');
+    // state e verifier vêm da tela com entropia do navegador e alfabeto PKCE;
+    // o desafio S256 é derivado no core a partir do verifier (#2090, S07).
+    expect(String(args.state)).toMatch(/^[0-9a-f]{32}$/);
+    expect(String(args.verifier)).toMatch(/^[0-9a-f]{64}$/);
+    expect(args.state).not.toBe(args.verifier);
+  });
+
+  test('conectado e contrato incompatível não oferecem conectar', async ({ page }) => {
+    await comVista(page, {
+      estado: 'conectada',
+      codigo: 'conectada',
+      mensagem: 'Conta e modelo autorizados.',
+      acao: null,
+      contrato_cliente: 1,
+    });
+    await expect(page.getByTestId('btn-nuvem-conectar')).toBeHidden();
+
+    await comVista(page, {
+      estado: 'incompativel',
+      codigo: 'contrato_incompativel',
+      mensagem:
+        'O Garra Cloud respondeu com o contrato 2, e este aplicativo fala o 1. Atualize o aplicativo para conectar.',
+      acao: 'atualizar_aplicativo',
+      contrato_cliente: 1,
+    });
+    await expect(page.getByTestId('btn-nuvem-conectar')).toBeHidden();
+    await expect(page.getByTestId('btn-nuvem-atualizar')).toBeVisible();
+  });
+
+  test('durante o login o botão fica desabilitado e a falha do navegador reabilita', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        delayMs: 300,
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'desconectado',
+              codigo: 'desconectado',
+              mensagem: 'Sem conexão com o Garra Cloud.',
+              acao: 'conectar',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_login: [{ __rejeitar: 'navegador indisponivel' }],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    const botao = page.getByTestId('btn-nuvem-conectar');
+    await botao.click();
+    await expect(botao).toBeDisabled();
+    await expect(page.getByTestId('nuvem-erro')).toBeVisible();
+    await expect(page.getByTestId('nuvem-erro')).toContainText('navegador indisponivel');
+    await expect(botao).toBeEnabled();
+    // O estado da conexão continua o que o core conhece: falha não inventa "conectado".
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Sem conexão');
+  });
 });
 
 test.describe('#2086 — tela em EN/PT/ES/FR', () => {
