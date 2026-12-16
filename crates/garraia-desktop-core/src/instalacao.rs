@@ -479,6 +479,8 @@ mod recuperacao_tests;
 #[cfg(test)]
 mod resolver_tests;
 #[cfg(test)]
+mod restauracao_tests;
+#[cfg(test)]
 mod sonda_host_tests;
 #[cfg(test)]
 mod sonda_tests;
@@ -543,6 +545,7 @@ pub mod provedor_prova;
 pub mod provedor_requisicao;
 pub mod recuperacao;
 pub mod resolver;
+pub mod restauracao;
 pub mod sonda;
 pub mod sonda_host;
 pub mod trava;
