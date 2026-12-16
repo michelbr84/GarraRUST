@@ -139,6 +139,15 @@ impl Transacao {
         self.estado
     }
 
+    /// O resultado de migração registrado, quando houver.
+    ///
+    /// O plano de rollback ([`super::rollback_plano`]) confere os esquemas
+    /// medidos pela casca contra este registro: agir sobre números de outro
+    /// instante é adivinhar.
+    pub fn migracao(&self) -> Option<&ResultadoMigracao> {
+        self.migracao.as_ref()
+    }
+
     /// O backup registrado, quando houver.
     pub fn backup(&self) -> Option<&ManifestoBackup> {
         self.backup.as_ref()
