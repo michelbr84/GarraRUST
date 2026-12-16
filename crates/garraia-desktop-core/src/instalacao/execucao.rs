@@ -191,11 +191,12 @@ impl Transacao {
         Ok(())
     }
 
-    /// Libera a substituição do binário/aplicativo.
+    /// Pode liberar a troca agora?
     ///
-    /// Falha se os dados exigem migração e ela não foi validada, ou se a
-    /// migração registrada falhou. A troca em si é feita pela casca.
-    pub fn trocar(&mut self) -> Result<(), ErroExecucao> {
+    /// Função de leitura: confere o mesmo que [`Self::trocar`] sem mudar o
+    /// estado. Existe para a casca conferir **antes** de tocar no binário e não
+    /// descobrir a recusa depois da substituição feita.
+    pub fn pode_trocar(&self) -> Result<(), ErroExecucao> {
         if self.estado == EstadoTransacao::Iniciada {
             return Err(ErroExecucao::ForaDeOrdem {
                 passo: "troca",
@@ -212,6 +213,15 @@ impl Transacao {
             }
             None => {}
         }
+        Ok(())
+    }
+
+    /// Libera a substituição do binário/aplicativo.
+    ///
+    /// Falha se os dados exigem migração e ela não foi validada, ou se a
+    /// migração registrada falhou. A troca em si é feita pela casca.
+    pub fn trocar(&mut self) -> Result<(), ErroExecucao> {
+        self.pode_trocar()?;
         if self.estado == EstadoTransacao::BackupFeito {
             self.estado = EstadoTransacao::Trocada;
         }

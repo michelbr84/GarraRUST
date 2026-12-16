@@ -497,6 +497,8 @@ mod trava_tests;
 #[cfg(test)]
 mod troca_tests;
 #[cfg(test)]
+mod troca_transacao_tests;
+#[cfg(test)]
 mod verificacao_tests;
 #[cfg(test)]
 mod windows_tests;
@@ -561,5 +563,6 @@ pub mod sonda;
 pub mod sonda_host;
 pub mod trava;
 pub mod troca;
+pub mod troca_transacao;
 pub mod verificacao;
 pub mod windows;
