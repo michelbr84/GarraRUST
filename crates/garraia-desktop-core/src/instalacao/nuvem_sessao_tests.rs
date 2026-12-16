@@ -88,6 +88,30 @@ impl Cofre for CofreEmMemoria {
     }
 }
 
+/// Cofre disponível que recusa a escrita (backend recusou a operação):
+/// uma renovação que não chegou ao cofre não pode ficar estendida na memória.
+struct CofreRecusaEscrita {
+    cofre: CofreEmMemoria,
+}
+
+impl Cofre for CofreRecusaEscrita {
+    fn estado(&self) -> EstadoCofre {
+        self.cofre.estado()
+    }
+
+    fn ler(&self, alvo: &Alvo) -> Result<Option<Segredo>, ErroCofre> {
+        self.cofre.ler(alvo)
+    }
+
+    fn gravar(&mut self, _alvo: &Alvo, _segredo: Segredo) -> Result<(), ErroCofre> {
+        Err(ErroCofre::Recusado)
+    }
+
+    fn apagar(&mut self, alvo: &Alvo) -> Result<(), ErroCofre> {
+        self.cofre.apagar(alvo)
+    }
+}
+
 fn autorizacao() -> Autorizacao {
     Autorizacao {
         contrato: CONTRATO,
@@ -204,6 +228,29 @@ fn renovar_sessao_estende_o_prazo_e_grava_no_cofre() {
         ler(&cofre, AGORA + VALIDADE_SEGUNDOS + 100).expect("ler"),
         EstadoSessao::Ativa(esperado)
     );
+}
+
+#[test]
+fn renovar_com_escrita_recusada_no_cofre_nao_estende_a_memoria() {
+    let mut sessao = conectada();
+    let mut cofre = CofreRecusaEscrita {
+        cofre: CofreEmMemoria::disponivel(),
+    };
+
+    let erro = sessao
+        .renovar_no_cofre(AGORA + 500, &mut cofre)
+        .expect_err("cofre recusou a escrita da renovacao");
+    assert!(matches!(erro, ErroSessao::Cofre(_)), "veio {erro:?}");
+    assert_eq!(sessao.vista().estado, Estado::Conectada);
+    assert!(cofre.cofre.bruto().is_none());
+
+    // A memoria continua com o prazo original: além dele a sessão expira.
+    let mut livre = CofreEmMemoria::disponivel();
+    let erro = sessao
+        .renovar_no_cofre(AGORA + VALIDADE_SEGUNDOS + 1, &mut livre)
+        .expect_err("memoria nao pode ter sido estendida sem o cofre");
+    assert!(matches!(erro, ErroSessao::Recusada(_)), "veio {erro:?}");
+    assert_eq!(sessao.vista().estado, Estado::Expirada);
 }
 
 #[test]

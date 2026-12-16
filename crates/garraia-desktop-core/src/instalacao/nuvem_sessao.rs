@@ -6,7 +6,7 @@
 //! Assim a regra que o usuário vê — inclusive "incompatível não é conectado" —
 //! roda nos gates normais, onde a casca Tauri não é compilada.
 
-use super::nuvem::{Autorizacao, Conexao, ErroNuvem, Estado};
+use super::nuvem::{Autorizacao, Conexao, ErroNuvem, Estado, VALIDADE_SEGUNDOS};
 use super::nuvem_persistencia::{self, ErroSessao, SessaoPersistida};
 use super::nuvem_vista::Vista;
 use crate::credenciais::{Cofre, ErroCofre, EstadoCofre};
@@ -255,11 +255,42 @@ impl Sessao {
                 estado: cofre.estado(),
             }));
         }
-        let vista = self
-            .renovar(agora)
-            .map_err(|_| ErroSessao::Recusada("sessao nao renovavel"))?;
-        self.gravar_no_cofre(cofre)?;
-        Ok(vista)
+        // Confere e persiste **antes** de mexer na memória: uma escrita
+        // recusada ou não confirmada não pode deixar a tela com o prazo novo
+        // enquanto a reabertura leria o antigo.
+        let prazo = {
+            let estado = self.atual.as_ref().map(|c| (c.estado(), c.expira_em()));
+            match estado {
+                Some((Estado::Conectada, expira)) if agora <= expira => {
+                    agora.saturating_add(VALIDADE_SEGUNDOS)
+                }
+                Some((Estado::Conectada, _)) => {
+                    // Expirada: o estado em memória reflete o vencimento.
+                    let _ = self.renovar(agora);
+                    return Err(ErroSessao::Recusada("sessao nao renovavel"));
+                }
+                _ => return Err(ErroSessao::Recusada("sessao nao renovavel")),
+            }
+        };
+        let sessao = {
+            let conexao = self
+                .atual
+                .as_ref()
+                .ok_or(ErroSessao::Recusada("sessao nao renovavel"))?;
+            let autorizacao = conexao
+                .autorizacao()
+                .ok_or(ErroSessao::Recusada("sessao nao renovavel"))?;
+            SessaoPersistida {
+                contrato: autorizacao.contrato,
+                conta: autorizacao.conta.clone(),
+                instancia: autorizacao.instancia.clone(),
+                modelos: autorizacao.modelos.clone(),
+                expira_em: prazo,
+            }
+        };
+        nuvem_persistencia::gravar(cofre, &sessao)?;
+        self.renovar(agora)
+            .map_err(|_| ErroSessao::Recusada("sessao nao renovavel"))
     }
 
     /// Logout: encerra a conexão em memória e apaga a sessão do cofre.
