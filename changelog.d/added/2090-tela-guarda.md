@@ -1,0 +1,1 @@
+- **Tela do Garra Cloud nomeia recusa por outra conta e por outra instância (#2090).** `conta_diferente_exige_desconectar` e `outra_instancia_exige_confirmacao` deixam de aparecer como "Estado desconhecido" (PT/EN/ES/FR); quando a vista pede `acao: desconectar`, o botão "Desconectar e trocar de conta" é oferecido também nesse estado.

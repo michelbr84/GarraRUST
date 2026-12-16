@@ -267,6 +267,10 @@
         return t('nuvem_indisponivel');
       case 'contrato_incompativel':
         return t('nuvem_contrato');
+      case 'conta_diferente_exige_desconectar':
+        return t('nuvem_conta_diferente');
+      case 'outra_instancia_exige_confirmacao':
+        return t('nuvem_outra_instancia');
       default:
         return t('nuvem_desconhecido');
     }
@@ -288,7 +292,9 @@
     mostrar($('nuvem-atualizar'), v.acao === 'atualizar_aplicativo');
     // "Desconectar / trocar de conta" so faz sentido com uma conta conectada:
     // oferecer antes disso seria um botao que nao tem o que encerrar.
-    mostrar($('btn-nuvem-desconectar'), codigo === 'conectada');
+    // A recusa por outra conta (#2090, S26) tambem tem sessao montada: o
+    // botao e a saida que o core pede (`acao: desconectar`).
+    mostrar($('btn-nuvem-desconectar'), codigo === 'conectada' || v.acao === 'desconectar');
   }
 
   async function lerNuvem() {
