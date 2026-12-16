@@ -31,6 +31,7 @@ use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
 };
 use garraia_desktop_core::instalacao::nuvem::{self, Autorizacao};
+use garraia_desktop_core::instalacao::nuvem_persistencia::Intencao;
 use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
 use garraia_desktop_core::instalacao::provedor_online;
@@ -419,6 +420,26 @@ pub fn setup_nuvem_vincular(
         modelos,
     };
     com_sessao(|sessao| sessao.vincular(autorizacao))
+}
+
+/// Igual a `setup_nuvem_vincular`, com a confirmação explícita de trocar para
+/// outra instância da mesma conta (S07/S26, #2090). Só deve ser chamado
+/// depois que a tela recebeu `outra_instancia_exige_confirmacao` e o usuário
+/// confirmou.
+#[tauri::command]
+pub fn setup_nuvem_vincular_confirmada(
+    contrato: u32,
+    conta: String,
+    instancia: String,
+    modelos: Vec<String>,
+) -> Result<Vista, Vista> {
+    let autorizacao = Autorizacao {
+        contrato,
+        conta,
+        instancia,
+        modelos,
+    };
+    com_sessao(|sessao| sessao.vincular_com(autorizacao, Intencao::OutraInstanciaConfirmada))
 }
 
 #[tauri::command]

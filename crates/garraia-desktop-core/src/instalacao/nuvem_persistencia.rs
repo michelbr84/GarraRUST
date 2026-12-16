@@ -111,6 +111,10 @@ fn conta_normalizada(conta: &str) -> String {
     conta.trim().to_lowercase()
 }
 
+/// Motivo fixo da recusa por conta diferente (S26): compartilhado com a
+/// tradução para a vista, para as duas nunca divergirem.
+pub const MOTIVO_CONTA_DIFERENTE: &str = "conta diferente exige desconectar";
+
 /// Decide se a autorização nova pode substituir a sessão guardada.
 ///
 /// Regras (S07, #2090):
@@ -133,7 +137,7 @@ pub fn decidir(
         EstadoSessao::Ativa(s) | EstadoSessao::Expirada(s) => s,
     };
     if conta_normalizada(&guardada.conta) != conta_normalizada(conta) {
-        return Err(ErroSessao::Recusada("conta diferente exige desconectar"));
+        return Err(ErroSessao::Recusada(MOTIVO_CONTA_DIFERENTE));
     }
     // Normaliza os dois lados: `validar`/`gravar` aceitam e persistem o valor
     // verbatim, entao espaco nas bordas do lado guardado nao cria instancia nova.
