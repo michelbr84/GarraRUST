@@ -10,7 +10,7 @@ Este emissor e o lado do testador:
 
     python3 scripts/release/setup_evidence_report.py \\
         --commit <sha40> --matriz release-setup/matriz-v0.6.0.json \\
-        --artefatos release-setup/artefatos --saida evidencias-brutos/windows.json \\
+        --artefatos release-setup/artefatos --saida relatorios-do-setup/v0.6.0/windows.json \\
         --tipo instalacao-limpa --plataforma windows --status success \\
         --artefato Garra_0.6.0_x64-setup.exe --detalhe "VM limpa Windows 11"
 
