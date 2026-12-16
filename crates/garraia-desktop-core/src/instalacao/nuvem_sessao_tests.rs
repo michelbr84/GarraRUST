@@ -184,6 +184,96 @@ fn logout_apaga_a_sessao_do_cofre() {
 }
 
 #[test]
+fn renovar_sessao_estende_o_prazo_e_grava_no_cofre() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    let mut sessao = conectada();
+    sessao.gravar_no_cofre(&mut cofre).expect("gravar");
+
+    let vista = sessao
+        .renovar_no_cofre(AGORA + 500, &mut cofre)
+        .expect("renovar conectada");
+    assert_eq!(vista.estado, Estado::Conectada);
+
+    let esperado = SessaoPersistida {
+        expira_em: AGORA + 500 + VALIDADE_SEGUNDOS,
+        ..sessao_esperada()
+    };
+    // O prazo novo vale para além do prazo antigo: a reabertura não expira
+    // no horário em que a sessão antiga venceria.
+    assert_eq!(
+        ler(&cofre, AGORA + VALIDADE_SEGUNDOS + 100).expect("ler"),
+        EstadoSessao::Ativa(esperado)
+    );
+}
+
+#[test]
+fn renovar_expirada_recusa_e_nao_toca_no_cofre() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    let mut sessao = conectada();
+    sessao.gravar_no_cofre(&mut cofre).expect("gravar");
+    let antes = cofre.bruto().cloned();
+
+    let erro = sessao
+        .renovar_no_cofre(AGORA + VALIDADE_SEGUNDOS + 1, &mut cofre)
+        .expect_err("expirada nao renova");
+    assert!(matches!(erro, ErroSessao::Recusada(_)), "veio {erro:?}");
+    assert_eq!(sessao.vista().estado, Estado::Expirada);
+    assert_eq!(
+        cofre.bruto(),
+        antes.as_ref(),
+        "recusa nao pode sobrescrever a sessao persistida"
+    );
+    assert_eq!(
+        ler(&cofre, AGORA + 10).expect("ler"),
+        EstadoSessao::Ativa(sessao_esperada())
+    );
+}
+
+#[test]
+fn renovar_com_cofre_indisponivel_nao_estende_a_memoria() {
+    let mut bloqueado = CofreEmMemoria::com(EstadoCofre::Bloqueado);
+    let mut sessao = conectada();
+    let erro = sessao
+        .renovar_no_cofre(AGORA + 500, &mut bloqueado)
+        .expect_err("cofre bloqueado nao persiste a renovacao");
+    assert!(matches!(erro, ErroSessao::Cofre(_)), "veio {erro:?}");
+    assert!(bloqueado.bruto().is_none());
+
+    // O prazo em memória não pode ter sido estendido por uma renovação que
+    // não chegou ao cofre: no instante além do prazo original a sessão já
+    // não renova.
+    let mut cofre = CofreEmMemoria::disponivel();
+    let erro = sessao
+        .renovar_no_cofre(AGORA + VALIDADE_SEGUNDOS + 1, &mut cofre)
+        .expect_err("memoria nao foi estendida sem o cofre");
+    assert!(matches!(erro, ErroSessao::Recusada(_)), "veio {erro:?}");
+    assert_eq!(sessao.vista().estado, Estado::Expirada);
+    assert_eq!(
+        ler(&cofre, AGORA + 10).expect("ler"),
+        EstadoSessao::SemSessao,
+        "renovacao recusada nao grava nada"
+    );
+}
+
+#[test]
+fn sessao_nao_conectada_nao_renova() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    let mut sessao = aguardando_conta();
+    let erro = sessao
+        .renovar_no_cofre(AGORA + 10, &mut cofre)
+        .expect_err("conta apenas autorizada nao renova");
+    assert!(matches!(erro, ErroSessao::Recusada(_)), "veio {erro:?}");
+    assert!(cofre.bruto().is_none());
+
+    let mut vazia = Sessao::nova();
+    let erro = vazia
+        .renovar_no_cofre(AGORA + 10, &mut cofre)
+        .expect_err("sem conexao nao renova");
+    assert!(matches!(erro, ErroSessao::Recusada(_)), "veio {erro:?}");
+    assert!(cofre.bruto().is_none());
+}
+
+#[test]
 fn cofre_indisponivel_propaga_e_logout_limpa_a_memoria() {
     let mut bloqueado = CofreEmMemoria::com(EstadoCofre::Bloqueado);
     conectada()

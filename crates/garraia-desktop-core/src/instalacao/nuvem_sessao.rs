@@ -9,7 +9,7 @@
 use super::nuvem::{Autorizacao, Conexao, ErroNuvem, Estado};
 use super::nuvem_persistencia::{self, ErroSessao, SessaoPersistida};
 use super::nuvem_vista::Vista;
-use crate::credenciais::Cofre;
+use crate::credenciais::{Cofre, ErroCofre, EstadoCofre};
 
 /// Uma conexão Cloud por vez.
 #[derive(Default)]
@@ -221,6 +221,45 @@ impl Sessao {
             expira_em: conexao.expira_em(),
         };
         nuvem_persistencia::gravar(cofre, &sessao)
+    }
+
+    /// Renova o prazo da conexão em memória (#2090, S07).
+    ///
+    /// Só sessão [`Estado::Conectada`] renova; expirada vira
+    /// [`Estado::Expirada`] e a vista devolvida diz isso, nunca um "falhou"
+    /// genérico. Sem conexão, o estado é `Desconectado`.
+    pub fn renovar(&mut self, agora: u64) -> Result<Vista, Vista> {
+        let Some(conexao) = self.atual.as_mut() else {
+            return Err(Vista::de(Estado::Desconectado, None));
+        };
+        match conexao.renovar(agora) {
+            Ok(()) => Ok(Vista::de(conexao.estado(), None)),
+            Err(e) => Err(self.erro_de(&e)),
+        }
+    }
+
+    /// Renova a sessão **e** regrava o prazo novo no cofre.
+    ///
+    /// O cofre é exigido disponível antes de mexer na memória: uma renovação
+    /// que não pode ser persistida não estende o prazo em memória, senão a
+    /// reabertura encontraria o prazo velho (ou nenhum) enquanto a tela
+    /// mostrasse a sessão estendida. Recusa (não conectada, vencida) acontece
+    /// antes de qualquer escrita, e o que estava no cofre permanece intacto.
+    pub fn renovar_no_cofre(
+        &mut self,
+        agora: u64,
+        cofre: &mut dyn Cofre,
+    ) -> Result<Vista, ErroSessao> {
+        if cofre.estado() != EstadoCofre::Disponivel {
+            return Err(ErroSessao::Cofre(ErroCofre::Indisponivel {
+                estado: cofre.estado(),
+            }));
+        }
+        let vista = self
+            .renovar(agora)
+            .map_err(|_| ErroSessao::Recusada("sessao nao renovavel"))?;
+        self.gravar_no_cofre(cofre)?;
+        Ok(vista)
     }
 
     /// Logout: encerra a conexão em memória e apaga a sessão do cofre.
