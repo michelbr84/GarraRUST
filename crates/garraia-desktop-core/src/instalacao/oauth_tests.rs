@@ -177,6 +177,36 @@ fn corpo_troca_recusa_code_vazio() {
 }
 
 #[test]
+fn corpo_troca_volta_em_memoria_zerada_sem_realocar() {
+    // #2272: o corpo carrega o verifier, entao ele tem de voltar em
+    // `Zeroizing` (o tipo e fixado aqui em tempo de compilacao) e ser montado
+    // com a capacidade exata, sem realocacao que deixe copia solta no heap.
+    let corpo: zeroize::Zeroizing<String> =
+        corpo_troca("a\"b\\c-é", VERIFIER_RFC).expect("troca valida");
+    assert_eq!(corpo.len(), corpo.capacity());
+    let json: serde_json::Value = serde_json::from_str(&corpo).expect("JSON valido");
+    assert_eq!(json["code"], "a\"b\\c-é");
+    assert_eq!(json["code_verifier"], VERIFIER_RFC);
+}
+
+#[test]
+fn corpo_troca_nao_passa_o_verifier_por_value_intermediario() {
+    // Um `serde_json::json!`/`Value` no meio do caminho deixaria copias do
+    // verifier que o `Zeroizing` do retorno nao alcanca (#2272).
+    let fonte = include_str!("oauth.rs");
+    let inicio = fonte
+        .find("pub fn corpo_troca")
+        .expect("corpo_troca existe");
+    let fim = inicio + fonte[inicio..].find("\n}\n").expect("fim de corpo_troca");
+    let corpo = &fonte[inicio..fim];
+    assert!(!corpo.contains("json!"), "corpo_troca nao monta via json!");
+    assert!(
+        !corpo.contains("to_string()"),
+        "corpo_troca nao copia para String"
+    );
+}
+
+#[test]
 fn resposta_com_chave_e_aceita() {
     let chave = ler_resposta_troca(200, r#"{"key":"sk-or-v1-abc123"}"#).expect("resposta valida");
     assert_eq!(chave.chave(), "sk-or-v1-abc123");
