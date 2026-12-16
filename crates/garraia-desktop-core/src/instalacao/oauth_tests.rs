@@ -193,7 +193,8 @@ fn corpo_troca_volta_em_memoria_zerada_sem_realocar() {
 fn corpo_troca_nao_passa_o_verifier_por_value_intermediario() {
     // Um `serde_json::json!`/`Value` no meio do caminho deixaria copias do
     // verifier que o `Zeroizing` do retorno nao alcanca (#2272).
-    let fonte = include_str!("oauth.rs");
+    // O checkout do Windows traz CRLF: normaliza antes de procurar o fim.
+    let fonte = include_str!("oauth.rs").replace("\r\n", "\n");
     let inicio = fonte
         .find("pub fn corpo_troca")
         .expect("corpo_troca existe");
