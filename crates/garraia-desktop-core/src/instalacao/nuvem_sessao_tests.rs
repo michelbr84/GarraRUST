@@ -130,3 +130,43 @@ fn recusa_nao_cita_a_conta_na_mensagem() {
         erro.mensagem
     );
 }
+
+#[test]
+fn vincular_fora_de_aguardando_conta_nao_reescreve_a_guarda() {
+    // Uma autorização que a conexão ignora (no-op fora de `AguardandoConta`,
+    // aqui com contrato estranho) não pode virar a conta/instância guardada:
+    // senão o login seguinte da outra conta passaria como "mesma conta".
+    let mut s = conectada("ana@teste.invalid", "inst-01");
+    let mut estranha = autorizacao("bia@teste.invalid", "inst-02");
+    estranha.contrato = super::nuvem::CONTRATO + 998;
+    let _ = s.vincular(estranha);
+    let _ = s.vincular_com(
+        autorizacao("bia@teste.invalid", "inst-02"),
+        Intencao::OutraInstanciaConfirmada,
+    );
+
+    novo_login(&mut s);
+    let erro = s
+        .vincular(autorizacao("bia@teste.invalid", "inst-02"))
+        .expect_err("a guarda continua sendo a da ana");
+    assert_eq!(erro.codigo, "conta_diferente_exige_desconectar", "{erro:?}");
+    assert_eq!(erro.acao, Some("desconectar"));
+    assert!(!s.testar_sessao(MODELO, "inst-02").conectada());
+}
+
+#[test]
+fn confirmar_instancia_com_conexao_ja_conectada_nao_move_a_guarda() {
+    // Confirmação fora de `AguardandoConta` não vincula nada; a guarda segue
+    // na instância realmente conectada.
+    let mut s = conectada("ana@teste.invalid", "inst-01");
+    let _ = s.vincular_com(
+        autorizacao("ana@teste.invalid", "inst-02"),
+        Intencao::OutraInstanciaConfirmada,
+    );
+
+    novo_login(&mut s);
+    let erro = s
+        .vincular(autorizacao("ana@teste.invalid", "inst-02"))
+        .expect_err("inst-02 nunca foi vinculada");
+    assert_eq!(erro.codigo, "outra_instancia_exige_confirmacao", "{erro:?}");
+}

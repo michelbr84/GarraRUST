@@ -8,7 +8,8 @@
 
 use super::nuvem::{Autorizacao, CONTRATO, Conexao, ErroNuvem, Estado};
 use super::nuvem_persistencia::{
-    ErroSessao, EstadoSessao, Intencao, MOTIVO_CONTA_DIFERENTE, SessaoPersistida, decidir,
+    ErroSessao, EstadoSessao, Intencao, MOTIVO_CONTA_DIFERENTE, MOTIVO_OUTRA_INSTANCIA,
+    SessaoPersistida, decidir,
 };
 use super::nuvem_vista::Vista;
 
@@ -39,7 +40,12 @@ fn motivo_de(erro: &ErroSessao) -> ErroNuvem {
         ErroSessao::Recusada(motivo) if *motivo == MOTIVO_CONTA_DIFERENTE => {
             ErroNuvem::ContaDiferente
         }
-        _ => ErroNuvem::OutraInstanciaSemConfirmacao,
+        ErroSessao::Recusada(motivo) if *motivo == MOTIVO_OUTRA_INSTANCIA => {
+            ErroNuvem::OutraInstanciaSemConfirmacao
+        }
+        // Recusa nova de `decidir` não vira "confirmar outra instância": o
+        // botão de confirmar não resolveria. Cai no lado conservador.
+        _ => ErroNuvem::ContaDiferente,
     }
 }
 
@@ -176,8 +182,9 @@ impl Sessao {
         let Some(conexao) = self.atual.as_mut() else {
             return Err(Vista::de(Estado::Desconectado, None));
         };
-        if let (true, Some(guardada)) = (autorizacao.contrato == CONTRATO, self.autorizada.as_ref())
-        {
+        // A guarda roda para qualquer contrato: um contrato estranho também não
+        // vincula, e pular a guarda aqui não protege nada.
+        if let Some(guardada) = self.autorizada.as_ref() {
             let estado = EstadoSessao::Ativa(guardada.clone());
             if let Err(erro) = decidir(
                 &estado,
@@ -189,10 +196,17 @@ impl Sessao {
                 return Err(Vista::de(conexao.estado(), Some(&erro)));
             }
         }
+        // `Conexao::vincular` é no-op fora de `AguardandoConta`: só nessa etapa a
+        // autorização de entrada é a que a conexão aceitou. Sem isso, uma
+        // chamada ignorada reescreveria a guarda com outra conta/instância.
+        let aceita_etapa = conexao.estado() == Estado::AguardandoConta;
         let resultado = conexao.vincular(autorizacao.clone());
         let estado = conexao.estado();
         let expira_em = conexao.expira_em();
-        let vinculada = conexao.conta().is_some() && estado != Estado::Incompativel;
+        let vinculada = aceita_etapa
+            && autorizacao.contrato == CONTRATO
+            && conexao.conta().is_some()
+            && estado != Estado::Incompativel;
         match resultado {
             Ok(()) => {
                 if vinculada {

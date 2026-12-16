@@ -115,6 +115,9 @@ fn conta_normalizada(conta: &str) -> String {
 /// tradução para a vista, para as duas nunca divergirem.
 pub const MOTIVO_CONTA_DIFERENTE: &str = "conta diferente exige desconectar";
 
+/// Motivo fixo da recusa por outra instância da mesma conta sem confirmação.
+pub const MOTIVO_OUTRA_INSTANCIA: &str = "mesma conta em outra instancia sem intencao";
+
 /// Decide se a autorização nova pode substituir a sessão guardada.
 ///
 /// Regras (S07, #2090):
@@ -146,9 +149,7 @@ pub fn decidir(
     }
     match intencao {
         Intencao::OutraInstanciaConfirmada => Ok(Decisao::TrocarDeInstancia),
-        Intencao::Padrao => Err(ErroSessao::Recusada(
-            "mesma conta em outra instancia sem intencao",
-        )),
+        Intencao::Padrao => Err(ErroSessao::Recusada(MOTIVO_OUTRA_INSTANCIA)),
     }
 }
 
