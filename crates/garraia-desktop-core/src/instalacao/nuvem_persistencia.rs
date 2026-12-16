@@ -80,6 +80,74 @@ pub enum EstadoSessao {
     Expirada(SessaoPersistida),
 }
 
+/// Intenção declarada pelo usuário ao conectar com sessão já guardada.
+///
+/// `Padrao` é o caminho de quem só quer continuar; `OutraInstanciaConfirmada`
+/// existe porque a mesma conta em **duas** instâncias cria duas sessões e não
+/// pode acontecer por acidente.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intencao {
+    /// Fluxo normal: a instância guardada é a esperada.
+    Padrao,
+    /// O usuário confirmou, na tela, conectar outra instância da mesma conta.
+    OutraInstanciaConfirmada,
+}
+
+/// O que fazer com a sessão guardada quando uma conta nova é autorizada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decisao {
+    /// Não havia sessão: conectar e gravar.
+    Conectar,
+    /// Mesma conta e mesma instância: reutilizar (renovar quando vencida).
+    MesmaInstancia,
+    /// Mesma conta, outra instância, com intenção explícita: substituir.
+    TrocarDeInstancia,
+}
+
+/// Conta como chave de comparação: o serviço pode devolver o e-mail com outra
+/// caixa/espaço, e isso não é uma conta nova — logo não pode burlar a guarda
+/// de "mesma conta em outra instância".
+fn conta_normalizada(conta: &str) -> String {
+    conta.trim().to_lowercase()
+}
+
+/// Decide se a autorização nova pode substituir a sessão guardada.
+///
+/// Regras (S07, #2090):
+/// * sem sessão guardada, conecta;
+/// * mesma conta + mesma instância, reutiliza (inclusive vencida — o login
+///   novo renova);
+/// * mesma conta + outra instância só com [`Intencao::OutraInstanciaConfirmada`];
+/// * conta diferente exige desconectar antes (S26): conectar por cima
+///   deixaria a sessão anterior valendo sem o usuário ter pedido.
+///
+/// O erro nunca cita a conta: as mensagens são categorias fixas.
+pub fn decidir(
+    estado: &EstadoSessao,
+    conta: &str,
+    instancia: &str,
+    intencao: Intencao,
+) -> Result<Decisao, ErroSessao> {
+    let guardada = match estado {
+        EstadoSessao::SemSessao => return Ok(Decisao::Conectar),
+        EstadoSessao::Ativa(s) | EstadoSessao::Expirada(s) => s,
+    };
+    if conta_normalizada(&guardada.conta) != conta_normalizada(conta) {
+        return Err(ErroSessao::Recusada("conta diferente exige desconectar"));
+    }
+    // Normaliza os dois lados: `validar`/`gravar` aceitam e persistem o valor
+    // verbatim, entao espaco nas bordas do lado guardado nao cria instancia nova.
+    if guardada.instancia.trim() == instancia.trim() {
+        return Ok(Decisao::MesmaInstancia);
+    }
+    match intencao {
+        Intencao::OutraInstanciaConfirmada => Ok(Decisao::TrocarDeInstancia),
+        Intencao::Padrao => Err(ErroSessao::Recusada(
+            "mesma conta em outra instancia sem intencao",
+        )),
+    }
+}
+
 /// Falha de persistência/leitura da sessão.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ErroSessao {
