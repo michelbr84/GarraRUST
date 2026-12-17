@@ -22,6 +22,10 @@
 //! removido ([`RelatoMigracao::legado_pode_ser_removido`]), e so a casca, com a
 //! credencial ja confirmada no cofre, decide remover o arquivo antigo.
 
+use std::fmt;
+
+use zeroize::Zeroizing;
+
 use crate::credenciais::{
     Alvo, Cofre, ErroCofre, EstadoCofre, FalhaTroca, RelatoTroca, substituir,
 };
@@ -30,10 +34,22 @@ use crate::credenciais::{
 ///
 /// `instalacao` e o identificador da instalacao que gravou o legado — um dado
 /// de diagnostico, nunca o segredo.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// O `Debug` e manual e redige o valor (como o de `Segredo`), e o valor e
+/// zerado da memoria quando o `Legado` cai.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Legado {
-    valor: String,
+    valor: Zeroizing<String>,
     instalacao: String,
+}
+
+impl fmt::Debug for Legado {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Legado")
+            .field("valor", &"<redigido>")
+            .field("instalacao", &self.instalacao)
+            .finish()
+    }
 }
 
 impl Legado {
@@ -41,7 +57,7 @@ impl Legado {
     /// serializado, registrado ou mostrado na UI.
     pub fn new(valor: impl Into<String>, instalacao: impl Into<String>) -> Self {
         Self {
-            valor: valor.into(),
+            valor: Zeroizing::new(valor.into()),
             instalacao: instalacao.into(),
         }
     }

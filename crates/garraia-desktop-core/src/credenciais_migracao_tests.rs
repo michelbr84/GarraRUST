@@ -231,3 +231,12 @@ fn reversao_que_falha_declara_estado_incerto() {
         "o cofre pode conter valor nao confirmado; o relato nunca diz que nada mudou"
     );
 }
+
+#[test]
+fn debug_do_legado_nunca_mostra_o_valor() {
+    let legado = Legado::new("123:segredo-legado", "michel");
+    let texto = format!("{legado:?}");
+    assert!(!texto.contains("segredo-legado"), "{texto}");
+    assert!(texto.contains("<redigido>"), "{texto}");
+    assert!(texto.contains("michel"), "{texto}");
+}
