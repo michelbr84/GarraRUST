@@ -89,7 +89,16 @@ else
   fi
   Xvfb :77 -screen 0 1280x800x24 >"$work/xvfb.log" 2>&1 &
   xvfb=$!
-  sleep 1
+  # Espera o socket do display em vez de um `sleep 1` fixo: num runner lento o
+  # Xvfb ainda nao aceitava conexao quando o app subia, e o GTK morria com
+  # "Failed to initialize GTK" — falha do teste, nao do app (#2279).
+  for _ in $(seq 1 30); do
+    [ -S /tmp/.X11-unix/X77 ] && break
+    kill -0 "$xvfb" 2>/dev/null || break
+    sleep 0.5
+  done
+  [ -S /tmp/.X11-unix/X77 ] \
+    || ko "o Xvfb nao abriu o display :77 em 15 s; log: $(tail -3 "$work/xvfb.log" | tr '\n' ' ')"
   export DISPLAY=:77
   eval "$(dbus-launch --sh-syntax)"
   env PATH="$PATH_SEM_NODE" "$desk" >"$work/desk.out" 2>"$work/desk.err" &
