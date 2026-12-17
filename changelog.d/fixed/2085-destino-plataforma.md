@@ -1,0 +1,1 @@
+- Política de diretório do programa confere o caminho pela plataforma declarada, não pela máquina que compila: no Windows um diretório com unidade (`C:\Users\…`) é aceito e um caminho Unix é recusado como relativo; `..` é detectado com qualquer dos separadores. Antes, a mesma escolha explícita era recusada no Windows e os testes de Unix só passavam em runner Unix.

@@ -367,6 +367,45 @@ pub fn verificar_processo(ativo: bool) -> Verificacao {
     }
 }
 
+/// A instalação pode escrever no destino?
+///
+/// O plano pede elevação apenas no passo que instala; aqui só se diz se a
+/// escrita já está disponível ou se vai precisar dela. Sem escrita e sem
+/// elevação possível, a operação não tem caminho — é bloqueio. Com elevação
+/// possível, é alerta: a operação segue e o pedido acontece no passo certo.
+pub fn verificar_permissao(escrevivel: bool, elevacao_possivel: bool) -> Verificacao {
+    let situacao = if escrevivel {
+        Situacao::Ok
+    } else if elevacao_possivel {
+        Situacao::Alerta("destino exige elevacao no passo de instalacao".into())
+    } else {
+        Situacao::Falha("sem permissao de escrita no destino e sem elevacao disponivel".into())
+    };
+    Verificacao {
+        nome: "permissao_de_escrita",
+        classe: Classe::Obrigatorio,
+        situacao,
+    }
+}
+
+/// A origem oficial dos artefatos responde a partir deste host?
+///
+/// Opcional: um artefato já baixado ou servido pela rede local dispensa a
+/// origem pública, e o download do plano reprova sozinho se faltar byte. Não
+/// bloqueia, mas a tela precisa saber antes de prometer download direto.
+pub fn verificar_rede(origem_alcancavel: bool) -> Verificacao {
+    let situacao = if origem_alcancavel {
+        Situacao::Ok
+    } else {
+        Situacao::Alerta("origem oficial inacessivel: download direto indisponivel".into())
+    };
+    Verificacao {
+        nome: "rede",
+        classe: Classe::Opcional,
+        situacao,
+    }
+}
+
 /// Conjunto de verificações de uma rodada de pré-voo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreVoo {
@@ -424,6 +463,8 @@ mod canais_updates_tests;
 mod canais_vista_guia_tests;
 #[cfg(test)]
 mod catalogo_tests;
+#[cfg(test)]
+mod destino_tests;
 #[cfg(test)]
 mod download_casca_tests;
 #[cfg(test)]
@@ -531,6 +572,7 @@ mod conferencia_execucao_tests;
 pub mod credenciais_vista;
 #[cfg(test)]
 mod credenciais_vista_tests;
+pub mod destino;
 pub mod download;
 pub mod download_casca;
 pub mod execucao;
