@@ -43,8 +43,8 @@ validator = { version = "0.21", features = ["derive"] }
 pgvector = { version = "0.4", features = ["sqlx"] }
 
 [dev-dependencies]
-testcontainers = "0.27"
-testcontainers-modules = { version = "0.15", features = ["postgres"] }
+testcontainers = "0.29"
+testcontainers-modules = { version = "0.16", features = ["postgres"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util"] }
 anyhow = "1"
 rand_chacha = "0.10"

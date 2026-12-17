@@ -112,7 +112,7 @@ garraia-ask = { workspace = true, features = ["test-support"] }
 # #1343 — o teste do `garraia chat` implementa um `LlmProvider` e uma `Tool`
 # de roteiro (traits `#[async_trait]`).
 async-trait = { workspace = true }
-testcontainers = "0.27"
+testcontainers = "0.29"
 # #936 — os testes do indicador de atividade usam tempo virtual
 # (`start_paused`) para a janela de aparição de ~270ms ser determinística.
 tokio = { workspace = true, features = ["test-util"] }
