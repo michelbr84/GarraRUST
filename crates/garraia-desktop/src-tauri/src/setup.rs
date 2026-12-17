@@ -840,7 +840,9 @@ pub fn setup_nuvem_estado() -> Vista {
 #[tauri::command]
 pub fn setup_credenciais_estado() -> credenciais_vista::Vista {
     let cofre = cofre_servico::cofre_do_sistema();
-    credenciais_vista::vista_da_sessao(&cofre, agora_segundos())
+    // `as_ref()`: `Box<dyn Cofre>` não implementa `Cofre`, e a coerção
+    // `&Box<dyn Cofre>` → `&dyn Cofre` não é automática (E0277 no CI).
+    credenciais_vista::vista_da_sessao(cofre.as_ref(), agora_segundos())
 }
 
 #[tauri::command]
