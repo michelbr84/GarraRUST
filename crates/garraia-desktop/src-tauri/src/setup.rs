@@ -32,8 +32,6 @@ use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa
 use garraia_desktop_core::instalacao::canais_vista::{EstadoDaAssociacao, estado_da_associacao};
 use garraia_desktop_core::instalacao::credenciais_vista;
 use garraia_desktop_core::instalacao::diretorios_vista;
-use garraia_desktop_core::instalacao::plano::Diretorios;
-use garraia_desktop_core::instalacao::sonda;
 use garraia_desktop_core::instalacao::download_casca::{
     self, ErroDownloadVista, ProgressoDownload, VistaDownload,
 };
@@ -46,6 +44,7 @@ use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
 use garraia_desktop_core::instalacao::passo_elevacao;
 use garraia_desktop_core::instalacao::passo_execucao::{self, Executado};
+use garraia_desktop_core::instalacao::plano::Diretorios;
 use garraia_desktop_core::instalacao::preparo::RegistroPreparos;
 use garraia_desktop_core::instalacao::provedor_online;
 use garraia_desktop_core::instalacao::provedor_prova;
@@ -53,6 +52,7 @@ use garraia_desktop_core::instalacao::provedor_requisicao;
 use garraia_desktop_core::instalacao::resolver::{
     self, DownloadDaTela, FonteRelease, PedidoOficial,
 };
+use garraia_desktop_core::instalacao::sonda;
 use garraia_desktop_core::instalacao::sonda_host::{HostReal, LeitorHost, RaizesHost, sondar};
 use garraia_desktop_core::instalacao::trava;
 use garraia_desktop_core::instalacao::{nuvem_fluxo, nuvem_login};
