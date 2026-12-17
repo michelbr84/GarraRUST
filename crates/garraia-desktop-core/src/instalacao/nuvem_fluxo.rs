@@ -8,6 +8,8 @@
 
 use std::time::Duration;
 
+use zeroize::Zeroizing;
+
 use super::callback::{ErroCallback, ServidorCallback};
 use super::nuvem::{Conexao, ErroNuvem};
 use super::oauth::{ErroOauth, desafio_s256, validar_verifier};
@@ -35,7 +37,9 @@ pub struct Fluxo {
     servidor: ServidorCallback,
     conexao: Conexao,
     url: String,
-    verifier: String,
+    /// Segredo do PKCE até a troca do código: zerado ao soltar o `Fluxo`,
+    /// como a chave do provedor em `oauth`/`provedor_requisicao` (#2267).
+    verifier: Zeroizing<String>,
 }
 
 impl std::fmt::Debug for Fluxo {
@@ -65,7 +69,7 @@ pub fn preparar(base: &str, state: &str, verifier: &str, agora: u64) -> Result<F
         servidor,
         conexao,
         url,
-        verifier: verifier.to_string(),
+        verifier: Zeroizing::new(verifier.to_owned()),
     })
 }
 
@@ -82,7 +86,7 @@ impl Fluxo {
 
     /// Verifier do PKCE: só a troca de código pela casca o consome.
     pub fn verifier(&self) -> &str {
-        &self.verifier
+        self.verifier.as_str()
     }
 
     /// URL de autorização apontando para outro retorno. `None` quando o
