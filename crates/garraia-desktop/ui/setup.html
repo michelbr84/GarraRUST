@@ -443,6 +443,26 @@
       Desconectar e trocar de conta
     </button>
 
+    <h2 data-i18n="credenciais_titulo">Credencial protegida</h2>
+    <p data-i18n="credenciais_intro">
+      A credencial do Garra Cloud mora no chaveiro do sistema, nunca em texto
+      aberto. Esta tela mostra o estado que o aplicativo consegue ler agora.
+    </p>
+
+    <div class="card" id="credenciais-card" data-testid="credenciais-card">
+      <span class="rotulo" data-i18n="card_credencial">Credencial</span>
+      <span class="valor" id="credenciais-valor" data-testid="credenciais-valor"></span>
+      <span class="detalhe" id="credenciais-mensagem" data-testid="credenciais-mensagem"></span>
+    </div>
+
+    <div class="erro hidden" id="credenciais-erro" data-testid="credenciais-erro" role="alert"></div>
+    <p class="detalhe hidden" id="credenciais-coletar" data-testid="credenciais-coletar"
+       data-i18n="credenciais_coletar_aviso"></p>
+
+    <button class="btn-primario" id="btn-credenciais-atualizar" data-testid="btn-credenciais-atualizar" data-i18n="btn_credenciais_ler">
+      Ler estado da credencial
+    </button>
+
     <h2 data-i18n="provedor_titulo">Provedor online</h2>
     <p data-i18n="provedor_intro">
       Escolha quem responde e teste o modelo de verdade: só a resposta completa

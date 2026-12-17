@@ -252,6 +252,23 @@
     nuvem_conta_diferente: 'Outra conta conectada',
     nuvem_outra_instancia: 'Conta em outra instância',
     nuvem_desconhecido: 'Estado desconhecido',
+    credenciais_titulo: 'Credencial protegida',
+    credenciais_intro:
+      'A credencial do Garra Cloud mora no chaveiro do sistema, nunca em texto ' +
+      'aberto. Esta tela mostra o estado que o aplicativo consegue ler agora.',
+    card_credencial: 'Credencial',
+    btn_credenciais_ler: 'Ler estado da credencial',
+    erro_credenciais: 'Não foi possível ler o estado da credencial: {msg}.',
+    credenciais_coletar_aviso:
+      'Informar uma credencial nova ainda é feito pelo Garra; esta tela só lê o estado.',
+    cred_cofre_bloqueado: 'Chaveiro trancado',
+    cred_cofre_ausente: 'Sem chaveiro no sistema',
+    cred_cofre_sem_permissao: 'Sem permissão no chaveiro',
+    cred_credencial_configurada: 'Credencial guardada',
+    cred_credencial_expirada: 'Credencial vencida',
+    cred_credencial_nao_configurada: 'Sem credencial',
+    cred_credencial_ilegivel: 'Credencial ilegível',
+    cred_desconhecido: 'Estado desconhecido',
   };
 
   const EN = {
@@ -488,6 +505,23 @@
     nuvem_conta_diferente: 'Another account connected',
     nuvem_outra_instancia: 'Account on another instance',
     nuvem_desconhecido: 'Unknown state',
+    credenciais_titulo: 'Protected credential',
+    credenciais_intro:
+      'The Garra Cloud credential lives in the system keyring, never in plain ' +
+      'text. This screen shows the state the app can read right now.',
+    card_credencial: 'Credential',
+    btn_credenciais_ler: 'Read credential state',
+    erro_credenciais: 'Could not read the credential state: {msg}.',
+    credenciais_coletar_aviso:
+      'Entering a new credential is still done in Garra; this screen only reads the state.',
+    cred_cofre_bloqueado: 'Keyring locked',
+    cred_cofre_ausente: 'No keyring on this system',
+    cred_cofre_sem_permissao: 'No keyring permission',
+    cred_credencial_configurada: 'Credential stored',
+    cred_credencial_expirada: 'Credential expired',
+    cred_credencial_nao_configurada: 'No credential',
+    cred_credencial_ilegivel: 'Unreadable credential',
+    cred_desconhecido: 'Unknown state',
   };
 
   const ES = {
@@ -724,6 +758,23 @@
     nuvem_conta_diferente: 'Otra cuenta conectada',
     nuvem_outra_instancia: 'Cuenta en otra instancia',
     nuvem_desconhecido: 'Estado desconocido',
+    credenciais_titulo: 'Credencial protegida',
+    credenciais_intro:
+      'La credencial de Garra Cloud vive en el llavero del sistema, nunca en ' +
+      'texto abierto. Esta pantalla muestra el estado que la app puede leer ahora.',
+    card_credencial: 'Credencial',
+    btn_credenciais_ler: 'Leer estado de la credencial',
+    erro_credenciais: 'No se pudo leer el estado de la credencial: {msg}.',
+    credenciais_coletar_aviso:
+      'Ingresar una credencial nueva todavía se hace en Garra; esta pantalla solo lee el estado.',
+    cred_cofre_bloqueado: 'Llavero bloqueado',
+    cred_cofre_ausente: 'Sin llavero en el sistema',
+    cred_cofre_sem_permissao: 'Sin permiso en el llavero',
+    cred_credencial_configurada: 'Credencial guardada',
+    cred_credencial_expirada: 'Credencial vencida',
+    cred_credencial_nao_configurada: 'Sin credencial',
+    cred_credencial_ilegivel: 'Credencial ilegible',
+    cred_desconhecido: 'Estado desconocido',
   };
 
   const FR = {
@@ -960,6 +1011,23 @@
     nuvem_conta_diferente: 'Autre compte connecté',
     nuvem_outra_instancia: 'Compte sur une autre instance',
     nuvem_desconhecido: 'État inconnu',
+    credenciais_titulo: 'Credential protégé',
+    credenciais_intro:
+      'Le credential Garra Cloud réside dans le coffre du système, jamais en ' +
+      'texte clair. Cet écran montre l’état que l’application peut lire maintenant.',
+    card_credencial: 'Credential',
+    btn_credenciais_ler: 'Lire l’état du credential',
+    erro_credenciais: 'Impossible de lire l’état du credential : {msg}.',
+    credenciais_coletar_aviso:
+      'Saisir un nouveau credential se fait encore dans Garra ; cet écran ne fait que lire l’état.',
+    cred_cofre_bloqueado: 'Coffre verrouillé',
+    cred_cofre_ausente: 'Aucun coffre sur ce système',
+    cred_cofre_sem_permissao: 'Pas de permission sur le coffre',
+    cred_credencial_configurada: 'Credential enregistré',
+    cred_credencial_expirada: 'Credential expiré',
+    cred_credencial_nao_configurada: 'Aucun credential',
+    cred_credencial_ilegivel: 'Credential illisible',
+    cred_desconhecido: 'État inconnu',
   };
 
   const TEXTOS = { pt_br: PT_BR, en: EN, es: ES, fr: FR };
