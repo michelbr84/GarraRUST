@@ -8,7 +8,7 @@ use std::time::Duration;
 use super::nuvem::Estado;
 use super::nuvem_fluxo::{ErroFluxo, preparar};
 
-const BASE: &str = "https://cloud.garraia.test";
+const BASE: &str = "https://garra.cloud";
 const STATE: &str = "estado-de-teste-123";
 const VERIFIER: &str = "verifier-de-teste-abcdefghijklmnopqrstuvwxyz0123456789";
 
