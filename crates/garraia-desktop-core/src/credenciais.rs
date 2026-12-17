@@ -82,6 +82,11 @@ impl Alvo {
     pub fn conta(&self) -> &str {
         &self.conta
     }
+
+    /// Campo logico do segredo (publico para derivar alvos, ex.: backup).
+    pub fn campo(&self) -> CampoCredencial {
+        self.campo
+    }
 }
 
 impl fmt::Display for Alvo {

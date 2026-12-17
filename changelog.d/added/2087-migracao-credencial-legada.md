@@ -1,0 +1,1 @@
+- Migra a credencial legada (texto aberto) para o cofre do sistema sem apagar a única credencial válida antes de confirmar a nova persistência, recusando legado de outra instalação e valor divergente do já configurado (#2087).

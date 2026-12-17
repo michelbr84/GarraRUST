@@ -57,6 +57,15 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
 ] }
 
+# #2087 (S04): adaptador de cofre do macOS sobre o Security Framework
+# (`SecItemAdd`/`SecItemCopyMatching`/`SecItemDelete` + `SecKeychainUnlock`).
+# `security-framework` 3.7 e `core-foundation` 0.10 ja estao no Cargo.lock como
+# dependencias transitivas do Tauri no macOS — aqui so se declara o uso direto;
+# nenhuma crate nova entra no lock.
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7"
+core-foundation = "0.10"
+
 [dev-dependencies]
 serde_json = { workspace = true }
 tempfile = "3"
