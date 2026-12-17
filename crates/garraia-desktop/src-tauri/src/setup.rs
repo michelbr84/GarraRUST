@@ -37,7 +37,6 @@ use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
 };
 use garraia_desktop_core::instalacao::nuvem::{self, Autorizacao};
-use garraia_desktop_core::instalacao::nuvem_persistencia::Intencao;
 use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
 use garraia_desktop_core::instalacao::passo_elevacao;
@@ -858,30 +857,13 @@ pub fn setup_nuvem_vincular(
     com_sessao(|sessao| sessao.vincular(autorizacao))
 }
 
-/// Igual a `setup_nuvem_vincular`, com a confirmação explícita de trocar para
-/// outra instância da mesma conta (S07/S26, #2090). Só deve ser chamado
-/// depois que a tela recebeu `outra_instancia_exige_confirmacao` e o usuário
-/// confirmou.
-#[tauri::command]
-pub fn setup_nuvem_vincular_confirmada(
-    contrato: u32,
-    conta: String,
-    instancia: String,
-    modelos: Vec<String>,
-) -> Result<Vista, Vista> {
-    let autorizacao = Autorizacao {
-        contrato,
-        conta,
-        instancia,
-        modelos,
-    };
-    com_sessao(|sessao| sessao.vincular_com(autorizacao, Intencao::OutraInstanciaConfirmada))
-}
-
 /// Confirma a troca para outra instância da mesma conta usando a autorização
 /// que a sessão guardou quando o vínculo foi recusado por
 /// `outra_instancia_exige_confirmacao` (#2090). A tela não precisa reenviar
 /// conta/instância/modelos: o gesto confirma exatamente o que foi recusado.
+/// É o **único** caminho de confirmação exposto à tela (#2267): não existe
+/// comando que aceite `OutraInstanciaConfirmada` sem recusa prévia, então a
+/// confirmação nunca é só uma afirmação da webview.
 #[tauri::command]
 pub fn setup_nuvem_confirmar() -> Result<Vista, Vista> {
     com_sessao(|sessao| sessao.confirmar_pendente())

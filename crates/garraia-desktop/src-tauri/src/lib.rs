@@ -128,7 +128,6 @@ pub fn run() {
             setup::setup_nuvem_iniciar,
             setup::setup_nuvem_retorno,
             setup::setup_nuvem_vincular,
-            setup::setup_nuvem_vincular_confirmada,
             setup::setup_nuvem_confirmar,
             setup::setup_nuvem_cancelar,
             setup::setup_nuvem_desconectar,
