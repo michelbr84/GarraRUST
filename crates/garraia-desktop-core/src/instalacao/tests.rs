@@ -432,3 +432,41 @@ fn alerta_opcional_nao_entra_nos_bloqueios() {
     assert!(pre.pode_prosseguir());
     assert!(pre.bloqueios().is_empty());
 }
+
+#[test]
+fn permissao_de_escrita_sem_elevacao_bloqueia() {
+    let v = verificar_permissao(false, false);
+    assert_eq!(v.classe, Classe::Obrigatorio);
+    assert!(v.bloqueia(), "sem escrita e sem elevacao nao ha caminho");
+    assert_eq!(v.nome, "permissao_de_escrita");
+}
+
+#[test]
+fn destino_de_sistema_que_pede_elevacao_so_alerta() {
+    let v = verificar_permissao(false, true);
+    assert_eq!(v.classe, Classe::Obrigatorio);
+    assert!(!v.bloqueia(), "elevacao no passo resolve; alerta informa");
+    match v.situacao {
+        Situacao::Alerta(msg) => assert!(msg.contains("elevacao")),
+        outro => panic!("esperava alerta, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn destino_escrevivel_e_ok_sem_alerta() {
+    let v = verificar_permissao(true, false);
+    assert_eq!(v.situacao, Situacao::Ok);
+    assert!(!v.bloqueia());
+}
+
+#[test]
+fn rede_inacessivel_alerta_opcional_e_nomeia_a_consequencia() {
+    let v = verificar_rede(false);
+    assert_eq!(v.classe, Classe::Opcional);
+    assert!(!v.bloqueia(), "artefato local dispensa a origem publica");
+    match v.situacao {
+        Situacao::Alerta(msg) => assert!(msg.contains("download")),
+        outro => panic!("esperava alerta, veio {outro:?}"),
+    }
+    assert_eq!(verificar_rede(true).situacao, Situacao::Ok);
+}
