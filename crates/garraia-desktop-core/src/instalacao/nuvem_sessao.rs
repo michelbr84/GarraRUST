@@ -33,6 +33,11 @@ pub struct Sessao {
     /// Último gesto foi cancelar um login que ainda não tinha conexão: a tela
     /// que reabre continua vendo "cancelada" até um login novo começar.
     cancelado_sem_conexao: bool,
+    /// Autorização recusada só por ser outra instância da mesma conta: fica
+    /// guardada para o gesto explícito de confirmar (`confirmar_pendente`), em
+    /// vez de obrigar a tela a recarregar os dados do serviço. Nunca guarda
+    /// recusa por outra conta, e qualquer novo login/cancelamento a descarta.
+    confirmacao_pendente: Option<Autorizacao>,
 }
 
 /// Traduz a recusa de [`decidir`] para o erro que a vista desenha.
@@ -107,6 +112,7 @@ impl Sessao {
                 self.pendente = None;
                 self.cancelado_sem_conexao = false;
                 self.atual = Some(conexao);
+                self.confirmacao_pendente = None;
                 Ok(url)
             }
             Err(e) => Err(self.erro_de(&e)),
@@ -158,6 +164,7 @@ impl Sessao {
         }
         let vista = Vista::de(conexao.estado(), None);
         self.atual = Some(conexao);
+        self.confirmacao_pendente = None;
         Ok(vista)
     }
 
@@ -169,6 +176,7 @@ impl Sessao {
         self.geracao = self.geracao.wrapping_add(1);
         self.pendente = Some(self.geracao);
         self.cancelado_sem_conexao = false;
+        self.confirmacao_pendente = None;
         ReservaLogin(self.geracao)
     }
 
@@ -246,6 +254,11 @@ impl Sessao {
                 intencao,
             ) {
                 let erro = motivo_de(&erro);
+                self.confirmacao_pendente = if erro == ErroNuvem::OutraInstanciaSemConfirmacao {
+                    Some(autorizacao)
+                } else {
+                    None
+                };
                 return Err(Vista::de(conexao.estado(), Some(&erro)));
             }
         }
@@ -265,10 +278,22 @@ impl Sessao {
                 if vinculada {
                     self.autorizada = Some(guardar(&autorizacao, expira_em));
                 }
+                self.confirmacao_pendente = None;
                 Ok(Vista::de(estado, None))
             }
             Err(e) => Err(self.erro_de(&e)),
         }
+    }
+
+    /// Confirma a troca para outra instância da mesma conta usando a
+    /// autorização que [`Self::vincular`] acabou de recusar — o usuário já vê
+    /// a conta e a instância na tela, então a casca não precisa dos dados de
+    /// novo. Sem recusa pendente devolve a vista atual como erro.
+    pub fn confirmar_pendente(&mut self) -> Result<Vista, Vista> {
+        let Some(autorizacao) = self.confirmacao_pendente.take() else {
+            return Err(self.vista());
+        };
+        self.vincular_com(autorizacao, Intencao::OutraInstanciaConfirmada)
     }
 
     /// Prova de sessão obtida pela casca. Só conecta com modelo e instância
@@ -291,6 +316,7 @@ impl Sessao {
         self.geracao = self.geracao.wrapping_add(1);
         self.pendente = None;
         self.cancelado_sem_conexao = false;
+        self.confirmacao_pendente = None;
         // Logout é o gesto que troca de conta: a guarda cai junto, senão a
         // próxima conta legítima seria recusada por divergir da anterior.
         self.autorizada = None;
@@ -303,6 +329,7 @@ impl Sessao {
 
     pub fn cancelar(&mut self) -> Vista {
         self.geracao = self.geracao.wrapping_add(1);
+        self.confirmacao_pendente = None;
         let havia_login = self.pendente.take().is_some();
         match self.atual.as_mut() {
             Some(conexao) => {

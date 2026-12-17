@@ -132,6 +132,78 @@ fn recusa_nao_cita_a_conta_na_mensagem() {
 }
 
 #[test]
+fn confirmar_pendente_aplica_a_autorizacao_recusada_e_limpa_o_pendente() {
+    let mut s = conectada("ana@teste.invalid", "inst-01");
+    novo_login(&mut s);
+
+    let erro = s
+        .vincular(autorizacao("ana@teste.invalid", "inst-02"))
+        .expect_err("outra instancia exige confirmacao");
+    assert_eq!(erro.codigo, "outra_instancia_exige_confirmacao", "{erro:?}");
+
+    let vista = s
+        .confirmar_pendente()
+        .expect("confirmacao usa a autorizacao guardada");
+    assert_eq!(vista.codigo, "aguardando_conta", "{vista:?}");
+    assert!(s.testar_sessao(MODELO, "inst-02").conectada());
+
+    // Confirmar de novo sem nova recusa não repete a ação.
+    let erro = s.confirmar_pendente().expect_err("pendente foi consumido");
+    assert_eq!(erro.codigo, "conectada", "{erro:?}");
+    assert!(s.testar_sessao(MODELO, "inst-02").conectada());
+}
+
+#[test]
+fn conta_diferente_nao_fica_pendente_para_confirmar() {
+    let mut s = conectada("ana@teste.invalid", "inst-01");
+    novo_login(&mut s);
+
+    let erro = s
+        .vincular(autorizacao("bia@teste.invalid", "inst-01"))
+        .expect_err("outra conta exige desconectar");
+    assert_eq!(erro.codigo, "conta_diferente_exige_desconectar", "{erro:?}");
+
+    let erro = s
+        .confirmar_pendente()
+        .expect_err("conta diferente nunca vira confirmacao pendente");
+    assert_eq!(erro.codigo, "aguardando_conta", "{erro:?}");
+    assert!(!s.testar_sessao(MODELO, "inst-01").conectada());
+    assert!(!s.testar_sessao(MODELO, "inst-02").conectada());
+}
+
+#[test]
+fn cancelar_apaga_a_confirmacao_pendente() {
+    let mut s = conectada("ana@teste.invalid", "inst-01");
+    novo_login(&mut s);
+    s.vincular(autorizacao("ana@teste.invalid", "inst-02"))
+        .expect_err("outra instancia exige confirmacao");
+
+    s.cancelar();
+
+    let erro = s
+        .confirmar_pendente()
+        .expect_err("login cancelado nao aceita confirmacao antiga");
+    assert_eq!(erro.codigo, "cancelada", "{erro:?}");
+    assert!(!s.testar_sessao(MODELO, "inst-02").conectada());
+}
+
+#[test]
+fn desconectar_apaga_a_confirmacao_pendente() {
+    let mut s = conectada("ana@teste.invalid", "inst-01");
+    novo_login(&mut s);
+    s.vincular(autorizacao("ana@teste.invalid", "inst-02"))
+        .expect_err("outra instancia exige confirmacao");
+
+    s.desconectar();
+
+    let erro = s
+        .confirmar_pendente()
+        .expect_err("desconectado nao aceita confirmacao antiga");
+    assert_eq!(erro.codigo, "desconectado", "{erro:?}");
+    assert!(!s.testar_sessao(MODELO, "inst-02").conectada());
+}
+
+#[test]
 fn vincular_fora_de_aguardando_conta_nao_reescreve_a_guarda() {
     // Uma autorização que a conexão ignora (no-op fora de `AguardandoConta`,
     // aqui com contrato estranho) não pode virar a conta/instância guardada:

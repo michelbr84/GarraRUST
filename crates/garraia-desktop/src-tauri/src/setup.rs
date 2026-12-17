@@ -878,6 +878,15 @@ pub fn setup_nuvem_vincular_confirmada(
     com_sessao(|sessao| sessao.vincular_com(autorizacao, Intencao::OutraInstanciaConfirmada))
 }
 
+/// Confirma a troca para outra instância da mesma conta usando a autorização
+/// que a sessão guardou quando o vínculo foi recusado por
+/// `outra_instancia_exige_confirmacao` (#2090). A tela não precisa reenviar
+/// conta/instância/modelos: o gesto confirma exatamente o que foi recusado.
+#[tauri::command]
+pub fn setup_nuvem_confirmar() -> Result<Vista, Vista> {
+    com_sessao(|sessao| sessao.confirmar_pendente())
+}
+
 #[tauri::command]
 pub fn setup_nuvem_cancelar() -> Vista {
     com_sessao(|sessao| sessao.cancelar())
