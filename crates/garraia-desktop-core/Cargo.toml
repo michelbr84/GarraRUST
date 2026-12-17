@@ -20,6 +20,9 @@ zeroize = "1.8"
 # #2085: o retrato da configuracao guarda so o SHA-256 de cada valor. Ja esta
 # no Cargo.lock (garraia-agents, garraia-auth).
 sha2 = "0.10"
+# So a execucao do download (Range/parcial/checksum). Nao traz Tauri nem GUI:
+# e o mesmo codigo que a casca chama pelo comando do Setup.
+garraia-setup-transport = { workspace = true }
 # #2085 (S02): autenticidade do artefato baixado — mesmo formato/chave que o
 # updater Tauri ja verifica. Zero dependencias proprias, ja no Cargo.lock.
 minisign-verify = "0.3"

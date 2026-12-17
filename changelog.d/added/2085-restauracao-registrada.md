@@ -1,0 +1,1 @@
+- O passo `RestaurarDados` do rollback agora tem executor no core: `restauracao::restaurar_do_registro` confere que o backup no disco e o que esta atualizacao registrou, restaura por copia privada com o estado atual preservado e recusa sem tocar no alvo quando nao ha registro ou o manifesto divergiu.

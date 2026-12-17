@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/garraia-desktop/src-tauri",
     "crates/garraia-desktop-core",
+    "crates/garraia-setup-transport",
     "crates/garraia-cli",
     "crates/garraia-gateway",
     "crates/garraia-config",
@@ -288,6 +289,7 @@ garraia-hardware = { path = "crates/garraia-hardware" }
 # para que a casca Tauri e a CLI possam consumi-lo nos milestones seguintes
 # sem repetir o path — nenhuma crate depende dele hoje.
 garraia-desktop-core = { path = "crates/garraia-desktop-core" }
+garraia-setup-transport = { path = "crates/garraia-setup-transport" }
 
 [profile.release]
 lto = true

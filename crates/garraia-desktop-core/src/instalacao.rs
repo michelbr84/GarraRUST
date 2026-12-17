@@ -395,13 +395,21 @@ impl PreVoo {
 }
 
 #[cfg(test)]
+mod aplicacao_autenticada_tests;
+#[cfg(test)]
+mod aplicacao_tests;
+#[cfg(test)]
 mod artefato_tests;
 #[cfg(test)]
 mod assinatura_tests;
 #[cfg(test)]
 mod atalhos_tests;
 #[cfg(test)]
+mod atualizacao_backup_tests;
+#[cfg(test)]
 mod atualizacao_tests;
+#[cfg(test)]
+mod backup_tests;
 #[cfg(test)]
 mod callback_tests;
 #[cfg(test)]
@@ -417,9 +425,13 @@ mod canais_vista_guia_tests;
 #[cfg(test)]
 mod catalogo_tests;
 #[cfg(test)]
+mod download_casca_tests;
+#[cfg(test)]
 mod download_tests;
 #[cfg(test)]
 mod execucao_tests;
+#[cfg(test)]
+mod executor_sistema_tests;
 #[cfg(test)]
 mod hardware_sondagem_tests;
 #[cfg(test)]
@@ -445,7 +457,15 @@ mod ollama_tests;
 #[cfg(test)]
 mod pacotes_linux_tests;
 #[cfg(test)]
+mod passo_elevacao_tests;
+#[cfg(test)]
+mod passo_execucao_tests;
+#[cfg(test)]
+mod passo_instalacao_tests;
+#[cfg(test)]
 mod plano_tests;
+#[cfg(test)]
+mod preparo_tests;
 #[cfg(test)]
 mod preservacao_tests;
 #[cfg(test)]
@@ -457,6 +477,16 @@ mod provedor_requisicao_tests;
 #[cfg(test)]
 mod recuperacao_tests;
 #[cfg(test)]
+mod resolver_tests;
+#[cfg(test)]
+mod restauracao_tests;
+#[cfg(test)]
+mod rollback_execucao_tests;
+#[cfg(test)]
+mod rollback_plano_tests;
+#[cfg(test)]
+mod rollback_servico_tests;
+#[cfg(test)]
 mod sonda_host_tests;
 #[cfg(test)]
 mod sonda_tests;
@@ -465,14 +495,22 @@ mod tests;
 #[cfg(test)]
 mod trava_tests;
 #[cfg(test)]
+mod troca_tests;
+#[cfg(test)]
+mod troca_transacao_tests;
+#[cfg(test)]
 mod verificacao_tests;
 #[cfg(test)]
 mod windows_tests;
 
+pub mod aplicacao;
+pub mod aplicacao_autenticada;
 pub mod artefato;
 pub mod assinatura;
 pub mod atalhos;
 pub mod atualizacao;
+pub mod atualizacao_backup;
+pub mod backup;
 pub mod callback;
 pub mod canais;
 pub mod canais_pareamento;
@@ -487,11 +525,16 @@ pub mod canais_vista;
 #[cfg(test)]
 mod canais_vista_associacao_tests;
 pub mod catalogo;
+pub mod conferencia_execucao;
+#[cfg(test)]
+mod conferencia_execucao_tests;
 pub mod credenciais_vista;
 #[cfg(test)]
 mod credenciais_vista_tests;
 pub mod download;
+pub mod download_casca;
 pub mod execucao;
+pub mod executor_sistema;
 pub mod hardware;
 pub mod macos_dmg;
 pub mod modelo_local;
@@ -514,14 +557,25 @@ pub mod nuvem_vista;
 pub mod oauth;
 pub mod ollama;
 pub mod pacotes_linux;
+pub mod passo_elevacao;
+pub mod passo_execucao;
+pub mod passo_instalacao;
 pub mod plano;
+pub mod preparo;
 pub mod preservacao;
 pub mod provedor_online;
 pub mod provedor_prova;
 pub mod provedor_requisicao;
 pub mod recuperacao;
+pub mod resolver;
+pub mod restauracao;
+pub mod rollback_execucao;
+pub mod rollback_plano;
+pub mod rollback_servico;
 pub mod sonda;
 pub mod sonda_host;
 pub mod trava;
+pub mod troca;
+pub mod troca_transacao;
 pub mod verificacao;
 pub mod windows;

@@ -1,0 +1,19 @@
+[package]
+name = "garraia-setup-transport"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Transporte HTTP do Garra Setup: download retomável do artefato oficial, fora da casca Tauri para rodar nos gates normais (#2085, S02)."
+
+[dependencies]
+# A decisão de download (Range, parcial, cancelamento, completo) é do core; esta
+# crate só executa bytes. Dependência mínima de propósito.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
+sha2 = "0.10"
+thiserror = { workspace = true }
+# Guarda de SSRF já usada pelas outras crates que buscam URL influenciada por
+# terceiro (`ssrf::resolve_addrs`/`validate_addrs`): resolver e conferir uma vez
+# é a diferença entre olhar o texto da URL e conferir o endereço que o socket
+# vai usar.
+garraia-common = { workspace = true, features = ["ssrf"] }

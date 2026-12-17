@@ -180,6 +180,68 @@ pub fn recuperar_obsoleta(
     }
 }
 
+/// Abre o portão do fluxo de instalação: recupera uma trava órfã de processo
+/// comprovadamente morto e adquire a trava para `pid`.
+///
+/// É o que a casca chama antes de preparar/executar a instalação (#2085, S105):
+/// sem esta composição a trava existia no core mas nenhum caminho real a
+/// adquiria, e duas janelas do Setup ainda instalavam ao mesmo tempo. Dono vivo
+/// (ou arquivo ilegível) continua recusando — a recuperação só apaga o que é
+/// de processo que já não existe.
+pub fn portao_de_instalacao(
+    dir: &Path,
+    pid: u32,
+    agora: u64,
+    vivo: impl Fn(u32) -> bool,
+) -> Result<Trava, ErroTrava> {
+    recuperar_obsoleta(dir, vivo)?;
+    Trava::adquirir(dir, pid, agora)
+}
+
+/// O processo `pid` existe neste sistema operacional?
+///
+/// É o teste de vida real que a casca injeta em
+/// [`recuperar_obsoleta`]/[`portao_de_instalacao`]. Falha fechada: na dúvida
+/// (erro que não seja "não existe"), responde que está vivo — manter a trava de
+/// um processo possivelmente vivo é mais seguro que apagá-la.
+pub fn pid_vivo(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    pid_vivo_plataforma(pid)
+}
+
+#[cfg(unix)]
+fn pid_vivo_plataforma(pid: u32) -> bool {
+    // SAFETY: `kill(pid, 0)` não envia sinal; só consulta existência/permissão.
+    let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    if rc == 0 {
+        return true;
+    }
+    // EPERM = processo existe, mas é de outro dono. Qualquer outro erro
+    // (ESRCH, EINVAL) é tratado como inexistente.
+    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(windows)]
+fn pid_vivo_plataforma(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    // SAFETY: abre com o direito mínimo de consulta; NULL = já não existe.
+    let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if h.is_null() {
+        return false;
+    }
+    let mut code: u32 = 0;
+    // SAFETY: `h` é um handle válido recém-aberto; `code` é um u32 vivo.
+    let ok = unsafe { GetExitCodeProcess(h, &mut code) };
+    // SAFETY: fecha o handle de consulta uma única vez.
+    unsafe { CloseHandle(h) };
+    ok != 0 && code == STILL_ACTIVE as u32
+}
+
 /// Cria o arquivo de trava de forma atômica e exclusiva.
 ///
 /// Escreve um temporário no mesmo diretório e o liga ao nome final com
