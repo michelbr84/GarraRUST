@@ -98,7 +98,7 @@ pub fn decidir(
     }
 
     if let Some(pedido) = pedido {
-        let caminho = conferir_caminho(pedido)?;
+        let caminho = conferir_caminho(pedido, plataforma)?;
         let elevacao = exige_elevacao(&caminho, raiz);
         if plataforma == Platform::Other
             && prefixo_termux.map(|p| caminho.starts_with(p)) == Some(true)
@@ -144,12 +144,18 @@ pub fn decidir(
     })
 }
 
-/// Caminho absoluto, sem `..` e fora dos diretórios do sistema.
-fn conferir_caminho(pedido: &Path) -> Result<PathBuf, ErroDestino> {
-    if !pedido.is_absolute() {
+/// Caminho absoluto para a plataforma, sem `..` e fora dos diretórios do
+/// sistema.
+///
+/// A checagem é textual e segue `plataforma`, não o SO que compila: num
+/// runner Windows `Path::is_absolute("/home/u")` é falso, e num Linux
+/// `C:\Users` também é — os testes de uma política declarada precisam valer
+/// nos dois.
+fn conferir_caminho(pedido: &Path, plataforma: Platform) -> Result<PathBuf, ErroDestino> {
+    if !absoluto_para(pedido, plataforma) {
         return Err(ErroDestino::Relativo);
     }
-    if pedido.components().any(|c| c == Component::ParentDir) {
+    if tem_ponto_ponto(pedido) {
         return Err(ErroDestino::NaoNormalizado);
     }
     let texto = pedido.to_string_lossy();
@@ -159,6 +165,33 @@ fn conferir_caminho(pedido: &Path) -> Result<PathBuf, ErroDestino> {
         }
     }
     Ok(pedido.to_path_buf())
+}
+
+/// O texto do caminho é absoluto na plataforma informada?
+fn absoluto_para(pedido: &Path, plataforma: Platform) -> bool {
+    let texto = pedido.to_string_lossy();
+    match plataforma {
+        // Unidade (`C:\`, `C:/`) ou UNC (`\\servidor\share`).
+        Platform::Windows => {
+            let bytes = texto.as_bytes();
+            (bytes.len() >= 3
+                && bytes[0].is_ascii_alphabetic()
+                && bytes[1] == b':'
+                && (bytes[2] == b'\\' || bytes[2] == b'/'))
+                || texto.starts_with("\\\\")
+        }
+        // Unix, macOS, Termux: raiz `/`.
+        _ => texto.starts_with('/'),
+    }
+}
+
+/// O caminho carrega `..` como componente em qualquer dos separadores.
+fn tem_ponto_ponto(pedido: &Path) -> bool {
+    pedido.components().any(|c| c == Component::ParentDir)
+        || pedido
+            .to_string_lossy()
+            .split(['/', '\\'])
+            .any(|parte| parte == "..")
 }
 
 /// `/usr/local/bin` é do root; escrever ali sem ser root pede elevação.

@@ -187,6 +187,55 @@ fn caminho_relativo_ou_com_ponto_ponto_e_recusado() {
 }
 
 #[test]
+fn windows_exige_unidade_e_recusa_ponto_ponto() {
+    // `Path::is_absolute` responde pelo SO que compila, não pelo SO do
+    // produto: num runner Windows o caminho Unix destes testes não é
+    // absoluto. A política segue a plataforma declarada.
+    let pedido = Path::new("C:\\Users\\u\\opt\\garraia");
+    assert_eq!(
+        decidir(
+            Origem::InstalacaoDireta,
+            Platform::Windows,
+            Some(pedido),
+            Some(&home()),
+            None,
+            false,
+            false,
+        ),
+        Ok(Destino::Direto {
+            caminho: pedido.to_path_buf(),
+            elevacao: false,
+        })
+    );
+    for sistema in ["/home/u/opt/garraia", "bin\\garraia"] {
+        assert_eq!(
+            decidir(
+                Origem::InstalacaoDireta,
+                Platform::Windows,
+                Some(Path::new(sistema)),
+                Some(&home()),
+                None,
+                false,
+                false,
+            ),
+            Err(ErroDestino::Relativo)
+        );
+    }
+    assert_eq!(
+        decidir(
+            Origem::InstalacaoDireta,
+            Platform::Windows,
+            Some(Path::new("C:\\Users\\u\\..\\Windows\\garraia")),
+            Some(&home()),
+            None,
+            false,
+            false,
+        ),
+        Err(ErroDestino::NaoNormalizado)
+    );
+}
+
+#[test]
 fn termux_usa_prefixo_e_dmg_usa_applications() {
     let prefixo = Path::new("/data/data/com.termux/files/usr");
     assert_eq!(
