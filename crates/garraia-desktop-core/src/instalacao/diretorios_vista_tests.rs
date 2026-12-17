@@ -9,11 +9,17 @@ use crate::instalacao::plano::{Diretorios, ErroDiretorios, validar_diretorios};
 use crate::instalacao::{Gerenciador, Origem};
 use std::path::PathBuf;
 
+/// Raiz absoluta nos três SO: `/home/u` é relativo no Windows (sem letra de
+/// unidade), e a vista recusaria todo caminho antes do que o teste mede.
+fn base() -> PathBuf {
+    std::env::temp_dir().join("garraia-vista-teste")
+}
+
 fn dirs() -> Diretorios {
     Diretorios {
-        programa: PathBuf::from("/home/u/.local/bin"),
-        dados: PathBuf::from("/home/u/.garraia"),
-        modelos: PathBuf::from("/home/u/.local/share/garra/models"),
+        programa: base().join(".local").join("bin"),
+        dados: base().join(".garraia"),
+        modelos: base().join("modelos"),
     }
 }
 
@@ -118,7 +124,7 @@ fn caminho_relativo_tambem_e_recusado_na_vista() {
 #[test]
 fn caminho_com_ponto_ponto_e_recusado_na_vista() {
     let mut d = dirs();
-    d.dados = PathBuf::from("/home/u/.garraia/../.garraia");
+    d.dados = base().join(".garraia").join("..").join(".garraia");
     let v = vista(Origem::AppImage, Some(&d));
     assert_eq!(v.codigo, "corrigir_diretorios");
     assert_eq!(v.motivo, Some("nao_normalizado"));
