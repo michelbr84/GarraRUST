@@ -528,3 +528,97 @@ fn blob_respeita_o_limite_do_credential_manager() {
     let excedente = "a".repeat(BLOB_MAXIMO / 2 + 1);
     assert_eq!(blob_de(&excedente).unwrap_err(), Falha::Recusado);
 }
+
+// ---------------------------------------------------------------------------
+// macOS: atributos de servico/conta do Keychain (#2087, S04). A parte pura
+// roda aqui; as chamadas `SecItem*` so compilam no alvo macOS e sao validadas
+// por `cargo check --target x86_64-apple-darwin`.
+// ---------------------------------------------------------------------------
+
+use crate::cofre_servico::credenciais_macos::{
+    PREDIO_SEGREDO_MAXIMO, conta_do_alvo, identidade, item_de, partes_do_item, servico_do_alvo,
+    valor_de, valor_do_bytes,
+};
+
+fn alvo_de(campo: CampoCredencial, conta: &str) -> Alvo {
+    Alvo::new(conta, campo)
+}
+
+#[test]
+fn servico_e_conta_do_alvo_seguem_o_prefixo_e_o_atributo_logico() {
+    let alvo = alvo_de(CampoCredencial::ProvedorApi, "openai");
+    let atrs = atributos(&alvo);
+    assert_eq!(
+        servico_do_alvo(&atrs).expect("tem chave"),
+        format!("garraia-setup/{}", "provedor_api%3A%3Aopenai")
+    );
+    assert_eq!(conta_do_alvo(&atrs).expect("tem conta"), "openai");
+}
+
+#[test]
+fn identidade_escapa_separadores_e_unicode_sem_colidir() {
+    let um = identidade(&atributos(&alvo_de(CampoCredencial::ProvedorApi, "a/b")));
+    let dois = identidade(&atributos(&alvo_de(CampoCredencial::ProvedorApi, "a=?b")));
+    assert_ne!(um, dois, "contas distintas nao podem virar o mesmo item");
+    let (servico, conta) = um.expect("conta sem separador tem identidade");
+    assert!(servico.starts_with("garraia-setup/"), "{servico}");
+    assert_eq!(servico.matches('/').count(), 1, "{servico}");
+    assert!(!conta.contains('/'), "{conta}");
+    let unicode = identidade(&atributos(&alvo_de(
+        CampoCredencial::ProvedorApi,
+        "usuário ç",
+    )));
+    let (servico_u, conta_u) = unicode.expect("unicode");
+    assert!(
+        !servico_u.contains('á') && !conta_u.contains('ç'),
+        "{servico_u} {conta_u}"
+    );
+}
+
+#[test]
+fn identidade_exige_chave_e_conta() {
+    assert!(identidade(&[]).is_none());
+    assert!(identidade(&atr(&[("application", "garraia-setup")])).is_none());
+    assert!(identidade(&atr(&[("chave", "provedor.api::x")])).is_none());
+    assert!(identidade(&atr(&[("conta", "x")])).is_none());
+}
+
+#[test]
+fn item_de_volta_as_partes_e_rejeita_id_alheio() {
+    let (servico, conta) =
+        identidade(&atributos(&alvo_de(CampoCredencial::CanalBot, "bot:1"))).expect("identidade");
+    let item = item_de(&servico, &conta);
+    assert_eq!(
+        partes_do_item(item.como_texto()),
+        Some((servico.clone(), conta.clone()))
+    );
+    for ruim in [
+        "",
+        "outro-app/telegram.bot;x",
+        "garraia-setup/x",
+        "\u{1f}conta",
+        "garraia-setup/%zz\u{1f}conta",
+    ] {
+        assert!(
+            partes_do_item(ruim).is_none(),
+            "aceitou id nao canonico: {ruim:?}"
+        );
+    }
+}
+
+#[test]
+fn valor_do_segredo_e_utf8_e_respeita_o_teto() {
+    assert_eq!(valor_de("olá").expect("cabe"), "olá".as_bytes());
+    assert_eq!(
+        valor_do_bytes("olá".as_bytes()).expect("utf8 valido"),
+        "olá"
+    );
+    assert_eq!(valor_do_bytes(&[0xFF, 0xFE]).unwrap_err(), Falha::Recusado);
+    let exato = "a".repeat(PREDIO_SEGREDO_MAXIMO);
+    assert_eq!(
+        valor_de(&exato).expect("limite incluido").len(),
+        PREDIO_SEGREDO_MAXIMO
+    );
+    let excedente = "a".repeat(PREDIO_SEGREDO_MAXIMO + 1);
+    assert_eq!(valor_de(&excedente).unwrap_err(), Falha::Recusado);
+}

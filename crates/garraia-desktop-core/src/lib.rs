@@ -73,6 +73,16 @@ mod credenciais_tests;
 pub mod cofre_servico;
 #[cfg(test)]
 mod cofre_servico_tests;
+// #2087 (S04-f): migracao da credencial legada (texto aberto) para o cofre,
+// sem apagar a unica credencial valida antes de confirmar a nova.
+pub mod credenciais_migracao;
+// #2087 (S04-g): backup e restauracao da credencial protegida, no mesmo cofre
+// do SO — nunca em arquivo ou texto aberto.
+pub mod credenciais_backup;
+#[cfg(test)]
+mod credenciais_backup_tests;
+#[cfg(test)]
+mod credenciais_migracao_tests;
 pub mod state;
 pub mod supervise;
 
