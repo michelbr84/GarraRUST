@@ -49,6 +49,10 @@ zbus = { version = "5.16", features = ["blocking-api"] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
+    # #2087 (S04): Credential Manager (CredReadW/CredWriteW/CredDeleteW/
+    # CredEnumerateW) do adaptador de cofre do Windows. Mesma crate ja usada
+    # pelo Job Object; so a feature nova.
+    "Win32_Security_Credentials",
     "Win32_System_JobObjects",
     "Win32_System_Threading",
 ] }
