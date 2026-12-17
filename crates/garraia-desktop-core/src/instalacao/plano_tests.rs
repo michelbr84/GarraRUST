@@ -257,6 +257,26 @@ fn diretorios_iguais_sao_rejeitados() {
 }
 
 #[test]
+fn diretorios_do_assistente_valem_no_plano() {
+    // O destino do assistente guarda os modelos sob os dados — é o layout
+    // padrão de uma instalação do usuário. O plano tem de aceitar o mesmo
+    // conjunto: recusar aqui impediria planejar a instalação que a tela já
+    // decidiu, e só apareceria no fim do assistente.
+    let destino = crate::setup::Destino::novo(
+        base().join("programa"),
+        base().join("dados"),
+        base().join("dados").join("modelos"),
+    )
+    .expect("o destino do assistente aceita modelos sob dados");
+    let d = Diretorios::de_escolhas(&destino);
+    assert_eq!(
+        (d.programa.clone(), d.dados.clone(), d.modelos.clone()),
+        (destino.programa, destino.dados, destino.modelos)
+    );
+    assert_eq!(validar_diretorios(&d), Ok(()));
+}
+
+#[test]
 fn dados_dentro_do_programa_sao_rejeitados() {
     // Substituir o programa apagaria a configuração junto.
     let mut d = dirs();
