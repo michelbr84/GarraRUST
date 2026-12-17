@@ -21,7 +21,8 @@
 
 use serde::Serialize;
 
-use crate::credenciais::{AcaoRecuperacao, EstadoCofre, EstadoCredencial};
+use crate::credenciais::{AcaoRecuperacao, Cofre, EstadoCofre, EstadoCredencial};
+use crate::instalacao::nuvem_persistencia::{self as persistencia, ErroSessao, EstadoSessao};
 
 /// O que a tela de credenciais desenha.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -136,5 +137,45 @@ pub fn vista(estado_cofre: EstadoCofre, credencial: EstadoCredencial) -> Vista {
         acao,
         acao_codigo: acao.codigo(),
         coletar_valor,
+    }
+}
+
+/// Vista de uma credencial gravada que **esta versão** não consegue ler.
+///
+/// Não é "não configurada": há conteúdo no cofre, e apresentar como ausente
+/// esconderia um dado a resolver. Pede novo login para gravar outro payload.
+pub fn vista_ilegivel() -> Vista {
+    let acao = AcaoRecuperacao::Reautenticar;
+    Vista {
+        estado: EstadoCredencial::NaoConfigurado,
+        codigo: "credencial_ilegivel",
+        mensagem: "Há uma credencial gravada que esta versão do Garra não consegue ler. \
+Entre de novo para gravar uma credencial neste formato."
+            .to_string(),
+        acao,
+        acao_codigo: acao.codigo(),
+        coletar_valor: true,
+    }
+}
+
+/// Monta a vista da credencial da sessão Cloud a partir do **cofre real**.
+///
+/// Fronteira casca↔core da #2087: a casca não escolhe estado nem traduz erro,
+/// só entrega o cofre do sistema e o instante consultado. O cofre decide
+/// primeiro (trancado/ausente/sem permissão não leem nada); com o cofre
+/// disponível, a leitura distingue sessão ausente, ativa e vencida, e conteúdo
+/// ilegível vira [`vista_ilegivel`] — nunca "não configurada".
+pub fn vista_da_sessao(cofre: &dyn Cofre, agora: u64) -> Vista {
+    let estado_cofre = cofre.estado();
+    if estado_cofre != EstadoCofre::Disponivel {
+        return vista(estado_cofre, EstadoCredencial::Bloqueado);
+    }
+    match persistencia::ler(cofre, agora) {
+        Ok(EstadoSessao::SemSessao) => vista(estado_cofre, EstadoCredencial::NaoConfigurado),
+        Ok(EstadoSessao::Ativa(_)) => vista(estado_cofre, EstadoCredencial::Configurado),
+        Ok(EstadoSessao::Expirada(_)) => vista(estado_cofre, EstadoCredencial::Expirado),
+        // O cofre mudou de estado entre as duas leituras: vale o estado vivo.
+        Err(ErroSessao::Cofre(_)) => vista(cofre.estado(), EstadoCredencial::Bloqueado),
+        Err(_) => vista_ilegivel(),
     }
 }

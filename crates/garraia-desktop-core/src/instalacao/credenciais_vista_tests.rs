@@ -157,3 +157,89 @@ fn vista_serializada_nao_tem_campo_de_segredo() {
         }
     }
 }
+
+use crate::credenciais::{Alvo, Cofre, ErroCofre, Segredo};
+use crate::instalacao::credenciais_vista::vista_da_sessao;
+
+/// Cofre mínimo: estado fixo e zero ou um valor gravado no alvo da sessão.
+struct CofreFixo {
+    estado: EstadoCofre,
+    valor: Option<String>,
+}
+
+impl Cofre for CofreFixo {
+    fn estado(&self) -> EstadoCofre {
+        self.estado
+    }
+    fn ler(&self, _alvo: &Alvo) -> Result<Option<Segredo>, ErroCofre> {
+        Ok(self.valor.clone().map(Segredo::novo))
+    }
+    fn gravar(&mut self, _alvo: &Alvo, _segredo: Segredo) -> Result<(), ErroCofre> {
+        Err(ErroCofre::Recusado)
+    }
+    fn apagar(&mut self, _alvo: &Alvo) -> Result<(), ErroCofre> {
+        Err(ErroCofre::Recusado)
+    }
+}
+
+const SESSAO_VALIDA: &str = r#"{"v":1,"contrato":3,"conta":"teste@exemplo.test","instancia":"inst-4f2a","modelos":["qwen"],"expira_em":1000}"#;
+
+#[test]
+fn cofre_bloqueado_manda_na_vista_da_sessao() {
+    let cofre = CofreFixo {
+        estado: EstadoCofre::Bloqueado,
+        valor: Some(SESSAO_VALIDA.to_string()),
+    };
+    let v = vista_da_sessao(&cofre, 10);
+    assert_eq!(v.codigo, "cofre_bloqueado");
+    assert!(!v.coletar_valor);
+}
+
+#[test]
+fn sem_sessao_gravada_pede_configurar() {
+    let cofre = CofreFixo {
+        estado: EstadoCofre::Disponivel,
+        valor: None,
+    };
+    let v = vista_da_sessao(&cofre, 10);
+    assert_eq!(v.codigo, "credencial_nao_configurada");
+    assert!(v.coletar_valor);
+}
+
+#[test]
+fn sessao_ativa_e_vencida_nao_se_confundem() {
+    let cofre = CofreFixo {
+        estado: EstadoCofre::Disponivel,
+        valor: Some(SESSAO_VALIDA.to_string()),
+    };
+    assert_eq!(
+        vista_da_sessao(&cofre, 999).codigo,
+        "credencial_configurada"
+    );
+    // Vencimento inclusivo: em `expira_em` já está vencida.
+    assert_eq!(vista_da_sessao(&cofre, 1000).codigo, "credencial_expirada");
+}
+
+#[test]
+fn conteudo_ilegivel_nunca_vira_nao_configurada() {
+    let cofre = CofreFixo {
+        estado: EstadoCofre::Disponivel,
+        valor: Some("lixo".to_string()),
+    };
+    let v = vista_da_sessao(&cofre, 10);
+    assert_eq!(v.codigo, "credencial_ilegivel");
+    assert_eq!(v.acao_codigo, "reautenticar");
+    assert!(
+        v.coletar_valor,
+        "cofre disponivel aceita gravar credencial nova"
+    );
+}
+
+#[test]
+fn versao_desconhecida_tambem_e_ilegivel() {
+    let cofre = CofreFixo {
+        estado: EstadoCofre::Disponivel,
+        valor: Some(r#"{"v":99,"contrato":3,"conta":"a@b.test","instancia":"i","modelos":["m"],"expira_em":5}"#.to_string()),
+    };
+    assert_eq!(vista_da_sessao(&cofre, 1).codigo, "credencial_ilegivel");
+}

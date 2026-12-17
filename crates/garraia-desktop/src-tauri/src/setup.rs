@@ -23,12 +23,14 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_shell::ShellExt;
 
 use garraia_config::ConfigLoader;
+use garraia_desktop_core::cofre_servico;
 use garraia_desktop_core::instalacao::aplicacao::Acao;
 use garraia_desktop_core::instalacao::artefato;
 use garraia_desktop_core::instalacao::canais;
 use garraia_desktop_core::instalacao::canais_pareamento;
 use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa};
 use garraia_desktop_core::instalacao::canais_vista::{EstadoDaAssociacao, estado_da_associacao};
+use garraia_desktop_core::instalacao::credenciais_vista;
 use garraia_desktop_core::instalacao::download_casca::{
     self, ErroDownloadVista, ProgressoDownload, VistaDownload,
 };
@@ -827,6 +829,19 @@ fn com_sessao<T>(f: impl FnOnce(&mut Sessao) -> T) -> T {
 #[tauri::command]
 pub fn setup_nuvem_estado() -> Vista {
     com_sessao(|sessao| sessao.vista())
+}
+
+/// Estado da credencial protegida do Setup (#2087, S04) — só leitura.
+///
+/// A casca entrega o cofre do sistema e o instante; quem escolhe estado, código
+/// e ação é o core (`credenciais_vista::vista_da_sessao`). Nenhum segredo
+/// atravessa a IPC: a vista não tem campo para o valor.
+#[tauri::command]
+pub fn setup_credenciais_estado() -> credenciais_vista::Vista {
+    let cofre = cofre_servico::cofre_do_sistema();
+    // `as_ref()`: `Box<dyn Cofre>` não implementa `Cofre`, e a coerção
+    // `&Box<dyn Cofre>` → `&dyn Cofre` não é automática (E0277 no CI).
+    credenciais_vista::vista_da_sessao(cofre.as_ref(), agora_segundos())
 }
 
 #[tauri::command]

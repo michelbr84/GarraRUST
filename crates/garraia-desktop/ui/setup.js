@@ -342,6 +342,78 @@
     }
   }
 
+  // ---- Credencial protegida (#2087, S04) -----------------------------------
+  // A tela não lê segredo nenhum: recebe a vista do core (estado, código,
+  // mensagem, ação) e desenha. Regra que os testes travam: chaveiro trancado,
+  // ausente ou sem permissão nunca aparece como "credencial guardada" — o
+  // chaveiro decide antes do estado da credencial.
+
+  function rotuloCredenciais(codigo) {
+    switch (codigo) {
+      case 'cofre_bloqueado':
+        return t('cred_cofre_bloqueado');
+      case 'cofre_ausente':
+        return t('cred_cofre_ausente');
+      case 'cofre_sem_permissao':
+        return t('cred_cofre_sem_permissao');
+      case 'credencial_configurada':
+        return t('cred_credencial_configurada');
+      case 'credencial_expirada':
+        return t('cred_credencial_expirada');
+      case 'credencial_nao_configurada':
+        return t('cred_credencial_nao_configurada');
+      case 'credencial_ilegivel':
+        return t('cred_credencial_ilegivel');
+      default:
+        return t('cred_desconhecido');
+    }
+  }
+
+  let ultimaCredencial = null;
+
+  function pintarCredenciais(vista) {
+    const v = vista || {};
+    const codigo = v.codigo || 'credencial_nao_configurada';
+    texto($('credenciais-valor'), rotuloCredenciais(codigo));
+    // A mensagem é do core: não traduzimos diagnóstico técnico alheio.
+    texto($('credenciais-mensagem'), v.mensagem || '');
+    const card = $('credenciais-card');
+    card.classList.toggle('estado-ok', codigo === 'credencial_configurada');
+    card.classList.toggle(
+      'estado-insuficiente',
+      codigo === 'cofre_sem_permissao' ||
+        codigo === 'credencial_expirada' ||
+        codigo === 'credencial_ilegivel',
+    );
+    card.classList.toggle(
+      'estado-ausente',
+      codigo === 'cofre_bloqueado' ||
+        codigo === 'cofre_ausente' ||
+        codigo === 'credencial_nao_configurada',
+    );
+    // Esta fatia só lê o estado. `coletar_valor` é a promessa do core de que há
+    // onde gravar; dizer isso evita um botão que não faz nada.
+    mostrar($('credenciais-coletar'), v.coletar_valor === true);
+  }
+
+  async function lerCredenciais() {
+    const botao = $('btn-credenciais-atualizar');
+    mostrar($('credenciais-erro'), false);
+    texto($('credenciais-erro'), '');
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const vista = await invoke('setup_credenciais_estado');
+      ultimaCredencial = vista || {};
+      pintarCredenciais(ultimaCredencial);
+    } catch (erro) {
+      texto($('credenciais-erro'), t('erro_credenciais', { msg: mensagem(erro) }));
+      mostrar($('credenciais-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
   // Onde o Garra Cloud responde. O core só confere que a base é segura
   // (https, host, sem userinfo/consulta/fragmento — `url_insegura`); ele NÃO
   // restringe o host, então este valor é a única escolha do destino.
@@ -1502,6 +1574,7 @@
     if (ultimoPicker) renderizarOpcoes(ultimoPicker);
     if (ultimoResumo) pintarResumo(ultimoResumo);
     if (ultimaNuvem) pintarNuvem(ultimaNuvem);
+    if (ultimaCredencial) pintarCredenciais(ultimaCredencial);
     pintarWa(ultimaWa, true);
     if (ultimoBotTelegram) pintarBotTelegram(ultimoBotTelegram);
     if (ultimoErroTelegram) pintarErroTelegram(ultimoErroTelegram);
@@ -1539,6 +1612,7 @@
     $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);
     $('btn-nuvem-conectar').addEventListener('click', conectarNuvem);
     $('btn-nuvem-desconectar').addEventListener('click', desconectarNuvem);
+    $('btn-credenciais-atualizar').addEventListener('click', lerCredenciais);
     $('provedor-servico').addEventListener('change', function () { pintarMetodos(true); });
     $('provedor-metodo').addEventListener('change', function () { pintarMetodos(); });
     $('btn-provedor-testar').addEventListener('click', testarProvedor);
@@ -1549,6 +1623,7 @@
     habilitarTeste();
     lerIdiomaDoCore();
     lerNuvem();
+    lerCredenciais();
     carregarCanais();
     lerAssociacaoDoTelegram();
     carregarProvedores();

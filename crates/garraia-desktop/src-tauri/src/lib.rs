@@ -125,6 +125,8 @@ pub fn run() {
             setup::setup_provedor_opcoes,
             setup::setup_provedor_testar,
             setup::setup_nuvem_estado,
+            // #2087 (S04): estado da credencial protegida — só leitura, sem segredo.
+            setup::setup_credenciais_estado,
             setup::setup_nuvem_iniciar,
             setup::setup_nuvem_retorno,
             setup::setup_nuvem_vincular,

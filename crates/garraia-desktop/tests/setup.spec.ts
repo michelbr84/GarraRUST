@@ -2042,3 +2042,117 @@ test.describe('#2092 — teste de conversa na tela', () => {
     await expect(page.getByTestId('btn-teste-convidar')).toBeEnabled();
   });
 });
+
+test.describe('#2087 — credencial protegida na tela (S04)', () => {
+  async function comCredencial(page: Page, vistas: unknown[], delayMs = 0) {
+    await instalarTauriFalso(page);
+    await page.addInitScript(
+      ([v, d]) => {
+        (window as unknown as { __cfg: unknown }).__cfg = {
+          porComando: { setup_credenciais_estado: v },
+          delayMs: d,
+        };
+      },
+      [vistas, delayMs] as [unknown[], number],
+    );
+    await page.goto(PAGE_URL);
+  }
+
+  test('chaveiro trancado nunca aparece como credencial guardada', async ({ page }) => {
+    await comCredencial(page, [
+      {
+        estado: 'bloqueado',
+        codigo: 'cofre_bloqueado',
+        mensagem: 'O chaveiro do sistema está trancado. Desbloqueie para o Garra guardar e usar a credencial.',
+        acao: 'desbloquear_grafico',
+        acao_codigo: 'desbloquear_grafico',
+        coletar_valor: false,
+      },
+    ]);
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Chaveiro trancado');
+    await expect(page.getByTestId('credenciais-mensagem')).toContainText('trancado');
+    await expect(page.getByTestId('credenciais-coletar')).toBeHidden();
+
+    const secao = await page.getByTestId('credenciais-card').innerText();
+    expect(secao).not.toContain('Credencial guardada');
+  });
+
+  test('credencial guardada mostra estado pronto, sem pedir valor de volta', async ({ page }) => {
+    await comCredencial(page, [
+      {
+        estado: 'configurado',
+        codigo: 'credencial_configurada',
+        mensagem: 'Credencial guardada no chaveiro do sistema e pronta para uso.',
+        acao: 'nenhuma',
+        acao_codigo: 'nenhuma',
+        coletar_valor: false,
+      },
+    ]);
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Credencial guardada');
+    await expect(page.getByTestId('credenciais-coletar')).toBeHidden();
+    await expect(page.getByTestId('credenciais-erro')).toBeHidden();
+  });
+
+  test('credencial ilegível pede novo login e não vira “sem credencial”', async ({ page }) => {
+    await comCredencial(page, [
+      {
+        estado: 'nao_configurado',
+        codigo: 'credencial_ilegivel',
+        mensagem: 'Há uma credencial gravada que esta versão do Garra não consegue ler.',
+        acao: 'reautenticar',
+        acao_codigo: 'reautenticar',
+        coletar_valor: true,
+      },
+    ]);
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Credencial ilegível');
+    await expect(page.getByTestId('credenciais-coletar')).toBeVisible();
+
+    const secao = await page.getByTestId('credenciais-card').innerText();
+    expect(secao).not.toContain('Sem credencial');
+  });
+
+  test('falha do comando vira erro acionável e a nova tentativa renderiza', async ({ page }) => {
+    await comCredencial(page, [
+      { __rejeitar: 'cofre indisponível' },
+      {
+        estado: 'nao_configurado',
+        codigo: 'credencial_nao_configurada',
+        mensagem: 'Ainda não há credencial guardada.',
+        acao: 'configurar',
+        acao_codigo: 'configurar',
+        coletar_valor: true,
+      },
+    ]);
+
+    await expect(page.getByTestId('credenciais-erro')).toBeVisible();
+    await expect(page.getByTestId('credenciais-erro')).toContainText('cofre indisponível');
+    await expect(page.getByTestId('btn-credenciais-atualizar')).toBeEnabled();
+
+    await page.getByTestId('btn-credenciais-atualizar').click();
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Sem credencial');
+    await expect(page.getByTestId('credenciais-erro')).toBeHidden();
+  });
+
+  test('trocar de idioma repinta o estado da credencial', async ({ page }) => {
+    await comCredencial(page, [
+      {
+        estado: 'configurado',
+        codigo: 'credencial_configurada',
+        mensagem: 'Credencial guardada.',
+        acao: 'nenhuma',
+        acao_codigo: 'nenhuma',
+        coletar_valor: false,
+      },
+    ]);
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Credencial guardada');
+
+    await page.getByTestId('setup-idioma').selectOption('en');
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Credential stored');
+    await expect(page.getByTestId('btn-credenciais-atualizar')).toHaveText('Read credential state');
+  });
+});
