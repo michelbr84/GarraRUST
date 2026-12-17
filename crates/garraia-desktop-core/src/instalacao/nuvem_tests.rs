@@ -1,4 +1,4 @@
-use super::nuvem::{Autorizacao, CONTRATO, Conexao, ErroNuvem, Estado};
+use super::nuvem::{Autorizacao, CONTRATO, Conexao, ErroNuvem, Estado, HOST_NUVEM};
 
 const BASE: &str = "https://garra.cloud";
 const STATE: &str = "st-abc123";
@@ -374,5 +374,52 @@ fn base_com_metacaractere_de_shell_e_recusada() {
             "base: {base:?}"
         );
     }
-    assert!(Conexao::iniciar("https://cloud.garra.invalid/v1", STATE, DESAFIO, AGORA).is_ok());
+    assert!(Conexao::iniciar("https://api.garra.cloud/v1", STATE, DESAFIO, AGORA).is_ok());
+}
+
+/// A base só pode apontar para o Garra Cloud: o apex `garra.cloud` ou um
+/// subdomínio `*.garra.cloud` (ASCII, sem distinção de caixa). Sem essa
+/// allowlist fechada, um script na webview levava o `state`/`challenge` e o
+/// `redirect_uri` loopback para um host de terceiro (#2267).
+#[test]
+fn base_so_aceita_garra_cloud_e_subdominios() {
+    assert_eq!(HOST_NUVEM, "garra.cloud");
+    for base in [
+        "https://garra.cloud",
+        "https://garra.cloud/api/v1",
+        "https://api.garra.cloud",
+        "https://a.b.garra.cloud/x",
+        "https://GARRA.CLOUD",
+        "https://Api.Garra.Cloud",
+    ] {
+        assert!(
+            Conexao::iniciar(base, STATE, DESAFIO, AGORA).is_ok(),
+            "base do Garra Cloud deveria passar: {base:?}"
+        );
+    }
+    for base in [
+        "https://garra.cloud.evil.example",
+        "https://evilgarra.cloud",
+        "https://notgarra.cloud",
+        "https://garra.cloud:443",
+        "https://cloud.garra.invalid",
+        "https://127.0.0.1",
+        "https://127.0.0.1/api",
+        "https://[::1]",
+        "https://",
+        // Rótulo vazio ou malformado no subdomínio: nunca é host do serviço.
+        "https://.garra.cloud",
+        "https://..garra.cloud",
+        "https://a..garra.cloud",
+        "https://-a.garra.cloud",
+        "https://a-.garra.cloud",
+        "https://a_b.garra.cloud",
+        "https://garra.cloud.",
+    ] {
+        assert_eq!(
+            Conexao::iniciar(base, STATE, DESAFIO, AGORA).unwrap_err(),
+            ErroNuvem::UrlInsegura,
+            "host fora da allowlist deveria recusar: {base:?}"
+        );
+    }
 }

@@ -237,20 +237,40 @@ impl fmt::Debug for ChaveDoProvedor {
 /// `{code, code_verifier, code_challenge_method: "S256"}`. Quem faz o POST e a
 /// casca; aqui so mora a forma do corpo — um verifier fora do RFC 7636 seria
 /// recusado pelo provedor depois de o navegador fechar, sem mensagem util.
-pub fn corpo_troca(code: &str, verifier: &str) -> Result<String, ErroOauth> {
+///
+/// O corpo carrega o `code_verifier`, que e segredo ate a troca: ele volta em
+/// [`Zeroizing`] e e montado direto nele, com a capacidade exata reservada de
+/// antemao, para que nenhuma copia do verifier fique no heap sem zerar (nem um
+/// `serde_json::Value` intermediario, nem a sobra de uma realocacao) (#2272).
+/// Quem faz o POST deve passar o corpo adiante sem copia-lo para `String`.
+pub fn corpo_troca(code: &str, verifier: &str) -> Result<Zeroizing<String>, ErroOauth> {
     validar_verifier(verifier)?;
     let code = code.trim();
     if code.is_empty() || code.chars().any(char::is_control) {
         return Err(ErroOauth::CodigoInvalido);
     }
-    // `serde_json` escapa aspas/barra invertida: o corpo continua sendo JSON
-    // valido mesmo que o `code` tenha vindo com caracteres especiais da URL.
-    let corpo = serde_json::json!({
-        "code": code,
-        "code_verifier": verifier,
-        "code_challenge_method": "S256",
-    });
-    Ok(corpo.to_string())
+    // O `code` vem da URL e pode trazer aspas ou barra invertida; controles ja
+    // foram recusados acima, entao escapar `"` e `\` basta para JSON valido.
+    // O verifier passou por `validar_verifier` (so caracteres nao reservados
+    // do RFC 7636) e nao precisa de escape.
+    const INICIO: &str = "{\"code\":\"";
+    const MEIO: &str = "\",\"code_verifier\":\"";
+    const FIM: &str = "\",\"code_challenge_method\":\"S256\"}";
+    let escapes = code.chars().filter(|c| matches!(c, '"' | '\\')).count();
+    let tamanho = INICIO.len() + code.len() + escapes + MEIO.len() + verifier.len() + FIM.len();
+    let mut corpo = Zeroizing::new(String::with_capacity(tamanho));
+    corpo.push_str(INICIO);
+    for c in code.chars() {
+        if matches!(c, '"' | '\\') {
+            corpo.push('\\');
+        }
+        corpo.push(c);
+    }
+    corpo.push_str(MEIO);
+    corpo.push_str(verifier);
+    corpo.push_str(FIM);
+    debug_assert_eq!(corpo.len(), tamanho, "capacidade exata: sem realocacao");
+    Ok(corpo)
 }
 
 /// Interpreta a resposta da troca: so `2xx` com `{"key": "<chave>"}` e sucesso.

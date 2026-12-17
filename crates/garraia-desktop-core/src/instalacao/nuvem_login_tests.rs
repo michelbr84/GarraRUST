@@ -16,7 +16,7 @@ use super::nuvem_login::{abrir_no_navegador, aguardar, entrar, vista_de_erro_flu
 use super::nuvem_sessao::Sessao;
 use super::oauth::ErroOauth;
 
-const BASE: &str = "https://cloud.garra.invalid";
+const BASE: &str = "https://garra.cloud";
 const STATE: &str = "estado-de-teste-123";
 const VERIFIER: &str = "verifier-de-teste-0123456789-abcdefghijklmnop";
 
@@ -117,9 +117,9 @@ fn adotar_substitui_a_conexao_anterior_sem_conectar() {
         Conexao::iniciar(BASE, "outro-estado-123", "desafio", agora_unix()).expect("segunda");
 
     let mut sessao = Sessao::nova();
-    let vista = sessao.adotar(primeira);
+    let vista = sessao.adotar(primeira).expect("pedido em andamento adota");
     assert_eq!(vista.codigo, "aguardando_navegador");
-    let vista = sessao.adotar(segunda);
+    let vista = sessao.adotar(segunda).expect("pedido em andamento adota");
     assert_eq!(vista.codigo, "aguardando_navegador");
     assert!(
         !vista.conectada(),
@@ -140,7 +140,13 @@ fn aguardar_devolve_a_conexao_para_a_casca_adotar_depois() {
 
     assert_eq!(conexao.estado(), Estado::AguardandoConta);
     let mut sessao = Sessao::nova();
-    assert_eq!(sessao.adotar(conexao).codigo, "aguardando_conta");
+    assert_eq!(
+        sessao
+            .adotar(conexao)
+            .expect("aguardando conta adota")
+            .codigo,
+        "aguardando_conta"
+    );
 }
 
 #[test]
@@ -310,7 +316,7 @@ fn iniciar_pelo_comando_invalida_a_reserva_em_espera() {
 fn desconectar_descarta_a_conta_e_nao_reabre_o_pedido_antigo() {
     let mut sessao = Sessao::nova();
     let conexao = Conexao::iniciar(BASE, STATE, "desafio", agora_unix()).expect("conexao");
-    sessao.adotar(conexao);
+    sessao.adotar(conexao).expect("pedido em andamento adota");
     assert!(sessao.url().is_some(), "pre-condicao: pedido em andamento");
 
     let vista = sessao.desconectar();

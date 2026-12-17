@@ -47,7 +47,7 @@ pub fn abrir_no_navegador(
 /// nunca `Conectada`: conexão exige troca do código e prova de sessão.
 pub fn entrar(fluxo: Fluxo, sessao: &mut Sessao, prazo: Duration) -> Result<Vista, Vista> {
     let conexao = aguardar(fluxo, prazo)?;
-    Ok(sessao.adotar(conexao))
+    sessao.adotar(conexao)
 }
 
 /// Estado e ação que a tela mostra para cada falha do fluxo.

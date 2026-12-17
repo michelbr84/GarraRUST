@@ -65,6 +65,38 @@ pub enum ErroArtefato {
     /// O conteúdo baixado não corresponde ao hash publicado.
     #[error("checksum mismatch: expected {esperado}, got {calculado}")]
     DigestDivergente { esperado: String, calculado: String },
+    /// O manifesto da release não é o JSON esperado.
+    #[error("invalid release manifest: {detalhe}")]
+    ManifestoInvalido { detalhe: String },
+    /// O manifesto não informa (ou informa zero para) o tamanho do asset —
+    /// sem total não há progresso nem retomada, então não vira pedido.
+    #[error("release manifest has no usable size for {nome}")]
+    TamanhoAusente { nome: String },
+    /// A tela pediu preparo de um asset diferente do que o resolver entregou:
+    /// aceitar isso deixaria instalar outro arquivo sob a mesma assinatura.
+    #[error("preparo pede o asset {recebido}, mas o pedido resolvido e {esperado}")]
+    AssetDeOutroPedido { esperado: String, recebido: String },
+    /// A URL do `.sig` não é a do pedido resolvido — outra tag, outro asset
+    /// (versão antiga assinada de verdade) ou uma release que não publica
+    /// assinatura. A tela não escolhe de onde vem a assinatura.
+    #[error(
+        "assinatura nao e a do pedido resolvido (esperado {esperado:?}, recebido {recebido:?})"
+    )]
+    AssinaturaDeOutroPedido {
+        esperado: Option<String>,
+        recebido: Option<String>,
+    },
+    /// Um valor do download vindo da tela não é o do pedido resolvido (URL,
+    /// total, checksum) ou não é o caminho que o Rust deriva da raiz gravada
+    /// nas escolhas (destino, parcial, artefato). `campo` nomeia qual.
+    #[error(
+        "{campo} do download nao e o do pedido resolvido (esperado {esperado}, recebido {recebido})"
+    )]
+    DownloadDeOutroPedido {
+        campo: &'static str,
+        esperado: String,
+        recebido: String,
+    },
 }
 
 /// Um asset como o manifesto da release o descreve.
@@ -116,6 +148,45 @@ pub fn nome_checksum(asset: &str) -> String {
     format!("{asset}.sha256")
 }
 
+/// Nome da assinatura Minisign irmã: o nome completo do asset + `.sig`.
+///
+/// É a convenção que o pipeline de release publica; o passo de instalação
+/// exige essa assinatura antes de executar qualquer coisa.
+pub fn nome_assinatura(asset: &str) -> String {
+    format!("{asset}.sig")
+}
+
+/// URL canônica do `.sig` publicado, se a release trouxer um.
+///
+/// Ausência **não** é erro aqui: o download pode ser decidido antes e a
+/// recusa de executar sem prova de autoria acontece no passo de instalação
+/// (`AssinaturaAusente`). Presença, porém, segue a mesma regra do `.sha256`:
+/// unicidade e URL exatamente canônica da release.
+pub fn selecionar_assinatura(
+    assets: &[Asset],
+    tag: &str,
+    asset: &str,
+) -> Result<Option<String>, ErroArtefato> {
+    let nome = nome_assinatura(asset);
+    let do_sig: Vec<&Asset> = assets.iter().filter(|a| a.name == nome).collect();
+    match do_sig.len() {
+        0 => Ok(None),
+        1 => {
+            let sig = do_sig[0];
+            if !url_oficial(&sig.url, tag, &nome) {
+                return Err(ErroArtefato::UrlNaoOficial {
+                    url: sig.url.clone(),
+                });
+            }
+            Ok(Some(sig.url.clone()))
+        }
+        n => Err(ErroArtefato::AssetAmbiguo {
+            nome,
+            ocorrencias: n,
+        }),
+    }
+}
+
 /// A tag é um identificador de versão simples?
 ///
 /// Restringir o alfabeto impede que uma tag do manifesto injete caminho
@@ -135,6 +206,22 @@ pub fn tag_valida(tag: &str) -> bool {
 /// e userinfo. O manifesto só pode apontar para cá.
 pub fn url_oficial(url: &str, tag: &str, asset: &str) -> bool {
     tag_valida(tag) && url == format!("{PREFIXO}/{tag}/{asset}")
+}
+
+/// A URL é de um asset da release oficial, com tag e nome de asset simples?
+///
+/// Para URL que chega pela tela (IPC) sem a tag em mãos: decompõe a URL em
+/// `PREFIXO/<tag>/<asset>` e reaplica [`url_oficial`] — mesma comparação por
+/// igualdade, então userinfo, query, fragmento, `..` e host parecido ficam
+/// fora (revisão de segurança do #2191).
+pub fn url_de_release_oficial(url: &str) -> bool {
+    let Some(resto) = url.strip_prefix(PREFIXO).and_then(|r| r.strip_prefix('/')) else {
+        return false;
+    };
+    let Some((tag, asset)) = resto.split_once('/') else {
+        return false;
+    };
+    tag_valida(asset) && url_oficial(url, tag, asset)
 }
 
 /// Escolhe o artefato da plataforma e o seu checksum, exigindo unicidade e

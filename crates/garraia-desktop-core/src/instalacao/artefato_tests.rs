@@ -5,8 +5,9 @@
 //! canônica, unicidade do asset e do `.sha256` irmão, e o digest.
 
 use super::artefato::{
-    Asset, ErroArtefato, conferir_integridade, le_checksum, nome_asset, nome_checksum, selecionar,
-    tag_valida, url_oficial,
+    Asset, ErroArtefato, conferir_integridade, le_checksum, nome_asset, nome_assinatura,
+    nome_checksum, selecionar, selecionar_assinatura, tag_valida, url_de_release_oficial,
+    url_oficial,
 };
 
 const TAG: &str = "v0.6.0";
@@ -253,6 +254,68 @@ fn le_checksum_recusa_hash_curto_ou_nao_hex() {
     }
 }
 
+// ── Assinatura publicada (#2085, S97) ─────────────────────────────────────
+//
+// O `.sha256` prova que os bytes chegaram iguais ao manifesto; não prova
+// quem publicou. A assinatura Minisign entra no pedido de download para que a
+// casca a busque junto do artefato, e só uma URL da release oficial pode
+// apontar para ela.
+
+#[test]
+fn nome_de_assinatura_e_o_asset_mais_ponto_sig() {
+    assert_eq!(
+        nome_assinatura("garraia-linux-x86_64"),
+        "garraia-linux-x86_64.sig"
+    );
+}
+
+#[test]
+fn assinatura_publicada_vira_url_oficial() {
+    let mut assets = conjunto(TAG, ASSET);
+    let sig = nome_assinatura(ASSET);
+    assets.push(Asset {
+        name: sig.clone(),
+        url: url(TAG, &sig),
+    });
+    let encontrada = selecionar_assinatura(&assets, TAG, ASSET).expect("assinatura valida");
+    assert_eq!(encontrada, Some(url(TAG, &sig)));
+}
+
+#[test]
+fn release_sem_assinatura_devolve_none_em_vez_de_falhar() {
+    let assets = conjunto(TAG, ASSET);
+    assert_eq!(
+        selecionar_assinatura(&assets, TAG, ASSET).expect("ausencia nao e erro aqui"),
+        None,
+        "a recusa acontece no passo de instalar; o download pode ser decidido antes"
+    );
+}
+
+#[test]
+fn assinatura_fora_da_release_oficial_falha() {
+    let mut assets = conjunto(TAG, ASSET);
+    assets.push(Asset {
+        name: nome_assinatura(ASSET),
+        url: "https://evil.example/garraia-linux-x86_64.sig".to_string(),
+    });
+    let erro = selecionar_assinatura(&assets, TAG, ASSET).expect_err("host estranho");
+    assert!(matches!(erro, ErroArtefato::UrlNaoOficial { .. }), "{erro}");
+}
+
+#[test]
+fn assinatura_duplicada_falha_em_vez_de_escolher() {
+    let mut assets = conjunto(TAG, ASSET);
+    let sig = nome_assinatura(ASSET);
+    for _ in 0..2 {
+        assets.push(Asset {
+            name: sig.clone(),
+            url: url(TAG, &sig),
+        });
+    }
+    let erro = selecionar_assinatura(&assets, TAG, ASSET).expect_err("dois .sig iguais");
+    assert!(matches!(erro, ErroArtefato::AssetAmbiguo { .. }), "{erro}");
+}
+
 #[test]
 fn conferir_integridade_aceita_igual_e_recusa_diferente() {
     let hex = "a".repeat(64);
@@ -263,4 +326,27 @@ fn conferir_integridade_aceita_igual_e_recusa_diferente() {
             if esperado == &hex && calculado == &"b".repeat(64)),
         "{erro}"
     );
+}
+
+#[test]
+fn url_de_release_oficial_aceita_so_asset_da_release() {
+    // Revisão de segurança do #2191: url e assinatura_url chegam pela tela.
+    assert!(url_de_release_oficial(&url(TAG, ASSET)));
+    assert!(url_de_release_oficial(&url(TAG, &format!("{ASSET}.sig"))));
+    for u in [
+        "https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0".to_string(),
+        "https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/".to_string(),
+        "https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/a/b".to_string(),
+        "https://github.com/michelbr84/GarraRUST/releases/download/../x/a".to_string(),
+        "https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/..".to_string(),
+        "https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/a?x=1".to_string(),
+        "https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/a#f".to_string(),
+        "https://github.com/michelbr84/GarraRUST.evil/releases/download/v0.6.0/a".to_string(),
+        "https://evil@github.com/michelbr84/GarraRUST/releases/download/v0.6.0/a".to_string(),
+        "http://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/a".to_string(),
+        "https://169.254.169.254/latest/meta-data".to_string(),
+        String::new(),
+    ] {
+        assert!(!url_de_release_oficial(&u), "{u} nao e oficial");
+    }
 }

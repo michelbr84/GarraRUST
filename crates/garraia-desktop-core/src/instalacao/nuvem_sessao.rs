@@ -75,6 +75,18 @@ fn guardar(autorizacao: &Autorizacao, expira_em: u64) -> SessaoPersistida {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReservaLogin(u64);
 
+/// A autorização da conexão quando ela já traz conta vinculada e passou da
+/// etapa de pedido/espera — primariamente [`Estado::Conectada`], como a
+/// restaurada do cofre. Adotá-la troca a conta viva, então passa pela guarda
+/// (#2267). Uma conexão ainda em `Iniciada`/`AguardandoConta` não vincula
+/// conta e é adotada como antes, sem a guarda.
+fn conta_vinculada(conexao: &Conexao) -> Option<&Autorizacao> {
+    match conexao.estado() {
+        Estado::Iniciada | Estado::AguardandoConta => None,
+        _ => conexao.autorizacao(),
+    }
+}
+
 impl Sessao {
     pub fn nova() -> Self {
         Self::default()
@@ -116,11 +128,44 @@ impl Sessao {
     /// termina fora desta sessão). Substitui a anterior — uma conexão por vez
     /// — e devolve a vista do estado que a conexão trouxe, nunca "conectada"
     /// só por ter sido adotada.
-    pub fn adotar(&mut self, conexao: Conexao) -> Vista {
+    ///
+    /// Uma conexão que já traz conta vinculada (além de `Iniciada`/
+    /// `AguardandoConta`, como a restaurada do cofre) só substitui a atual se
+    /// passar pela mesma guarda de conta/instância de
+    /// [`nuvem_persistencia::decidir`] com intenção padrão (#2267): conta
+    /// diferente, ou outra instância sem confirmação, é recusa — a conexão
+    /// atual fica, a guarda não muda e a vista traz o código da recusa. A
+    /// primeira adoção (guarda vazia) conecta e fixa a guarda; é o caminho da
+    /// restauração no boot.
+    pub fn adotar(&mut self, conexao: Conexao) -> Result<Vista, Vista> {
+        if let Some(autorizacao) = conta_vinculada(&conexao) {
+            let guarda = match &self.autorizada {
+                Some(s) => EstadoSessao::Ativa(s.clone()),
+                None => EstadoSessao::SemSessao,
+            };
+            if let Err(erro) = decidir(
+                &guarda,
+                &autorizacao.conta,
+                &autorizacao.instancia,
+                Intencao::Padrao,
+            ) {
+                // Conta/instância divergente sem gesto: nada muda. A conexão
+                // viva e a guarda continuam as de antes — adotar nunca troca
+                // de conta em silêncio. A vista traz o mesmo código de recusa
+                // de `vincular_com` (S26).
+                let erro = motivo_de(&erro);
+                let estado = self
+                    .atual
+                    .as_ref()
+                    .map_or(Estado::Desconectado, Conexao::estado);
+                return Err(Vista::de(estado, Some(&erro)));
+            }
+            self.autorizada = Some(guardar(autorizacao, conexao.expira_em()));
+        }
         let vista = Vista::de(conexao.estado(), None);
         self.atual = Some(conexao);
         self.confirmacao_pendente = None;
-        vista
+        Ok(vista)
     }
 
     /// Reserva um login que vai esperar o navegador fora da trava.
@@ -160,7 +205,7 @@ impl Sessao {
             return Err(self.vista());
         }
         self.pendente = None;
-        Ok(self.adotar(conexao))
+        self.adotar(conexao)
     }
 
     /// Processa o retorno do navegador.
@@ -272,13 +317,13 @@ impl Sessao {
         self.pendente = None;
         self.cancelado_sem_conexao = false;
         self.confirmacao_pendente = None;
+        // Logout é o gesto que troca de conta: a guarda cai junto, senão a
+        // próxima conta legítima seria recusada por divergir da anterior.
+        self.autorizada = None;
         if let Some(conexao) = self.atual.as_mut() {
             conexao.desconectar();
         }
         self.atual = None;
-        // Logout encerra a sessão vinculada: a próxima conta (ou instância)
-        // começa limpa, sem herdar a guarda de S07/S26.
-        self.autorizada = None;
         Vista::de(Estado::Desconectado, None)
     }
 

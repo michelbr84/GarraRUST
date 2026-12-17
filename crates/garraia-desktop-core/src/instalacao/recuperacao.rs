@@ -77,6 +77,12 @@ impl MotivoRecusa {
     }
 }
 
+impl std::fmt::Display for MotivoRecusa {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.describe())
+    }
+}
+
 /// Um passo do rollback, na ordem em que deve ser executado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PassoRollback {

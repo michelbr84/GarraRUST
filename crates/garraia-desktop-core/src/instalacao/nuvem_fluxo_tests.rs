@@ -8,7 +8,7 @@ use std::time::Duration;
 use super::nuvem::Estado;
 use super::nuvem_fluxo::{ErroFluxo, preparar};
 
-const BASE: &str = "https://cloud.garraia.test";
+const BASE: &str = "https://garra.cloud";
 const STATE: &str = "estado-de-teste-123";
 const VERIFIER: &str = "verifier-de-teste-abcdefghijklmnopqrstuvwxyz0123456789";
 
@@ -96,4 +96,33 @@ fn retorno_fora_de_loopback_nao_entra_na_url() {
             .url_com_retorno("http://127.0.0.1:8443/callback")
             .is_some()
     );
+}
+
+#[test]
+fn verifier_e_devolvido_intacto_e_fica_fora_do_debug() {
+    let fluxo = preparar(BASE, STATE, VERIFIER, 1_000).expect("fluxo preparado");
+
+    assert_eq!(fluxo.verifier(), VERIFIER);
+    let debug = format!("{fluxo:?}");
+    assert!(!debug.contains(VERIFIER), "debug vazou o verifier: {debug}");
+    assert!(!debug.contains(STATE), "debug vazou o state: {debug}");
+}
+
+/// O `verifier` do PKCE é segredo até a troca do código: o campo do `Fluxo`
+/// precisa ser `Zeroizing`, para a memória ser zerada ao soltar o pedido
+/// (#2267). Campo privado, então a prova é sobre o fonte.
+#[test]
+fn verifier_e_guardado_em_memoria_zerada_ao_soltar() {
+    let fonte = include_str!("nuvem_fluxo.rs");
+    let inicio = fonte
+        .find("pub struct Fluxo {")
+        .expect("struct Fluxo declarada");
+    let fim = inicio + fonte[inicio..].find("\n}").expect("fim da struct Fluxo");
+    let campo = fonte[inicio..fim]
+        .lines()
+        .map(str::trim)
+        .find(|linha| linha.starts_with("verifier:"))
+        .expect("campo `verifier` declarado no Fluxo");
+
+    assert_eq!(campo, "verifier: Zeroizing<String>,");
 }

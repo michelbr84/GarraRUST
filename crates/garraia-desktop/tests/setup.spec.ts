@@ -51,9 +51,15 @@ async function instalarTauriFalso(page: Page) {
             const proxima = fila.length > 0 ? fila.shift() : undefined;
             return new Promise((resolve, reject) => {
               setTimeout(() => {
-                const marcada = proxima as { __rejeitar?: string } | undefined;
+                const marcada = proxima as
+                  | { __rejeitar?: string; __rejeitarCom?: unknown }
+                  | undefined;
                 if (marcada && marcada.__rejeitar !== undefined) {
                   reject(new Error(marcada.__rejeitar));
+                } else if (marcada && marcada.__rejeitarCom !== undefined) {
+                  // Comando `Result<_, Vista>`: o Tauri rejeita com o objeto
+                  // serializado, não com um `Error`.
+                  reject(marcada.__rejeitarCom);
                 } else {
                   resolve(proxima);
                 }
@@ -690,8 +696,373 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     await expect(page.getByTestId('nuvem-erro')).toContainText('ponte indisponivel');
     await expect(page.getByTestId('btn-nuvem-atualizar')).toBeEnabled();
   });
+
+  test('sem conexão oferece conectar e o clique abre o login no navegador uma vez', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'desconectado',
+              codigo: 'desconectado',
+              mensagem: 'Sem conexão com o Garra Cloud.',
+              acao: 'conectar',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_login: [
+            {
+              estado: 'aguardando_conta',
+              codigo: 'aguardando_conta',
+              mensagem:
+                'Login recebido. Falta confirmar a conta, a instância e o modelo autorizados.',
+              acao: null,
+              contrato_cliente: 1,
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    await expect(page.getByTestId('btn-nuvem-conectar')).toBeVisible();
+    await expect(page.getByTestId('btn-nuvem-conectar')).toHaveText('Conectar ao Garra Cloud');
+    await page.getByTestId('btn-nuvem-conectar').click();
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Aguardando confirmação da conta');
+    await expect(page.getByTestId('btn-nuvem-conectar')).toBeHidden();
+
+    const invokes = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string; args: Record<string, unknown> }> })
+          .__invokes,
+    );
+    const logins = invokes.filter((i) => i.cmd === 'setup_nuvem_login');
+    expect(logins).toHaveLength(1);
+    const args = logins[0].args;
+    expect(args.base).toBe('https://garra.cloud');
+    // state e verifier vêm da tela com entropia do navegador e alfabeto PKCE;
+    // o desafio S256 é derivado no core a partir do verifier (#2090, S07).
+    expect(String(args.state)).toMatch(/^[0-9a-f]{32}$/);
+    expect(String(args.verifier)).toMatch(/^[0-9a-f]{64}$/);
+    expect(args.state).not.toBe(args.verifier);
+  });
+
+  test('conectado e contrato incompatível não oferecem conectar', async ({ page }) => {
+    await comVista(page, {
+      estado: 'conectada',
+      codigo: 'conectada',
+      mensagem: 'Conta e modelo autorizados.',
+      acao: null,
+      contrato_cliente: 1,
+    });
+    await expect(page.getByTestId('btn-nuvem-conectar')).toBeHidden();
+
+    await comVista(page, {
+      estado: 'incompativel',
+      codigo: 'contrato_incompativel',
+      mensagem:
+        'O Garra Cloud respondeu com o contrato 2, e este aplicativo fala o 1. Atualize o aplicativo para conectar.',
+      acao: 'atualizar_aplicativo',
+      contrato_cliente: 1,
+    });
+    await expect(page.getByTestId('btn-nuvem-conectar')).toBeHidden();
+    await expect(page.getByTestId('btn-nuvem-atualizar')).toBeVisible();
+  });
+
+  test('durante o login o botão fica desabilitado e a falha do navegador reabilita', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        delayMs: 300,
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'desconectado',
+              codigo: 'desconectado',
+              mensagem: 'Sem conexão com o Garra Cloud.',
+              acao: 'conectar',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_login: [{ __rejeitar: 'navegador indisponivel' }],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    const botao = page.getByTestId('btn-nuvem-conectar');
+    await botao.click();
+    await expect(botao).toBeDisabled();
+    await expect(page.getByTestId('nuvem-erro')).toBeVisible();
+    await expect(page.getByTestId('nuvem-erro')).toContainText('navegador indisponivel');
+    await expect(botao).toBeEnabled();
+    // O estado da conexão continua o que o core conhece: falha não inventa "conectado".
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Sem conexão');
+  });
+
+  test('recusa do core (Vista) mostra a mensagem dela, nunca [object Object]', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'desconectado',
+              codigo: 'desconectado',
+              mensagem: 'Sem conexão com o Garra Cloud.',
+              acao: 'conectar',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_login: [
+            {
+              __rejeitarCom: {
+                estado: 'desconectado',
+                codigo: 'porta_local_indisponivel',
+                mensagem: 'A porta local de retorno não abriu. Tente de novo.',
+                acao: 'tentar_de_novo',
+                contrato_cliente: 1,
+              },
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    const botao = page.getByTestId('btn-nuvem-conectar');
+    await botao.click();
+    await expect(page.getByTestId('nuvem-erro')).toBeVisible();
+    await expect(page.getByTestId('nuvem-erro')).toContainText('A porta local de retorno não abriu');
+    await expect(page.getByTestId('nuvem-erro')).not.toContainText('[object Object]');
+    await expect(page.getByTestId('nuvem-erro')).not.toContainText('ler o estado');
+    await expect(page.getByTestId('nuvem-mensagem')).toContainText('A porta local de retorno não abriu');
+    await expect(botao).toBeEnabled();
+  });
 });
 
+/**
+ * Download do artefato (#2085, S02) — progresso, cancelamento e falha
+ * acionável na própria janela do Setup. O comando `setup_download_iniciar`
+ * já existe; esta fatia é a tela que o chama, escuta `setup://download` e
+ * oferece cancelar sem terminal.
+ */
+async function instalarTauriComDownloadControlado(page: Page) {
+  await instalarTauriFalso(page);
+  await page.addInitScript(() => {
+    const w = window as unknown as {
+      __TAURI__: { core: { invoke: (c: string, a?: unknown) => Promise<unknown> }; event: unknown };
+      __ev: Record<string, (e: { payload: unknown }) => void>;
+      __dl: { resolver: (v: unknown) => void; rejeitar: (e: unknown) => void; pedido?: unknown };
+    };
+    w.__ev = {};
+    w.__dl = { resolver: () => {}, rejeitar: () => {} };
+    w.__TAURI__.event = {
+      listen(nome: string, cb: (e: { payload: unknown }) => void) {
+        w.__ev[nome] = cb;
+        return Promise.resolve(() => {});
+      },
+    };
+    const original = w.__TAURI__.core.invoke;
+    w.__TAURI__.core.invoke = (cmd: string, args?: unknown) => {
+      if (cmd === 'setup_download_iniciar') {
+        w.__dl.pedido = args;
+        return new Promise((resolver, rejeitar) => {
+          w.__dl.resolver = resolver;
+          w.__dl.rejeitar = rejeitar;
+        });
+      }
+      return original(cmd, args);
+    };
+  });
+}
+
+test('download mostra progresso, cancela uma vez e conclui verificado', async ({ page }) => {
+  await instalarTauriComDownloadControlado(page);
+  await page.goto(PAGE_URL);
+
+  await expect(page.getByTestId('download')).toBeHidden();
+  await page.evaluate(() => {
+    (window as unknown as { setupDownloadIniciar: (p: unknown) => void }).setupDownloadIniciar({
+      url: 'https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/garraia-linux-x86_64',
+      parcial: '/tmp/garraia.part',
+      destino: '/tmp/garraia',
+      total: 2000,
+    });
+  });
+
+  await expect(page.getByTestId('download')).toBeVisible();
+  await expect(page.getByTestId('download-status')).toBeVisible();
+
+  await page.evaluate(() => {
+    const w = window as unknown as { __ev: Record<string, (e: unknown) => void> };
+    w.__ev['setup://download']({ payload: { baixados: 500, total: 2000 } });
+  });
+  await expect(page.getByTestId('download-texto')).toContainText('500 B de 2.0 kB');
+  await expect(page.getByTestId('download-texto')).toContainText('25%');
+
+  await page.getByTestId('btn-download-cancelar').click();
+  await expect(page.getByTestId('download-status')).toContainText('Cancelando');
+  await expect(page.getByTestId('btn-download-cancelar')).toBeDisabled();
+
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+  );
+  expect(invokes.filter((i) => i.cmd === 'setup_download_cancelar')).toHaveLength(1);
+
+  await page.evaluate(() => {
+    const w = window as unknown as { __dl: { resolver: (v: unknown) => void } };
+    w.__dl.resolver({ codigo: 'baixado', bytes: 2000, total: 2000, retomou: true, verificado: true });
+  });
+  await expect(page.getByTestId('download-status')).toContainText('verificado');
+  await expect(page.getByTestId('download-status')).toContainText('retomado');
+  await expect(page.getByTestId('btn-download-cancelar')).toBeHidden();
+});
+
+test('falha do download preserva o parcial e mostra a acao sem terminal', async ({ page }) => {
+  await instalarTauriComDownloadControlado(page);
+  await page.goto(PAGE_URL);
+
+  await page.evaluate(() => {
+    (window as unknown as { setupDownloadIniciar: (p: unknown) => void }).setupDownloadIniciar({
+      url: 'https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/garraia-linux-x86_64',
+      parcial: '/tmp/garraia.part',
+      destino: '/tmp/garraia',
+      total: 4000,
+    });
+  });
+
+  await page.evaluate(() => {
+    const w = window as unknown as { __dl: { rejeitar: (e: unknown) => void } };
+    w.__dl.rejeitar({
+      codigo: 'sem_espaco',
+      mensagem: 'Precisa de 4000 bytes e só há 1000 livres',
+      acao: 'libere espaço em disco',
+      bytes: 1500,
+      total: 4000,
+    });
+  });
+
+  await expect(page.getByTestId('download-erro')).toBeVisible();
+  await expect(page.getByTestId('download-erro')).toContainText('Precisa de 4000 bytes');
+  await expect(page.getByTestId('download-erro')).toContainText('libere espaço em disco');
+  await expect(page.getByTestId('download-texto')).toContainText('1.5 kB de 4.0 kB');
+  await expect(page.getByTestId('btn-download-cancelar')).toBeEnabled();
+});
+
+/**
+ * Resolução do artefato oficial (#2085, S94) — o clique na tela pede à core o
+ * pedido da release da plataforma, decide destino e parcial a partir das
+ * escolhas gravadas e só então chama o download. Sem escolhas gravadas nada é
+ * baixado; falha da resolução mostra mensagem acionável e permite tentar de
+ * novo. A tela nunca monta URL nem checksum sozinha.
+ */
+async function instalarTauriComEscolhas(
+  page: Page,
+  escolhas: unknown,
+  resolverResposta: unknown,
+) {
+  await instalarTauriComDownloadControlado(page);
+  await page.addInitScript(
+    ([esc, pedido]) => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          // Duas leituras: a do idioma ao abrir a tela (#2086) e a do resolver.
+          setup_escolhas_ler: [esc, esc],
+          setup_download_resolver: [pedido],
+        },
+      };
+    },
+    [escolhas, resolverResposta] as const,
+  );
+}
+
+const ESCOLHAS_TESTE = {
+  destino: {
+    programa: '/opt/garra',
+    dados: '/home/u/.garra',
+    modelos: '/home/u/.garra/models',
+  },
+};
+
+const PEDIDO_RESOLVIDO = {
+  asset: 'garraia-linux-x86_64',
+  url: 'https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/garraia-linux-x86_64',
+  sha256: 'abcdef0123456789'.repeat(4),
+  total: 12345,
+};
+
+test('resolver decide destino e baixa o artefato oficial da plataforma', async ({ page }) => {
+  await instalarTauriComEscolhas(page, ESCOLHAS_TESTE, PEDIDO_RESOLVIDO);
+  await page.goto(PAGE_URL);
+
+  await page.getByTestId('btn-download-resolver').click();
+
+  await expect(page.getByTestId('download-artefato')).toContainText('garraia-linux-x86_64');
+  await expect(page.getByTestId('download-artefato')).toContainText('abcdef012345');
+
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+  );
+  expect(invokes.filter((i) => i.cmd === 'setup_download_resolver')).toHaveLength(1);
+
+  const pedido = await page.evaluate(
+    () => (window as unknown as { __dl: { pedido?: Record<string, unknown> } }).__dl.pedido,
+  );
+  expect(pedido).toMatchObject({
+    url: PEDIDO_RESOLVIDO.url,
+    parcial: '/opt/garra/garraia-linux-x86_64.part',
+    destino: '/opt/garra/garraia-linux-x86_64',
+    total: 12345,
+    sha256: PEDIDO_RESOLVIDO.sha256,
+  });
+});
+
+test('sem escolhas gravadas a tela nao consulta a release nem baixa', async ({ page }) => {
+  await instalarTauriComEscolhas(page, null, PEDIDO_RESOLVIDO);
+  await page.goto(PAGE_URL);
+
+  await page.getByTestId('btn-download-resolver').click();
+
+  await expect(page.getByTestId('download-erro')).toBeVisible();
+  await expect(page.getByTestId('download-erro')).toContainText('destino');
+
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+  );
+  expect(invokes.filter((i) => i.cmd === 'setup_download_resolver')).toHaveLength(0);
+  expect(invokes.filter((i) => i.cmd === 'setup_download_iniciar')).toHaveLength(0);
+});
+
+test('falha ao resolver a release nao baixa e permite tentar de novo', async ({ page }) => {
+  await instalarTauriComDownloadControlado(page);
+  await page.addInitScript(() => {
+    (window as unknown as { __cfg: unknown }).__cfg = {
+      porComando: {
+        // Duas leituras: a do idioma ao abrir a tela (#2086) e a do resolver.
+        setup_escolhas_ler: [
+          { destino: { programa: '/opt/garra', dados: '/home/u/.garra', modelos: '/home/u/.garra/models' } },
+          { destino: { programa: '/opt/garra', dados: '/home/u/.garra', modelos: '/home/u/.garra/models' } },
+        ],
+        setup_download_resolver: [{ __rejeitar: 'manifesto da release inacessivel' }],
+      },
+    };
+  });
+  await page.goto(PAGE_URL);
+
+  await page.getByTestId('btn-download-resolver').click();
+
+  await expect(page.getByTestId('download-erro')).toContainText('manifesto da release inacessivel');
+  await expect(page.getByTestId('download-erro')).toContainText('conexão');
+  await expect(page.getByTestId('btn-download-resolver')).toBeEnabled();
+
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+  );
+  expect(invokes.filter((i) => i.cmd === 'setup_download_iniciar')).toHaveLength(0);
+});
 test.describe('#2086 — tela em EN/PT/ES/FR', () => {
   test('os quatro idiomas tem exatamente as mesmas chaves', async ({ page }) => {
     await instalarTauriFalso(page);
@@ -707,6 +1078,44 @@ test.describe('#2086 — tela em EN/PT/ES/FR', () => {
     for (const c of chaves.slice(1)) {
       expect(c.chaves, `chaves de ${c.idioma}`).toEqual(chaves[0].chaves);
     }
+  });
+
+  test('a secao de download tambem troca de idioma, inclusive o progresso', async ({
+    page,
+  }) => {
+    await instalarTauriComDownloadControlado(page);
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('setup-idioma').selectOption('es');
+    await expect(page.getByRole('heading', { name: 'Descargar e instalar' })).toBeVisible();
+    await expect(page.getByTestId('btn-download-resolver')).toHaveText(
+      'Obtener el artefacto oficial',
+    );
+    await expect(page.getByTestId('btn-download-cancelar')).toHaveText('Cancelar descarga');
+
+    await page.evaluate(() => {
+      (window as unknown as { setupDownloadIniciar: (p: unknown) => void }).setupDownloadIniciar({
+        url: 'https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/garraia-linux-x86_64',
+        parcial: '/tmp/garraia.part',
+        destino: '/tmp/garraia',
+        total: 2000,
+      });
+    });
+    await expect(page.getByTestId('download-status')).toHaveText(
+      'Descargando el artefacto oficial…',
+    );
+
+    await page.evaluate(() => {
+      const w = window as unknown as { __ev: Record<string, (e: unknown) => void> };
+      w.__ev['setup://download']({ payload: { baixados: 500, total: 2000 } });
+    });
+    await expect(page.getByTestId('download-texto')).toHaveText('500 B de 2.0 kB (25%)');
+
+    await page.evaluate(() => {
+      const w = window as unknown as { __dl: { resolver: (v: unknown) => void } };
+      w.__dl.resolver({ codigo: 'baixado', bytes: 2000, total: 2000, verificado: true });
+    });
+    await expect(page.getByTestId('download-status')).toHaveText('Descarga verificada');
   });
 
   test('o bloco do bot do Telegram tambem troca de idioma, inclusive o resultado', async ({
@@ -918,6 +1327,161 @@ test.describe('#2086 — tela em EN/PT/ES/FR', () => {
   });
 });
 
+/**
+ * Instalação do artefato baixado (#2085, S103).
+ *
+ * Depois do download verificado a tela oferece o passo de instalação:
+ *   1. preparar exige a assinatura publicada (`--sig`) e mostra a ação
+ *      autenticada — nunca executa nada nesse clique;
+ *   2. ação sem elevação ganha o botão de executar, que manda SÓ o
+ *      identificador do preparo (nunca programa/argumentos — revisão de
+ *      segurança do #2191) para `setup_instalacao_executar` com a base
+ *      escolhida; o preparo é de uso único e o botão some depois;
+ *   3. ação com elevação NÃO ganha botão: a tela diz que falta o passo
+ *      aprovado e nada é executado;
+ *   4. recusa da assinatura vira erro acionável, sem botão de executar.
+ */
+test.describe('instalação do artefato (#2085)', () => {
+  const escolhas = {
+    versao: 1,
+    intencao: 'instalar',
+    idioma: 'pt_br',
+    destino: {
+      programa: '/opt/garra',
+      dados: '/home/u/.garraia',
+      modelos: '/home/u/.garraia/modelos',
+    },
+    backend: 'garra_cloud',
+    identidade: { nome: 'Garra', prompt: null },
+    canal: 'nenhum',
+    credencial_provedor: false,
+    credencial_canal: false,
+  };
+  const pedido = {
+    asset: 'garraia-linux-x86_64',
+    url: 'https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/garraia-linux-x86_64',
+    sha256: 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+    total: 2000,
+    assinatura_url:
+      'https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/garraia-linux-x86_64.sig',
+  };
+
+  async function baixarEAbrirInstalacao(page: Page, extras: Record<string, unknown[]>) {
+    await instalarTauriFalso(page);
+    await page.addInitScript(
+      (cfg) => {
+        (window as unknown as { __cfg: unknown }).__cfg = cfg;
+      },
+      {
+        porComando: {
+          // O carregamento da página já consome a primeira leitura (idioma).
+          setup_escolhas_ler: [escolhas, escolhas],
+          setup_download_resolver: [pedido],
+          setup_download_iniciar: [{ bytes: 2000, total: 2000, verificado: true }],
+          ...extras,
+        },
+      },
+    );
+    await page.goto(PAGE_URL);
+    await page.getByTestId('btn-download-resolver').click();
+    await expect(page.getByTestId('download-status')).toContainText('verificado');
+    await expect(page.getByTestId('btn-instalar-preparar')).toBeVisible();
+  }
+
+  test('preparar confere assinatura e executar manda só o preparo', async ({ page }) => {
+    await baixarEAbrirInstalacao(page, {
+      setup_instalacao_preparar: [
+        {
+          preparo: 'preparo-7',
+          tipo: 'rodar',
+          programa: '/opt/garra/garraia-linux-x86_64',
+          argumentos: ['--install', '--nao-interativo'],
+          eleva: false,
+        },
+      ],
+      setup_instalacao_executar: [
+        {
+          tipo: 'rodado',
+          programa: '/opt/garra/garraia-linux-x86_64',
+          argumentos: ['--install', '--nao-interativo'],
+        },
+      ],
+    });
+
+    await page.getByTestId('btn-instalar-preparar').click();
+    await expect(page.getByTestId('instalar-acao')).toBeVisible();
+    await expect(page.getByTestId('instalar-acao-texto')).toContainText(
+      '/opt/garra/garraia-linux-x86_64',
+    );
+    await expect(page.getByTestId('btn-instalar-executar')).toBeVisible();
+
+    const preparos = await page.evaluate(() =>
+      (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> }).__invokes.filter(
+        (i) => i.cmd === 'setup_instalacao_preparar',
+      ),
+    );
+    expect(preparos).toHaveLength(1);
+    expect(preparos[0].args).toEqual({
+      asset: 'garraia-linux-x86_64',
+      artefato: '/opt/garra/garraia-linux-x86_64',
+      assinaturaUrl: pedido.assinatura_url,
+    });
+
+    await page.getByTestId('btn-instalar-executar').click();
+    await expect(page.getByTestId('instalar-status')).toContainText('Instalador executado');
+    const execucoes = await page.evaluate(() =>
+      (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> }).__invokes.filter(
+        (i) => i.cmd === 'setup_instalacao_executar',
+      ),
+    );
+    expect(execucoes).toHaveLength(1);
+    expect(execucoes[0].args).toEqual({
+      preparo: 'preparo-7',
+      base: '/opt/garra',
+    });
+    // Uso único: sem preparar de novo não há segundo clique de executar.
+    await expect(page.getByTestId('btn-instalar-executar')).toBeHidden();
+  });
+
+  test('ação com elevação não ganha botão e explica o passo aprovado', async ({ page }) => {
+    await baixarEAbrirInstalacao(page, {
+      setup_instalacao_preparar: [
+        {
+          preparo: 'preparo-8',
+          tipo: 'rodar',
+          programa: 'msiexec.exe',
+          argumentos: ['/i', 'garraia.msi', '/quiet'],
+          eleva: true,
+        },
+      ],
+    });
+
+    await page.getByTestId('btn-instalar-preparar').click();
+    await expect(page.getByTestId('instalar-acao')).toBeVisible();
+    await expect(page.getByTestId('btn-instalar-executar')).toBeHidden();
+    await expect(page.getByTestId('instalar-status')).toContainText('eleva');
+
+    const execucoes = await page.evaluate(() =>
+      (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes.filter(
+        (i) => i.cmd === 'setup_instalacao_executar',
+      ),
+    );
+    expect(execucoes).toHaveLength(0);
+  });
+
+  test('assinatura ausente vira erro acionável, sem botão de executar', async ({ page }) => {
+    await baixarEAbrirInstalacao(page, {
+      setup_instalacao_preparar: [
+        { __rejeitar: 'a assinatura do artefato nao foi publicada para esta release' },
+      ],
+    });
+
+    await page.getByTestId('btn-instalar-preparar').click();
+    await expect(page.getByTestId('instalar-erro')).toBeVisible();
+    await expect(page.getByTestId('instalar-erro')).toContainText('assinatura');
+    await expect(page.getByTestId('btn-instalar-executar')).toBeHidden();
+  });
+});
 // ── Provedor online (#2089, S06) ───────────────────────────────────────────
 
 const CATALOGO = [
