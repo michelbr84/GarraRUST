@@ -135,24 +135,24 @@ fn origem_symlink_recusa() {
     let real = base.join("real");
     binario(&real, b"binario novo");
     let origem = base.join("artefato");
+    let alvo = base.join("garraia");
+    binario(&alvo, b"binario antigo");
+
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&real, &origem).expect("symlink de fixture");
+        let erro = aplicar(&origem, &alvo, &guardado_de(&alvo)).expect_err("symlink recusa");
+        assert!(
+            matches!(erro, ErroTroca::OrigemInvalida(_)),
+            "erro esperado: origem inválida, veio {erro:?}"
+        );
+        assert_eq!(std::fs::read(&alvo).expect("alvo"), b"binario antigo");
     }
     #[cfg(not(unix))]
     {
         // Sem links simbólicos no volume do teste: o caso fica para o gate físico.
-        return;
+        let _ = (&real, &origem, &alvo);
     }
-    let alvo = base.join("garraia");
-    binario(&alvo, b"binario antigo");
-
-    let erro = aplicar(&origem, &alvo, &guardado_de(&alvo)).expect_err("symlink recusa");
-    assert!(
-        matches!(erro, ErroTroca::OrigemInvalida(_)),
-        "erro esperado: origem inválida, veio {erro:?}"
-    );
-    assert_eq!(std::fs::read(&alvo).expect("alvo"), b"binario antigo");
 }
 
 #[test]
@@ -163,25 +163,26 @@ fn destino_symlink_recusa() {
     let real = base.join("real");
     binario(&real, b"binario antigo");
     let alvo = base.join("garraia");
+
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&real, &alvo).expect("symlink de fixture");
+        let erro = aplicar(&origem, &alvo, &guardado_de(&alvo)).expect_err("symlink recusa");
+        assert!(
+            matches!(erro, ErroTroca::DestinoInvalido(_)),
+            "erro esperado: destino inválido, veio {erro:?}"
+        );
+        assert_eq!(
+            std::fs::read(&real).expect("real"),
+            b"binario antigo",
+            "a troca não pode ter escrito através do symlink"
+        );
     }
     #[cfg(not(unix))]
     {
-        return;
+        // Sem links simbólicos no volume do teste: o caso fica para o gate físico.
+        let _ = (&origem, &real, &alvo);
     }
-
-    let erro = aplicar(&origem, &alvo, &guardado_de(&alvo)).expect_err("symlink recusa");
-    assert!(
-        matches!(erro, ErroTroca::DestinoInvalido(_)),
-        "erro esperado: destino inválido, veio {erro:?}"
-    );
-    assert_eq!(
-        std::fs::read(&real).expect("real"),
-        b"binario antigo",
-        "a troca não pode ter escrito através do symlink"
-    );
 }
 
 #[test]
