@@ -33,6 +33,9 @@ on:
       - 'scripts/build-desktop-macos.sh'
       - 'scripts/desktop/node-runtime/**'
       - 'scripts/desktop/macos-arch-map.sh'
+      # O job "Smoke real do AppImage do desktop" roda este script; sem o glob,
+      # uma mudanca so nele nunca era provada em PR (#2280).
+      - 'scripts/release/smoke-appimages-linux.sh'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
 
