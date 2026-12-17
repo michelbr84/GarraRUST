@@ -464,6 +464,8 @@ mod canais_vista_guia_tests;
 #[cfg(test)]
 mod catalogo_tests;
 #[cfg(test)]
+mod destino_tests;
+#[cfg(test)]
 mod download_casca_tests;
 #[cfg(test)]
 mod download_tests;
@@ -570,6 +572,7 @@ mod conferencia_execucao_tests;
 pub mod credenciais_vista;
 #[cfg(test)]
 mod credenciais_vista_tests;
+pub mod destino;
 pub mod download;
 pub mod download_casca;
 pub mod execucao;
