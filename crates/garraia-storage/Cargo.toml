@@ -47,6 +47,6 @@ tempfile = "3"
 # `AWS_REQUEST_CHECKSUM_CALCULATION`, que e estado global do processo.
 serial_test = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-testcontainers = "0.27"
-testcontainers-modules = { version = "0.15", features = ["minio"] }
+testcontainers = "0.29"
+testcontainers-modules = { version = "0.16", features = ["minio"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
