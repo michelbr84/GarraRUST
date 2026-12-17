@@ -44,6 +44,21 @@ pub struct Diretorios {
     pub modelos: PathBuf,
 }
 
+impl Diretorios {
+    /// Os três diretórios que o assistente gravou nas escolhas.
+    ///
+    /// A tela decide o destino uma vez ([`crate::setup::Destino`]); o plano
+    /// parte **dessas** escolhas para não planejar uma escrita num diretório
+    /// que o passo de instalação não vai usar.
+    pub fn de_escolhas(destino: &crate::setup::Destino) -> Self {
+        Self {
+            programa: destino.programa.clone(),
+            dados: destino.dados.clone(),
+            modelos: destino.modelos.clone(),
+        }
+    }
+}
+
 /// Por que um conjunto de diretórios não serve.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ErroDiretorios {
@@ -101,6 +116,14 @@ pub fn validar_diretorios(d: &Diretorios) -> Result<(), ErroDiretorios> {
             let (pa, pb) = (&chaves[i], &chaves[j]);
             if pa == pb {
                 return Err(ErroDiretorios::Iguais { a, b });
+            }
+            // Aninhamento só é perigoso quando envolve o **programa**: apagar
+            // ou restaurar a raiz do programa alcançaria dados/modelos junto.
+            // Dados e modelos podem estar um dentro do outro — o destino do
+            // assistente guarda os modelos sob os dados, e os dois são
+            // apagados juntos de propósito ([`crate::setup::Destino`]).
+            if *a != "programa" && *b != "programa" {
+                continue;
             }
             if contem(pa, pb) {
                 return Err(ErroDiretorios::Sobreposto {
