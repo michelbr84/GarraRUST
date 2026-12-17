@@ -470,3 +470,94 @@ fn rede_inacessivel_alerta_opcional_e_nomeia_a_consequencia() {
     }
     assert_eq!(verificar_rede(true).situacao, Situacao::Ok);
 }
+
+// ---------------------------------------------------------------------------
+// Rodada completa de pré-voo a partir dos fatos observados (#2085 S02)
+// ---------------------------------------------------------------------------
+
+/// Fatos de um host saudável: espaço de sobra, arquitetura exata, nada em uso.
+fn fatos_saudaveis() -> Fatos {
+    Fatos {
+        necessario: 1_000,
+        disponivel: 5_000,
+        alvo: "x86_64".to_owned(),
+        host: "x86_64".to_owned(),
+        portas: vec![3888],
+        ocupadas: Vec::new(),
+        processo_ativo: false,
+        escrevivel: true,
+        elevacao_possivel: false,
+        origem_alcancavel: true,
+    }
+}
+
+#[test]
+fn rodada_completa_nao_omite_verificacao_e_mantem_a_ordem() {
+    // A tela decide o que oferecer a partir da lista: uma rodada que pula uma
+    // verificação escondida é indistinguível de "nada a informar" e o usuário
+    // instala sem saber do bloqueio. A ordem também é contrato — bloqueios
+    // primeiro é o que a tela mostra antes dos avisos.
+    let pre = PreVoo::de_fatos(fatos_saudaveis());
+    let nomes: Vec<&str> = pre.verificacoes().iter().map(|v| v.nome).collect();
+    assert_eq!(
+        nomes,
+        vec![
+            "espaco_em_disco",
+            "arquitetura",
+            "portas",
+            "processo_em_execucao",
+            "permissao_de_escrita",
+            "rede",
+        ]
+    );
+    assert!(pre.pode_prosseguir());
+}
+
+#[test]
+fn rodada_com_fatos_hostis_bloqueia_e_nomeia_so_as_falhas_obrigatorias() {
+    let fatos = Fatos {
+        necessario: 10_000,
+        disponivel: 1_000,
+        alvo: "aarch64".to_owned(),
+        host: "x86_64".to_owned(),
+        portas: vec![3888],
+        ocupadas: vec![3888], // alerta opcional, não bloqueia
+        processo_ativo: true,
+        escrevivel: false,
+        elevacao_possivel: false,
+        origem_alcancavel: false, // alerta opcional
+    };
+    let pre = PreVoo::de_fatos(fatos);
+    assert!(!pre.pode_prosseguir());
+    let nomes: Vec<&str> = pre.bloqueios().iter().map(|v| v.nome).collect();
+    assert_eq!(
+        nomes,
+        vec![
+            "espaco_em_disco",
+            "arquitetura",
+            "processo_em_execucao",
+            "permissao_de_escrita",
+        ]
+    );
+    // Os avisos opcionais continuam na rodada: a tela mostra os dois lados.
+    let alertas: Vec<&str> = pre
+        .verificacoes()
+        .iter()
+        .filter(|v| matches!(v.situacao, Situacao::Alerta(_)))
+        .map(|v| v.nome)
+        .collect();
+    assert_eq!(alertas, vec!["portas", "rede"]);
+}
+
+#[test]
+fn elevacao_possivel_nao_vira_bloqueio_na_rodada() {
+    // O pedido de elevação acontece no passo da instalação, não no pré-voo:
+    // a rodada só informa. Convertê-la em bloqueio impediria instalar em
+    // /usr/local/bin a partir do próprio Setup.
+    let mut fatos = fatos_saudaveis();
+    fatos.escrevivel = false;
+    fatos.elevacao_possivel = true;
+    let pre = PreVoo::de_fatos(fatos);
+    assert!(pre.pode_prosseguir());
+    assert!(pre.bloqueios().is_empty());
+}

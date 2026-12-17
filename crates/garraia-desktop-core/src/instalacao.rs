@@ -406,6 +406,37 @@ pub fn verificar_rede(origem_alcancavel: bool) -> Verificacao {
     }
 }
 
+/// Fatos de uma observação do host, coletados antes de tocar em qualquer
+/// arquivo.
+///
+/// São **respaldos de uma leitura**, não perguntas: quem preenche é a casca
+/// (que pode rodar `statvfs`, consultar portas e processos). A rodada inteira
+/// atravessa [`PreVoo::de_fatos`], que classifica obrigatório/opcional e
+/// decide se a operação pode seguir.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fatos {
+    /// Bytes que a operação precisa.
+    pub necessario: u64,
+    /// Bytes livres no destino.
+    pub disponivel: u64,
+    /// Arquitetura do artefato a instalar (ex.: `x86_64`).
+    pub alvo: String,
+    /// Arquitetura do host.
+    pub host: String,
+    /// Portas que a instalação usaria.
+    pub portas: Vec<u16>,
+    /// Portas já em uso no host.
+    pub ocupadas: Vec<u16>,
+    /// O Garra já está rodando e o binário não pode ser substituído?
+    pub processo_ativo: bool,
+    /// O destino já aceita escrita?
+    pub escrevivel: bool,
+    /// Há caminho de elevação no passo de instalação?
+    pub elevacao_possivel: bool,
+    /// A origem oficial responde a partir deste host?
+    pub origem_alcancavel: bool,
+}
+
 /// Conjunto de verificações de uma rodada de pré-voo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreVoo {
@@ -415,6 +446,24 @@ pub struct PreVoo {
 impl PreVoo {
     pub fn new(verificacoes: Vec<Verificacao>) -> Self {
         Self { verificacoes }
+    }
+
+    /// Monta a rodada completa a partir dos fatos de uma observação.
+    ///
+    /// A casca só observa (bytes, arquitetura, portas, se o processo responde,
+    /// se o destino aceita escrita, se a origem responde); a classificação e a
+    /// ordem ficam aqui, uma vez, para os três SO. Cada verificação entra
+    /// sempre — uma rodada que omite um fato silencioso esconde do usuário o
+    /// bloqueio que ele deveria ver antes de instalar.
+    pub fn de_fatos(fatos: Fatos) -> Self {
+        Self::new(vec![
+            verificar_espaco(fatos.necessario, fatos.disponivel),
+            verificar_arquitetura(&fatos.alvo, &fatos.host),
+            verificar_portas(&fatos.portas, &fatos.ocupadas),
+            verificar_processo(fatos.processo_ativo),
+            verificar_permissao(fatos.escrevivel, fatos.elevacao_possivel),
+            verificar_rede(fatos.origem_alcancavel),
+        ])
     }
 
     /// Todas as verificações, na ordem em que foram coletadas.
