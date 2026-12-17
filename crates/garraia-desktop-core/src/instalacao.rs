@@ -575,6 +575,9 @@ mod credenciais_vista_tests;
 pub mod destino;
 pub mod download;
 pub mod download_casca;
+pub mod estrategia_vista;
+#[cfg(test)]
+mod estrategia_vista_tests;
 pub mod execucao;
 pub mod executor_sistema;
 pub mod hardware;
