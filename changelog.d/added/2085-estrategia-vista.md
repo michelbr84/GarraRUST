@@ -1,0 +1,1 @@
+- Estratégia de atualização por origem exibida na tela: a vista nomeia quem possui os arquivos (apt/rpm/MSI/NSIS, AppImage, instalação direta) e expõe se o updater do aplicativo pode sobrescrever. A troca de formato (deb → AppImage, deb → rpm, origem desconhecida) aparece como remoção prévia explícita, em vez de um botão "atualizar" que promete um caminho que o executor não tem.
