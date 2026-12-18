@@ -153,3 +153,38 @@ fn vista_nao_promete_plano_quando_a_origem_e_desconhecida() {
         super::plano::ErroPlano::EstrategiaIndefinida
     ));
 }
+
+// ---------------------------------------------------------------------------
+// Custos do plano antes de baixar (estimativa por formato)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn pacote_nativo_estima_disco_acima_do_arquivo_comprimido() {
+    let custos = super::plano_vista::tamanhos_do_plano(Origem::Deb, 40_000_000);
+    assert_eq!(custos.tamanhos.download, 40_000_000);
+    // O manifesto só publica o tamanho comprimido; o pacote ocupa mais instalado.
+    assert_eq!(custos.tamanhos.instalado, 120_000_000);
+    assert!(custos.instalado_estimado);
+}
+
+#[test]
+fn appimage_usa_o_proprio_arquivo_como_custo_de_disco() {
+    let custos = super::plano_vista::tamanhos_do_plano(Origem::AppImage, 40_000_000);
+    assert_eq!(custos.tamanhos.instalado, 40_000_000);
+    // AppImage é o próprio arquivo: é medida, não estimativa.
+    assert!(!custos.instalado_estimado);
+}
+
+#[test]
+fn dmg_estima_bundle_maior_que_o_arquivo() {
+    let custos = super::plano_vista::tamanhos_do_plano(Origem::Dmg, 40_000_000);
+    assert_eq!(custos.tamanhos.instalado, 80_000_000);
+    assert!(custos.instalado_estimado);
+}
+
+#[test]
+fn estimativa_satura_em_vez_de_estourar() {
+    let custos = super::plano_vista::tamanhos_do_plano(Origem::Deb, u64::MAX);
+    assert_eq!(custos.tamanhos.download, u64::MAX);
+    assert_eq!(custos.tamanhos.instalado, u64::MAX);
+}

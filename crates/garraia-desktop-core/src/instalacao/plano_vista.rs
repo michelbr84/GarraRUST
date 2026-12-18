@@ -19,7 +19,8 @@
 //!
 //! Nada aqui toca disco, rede ou processo: o espaço disponível entra como dado.
 
-use super::plano::{Etapa, Plano};
+use super::plano::{Etapa, Plano, Tamanhos};
+use crate::instalacao::Origem;
 use serde::{Deserialize, Serialize};
 
 /// Um passo do plano como a tela o exibe.
@@ -70,6 +71,51 @@ fn nome_da_etapa(etapa: Etapa) -> &'static str {
         Etapa::InstalarPacoteNativo => "instalar_pacote_nativo",
         Etapa::SubstituirBinario => "substituir_binario",
         Etapa::CriarAtalho => "criar_atalho",
+    }
+}
+
+/// Fator conservador para pacotes nativos (`.deb`, `.rpm`, MSI, NSIS).
+///
+/// O manifesto da release publica só o tamanho **comprimido** do asset; o
+/// espaço ocupado depois de instalado não está lá. Para não aprovar uma
+/// operação que estoura o disco no meio, a estimativa é para cima: um pacote
+/// descomprime para algo entre duas e três vezes o arquivo.
+pub const FATOR_PACOTE: u64 = 3;
+
+/// Fator para o `.dmg`: o bundle `.app` descompactado é maior que a imagem.
+pub const FATOR_DMG: u64 = 2;
+
+/// Custos de download e disco derivados do arquivo publicado, com a marca de
+/// estimativa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TamanhosDoPlano {
+    /// Tamanhos prontos para [`super::plano::EntradaPlano`].
+    pub tamanhos: Tamanhos,
+    /// O custo instalado foi **estimado**: o manifesto só traz o comprimido.
+    /// A tela precisa dizer isso, em vez de exibir a estimativa como medida.
+    pub instalado_estimado: bool,
+}
+
+/// Deriva os tamanhos do plano a partir do arquivo a baixar (#2085, S02).
+///
+/// AppImage e binário copiado são o próprio arquivo — o custo é medido, não
+/// estimado. Pacotes e `.dmg` são comprimidos: o custo instalado é estimado
+/// para cima, com saturação em vez de overflow. Origem desconhecida não tem
+/// plano (`planejar` recusa), então o número devolvido nunca é exibido sem
+/// essa recusa antes.
+pub fn tamanhos_do_plano(nova: Origem, download: u64) -> TamanhosDoPlano {
+    let (fator, instalado_estimado) = match nova {
+        Origem::Deb | Origem::Rpm | Origem::Msi | Origem::Nsis => (FATOR_PACOTE, true),
+        Origem::Dmg => (FATOR_DMG, true),
+        Origem::AppImage | Origem::InstalacaoDireta => (1, false),
+        Origem::Desconhecida => (1, true),
+    };
+    TamanhosDoPlano {
+        tamanhos: Tamanhos {
+            download,
+            instalado: download.saturating_mul(fator),
+        },
+        instalado_estimado,
     }
 }
 
