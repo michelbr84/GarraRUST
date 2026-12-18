@@ -210,6 +210,16 @@ pub struct AppState {
     /// `mcp.json` e do cofre daqui, e os handlers admin do MCP gravam e leem
     /// aqui tambem (ver [`Self::mcp_persistence`]).
     config_dir: std::path::PathBuf,
+    /// #2085 S02: identidade da instalacao carregada NO BOOT
+    /// (`<config_dir>/instalacao.id`, o mesmo arquivo da guarda de escrita do
+    /// Setup), relatada pelo `/api/health` para a conferencia pos-restart.
+    ///
+    /// E um retrato do boot, nao do disco de agora: `None` quando a pasta nao
+    /// tinha identidade legivel quando o processo subiu. Nunca e preenchida
+    /// depois — um processo antigo que lesse o arquivo por request reivindicaria
+    /// a identidade nova gravada pelo atualizador e a conferencia aprovaria um
+    /// restart que nao aconteceu.
+    pub instalacao_id: Option<String>,
     /// #1459: as raizes das file tools nativas, resolvidas **uma** vez aqui,
     /// da mesma config e pela mesma funcao que `build_agent_runtime` usa para
     /// montar o jail. O `/api/diagnostics` (rota auth-free) e o `garra_status`
@@ -508,9 +518,19 @@ impl AppState {
         // HTTP, canonicalizada aqui pelo mesmo motivo que `raizes_das_file_tools`
         // — uma vez no boot, nunca por chamada.
         let workspace_mcp_http = crate::bootstrap::workspace_de_orquestradores(&config);
+        // #2085 S02: identidade da instalacao para a conferencia pos-restart.
+        // Lida UMA vez, no boot: o relato tem de descrever o processo que esta
+        // respondendo. Ler `instalacao.id` por request faria um processo antigo
+        // (binario velho ainda no ar) relatar a identidade nova gravada pelo
+        // atualizador — e a conferencia aprovaria sem restart nenhum.
+        let instalacao_id = match garraia_desktop_core::instancia::identificar(config_dir) {
+            Ok(garraia_desktop_core::instancia::Procedencia::DestaInstalacao { id }) => Some(id),
+            Ok(_) | Err(_) => None,
+        };
         Self {
             config,
             config_dir: config_dir.to_path_buf(),
+            instalacao_id,
             raizes_das_file_tools,
             workspace_mcp_http,
             channels: tokio::sync::RwLock::new(channels),
@@ -2486,6 +2506,63 @@ mod tests {
             Arc::new(AgentRuntime::new()),
             ChannelRegistry::new(),
         )
+    }
+
+    /// Estado montado sobre um config dir de teste (o mesmo caminho que a
+    /// casca usa com o diretorio escolhido na tela).
+    fn estado_em(dir: &std::path::Path) -> AppState {
+        let config = AppConfig {
+            data_dir: Some(dir.join("data")),
+            ..Default::default()
+        };
+        AppState::with_config_dir(
+            config,
+            Arc::new(AgentRuntime::new()),
+            ChannelRegistry::new(),
+            dir,
+        )
+    }
+
+    // ── #2085 S02: identidade da instalacao relatada pelo processo vivo ──
+    //
+    // A conferência pós-restart precisa de um fato que só o processo vivo
+    // pode dar. Ler `instalacao.id` por request faria um processo antigo
+    // (binário velho ainda no ar) relatar a identidade NOVA que o atualizador
+    // gravou — a conferência aprovaria sem restart nenhum. O relato tem de ser
+    // o do boot.
+
+    #[test]
+    fn identidade_da_instalacao_e_a_do_boot_e_nao_a_do_disco_de_agora() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join("instalacao.id"),
+            "instalacao-de-teste-2085\n",
+        )
+        .expect("grava identidade");
+        let st = estado_em(dir.path());
+        assert_eq!(
+            st.instalacao_id.as_deref(),
+            Some("instalacao-de-teste-2085"),
+            "o processo relata a identidade que carregou no boot"
+        );
+
+        std::fs::write(dir.path().join("instalacao.id"), "outra-instalacao-2085\n")
+            .expect("troca identidade com o processo vivo");
+        assert_eq!(
+            st.instalacao_id.as_deref(),
+            Some("instalacao-de-teste-2085"),
+            "processo antigo nao pode reivindicar a identidade nova do disco"
+        );
+    }
+
+    #[test]
+    fn instalacao_sem_identidade_nao_relata_id() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let st = estado_em(dir.path());
+        assert_eq!(
+            st.instalacao_id, None,
+            "sem identidade legivel nao ha relato"
+        );
     }
 
     #[test]

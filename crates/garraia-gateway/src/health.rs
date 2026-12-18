@@ -63,6 +63,15 @@ pub struct HealthResponse {
     pub channels: Vec<String>,
     /// Human-readable warnings derived from failed `checks`.
     pub warnings: Vec<String>,
+    /// Identidade da instalacao carregada no boot (`<config_dir>/instalacao.id`).
+    ///
+    /// #2085 S02: e o fato que so o processo vivo pode dar para a conferencia
+    /// pos-restart ([`garraia_desktop_core::instalacao::conferencia_execucao`]).
+    /// Ausente quando a instalacao nao tinha identidade legivel quando este
+    /// processo subiu — ausente nunca e "igual ao esperado". Nao e segredo:
+    /// o id vem do arquivo de identidade, nao de credencial nenhuma.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instalacao_id: Option<String>,
     /// Per-check results (preserved for back-compat).
     pub checks: Vec<HealthStatus>,
 }
@@ -621,6 +630,8 @@ pub async fn health_handler(State(state): State<SharedState>) -> Json<HealthResp
         model,
         channels,
         warnings,
+        // #2085 S02: relato do boot, nao leitura do disco de agora.
+        instalacao_id: state.instalacao_id.clone(),
         checks,
     })
 }
@@ -636,6 +647,86 @@ mod tests {
         assert_eq!(aviso_sem_provedor(None), Some(AVISO_SEM_PROVEDOR));
         assert_eq!(aviso_sem_provedor(Some("openrouter")), None);
         assert!(AVISO_SEM_PROVEDOR.starts_with("llm: "));
+    }
+
+    // ── #2085 S02: o health e a fonte do "processo vivo" na conferencia ──
+    //
+    // A casca preenche `Observado.id` com `instalacao_id` do /api/health. Sem
+    // o campo, a conferencia so pode recusar `IdentidadeNaoRelatada`; presente,
+    // o valor e o que o processo carregou no boot (ver `state::AppState`).
+
+    fn resposta_de_teste(instalacao_id: Option<&str>) -> HealthResponse {
+        HealthResponse {
+            status: "healthy".to_string(),
+            version: "0.6.0",
+            gateway_url: "http://127.0.0.1:0".to_string(),
+            uptime_secs: 0,
+            active_sessions: 0,
+            provider: None,
+            model: None,
+            channels: Vec::new(),
+            warnings: Vec::new(),
+            checks: Vec::new(),
+            instalacao_id: instalacao_id.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn health_relata_a_identidade_carregada_no_boot() {
+        let json = serde_json::to_value(resposta_de_teste(Some("instalacao-de-teste-2085")))
+            .expect("serializa");
+        assert_eq!(
+            json.get("instalacao_id")
+                .and_then(serde_json::Value::as_str),
+            Some("instalacao-de-teste-2085"),
+            "o relato da identidade precisa chegar ao consumidor pelo JSON"
+        );
+    }
+
+    #[test]
+    fn health_sem_identidade_nao_inventa_o_campo() {
+        let json = serde_json::to_value(resposta_de_teste(None)).expect("serializa");
+        assert!(
+            json.get("instalacao_id").is_none(),
+            "sem identidade o campo nao existe: ausente != igual ao esperado"
+        );
+    }
+
+    /// O `/api/health` tem de devolver o id do BOOT, nao uma leitura nova do
+    /// disco: o processo antigo respondendo nao pode reivindicar a identidade
+    /// que o atualizador acabou de gravar.
+    #[tokio::test]
+    async fn health_devolve_o_id_do_boot_e_nao_a_identidade_gravada_depois() {
+        use axum::extract::State;
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join("instalacao.id"),
+            "instalacao-de-teste-2085\n",
+        )
+        .expect("grava identidade");
+        let config = garraia_config::AppConfig {
+            data_dir: Some(dir.path().join("data")),
+            ..Default::default()
+        };
+        let estado = Arc::new(crate::state::AppState::with_config_dir(
+            config,
+            Arc::new(garraia_agents::AgentRuntime::new()),
+            garraia_channels::ChannelRegistry::new(),
+            dir.path(),
+        ));
+
+        // O atualizador troca a identidade com o processo antigo ainda no ar.
+        std::fs::write(dir.path().join("instalacao.id"), "outra-instalacao-2085\n")
+            .expect("troca identidade");
+
+        let Json(resposta) = health_handler(State(estado)).await;
+        assert_eq!(
+            resposta.instalacao_id.as_deref(),
+            Some("instalacao-de-teste-2085"),
+            "o health responde o id carregado no boot, nao o do disco de agora"
+        );
     }
 
     /// O ponto do `AllowPrivate`: alvo local passa, metadata de nuvem não.
