@@ -3428,6 +3428,7 @@ name = "garraia-desktop-core"
 version = "0.5.4"
 dependencies = [
  "core-foundation 0.10.1",
+ "garraia-security",
  "garraia-setup-transport",
  "libc",
  "minisign-verify",
