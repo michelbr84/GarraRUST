@@ -555,6 +555,8 @@ mod passo_instalacao_tests;
 #[cfg(test)]
 mod plano_tests;
 #[cfg(test)]
+mod plano_vista_tests;
+#[cfg(test)]
 mod preparo_tests;
 #[cfg(test)]
 mod preservacao_tests;
@@ -631,6 +633,9 @@ pub mod estrategia_vista;
 #[cfg(test)]
 mod estrategia_vista_tests;
 pub mod execucao;
+pub mod execucao_vista;
+#[cfg(test)]
+mod execucao_vista_tests;
 pub mod executor_sistema;
 pub mod hardware;
 pub mod macos_dmg;
@@ -658,12 +663,22 @@ pub mod passo_elevacao;
 pub mod passo_execucao;
 pub mod passo_instalacao;
 pub mod plano;
+pub mod plano_vista;
 pub mod preparo;
 pub mod preservacao;
 pub mod provedor_online;
 pub mod provedor_prova;
 pub mod provedor_requisicao;
 pub mod recuperacao;
+pub mod reinicio;
+pub mod reinicio_esperado;
+#[cfg(test)]
+mod reinicio_esperado_tests;
+#[cfg(test)]
+mod reinicio_tests;
+pub mod reinicio_vista;
+#[cfg(test)]
+mod reinicio_vista_tests;
 pub mod resolver;
 pub mod restauracao;
 pub mod rollback_execucao;

@@ -900,6 +900,107 @@
     texto($('preparar-erro'), '');
   }
 
+  // ---- Plano antes do download (#2085, S02) -------------------------------
+  // A tela não calcula custo nenhum: exibe os passos, os totais e o veredito
+  // de espaço que o core devolveu em `setup_plano_vista`. Quando não cabe, a
+  // tela diz quanto falta em vez de só recusar; estimativa aparece como
+  // estimativa, nunca como medida.
+
+  let ultimoPlano = null;
+
+  function rotuloPasso(etapa) {
+    switch (etapa) {
+      case 'remover_anterior':
+        return t('passo_remover_anterior');
+      case 'baixar':
+        return t('passo_baixar');
+      case 'verificar_artefato':
+        return t('passo_verificar_artefato');
+      case 'instalar_pacote_nativo':
+        return t('passo_instalar_pacote_nativo');
+      case 'substituir_binario':
+        return t('passo_substituir_binario');
+      case 'criar_atalho':
+        return t('passo_criar_atalho');
+      default:
+        // Etapa nova do core aparece pelo nome estável, nunca some da lista.
+        return String(etapa);
+    }
+  }
+
+  function limparPlano() {
+    mostrar($('plano'), false);
+    mostrar($('plano-erro'), false);
+    texto($('plano-erro'), '');
+    mostrar($('plano-estimado'), false);
+    mostrar($('card-plano-falta'), false);
+  }
+
+  function pintarPlano(resultado) {
+    const vista = (resultado && resultado.vista) || {};
+    const passos = Array.isArray(vista.passos) ? vista.passos : [];
+    const lista = $('plano-passos');
+    lista.textContent = '';
+    for (const passo of passos) {
+      const li = document.createElement('li');
+      li.setAttribute('data-passo', passo.etapa);
+      let rotulo = rotuloPasso(passo.etapa);
+      if (passo.elevacao) rotulo += ' · ' + t('plano_passo_eleva');
+      if (passo.destrutivo) rotulo += ' · ' + t('plano_passo_destrutivo');
+      const custo = t('plano_passo_custo', {
+        download: bytes(passo.download_bytes),
+        disco: bytes(passo.disco_bytes),
+      });
+      li.textContent = rotulo + ' — ' + custo;
+      lista.appendChild(li);
+    }
+
+    texto(
+      $('plano-totais'),
+      t('plano_totais_texto', {
+        download: bytes(vista.download_total),
+        disco: bytes(vista.disco_total),
+        pico: bytes(vista.espaco_necessario),
+      }),
+    );
+    mostrar($('plano-estimado'), Boolean(resultado && resultado.instalado_estimado));
+
+    texto(
+      $('plano-espaco'),
+      vista.cabe
+        ? t('plano_cabe', { disponivel: bytes(vista.espaco_disponivel) })
+        : t('plano_nao_cabe', { disponivel: bytes(vista.espaco_disponivel) }),
+    );
+    $('card-plano-espaco').classList.toggle('estado-insuficiente', !vista.cabe);
+    if (!vista.cabe) {
+      texto($('plano-falta'), t('plano_falta_texto', { falta: bytes(vista.falta_bytes) }));
+      mostrar($('card-plano-falta'), true);
+    } else {
+      mostrar($('card-plano-falta'), false);
+    }
+    mostrar($('plano'), true);
+  }
+
+  async function conferirPlano() {
+    const botao = $('btn-plano');
+    limparPlano();
+    ultimoPlano = null;
+    botao.disabled = true;
+    mostrar($('plano-status'), true);
+    try {
+      const invoke = ponte();
+      const resultado = await invoke('setup_plano_vista');
+      ultimoPlano = resultado || {};
+      pintarPlano(ultimoPlano);
+    } catch (erro) {
+      texto($('plano-erro'), t('erro_plano', { msg: mensagem(erro) }));
+      mostrar($('plano-erro'), true);
+    } finally {
+      mostrar($('plano-status'), false);
+      botao.disabled = false;
+    }
+  }
+
   async function preparar() {
     const botao = $('btn-preparar');
     const status = $('preparar-status');
@@ -929,6 +1030,9 @@
   // ação do core (ex.: liberar espaço), nunca um "erro inesperado".
 
   let baixando = false;
+  // Último pedido aceito: retomar repete o MESMO pedido (a tela não remonta
+  // URL nem checksum). O byte de início é decidido pelo transporte.
+  let ultimoPedido = null;
 
   function bytes(valor) {
     const n = Number(valor) || 0;
@@ -944,6 +1048,53 @@
     const pct = tam > 0 ? Math.min(100, Math.round((b * 100) / tam)) : 0;
     texto($('download-texto'), t('dl_progresso', { feito: bytes(b), total: bytes(tam), pct: pct }));
     $('download-barra').value = pct;
+  }
+
+  // A vista vem do Rust (`execucao_vista::vista`), derivada do `Download` real:
+  // fase, percentual truncado, falta e os botões permitidos naquele estado. A
+  // tela não recalcula nada — só desenha e liga o botão que a vista autoriza.
+  function pintarExecucao(vista) {
+    if (!vista || typeof vista !== 'object') return;
+    const fase = String(vista.fase || '');
+    const rotulo = fase ? t('exe_fase_' + fase) : '';
+    texto($('download-fase'), rotulo);
+    mostrar($('download-fase'), !!rotulo);
+
+    const total = Number(vista.total) || 0;
+    if (total > 0) {
+      texto(
+        $('download-falta'),
+        vista.verificacao_pendente
+          ? t('exe_verificando')
+          : t('exe_falta', { falta: bytes(vista.falta_bytes) }),
+      );
+      mostrar($('download-falta'), true);
+    } else {
+      mostrar($('download-falta'), false);
+    }
+    $('download-barra').value = Number(vista.percentual) || 0;
+
+    const cancelar = $('btn-download-cancelar');
+    if (vista.pode_cancelar) {
+      mostrar(cancelar, true);
+    } else {
+      mostrar(cancelar, false);
+      cancelar.disabled = false;
+    }
+    const retomar = $('btn-download-retomar');
+    if (vista.pode_retomar) {
+      retomar.disabled = false;
+      mostrar(retomar, true);
+    } else {
+      mostrar(retomar, false);
+    }
+  }
+
+  async function retomarDownload() {
+    if (!ultimoPedido) return;
+    const botao = $('btn-download-retomar');
+    botao.disabled = true;
+    await iniciarDownload(ultimoPedido);
   }
 
   function mostrarErroDownload(mensagem, acao, baixados, total) {
@@ -979,11 +1130,15 @@
   async function iniciarDownload(pedido) {
     const botao = $('btn-download-cancelar');
     baixando = true;
+    ultimoPedido = pedido || null;
     mostrar($('download'), true);
     mostrar($('download-erro'), false);
     texto($('download-erro'), '');
     mostrar(botao, true);
     botao.disabled = false;
+    mostrar($('btn-download-retomar'), false);
+    mostrar($('download-fase'), false);
+    mostrar($('download-falta'), false);
     pintarProgresso(0, (pedido && pedido.total) || 0);
     texto($('download-status'), t('dl_status'));
     mostrar($('download-status'), true);
@@ -1233,11 +1388,17 @@
   function ligarDownload() {
     const botao = $('btn-download-cancelar');
     botao.addEventListener('click', cancelarDownload);
+    $('btn-download-retomar').addEventListener('click', retomarDownload);
     $('btn-download-resolver').addEventListener('click', resolverArtefato);
     if (window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen) {
       window.__TAURI__.event.listen('setup://download', function (evento) {
         const p = (evento && evento.payload) || {};
         pintarProgresso(p.baixados, p.total);
+      });
+      // Vista derivada do `Download` real (#2085, S02): dirige fase, falta e
+      // os botões. Um `null` (nenhum download nesta sessão) não apaga a tela.
+      window.__TAURI__.event.listen('setup://download-vista', function (evento) {
+        pintarExecucao(evento && evento.payload);
       });
     }
   }
@@ -1752,6 +1913,7 @@
     $('setup-idioma').addEventListener('change', aoEscolherIdioma);
     $('btn-verificar').addEventListener('click', verificar);
     $('btn-preparar').addEventListener('click', preparar);
+    $('btn-plano').addEventListener('click', conferirPlano);
     $('btn-canais-resumo').addEventListener('click', resumoDosCanais);
     $('btn-canais-telegram-verificar').addEventListener('click', verificarBotDoTelegram);
     $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);

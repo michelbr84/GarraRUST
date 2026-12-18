@@ -1,0 +1,1 @@
+- Setup: a retomada depois do restart passa a montar o esperado da conferência a partir da transação já trocada e do `instalacao.id` lido do disco, em vez de campos da tela.
