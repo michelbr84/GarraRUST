@@ -667,6 +667,9 @@ pub mod provedor_online;
 pub mod provedor_prova;
 pub mod provedor_requisicao;
 pub mod recuperacao;
+pub mod reinicio;
+#[cfg(test)]
+mod reinicio_tests;
 pub mod resolver;
 pub mod restauracao;
 pub mod rollback_execucao;
