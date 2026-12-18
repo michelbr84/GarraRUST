@@ -153,10 +153,6 @@ impl CredentialVault {
             ciphertext: BASE64.encode(&in_out),
         };
 
-        if let Some(parent) = self.path.parent() {
-            criar_diretorio_privado(parent)?;
-        }
-
         let json = serde_json::to_string_pretty(&vault_file)
             .map_err(|e| CredentialError::Format(format!("failed to serialize vault file: {e}")))?;
         gravar_atomico(&self.path, json.as_bytes())?;
@@ -172,6 +168,19 @@ impl CredentialVault {
 #[cfg(test)]
 pub(crate) static FALHA_ANTES_DA_TROCA: std::sync::Mutex<Option<std::path::PathBuf>> =
     std::sync::Mutex::new(None);
+
+/// Diretório onde mora o cofre. Um caminho relativo nu (`vault.json`) tem
+/// `parent() == Some("")`, que não é diretório nenhum: `set_permissions("")`
+/// falharia com `ENOENT`. Nesse caso o diretório é o corrente (`.`).
+fn diretorio_do_cofre(path: &Path) -> Option<&Path> {
+    path.parent().map(|p| {
+        if p.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            p
+        }
+    })
+}
 
 /// Garante que o diretório do cofre existe e é privado **sem tocar em
 /// diretório alheio**.
@@ -206,12 +215,12 @@ fn criar_diretorio_privado(parent: &Path) -> Result<(), CredentialError> {
 fn gravar_atomico(path: &Path, conteudo: &[u8]) -> Result<(), CredentialError> {
     use std::io::Write;
 
-    let parent = path.parent().ok_or_else(|| {
+    let parent = diretorio_do_cofre(path).ok_or_else(|| {
         CredentialError::Io(format!("vault path has no parent: {}", path.display()))
     })?;
 
-    // O diretório do cofre é privado: nenhum outro usuário lista o nome dos
-    // arquivos nem troca o conteúdo por um link. Só quando é nosso.
+    // O diretório que o cofre cria nasce privado; um que já existia fica como
+    // está (ver [`criar_diretorio_privado`]) e a garantia é o arquivo `0600`.
     criar_diretorio_privado(parent)?;
 
     let nome = path
@@ -497,6 +506,20 @@ pub enum CredentialError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn caminho_relativo_nu_grava_no_diretorio_corrente() {
+        use std::path::Path;
+        assert_eq!(
+            super::diretorio_do_cofre(Path::new("vault.json")),
+            Some(Path::new("."))
+        );
+        assert_eq!(
+            super::diretorio_do_cofre(Path::new("dir/vault.json")),
+            Some(Path::new("dir"))
+        );
+        assert_eq!(super::diretorio_do_cofre(Path::new("/")), None);
+    }
+
     use super::*;
     use std::fs;
 
