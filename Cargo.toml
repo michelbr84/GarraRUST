@@ -180,6 +180,15 @@ jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_r
 # 50.0.x não cobre). Lockfile-only: `"51"` já admite 51.0.1, nenhuma migração
 # em runtime.rs, e a árvore 51.0.1 (cranelift 0.138.1, pulley/wiggle 51.0.1)
 # continua declarando rustc 1.97.0 — `MSRV check (1.97)` fica parado.
+# 51.0.1→51.0.2 (2026-12-18): security patch — o RustSec publicou em
+# 2026-12-18 (commit `d1dd20ee` do advisory-db) três entradas para 51.0.1:
+# RUSTSEC-2026-0691 (stack limit novo em fibra async, abort do host),
+# RUSTSEC-2026-0692 (Winch desalinha o ponteiro de pilha nativo em
+# `table.copy`/`table.fill`/`table.init`, 7.7) e RUSTSEC-2026-0693 (GC em
+# outra thread perde raízes da pilha Wasm e corrompe o heap GC). Correção só
+# em 51.0.2 na linha `"51"`; lockfile-only (árvore 51.0.2 = cranelift
+# 0.138.2, pulley/wiggle 51.0.2), sem migração em `runtime.rs`, e a árvore
+# continua declarando rustc 1.97.0 — `MSRV check (1.97)` fica parado.
 #
 # `cache` fica DESLIGADO (RUSTSEC-2026-0391/0395..0406/0410, zstd 0.13 / zstd-safe 7.2 /
 # zstd-sys 2.0.16, publicados em 2026-10-16): `wasmtime-internal-cache` fixa
