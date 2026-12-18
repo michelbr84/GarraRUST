@@ -1,1 +1,1 @@
-feat(setup): tela desenha a vista de execução do download (#2085 S02)
+- Tela de execucao do download no Setup: a casca espelha o `Download` real a partir do parcial em disco e emite `setup://download-vista` a cada bloco e no fim; a tela desenha fase, percentual, quanto falta e os botoes de cancelar/retomar sem recalcular nada, e "verificando" significa que falta conferir a integridade, nunca que esta pronto. Retomar repete o mesmo pedido e some enquanto baixa.
