@@ -131,6 +131,13 @@
     dl_ok_verificado: 'Download verificado',
     dl_ok_concluido: 'Download concluído',
     dl_retomado: 'retomado do parcial',
+    exe_fase_baixando: 'Baixando…',
+    exe_fase_cancelado: 'Download cancelado — o parcial fica para retomar',
+    exe_fase_falhou: 'O download parou — o parcial fica para retomar',
+    exe_fase_verificando: 'Verificando o arquivo baixado',
+    exe_falta: 'Faltam {falta}',
+    exe_verificando: 'Falta conferir a integridade do arquivo',
+    btn_dl_retomar: 'Retomar download',
 
     inst_titulo: 'Instalar',
     inst_intro:
@@ -415,6 +422,13 @@
     dl_ok_verificado: 'Download verified',
     dl_ok_concluido: 'Download finished',
     dl_retomado: 'resumed from the partial file',
+    exe_fase_baixando: 'Downloading…',
+    exe_fase_cancelado: 'Download cancelled — the partial file stays for resuming',
+    exe_fase_falhou: 'The download stopped — the partial file stays for resuming',
+    exe_fase_verificando: 'Verifying the downloaded file',
+    exe_falta: '{falta} left',
+    exe_verificando: 'The file integrity still has to be checked',
+    btn_dl_retomar: 'Resume download',
 
     inst_titulo: 'Install',
     inst_intro:
@@ -699,6 +713,13 @@
     dl_ok_verificado: 'Descarga verificada',
     dl_ok_concluido: 'Descarga completada',
     dl_retomado: 'reanudado desde el parcial',
+    exe_fase_baixando: 'Descargando…',
+    exe_fase_cancelado: 'Descarga cancelada — el parcial queda para reanudar',
+    exe_fase_falhou: 'La descarga se detuvo — el parcial queda para reanudar',
+    exe_fase_verificando: 'Verificando el archivo descargado',
+    exe_falta: 'Faltan {falta}',
+    exe_verificando: 'Falta comprobar la integridad del archivo',
+    btn_dl_retomar: 'Reanudar descarga',
 
     inst_titulo: 'Instalar',
     inst_intro:
@@ -983,6 +1004,13 @@
     dl_ok_verificado: 'Téléchargement vérifié',
     dl_ok_concluido: 'Téléchargement terminé',
     dl_retomado: 'repris depuis le fichier partiel',
+    exe_fase_baixando: 'Téléchargement…',
+    exe_fase_cancelado: 'Téléchargement annulé — le partiel reste pour reprendre',
+    exe_fase_falhou: "Le téléchargement s'est arrêté — le partiel reste pour reprendre",
+    exe_fase_verificando: 'Vérification du fichier téléchargé',
+    exe_falta: 'Il reste {falta}',
+    exe_verificando: "L'intégrité du fichier reste à vérifier",
+    btn_dl_retomar: 'Reprendre le téléchargement',
 
     inst_titulo: 'Installer',
     inst_intro:

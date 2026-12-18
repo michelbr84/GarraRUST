@@ -857,7 +857,12 @@ async function instalarTauriComDownloadControlado(page: Page) {
     const w = window as unknown as {
       __TAURI__: { core: { invoke: (c: string, a?: unknown) => Promise<unknown> }; event: unknown };
       __ev: Record<string, (e: { payload: unknown }) => void>;
-      __dl: { resolver: (v: unknown) => void; rejeitar: (e: unknown) => void; pedido?: unknown };
+      __dl: {
+        resolver: (v: unknown) => void;
+        rejeitar: (e: unknown) => void;
+        pedido?: unknown;
+        chamadas?: number;
+      };
     };
     w.__ev = {};
     w.__dl = { resolver: () => {}, rejeitar: () => {} };
@@ -871,6 +876,7 @@ async function instalarTauriComDownloadControlado(page: Page) {
     w.__TAURI__.core.invoke = (cmd: string, args?: unknown) => {
       if (cmd === 'setup_download_iniciar') {
         w.__dl.pedido = args;
+        w.__dl.chamadas = (w.__dl.chamadas || 0) + 1;
         return new Promise((resolver, rejeitar) => {
           w.__dl.resolver = resolver;
           w.__dl.rejeitar = rejeitar;
@@ -2273,4 +2279,115 @@ test('falha ao montar o plano mostra mensagem acionavel e permite nova tentativa
     () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
   );
   expect(invokes.filter((i) => i.cmd === 'setup_plano_vista')).toHaveLength(2);
+});
+
+/**
+ * Vista da execução do download (#2085, S02) — a tela desenha fase, falta e
+ * botões a partir da vista que o Rust deriva do `Download` real, não de uma
+ * conta própria sobre o progresso. Retomar só aparece quando o core diz que há
+ * parcial de fato, e a retomada repete o mesmo pedido (o transporte decide o
+ * byte de início).
+ */
+function vistaExecucao(extra: Record<string, unknown>) {
+  return {
+    fase: 'baixando',
+    baixado: 600,
+    total: 2000,
+    falta_bytes: 1400,
+    percentual: 30,
+    pode_cancelar: true,
+    pode_retomar: false,
+    pode_reiniciar: false,
+    retomada_de: null,
+    verificacao_pendente: false,
+    recuperacao: null,
+    ...extra,
+  };
+}
+
+test('vista da execucao dirige fase, falta, barra e botoes', async ({ page }) => {
+  await instalarTauriComDownloadControlado(page);
+  await page.goto(PAGE_URL);
+
+  await expect(page.getByTestId('download-fase')).toBeHidden();
+  await page.evaluate(() => {
+    (window as unknown as { setupDownloadIniciar: (p: unknown) => void }).setupDownloadIniciar({
+      url: 'https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/garraia-linux-x86_64',
+      parcial: '/tmp/garraia.part',
+      destino: '/tmp/garraia',
+      total: 2000,
+    });
+  });
+
+  await page.evaluate((vista) => {
+    const w = window as unknown as { __ev: Record<string, (e: unknown) => void> };
+    w.__ev['setup://download-vista']({ payload: vista });
+  }, vistaExecucao({}));
+
+  await expect(page.getByTestId('download-fase')).toBeVisible();
+  await expect(page.getByTestId('download-fase')).toContainText('Baixando');
+  await expect(page.getByTestId('download-falta')).toContainText('1.4 kB');
+  await expect(page.getByTestId('download-barra')).toHaveJSProperty('value', 30);
+  await expect(page.getByTestId('btn-download-cancelar')).toBeVisible();
+  await expect(page.getByTestId('btn-download-retomar')).toBeHidden();
+
+  // Todos os bytes chegaram: a vista diz que falta verificar, nunca "pronto".
+  await page.evaluate((vista) => {
+    const w = window as unknown as { __ev: Record<string, (e: unknown) => void> };
+    w.__ev['setup://download-vista']({
+      payload: vista,
+    });
+  }, vistaExecucao({
+    fase: 'verificando',
+    baixado: 2000,
+    falta_bytes: 0,
+    percentual: 100,
+    pode_cancelar: false,
+    verificacao_pendente: true,
+  }));
+
+  await expect(page.getByTestId('download-fase')).toContainText('Verificando');
+  await expect(page.getByTestId('download-falta')).toContainText('integridade');
+  await expect(page.getByTestId('btn-download-cancelar')).toBeHidden();
+});
+
+test('falha com parcial oferece retomar e repete o mesmo pedido', async ({ page }) => {
+  await instalarTauriComDownloadControlado(page);
+  await page.goto(PAGE_URL);
+
+  const pedido = {
+    url: 'https://github.com/michelbr84/GarraRUST/releases/download/v0.6.0/garraia-linux-x86_64',
+    parcial: '/tmp/garraia.part',
+    destino: '/tmp/garraia',
+    total: 2000,
+  };
+  await page.evaluate((p) => {
+    (window as unknown as { setupDownloadIniciar: (p: unknown) => void }).setupDownloadIniciar(p);
+  }, pedido);
+
+  await page.evaluate((vista) => {
+    const w = window as unknown as { __ev: Record<string, (e: unknown) => void> };
+    w.__ev['setup://download-vista']({ payload: vista });
+  }, vistaExecucao({
+    fase: 'falhou',
+    pode_cancelar: false,
+    pode_retomar: true,
+    pode_reiniciar: true,
+    retomada_de: 600,
+  }));
+
+  await expect(page.getByTestId('btn-download-retomar')).toBeVisible();
+  await expect(page.getByTestId('btn-download-cancelar')).toBeHidden();
+
+  await page.getByTestId('btn-download-retomar').click();
+  await expect(page.getByTestId('btn-download-retomar')).toBeHidden();
+
+  const pedidos = await page.evaluate(
+    () => (window as unknown as { __dl: { pedido?: unknown } }).__dl.pedido,
+  );
+  const chamadas = await page.evaluate(
+    () => (window as unknown as { __dl: { chamadas?: number } }).__dl.chamadas,
+  );
+  expect(chamadas).toBe(2);
+  expect(pedidos).toEqual(pedido);
 });

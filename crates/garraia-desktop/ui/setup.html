@@ -274,15 +274,22 @@
       <div class="card">
         <span class="rotulo" data-i18n="dl_rotulo">Download</span>
         <span class="detalhe" id="download-texto" data-testid="download-texto"></span>
-        <progress id="download-barra" max="100" value="0" style="width: 100%"></progress>
+        <progress id="download-barra" data-testid="download-barra" max="100" value="0" style="width: 100%"></progress>
       </div>
     </div>
+
+    <div class="status hidden" id="download-fase" data-testid="download-fase" role="status"></div>
+    <div class="status hidden" id="download-falta" data-testid="download-falta" role="status"></div>
 
     <div class="status hidden" id="download-status" data-testid="download-status" role="status"></div>
     <div class="erro hidden" id="download-erro" data-testid="download-erro" role="alert"></div>
 
     <button class="btn-primario hidden" id="btn-download-cancelar" data-testid="btn-download-cancelar" data-i18n="btn_dl_cancelar">
       Cancelar download
+    </button>
+
+    <button class="btn-primario hidden" id="btn-download-retomar" data-testid="btn-download-retomar" data-i18n="btn_dl_retomar">
+      Retomar download
     </button>
 
     <h2 data-i18n="inst_titulo">Instalar</h2>

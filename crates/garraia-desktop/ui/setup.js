@@ -1030,6 +1030,9 @@
   // ação do core (ex.: liberar espaço), nunca um "erro inesperado".
 
   let baixando = false;
+  // Último pedido aceito: retomar repete o MESMO pedido (a tela não remonta
+  // URL nem checksum). O byte de início é decidido pelo transporte.
+  let ultimoPedido = null;
 
   function bytes(valor) {
     const n = Number(valor) || 0;
@@ -1045,6 +1048,53 @@
     const pct = tam > 0 ? Math.min(100, Math.round((b * 100) / tam)) : 0;
     texto($('download-texto'), t('dl_progresso', { feito: bytes(b), total: bytes(tam), pct: pct }));
     $('download-barra').value = pct;
+  }
+
+  // A vista vem do Rust (`execucao_vista::vista`), derivada do `Download` real:
+  // fase, percentual truncado, falta e os botões permitidos naquele estado. A
+  // tela não recalcula nada — só desenha e liga o botão que a vista autoriza.
+  function pintarExecucao(vista) {
+    if (!vista || typeof vista !== 'object') return;
+    const fase = String(vista.fase || '');
+    const rotulo = fase ? t('exe_fase_' + fase) : '';
+    texto($('download-fase'), rotulo);
+    mostrar($('download-fase'), !!rotulo);
+
+    const total = Number(vista.total) || 0;
+    if (total > 0) {
+      texto(
+        $('download-falta'),
+        vista.verificacao_pendente
+          ? t('exe_verificando')
+          : t('exe_falta', { falta: bytes(vista.falta_bytes) }),
+      );
+      mostrar($('download-falta'), true);
+    } else {
+      mostrar($('download-falta'), false);
+    }
+    $('download-barra').value = Number(vista.percentual) || 0;
+
+    const cancelar = $('btn-download-cancelar');
+    if (vista.pode_cancelar) {
+      mostrar(cancelar, true);
+    } else {
+      mostrar(cancelar, false);
+      cancelar.disabled = false;
+    }
+    const retomar = $('btn-download-retomar');
+    if (vista.pode_retomar) {
+      retomar.disabled = false;
+      mostrar(retomar, true);
+    } else {
+      mostrar(retomar, false);
+    }
+  }
+
+  async function retomarDownload() {
+    if (!ultimoPedido) return;
+    const botao = $('btn-download-retomar');
+    botao.disabled = true;
+    await iniciarDownload(ultimoPedido);
   }
 
   function mostrarErroDownload(mensagem, acao, baixados, total) {
@@ -1080,11 +1130,15 @@
   async function iniciarDownload(pedido) {
     const botao = $('btn-download-cancelar');
     baixando = true;
+    ultimoPedido = pedido || null;
     mostrar($('download'), true);
     mostrar($('download-erro'), false);
     texto($('download-erro'), '');
     mostrar(botao, true);
     botao.disabled = false;
+    mostrar($('btn-download-retomar'), false);
+    mostrar($('download-fase'), false);
+    mostrar($('download-falta'), false);
     pintarProgresso(0, (pedido && pedido.total) || 0);
     texto($('download-status'), t('dl_status'));
     mostrar($('download-status'), true);
@@ -1190,11 +1244,17 @@
   function ligarDownload() {
     const botao = $('btn-download-cancelar');
     botao.addEventListener('click', cancelarDownload);
+    $('btn-download-retomar').addEventListener('click', retomarDownload);
     $('btn-download-resolver').addEventListener('click', resolverArtefato);
     if (window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen) {
       window.__TAURI__.event.listen('setup://download', function (evento) {
         const p = (evento && evento.payload) || {};
         pintarProgresso(p.baixados, p.total);
+      });
+      // Vista derivada do `Download` real (#2085, S02): dirige fase, falta e
+      // os botões. Um `null` (nenhum download nesta sessão) não apaga a tela.
+      window.__TAURI__.event.listen('setup://download-vista', function (evento) {
+        pintarExecucao(evento && evento.payload);
       });
     }
   }

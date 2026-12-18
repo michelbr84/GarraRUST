@@ -33,9 +33,11 @@ use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa
 use garraia_desktop_core::instalacao::canais_vista::{EstadoDaAssociacao, estado_da_associacao};
 use garraia_desktop_core::instalacao::credenciais_vista;
 use garraia_desktop_core::instalacao::destino;
+use garraia_desktop_core::instalacao::download;
 use garraia_desktop_core::instalacao::download_casca::{
     self, ErroDownloadVista, ProgressoDownload, VistaDownload,
 };
+use garraia_desktop_core::instalacao::execucao_vista;
 use garraia_desktop_core::instalacao::executor_sistema;
 use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
@@ -532,10 +534,46 @@ pub async fn setup_download_iniciar(
         espaco_livre,
     )?;
 
-    tauri::async_runtime::spawn_blocking(move || {
-        download_casca::baixar_da_release(&pedido, &CANCELAR_DOWNLOAD, |baixados, total| {
-            let _ = app.emit("setup://download", ProgressoDownload { baixados, total });
-        })
+    tauri::async_runtime::spawn_blocking(move || -> Result<VistaDownload, ErroDownloadVista> {
+        // Espelho do progresso para a tela derivar a vista de execução
+        // (`execucao_vista`), a partir do parcial que já está em disco: o byte
+        // de retomada é o mesmo que o transporte vai usar.
+        let mut estado = download::Download::retomar(
+            pedido.total,
+            std::fs::metadata(&pedido.parcial)
+                .map(|m| m.len())
+                .unwrap_or(0),
+        )
+        .map_err(ErroDownloadVista::interna)?;
+        let app_progresso = app.clone();
+        let saida =
+            download_casca::baixar_da_release(&pedido, &CANCELAR_DOWNLOAD, |baixados, total| {
+                if baixados > estado.baixado() {
+                    let delta = baixados - estado.baixado();
+                    let _ = estado.receber(delta);
+                }
+                let _ =
+                    app_progresso.emit("setup://download", ProgressoDownload { baixados, total });
+                let _ = app_progresso.emit(
+                    "setup://download-vista",
+                    execucao_vista::vista(&estado, None),
+                );
+            });
+        match &saida {
+            Ok(_) => {
+                let resto = estado.total().saturating_sub(estado.baixado());
+                let _ = estado.receber(resto);
+            }
+            Err(e) if e.codigo == "cancelado" => estado.cancelar(),
+            Err(_) => estado.falhar("transporte"),
+        }
+        // A vista final diz à tela o que restou: verificar (nunca "pronto"),
+        // cancelado com parcial para retomar, ou falhou.
+        let _ = app.emit(
+            "setup://download-vista",
+            execucao_vista::vista(&estado, None),
+        );
+        saida
     })
     .await
     .map_err(|e| ErroDownloadVista::interna(format!("download interrompido: {e}")))?
