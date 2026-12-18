@@ -407,7 +407,7 @@ fn fabrica_sem_backend_devolve_indisponivel() {
 #[test]
 fn fabrica_com_backend_entrega_cofre_sobre_o_transporte() {
     let mut c = crate::cofre_servico::cofre_com(|| {
-        Some(Box::new(Falso::com_estado(EstadoColecao::Aberta)) as Box<dyn Transporte>)
+        Some(Box::new(Falso::com_estado(EstadoColecao::Aberta)) as Box<dyn Transporte + Send>)
     });
     assert_eq!(c.estado(), EstadoCofre::Disponivel);
     let alvo = alvo_api();
@@ -422,7 +422,7 @@ fn fabrica_com_backend_entrega_cofre_sobre_o_transporte() {
 #[test]
 fn fabrica_com_backend_trancado_devolve_bloqueado() {
     let c = crate::cofre_servico::cofre_com(|| {
-        Some(Box::new(Falso::com_estado(EstadoColecao::Trancada)) as Box<dyn Transporte>)
+        Some(Box::new(Falso::com_estado(EstadoColecao::Trancada)) as Box<dyn Transporte + Send>)
     });
     assert_eq!(c.estado(), EstadoCofre::Bloqueado);
 }
@@ -630,7 +630,7 @@ fn valor_do_segredo_e_utf8_e_respeita_o_teto() {
 fn fabrica_do_alvo_prefere_o_chaveiro_do_so() {
     let dir = tempfile::tempdir().unwrap();
     let mut alvo_cofre = cofre_do_alvo_com(
-        || Some(Box::new(Falso::com_estado(EstadoColecao::Aberta)) as Box<dyn Transporte>),
+        || Some(Box::new(Falso::com_estado(EstadoColecao::Aberta)) as Box<dyn Transporte + Send>),
         dir.path().join("cofre.bin"),
     );
 

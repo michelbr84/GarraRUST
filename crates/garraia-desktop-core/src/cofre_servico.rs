@@ -278,7 +278,7 @@ impl Cofre for CofreIndisponivel {
     }
 }
 
-impl Transporte for Box<dyn Transporte> {
+impl Transporte for Box<dyn Transporte + Send> {
     fn estado_colecao(&mut self) -> Result<EstadoColecao, Falha> {
         (**self).estado_colecao()
     }
@@ -312,18 +312,21 @@ impl Transporte for Box<dyn Transporte> {
 
 /// Conector do transporte do alvo atual: `Some` quando existe backend de
 /// chaveiro, `None` quando nao ha sessao D-Bus/servico.
-pub fn conectar_transporte() -> Option<Box<dyn Transporte>> {
+///
+/// O transporte e `Send`: o cofre do alvo mora numa guarda de processo
+/// (casca tauri) e precisa poder mudar de thread sob o mutex.
+pub fn conectar_transporte() -> Option<Box<dyn Transporte + Send>> {
     #[cfg(target_os = "linux")]
     {
-        dbus::Dbus::conectar().map(|d| Box::new(d) as Box<dyn Transporte>)
+        dbus::Dbus::conectar().map(|d| Box::new(d) as Box<dyn Transporte + Send>)
     }
     #[cfg(target_os = "windows")]
     {
-        Some(Box::new(credenciais_windows::CredenciaisWindows::novo()) as Box<dyn Transporte>)
+        Some(Box::new(credenciais_windows::CredenciaisWindows::novo()) as Box<dyn Transporte + Send>)
     }
     #[cfg(target_os = "macos")]
     {
-        Some(Box::new(credenciais_macos::CredenciaisMacos::novo()) as Box<dyn Transporte>)
+        Some(Box::new(credenciais_macos::CredenciaisMacos::novo()) as Box<dyn Transporte + Send>)
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
@@ -337,7 +340,9 @@ pub fn conectar_transporte() -> Option<Box<dyn Transporte>> {
 /// ou `None` para provar que a fabrica (a) escolhe o cofre do servico quando o
 /// backend responde e (b) devolve [`CofreIndisponivel`] — nunca texto aberto —
 /// quando ele falta.
-pub fn cofre_com(conector: impl FnOnce() -> Option<Box<dyn Transporte>>) -> Box<dyn Cofre> {
+pub fn cofre_com(
+    conector: impl FnOnce() -> Option<Box<dyn Transporte + Send>>,
+) -> Box<dyn Cofre + Send> {
     match conector() {
         Some(transporte) => Box::new(CofreSecretService::novo(transporte)),
         None => Box::new(CofreIndisponivel),
@@ -348,7 +353,7 @@ pub fn cofre_com(conector: impl FnOnce() -> Option<Box<dyn Transporte>>) -> Box<
 ///
 /// Linux: Secret Service via D-Bus. Windows: Credential Manager. macOS:
 /// Keychain. Demais alvos: [`CofreIndisponivel`] (nunca texto aberto).
-pub fn cofre_do_sistema() -> Box<dyn Cofre> {
+pub fn cofre_do_sistema() -> Box<dyn Cofre + Send> {
     cofre_com(conectar_transporte)
 }
 
@@ -384,10 +389,18 @@ pub enum DesbloqueioDaAlternativa {
 /// bloqueado ate a senha — em vez de cair para texto aberto ou `.env`.
 pub enum CofreDoAlvo {
     /// Chaveiro do sistema operacional.
-    Servico(Box<dyn Cofre>),
+    Servico(Box<dyn Cofre + Send>),
     /// Alternativa criptografada propria, bloqueada ate a senha.
     Alternativa(CofreArquivo),
 }
+
+/// O alvo e guardado por um `Mutex` estatico na casca (um cofre por processo).
+/// `Mutex<T>` so e `Sync` com `T: Send`; sem esta prova o `src-tauri` nao
+/// compila (E0277) e o erro so aparece no job desktop do CI.
+const _: fn() = || {
+    fn exige_send<T: Send>() {}
+    exige_send::<CofreDoAlvo>();
+};
 
 impl CofreDoAlvo {
     /// Origem escolhida, para a tela decidir o fluxo.
@@ -439,7 +452,7 @@ impl CofreDoAlvo {
 /// [`CofreDoAlvo::Alternativa`] bloqueada no caminho dado (nada e criado antes
 /// do desbloqueio). Nao existe caminho para texto aberto.
 pub fn cofre_do_alvo_com(
-    conector: impl FnOnce() -> Option<Box<dyn Transporte>>,
+    conector: impl FnOnce() -> Option<Box<dyn Transporte + Send>>,
     caminho_alternativa: impl Into<PathBuf>,
 ) -> CofreDoAlvo {
     match conector() {
