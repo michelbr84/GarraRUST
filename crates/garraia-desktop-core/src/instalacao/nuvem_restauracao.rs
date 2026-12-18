@@ -124,33 +124,42 @@ impl RestauracaoDoBoot {
         }
         if sessao.tem_conexao() {
             // Login já começou (ou sessão já foi adotada) antes desta consulta:
-            // ler o cofre aqui adotaria uma cópia por cima do estado vivo.
+            // ler o cofre aqui adotaria uma cópia por cima do estado vivo. Nada
+            // é guardado: daqui em diante quem manda é a sessão.
             self.tentada = true;
-            self.vista = Some(sessao.vista());
             return Ok(sessao.vista());
         }
         // `?`: erro do cofre não marca a tentativa — desbloquear e consultar de
         // novo restaura, sem exigir reinício do aplicativo.
         let restaurada = restaurar(cofre, agora)?;
+        self.tentada = true;
         let vista = match restaurada.conexao {
+            // Adotada: a sessão passa a ter estado próprio e é ela que a tela
+            // segue — guardar esta vista a faria sobreviver a um `desconectar`.
             Some(conexao) => match sessao.adotar(conexao) {
-                Ok(vista) | Err(vista) => vista,
+                Ok(vista) => return Ok(vista),
+                Err(recusa) => recusa,
             },
             None => restaurada.vista,
         };
-        self.tentada = true;
         self.vista = Some(vista.clone());
         Ok(vista)
     }
 
-    /// Estado a desenhar depois da restauração: sessão com conexão manda;
-    /// sem ela, vale a vista guardada (nunca um "desconectado" inventado).
-    fn da_sessao(&self, sessao: &Sessao) -> Vista {
+    /// Estado a desenhar depois da restauração: sessão com conexão manda (e
+    /// a vista guardada deixa de valer de vez); sem ela, um estado próprio da
+    /// sessão (ex.: `Cancelada`) também manda; só uma sessão em branco cai na
+    /// vista guardada (`Expirada`/`Incompativel`/recusa), nunca num
+    /// "desconectado" inventado.
+    fn da_sessao(&mut self, sessao: &Sessao) -> Vista {
         if sessao.tem_conexao() {
+            self.vista = None;
             return sessao.vista();
         }
-        self.vista
-            .clone()
-            .unwrap_or_else(|| Vista::de(Estado::Desconectado, None))
+        let propria = sessao.vista();
+        if propria.estado != Estado::Desconectado {
+            return propria;
+        }
+        self.vista.clone().unwrap_or(propria)
     }
 }

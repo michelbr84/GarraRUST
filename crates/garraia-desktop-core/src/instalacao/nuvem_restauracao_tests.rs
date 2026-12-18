@@ -341,3 +341,53 @@ fn boot_sem_sessao_diz_desconectado_e_nao_re_le() {
     assert_eq!(segunda.codigo, "desconectado");
     assert_eq!(cofre.leituras(), 1);
 }
+
+/// Desconectar depois do boot que restaurou: a tela mostra `Desconectado`.
+/// A vista da restauração não pode sobreviver ao gesto e reaparecer como
+/// "conectada" com a sessão já encerrada.
+#[test]
+fn boot_restaurado_e_desconectado_nao_volta_a_conectada() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    gravar(&mut cofre, &sessao(AGORA + 100)).unwrap();
+    let mut sessao = Sessao::nova();
+    let mut boot = RestauracaoDoBoot::nova();
+
+    let primeira = boot.vista(&mut sessao, &cofre, AGORA).expect("restaura");
+    assert_eq!(primeira.codigo, "conectada");
+
+    sessao.desconectar();
+    let depois = boot
+        .vista(&mut sessao, &cofre, AGORA + 1)
+        .expect("sem erro");
+    assert_eq!(depois.estado, super::nuvem::Estado::Desconectado);
+    assert_eq!(depois, sessao.vista());
+}
+
+/// Vista guardada (`Expirada`) vale só enquanto a sessão não tem estado
+/// próprio: um login cancelado depois dela mostra `Cancelada`.
+#[test]
+fn boot_expirado_cede_ao_estado_proprio_da_sessao() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    gravar(&mut cofre, &sessao(AGORA)).unwrap();
+    let mut sessao = Sessao::nova();
+    let mut boot = RestauracaoDoBoot::nova();
+
+    let primeira = boot
+        .vista(&mut sessao, &cofre, AGORA + 10)
+        .expect("vencida");
+    assert_eq!(primeira.estado, super::nuvem::Estado::Expirada);
+
+    sessao
+        .iniciar(
+            "https://garra.cloud",
+            "st-sessao-1",
+            "desafio-de-prova",
+            AGORA + 10,
+        )
+        .expect("login comeca");
+    sessao.cancelar();
+    let depois = boot
+        .vista(&mut sessao, &cofre, AGORA + 11)
+        .expect("sem erro");
+    assert_eq!(depois.estado, super::nuvem::Estado::Cancelada);
+}
