@@ -630,6 +630,9 @@ pub mod estrategia_vista;
 #[cfg(test)]
 mod estrategia_vista_tests;
 pub mod execucao;
+pub mod execucao_vista;
+#[cfg(test)]
+mod execucao_vista_tests;
 pub mod executor_sistema;
 pub mod hardware;
 pub mod macos_dmg;
