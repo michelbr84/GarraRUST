@@ -671,6 +671,9 @@ pub mod provedor_prova;
 pub mod provedor_requisicao;
 pub mod recuperacao;
 pub mod reinicio;
+pub mod reinicio_esperado;
+#[cfg(test)]
+mod reinicio_esperado_tests;
 #[cfg(test)]
 mod reinicio_tests;
 pub mod reinicio_vista;

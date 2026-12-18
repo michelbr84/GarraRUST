@@ -139,6 +139,14 @@ impl Transacao {
         self.estado
     }
 
+    /// Versão alvo registrada na abertura da transação.
+    ///
+    /// É a fonte da conferência pós-restart ([`super::reinicio_esperado`]):
+    /// a tela não deve usar a versão do formulário, que pode ter mudado.
+    pub fn versao_alvo(&self) -> &str {
+        &self.versao_alvo
+    }
+
     /// O resultado de migração registrado, quando houver.
     ///
     /// O plano de rollback ([`super::rollback_plano`]) confere os esquemas
