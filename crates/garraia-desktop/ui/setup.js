@@ -1174,6 +1174,150 @@
 
   window.setupDownloadIniciar = iniciarDownload;
 
+  // ---- Diretórios por origem (#2085, S02) --------------------------------
+  // A vista (`setup_diretorios_vista`) é do core: ela diz, papel por papel,
+  // quem decide o caminho. A tela só desenha campo onde `escolhivel` é true e
+  // manda o documento inteiro de volta em `setup_escolhas_gravar` — a validação
+  // (vazio, relativo, iguais, sobreposto) continua sendo do core e reaparece
+  // na vista seguinte como `corrigir_diretorios`.
+
+  let ultimaVistaDirs = null;
+
+  function rotuloMotivoDirs(motivo) {
+    switch (motivo) {
+      case 'vazio':
+        return t('dirs_motivo_vazio');
+      case 'relativo':
+        return t('dirs_motivo_relativo');
+      case 'nao_normalizado':
+        return t('dirs_motivo_nao_normalizado');
+      case 'iguais':
+        return t('dirs_motivo_iguais');
+      case 'sobreposto':
+        return t('dirs_motivo_sobreposto');
+      default:
+        return t('dirs_motivo_desconhecido');
+    }
+  }
+
+  function rotuloFixacaoDirs(papel) {
+    if (papel && papel.escolhivel === true) return t('dirs_fixacao_livre');
+    const f = papel && papel.fixacao;
+    if (f === 'indefinida') return t('dirs_fixacao_indefinida');
+    if (f && typeof f === 'object' && f.gerenciador) {
+      return t('dirs_fixacao_gerenciador', { gerenciador: String(f.gerenciador) });
+    }
+    return t('dirs_fixacao_desconhecida');
+  }
+
+  function pintarDiretorios(vista) {
+    const v = vista || {};
+    const codigo = v.codigo || 'definir_diretorios';
+    const papeis = Array.isArray(v.papeis) ? v.papeis : [];
+    const porPapel = {};
+    for (const p of papeis) {
+      if (p && p.papel) porPapel[p.papel] = p;
+    }
+    let algumEscolhivel = false;
+    for (const papel of ['programa', 'dados', 'modelos']) {
+      const p = porPapel[papel];
+      const campo = $('dirs-campo-' + papel);
+      const escolhivel = !!(p && p.escolhivel === true);
+      algumEscolhivel = algumEscolhivel || escolhivel;
+      campo.classList.toggle('hidden', !escolhivel);
+      // Não apaga o que a pessoa está digitando se a vista for repintada
+      // (troca de idioma) enquanto o campo está em foco.
+      if (escolhivel && document.activeElement !== campo) {
+        campo.value = p && p.caminho ? String(p.caminho) : '';
+      }
+      texto($('dirs-fixacao-' + papel), rotuloFixacaoDirs(p));
+    }
+    mostrar($('dirs-papeis'), true);
+
+    const salvar = $('btn-dirs-salvar');
+    salvar.classList.toggle('hidden', codigo === 'informar_origem' || !algumEscolhivel);
+    salvar.disabled = !algumEscolhivel;
+
+    if (codigo === 'informar_origem') {
+      texto($('dirs-status'), t('dirs_informar_origem'));
+      mostrar($('dirs-status'), true);
+      mostrar($('dirs-erro'), false);
+      texto($('dirs-erro'), '');
+      return;
+    }
+    if (codigo === 'corrigir_diretorios') {
+      texto($('dirs-erro'), t('dirs_corrigir', { motivo: rotuloMotivoDirs(v.motivo) }));
+      mostrar($('dirs-erro'), true);
+      texto($('dirs-status'), t('dirs_status_corrigir'));
+      mostrar($('dirs-status'), true);
+      return;
+    }
+    mostrar($('dirs-erro'), false);
+    texto($('dirs-erro'), '');
+    texto($('dirs-status'), codigo === 'ok' ? t('dirs_ok') : t('dirs_definir'));
+    mostrar($('dirs-status'), true);
+  }
+
+  async function verDiretorios() {
+    const botao = $('btn-dirs-ver');
+    botao.disabled = true;
+    mostrar($('dirs-erro'), false);
+    texto($('dirs-erro'), '');
+    try {
+      const invoke = ponte();
+      const vista = await invoke('setup_diretorios_vista');
+      ultimaVistaDirs = vista || {};
+      pintarDiretorios(ultimaVistaDirs);
+    } catch (erro) {
+      texto($('dirs-erro'), t('erro_dirs', { msg: mensagem(erro) }));
+      mostrar($('dirs-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  function destinosDaTela() {
+    const campos = {
+      programa: $('dirs-campo-programa').value.trim(),
+      dados: $('dirs-campo-dados').value.trim(),
+      modelos: $('dirs-campo-modelos').value.trim(),
+    };
+    // Papel fixo vem do core, nunca do campo (que nem existe): o documento
+    // gravado continua descrevendo o caminho real do gerenciador.
+    const papeis = (ultimaVistaDirs && ultimaVistaDirs.papeis) || [];
+    for (const p of papeis) {
+      if (p && p.escolhivel !== true && p.caminho) campos[p.papel] = String(p.caminho);
+    }
+    return campos;
+  }
+
+  async function salvarDiretorios() {
+    const botao = $('btn-dirs-salvar');
+    botao.disabled = true;
+    mostrar($('dirs-erro'), false);
+    texto($('dirs-erro'), '');
+    try {
+      const invoke = ponte();
+      const escolhas = await invoke('setup_escolhas_ler');
+      if (!escolhas) throw new Error(t('dirs_sem_escolhas'));
+      const novas = Object.assign({}, escolhas, { destino: destinosDaTela() });
+      await invoke('setup_escolhas_gravar', { escolhas: novas });
+      const vista = await invoke('setup_diretorios_vista');
+      ultimaVistaDirs = vista || {};
+      pintarDiretorios(ultimaVistaDirs);
+    } catch (erro) {
+      texto($('dirs-erro'), t('erro_dirs_salvar', { msg: mensagem(erro) }));
+      mostrar($('dirs-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  window.addEventListener('DOMContentLoaded', function () {
+    $('btn-dirs-ver').addEventListener('click', verDiretorios);
+    $('btn-dirs-salvar').addEventListener('click', salvarDiretorios);
+  });
+
   // ---- Artefato oficial (#2085, S94) -------------------------------------
   // A tela não monta URL nem checksum: pede o pedido da release ao core
   // (`setup_download_resolver`) e decide SÓ onde salvar, a partir das escolhas
@@ -1736,6 +1880,7 @@
     if (ultimoResumo) pintarResumo(ultimoResumo);
     if (ultimaNuvem) pintarNuvem(ultimaNuvem);
     if (ultimaCredencial) pintarCredenciais(ultimaCredencial);
+    if (ultimaVistaDirs) pintarDiretorios(ultimaVistaDirs);
     pintarWa(ultimaWa, true);
     if (ultimoBotTelegram) pintarBotTelegram(ultimoBotTelegram);
     if (ultimoErroTelegram) pintarErroTelegram(ultimoErroTelegram);

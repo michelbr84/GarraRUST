@@ -624,6 +624,9 @@ pub mod credenciais_vista;
 #[cfg(test)]
 mod credenciais_vista_tests;
 pub mod destino;
+pub mod diretorios_vista;
+#[cfg(test)]
+mod diretorios_vista_tests;
 pub mod download;
 pub mod download_casca;
 pub mod estrategia_vista;

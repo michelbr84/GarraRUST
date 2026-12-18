@@ -33,6 +33,7 @@ use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa
 use garraia_desktop_core::instalacao::canais_vista::{EstadoDaAssociacao, estado_da_associacao};
 use garraia_desktop_core::instalacao::credenciais_vista;
 use garraia_desktop_core::instalacao::destino;
+use garraia_desktop_core::instalacao::diretorios_vista;
 use garraia_desktop_core::instalacao::download;
 use garraia_desktop_core::instalacao::download_casca::{
     self, ErroDownloadVista, ProgressoDownload, VistaDownload,
@@ -49,6 +50,7 @@ use garraia_desktop_core::instalacao::passo_elevacao;
 use garraia_desktop_core::instalacao::passo_execucao::{self, Executado};
 use garraia_desktop_core::instalacao::passo_instalacao;
 use garraia_desktop_core::instalacao::plano;
+use garraia_desktop_core::instalacao::plano::Diretorios;
 use garraia_desktop_core::instalacao::plano_vista;
 use garraia_desktop_core::instalacao::preparo::RegistroPreparos;
 use garraia_desktop_core::instalacao::provedor_online;
@@ -982,6 +984,29 @@ pub fn setup_credenciais_estado() -> credenciais_vista::Vista {
     // `as_ref()`: `Box<dyn Cofre>` não implementa `Cofre`, e a coerção
     // `&Box<dyn Cofre>` → `&dyn Cofre` não é automática (E0277 no CI).
     credenciais_vista::vista_da_sessao(cofre.as_ref(), agora_segundos())
+}
+
+/// Vista dos três diretórios do Setup (#2085, S02) — só leitura.
+///
+/// A origem da instalação vem das mesmas observações do pré-voo
+/// (`sonda::dicas_do_sistema` + `classificar`); sonda que falha vira
+/// `Origem::Desconhecida`, nunca "instalação direta" sem prova — a vista
+/// então não promete campo nenhum. O core decide fixação e validação; aqui só
+/// se entrega o que ele devolve.
+#[tauri::command]
+pub fn setup_diretorios_vista() -> Result<diretorios_vista::Vista, String> {
+    let dir = dir_do_produto();
+    let escolhas = escolhas_ler_em(&dir)?;
+    let plataforma = garraia_desktop_core::locate::Platform::current();
+    let exe = std::env::current_exe().map_err(|e| format!("executavel atual: {e}"))?;
+    let origem = match sonda::dicas_do_sistema(plataforma, &exe, "garraia") {
+        Ok(dicas) => garraia_desktop_core::instalacao::classificar(plataforma, &exe, &dicas),
+        Err(_) => garraia_desktop_core::instalacao::Origem::Desconhecida,
+    };
+    let dirs = escolhas
+        .as_ref()
+        .map(|e| Diretorios::de_escolhas(&e.destino));
+    Ok(diretorios_vista::vista(origem, dirs.as_ref()))
 }
 
 #[tauri::command]

@@ -216,6 +216,46 @@
       Preparar atualização
     </button>
 
+    <h2 data-i18n="dirs_titulo">Diretórios</h2>
+    <p data-i18n="dirs_intro">
+      Programa, dados e modelos são três diretórios distintos. Em pacote nativo,
+      o caminho do programa e dos dados é do gerenciador — a tela não promete
+      escolha que o upgrade desfaria. Os modelos continuam seus.
+    </p>
+
+    <button class="btn-primario" id="btn-dirs-ver" data-testid="btn-dirs-ver" data-i18n="btn_dirs_ver">
+      Ver diretórios
+    </button>
+
+    <div class="status hidden" id="dirs-status" data-testid="dirs-status" role="status"></div>
+
+    <div class="cards hidden" id="dirs-papeis" data-testid="dirs-papeis" aria-live="polite">
+      <div class="card" id="card-dirs-programa" data-testid="dirs-programa">
+        <span class="rotulo" data-i18n="dirs_papel_programa">Diretório do programa</span>
+        <span class="detalhe" id="dirs-fixacao-programa" data-testid="dirs-fixacao-programa"></span>
+        <input class="hidden" type="text" id="dirs-campo-programa" data-testid="dirs-campo-programa"
+               autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="card" id="card-dirs-dados" data-testid="dirs-dados">
+        <span class="rotulo" data-i18n="dirs_papel_dados">Diretório de dados e configuração</span>
+        <span class="detalhe" id="dirs-fixacao-dados" data-testid="dirs-fixacao-dados"></span>
+        <input class="hidden" type="text" id="dirs-campo-dados" data-testid="dirs-campo-dados"
+               autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="card" id="card-dirs-modelos" data-testid="dirs-modelos">
+        <span class="rotulo" data-i18n="dirs_papel_modelos">Diretório dos modelos</span>
+        <span class="detalhe" id="dirs-fixacao-modelos" data-testid="dirs-fixacao-modelos"></span>
+        <input class="hidden" type="text" id="dirs-campo-modelos" data-testid="dirs-campo-modelos"
+               autocomplete="off" spellcheck="false" />
+      </div>
+    </div>
+
+    <button class="btn-primario hidden" id="btn-dirs-salvar" data-testid="btn-dirs-salvar" data-i18n="btn_dirs_salvar">
+      Salvar diretórios
+    </button>
+
+    <div class="erro hidden" id="dirs-erro" data-testid="dirs-erro" role="alert"></div>
+
     <h2 data-i18n="plano_titulo">Plano antes do download</h2>
     <p data-i18n="plano_intro">
       O plano mostra cada passo, o download e o espaço em disco — incluindo a

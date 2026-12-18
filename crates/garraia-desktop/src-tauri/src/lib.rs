@@ -128,6 +128,8 @@ pub fn run() {
             setup::setup_nuvem_estado,
             // #2087 (S04): estado da credencial protegida — só leitura, sem segredo.
             setup::setup_credenciais_estado,
+            // #2085 (S02): vista dos três diretórios (fixação por origem), só leitura.
+            setup::setup_diretorios_vista,
             setup::setup_nuvem_iniciar,
             setup::setup_nuvem_retorno,
             setup::setup_nuvem_vincular,
