@@ -154,12 +154,7 @@ impl CredentialVault {
         };
 
         if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                CredentialError::Io(format!(
-                    "failed to create vault directory {}: {e}",
-                    parent.display()
-                ))
-            })?;
+            criar_diretorio_privado(parent)?;
         }
 
         let json = serde_json::to_string_pretty(&vault_file)
@@ -178,39 +173,46 @@ impl CredentialVault {
 pub(crate) static FALHA_ANTES_DA_TROCA: std::sync::Mutex<Option<std::path::PathBuf>> =
     std::sync::Mutex::new(None);
 
+/// Garante que o diretório do cofre existe e é privado **sem tocar em
+/// diretório alheio**.
+///
+/// O diretório que o próprio cofre cria nasce `0700` pela política única do
+/// workspace ([`garraia_common::fs_perms::create_secret_dir`]). Um pai que já
+/// existia (`/tmp`, `~/.config`) não é nosso: apertá-lo mudaria as permissões
+/// de um diretório compartilhado — e num runner o `chmod` de `/tmp` chega a
+/// falhar com `EPERM`, derrubando o `save`. Nesses casos a garantia é o
+/// arquivo `0600`, que é onde a credencial mora; o diretório fica como está.
+fn criar_diretorio_privado(parent: &Path) -> Result<(), CredentialError> {
+    if parent.is_dir() {
+        return Ok(());
+    }
+
+    garraia_common::fs_perms::create_secret_dir(parent).map_err(|e| {
+        CredentialError::Io(format!(
+            "failed to create vault directory {}: {e}",
+            parent.display()
+        ))
+    })
+}
+
 /// Grava `conteudo` em `path` por troca atômica: escreve um temporário no
 /// **mesmo diretório** (mesmo sistema de arquivos), sincroniza, e só então
 /// renomeia sobre o arquivo final. Uma falha em qualquer passo remove o
 /// temporário e deixa o cofre anterior intacto.
 ///
-/// No Unix o arquivo nasce `0600` e o diretório é apertado para `0700`; nos
-/// demais alvos o temporário é criado com `create_new` e a troca usa o
-/// caminho de reserva de [`substituir_arquivo`].
+/// No Unix o arquivo nasce `0600` e o diretório criado pelo cofre nasce
+/// `0700`; nos demais alvos o temporário é criado com `create_new` e a troca
+/// usa o caminho de reserva de [`substituir_arquivo`].
 fn gravar_atomico(path: &Path, conteudo: &[u8]) -> Result<(), CredentialError> {
     use std::io::Write;
 
     let parent = path.parent().ok_or_else(|| {
         CredentialError::Io(format!("vault path has no parent: {}", path.display()))
     })?;
-    std::fs::create_dir_all(parent).map_err(|e| {
-        CredentialError::Io(format!(
-            "failed to create vault directory {}: {e}",
-            parent.display()
-        ))
-    })?;
 
     // O diretório do cofre é privado: nenhum outro usuário lista o nome dos
-    // arquivos nem troca o conteúdo por um link.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700)).map_err(|e| {
-            CredentialError::Io(format!(
-                "failed to restrict vault directory {}: {e}",
-                parent.display()
-            ))
-        })?;
-    }
+    // arquivos nem troca o conteúdo por um link. Só quando é nosso.
+    criar_diretorio_privado(parent)?;
 
     let nome = path
         .file_name()
@@ -659,15 +661,19 @@ mod tests {
     // arquivo nasce com a permissão do umask (0644), legível por qualquer
     // usuário do host. Os testes abaixo fixam as duas garantias.
 
-    fn temp_vault_dir(label: &str) -> PathBuf {
+    fn temp_vault_dir_path(label: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
+        std::env::temp_dir().join(format!(
             "garraia-vault-dir-{label}-{}-{nanos}",
             std::process::id()
-        ));
+        ))
+    }
+
+    fn temp_vault_dir(label: &str) -> PathBuf {
+        let dir = temp_vault_dir_path(label);
         fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -686,7 +692,9 @@ mod tests {
     fn save_torna_cofre_e_diretorio_privados() {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = temp_vault_dir("perm");
+        // O diretório NÃO pré-existe: o `save` o cria, e é esse diretório
+        // criado pelo cofre que deve nascer 0700.
+        let dir = temp_vault_dir_path("perm");
         let path = dir.join("vault.json");
 
         let mut vault = CredentialVault::create(&path, "pass").unwrap();
@@ -698,6 +706,38 @@ mod tests {
 
         let modo_dir = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
         assert_eq!(modo_dir, 0o700, "diretório do cofre deve ficar 0700");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Regressão que só apareceu no CI: o cofre dentro de `/tmp` direto fazia o
+    // `save` tentar apertar um diretório que não é dele (`/tmp` é do root no
+    // runner) e o `save` falhava com EPERM. Um cofre em diretório
+    // pré-existente e compartilhado (`/tmp`, `~/.config`) não pode ter as
+    // permissões trocadas — só o arquivo é nosso.
+    #[cfg(unix)]
+    #[test]
+    fn save_nao_mexe_nas_permissoes_de_diretorio_preexistente() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_vault_dir("preexistente");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = dir.join("vault.json");
+
+        let mut vault = CredentialVault::create(&path, "pass").unwrap();
+        vault.set("ANTHROPIC_API_KEY", "sk-ant-test");
+        vault.save().unwrap();
+
+        let modo_dir = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            modo_dir, 0o755,
+            "save não pode apertar diretório que já existia e não é exclusivo do cofre"
+        );
+        let modo_cofre = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            modo_cofre, 0o600,
+            "mesmo em diretório pré-existente o cofre é 0600"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
