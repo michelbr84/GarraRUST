@@ -1,0 +1,1 @@
+- Setup: a retomada depois do restart ganha vista estável para a tela — ação, motivo e se o passo exige o dono (reiniciar/iniciar são automáticos; corrigir registro e instância pedem decisão).

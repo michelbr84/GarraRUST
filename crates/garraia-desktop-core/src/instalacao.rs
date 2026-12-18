@@ -673,6 +673,9 @@ pub mod recuperacao;
 pub mod reinicio;
 #[cfg(test)]
 mod reinicio_tests;
+pub mod reinicio_vista;
+#[cfg(test)]
+mod reinicio_vista_tests;
 pub mod resolver;
 pub mod restauracao;
 pub mod rollback_execucao;
