@@ -136,6 +136,10 @@ fn atender<F>(mut fluxo: TcpStream, handler: &F, pedidos: &Arc<Mutex<Vec<String>
 where
     F: Fn(&str) -> Resposta,
 {
+    // No macOS/BSD o socket aceito herda o `O_NONBLOCK` do listener: sem
+    // voltar ao modo bloqueante, `read_line` devolve `WouldBlock` antes de o
+    // pedido chegar e a conexao vira um pedido vazio (flake no runner macOS).
+    let _ = fluxo.set_nonblocking(false);
     let _ = fluxo.set_read_timeout(Some(Duration::from_secs(5)));
     let mut leitor = BufReader::new(fluxo.try_clone().expect("clone"));
     let mut cabecalho = String::new();
