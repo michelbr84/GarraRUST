@@ -2156,3 +2156,215 @@ test.describe('#2087 — credencial protegida na tela (S04)', () => {
     await expect(page.getByTestId('btn-credenciais-atualizar')).toHaveText('Read credential state');
   });
 });
+
+
+// ── #2085 S02 — diretórios por origem na tela ────────────────────────────────
+// A vista vem pronta do core (`setup_diretorios_vista`): a tela só desenha os
+// três papéis, nunca decide quem pode escolher. Caminho fixo do gerenciador não
+// vira campo; origem desconhecida não promete nada; salvar relê as escolhas e
+// manda o documento inteiro de volta ao core, que valida de novo.
+
+function papeisDirs(
+  fixacoes: Array<'livre' | 'indefinida' | { gerenciador: string }>,
+  caminhos: Array<string | null> = [null, null, null],
+) {
+  const nomes = ['programa', 'dados', 'modelos'];
+  return nomes.map((papel, i) => ({
+    papel,
+    caminho: caminhos[i],
+    fixacao: fixacoes[i],
+    escolhivel: fixacoes[i] === 'livre',
+    mensagem: fixacoes[i] === 'livre'
+      ? 'diretorio escolhido por voce'
+      : fixacoes[i] === 'indefinida'
+        ? 'origem desconhecida: nenhum diretorio sera prometido'
+        : 'arquivo do gerenciador nativo: o caminho e do pacote, nao uma escolha',
+  }));
+}
+
+function vistaDirs(
+  codigo: string,
+  fixacoes: Array<'livre' | 'indefinida' | { gerenciador: string }>,
+  opts: { motivo?: string | null; caminhos?: Array<string | null>; mensagem?: string } = {},
+) {
+  return {
+    codigo,
+    motivo: opts.motivo ?? null,
+    mensagem: opts.mensagem || codigo,
+    papeis: papeisDirs(fixacoes, opts.caminhos),
+  };
+}
+
+function escolhasComDestino(destino: { programa: string; dados: string; modelos: string }) {
+  return {
+    versao: 1,
+    intencao: 'instalar',
+    idioma: 'pt-BR',
+    destino,
+    backend: { canal: 'local', modelo: '' },
+    identidade: { nome: '', prompt: '' },
+    canal: { tipo: 'app' },
+    credencial_provedor: false,
+    credencial_canal: false,
+  };
+}
+
+async function comDiretorios(
+  page: Page,
+  vistas: unknown[],
+  opts: { escolhas?: unknown; gravar?: unknown[] } = {},
+) {
+  await instalarTauriFalso(page);
+  await page.addInitScript(
+    ([vs, escolhas, gravar]) => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_diretorios_vista: vs,
+          // Bootstrap (idioma) e o salvar leem as escolhas: mesma resposta nas duas.
+          setup_escolhas_ler: escolhas ? [escolhas, escolhas] : [],
+          setup_escolhas_gravar: gravar || [null],
+        },
+      };
+    },
+    [vistas, opts.escolhas ?? null, opts.gravar ?? null] as [unknown[], unknown, unknown],
+  );
+  await page.goto(PAGE_URL);
+}
+
+test.describe('#2085 — diretórios do programa, dados e modelos na tela', () => {
+  test('instalação nativa trava programa e dados e deixa os modelos escolhíveis', async ({ page }) => {
+    await comDiretorios(page, [
+      vistaDirs('ok', [{ gerenciador: 'apt' }, { gerenciador: 'apt' }, 'livre'], {
+        caminhos: ['/usr/bin', '/usr/share/garraia', '/home/u/.garra/models'],
+      }),
+    ]);
+
+    await expect(page.getByTestId('dirs-papeis')).toBeHidden();
+    await page.getByTestId('btn-dirs-ver').click();
+
+    await expect(page.getByTestId('dirs-papeis')).toBeVisible();
+    await expect(page.getByTestId('dirs-campo-programa')).toBeHidden();
+    await expect(page.getByTestId('dirs-campo-dados')).toBeHidden();
+    await expect(page.getByTestId('dirs-campo-modelos')).toBeVisible();
+    await expect(page.getByTestId('dirs-campo-modelos')).toHaveValue('/home/u/.garra/models');
+    await expect(page.getByTestId('dirs-programa')).toContainText('Diretório do programa');
+    await expect(page.getByTestId('dirs-programa')).toContainText('gerenciador');
+    await expect(page.getByTestId('btn-dirs-salvar')).toBeEnabled();
+
+    const invokes = await page.evaluate(
+      () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+    );
+    expect(invokes.filter((i) => i.cmd === 'setup_diretorios_vista')).toHaveLength(1);
+  });
+
+  test('instalação direta mostra os três campos e salvar devolve o documento relido', async ({ page }) => {
+    const escolhas = escolhasComDestino({
+      programa: '/home/u/.local/bin',
+      dados: '/home/u/.garra',
+      modelos: '/home/u/.garra/models',
+    });
+    await comDiretorios(
+      page,
+      [
+        vistaDirs('definir_diretorios', ['livre', 'livre', 'livre']),
+        vistaDirs('ok', ['livre', 'livre', 'livre'], {
+          caminhos: ['/opt/garra', '/srv/garra', '/srv/modelos'],
+        }),
+      ],
+      { escolhas },
+    );
+
+    await page.getByTestId('btn-dirs-ver').click();
+    await expect(page.getByTestId('dirs-campo-programa')).toBeVisible();
+    await expect(page.getByTestId('dirs-campo-dados')).toBeVisible();
+    await expect(page.getByTestId('dirs-campo-modelos')).toBeVisible();
+
+    await page.getByTestId('dirs-campo-programa').fill('/opt/garra');
+    await page.getByTestId('dirs-campo-dados').fill('/srv/garra');
+    await page.getByTestId('dirs-campo-modelos').fill('/srv/modelos');
+    await page.getByTestId('btn-dirs-salvar').click();
+
+    await expect(page.getByTestId('dirs-status')).toContainText('conferidos');
+    await expect(page.getByTestId('dirs-erro')).toBeHidden();
+
+    const gravado = await page.evaluate(() => {
+      const inv = (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> }).__invokes;
+      return inv.filter((i) => i.cmd === 'setup_escolhas_gravar').map((i) => i.args);
+    });
+    expect(gravado).toHaveLength(1);
+    const args = gravado[0] as { escolhas: { destino: Record<string, string>; idioma: string } };
+    expect(args.escolhas.destino).toEqual({
+      programa: '/opt/garra',
+      dados: '/srv/garra',
+      modelos: '/srv/modelos',
+    });
+    // O resto do documento vem do core, não da tela.
+    expect(args.escolhas.idioma).toBe('pt-BR');
+  });
+
+  test('origem desconhecida não promete campo nem salvar', async ({ page }) => {
+    await comDiretorios(page, [
+      vistaDirs('informar_origem', ['indefinida', 'indefinida', 'indefinida']),
+    ]);
+
+    await page.getByTestId('btn-dirs-ver').click();
+
+    await expect(page.getByTestId('dirs-papeis')).toBeVisible();
+    await expect(page.getByTestId('dirs-campo-programa')).toBeHidden();
+    await expect(page.getByTestId('dirs-campo-dados')).toBeHidden();
+    await expect(page.getByTestId('dirs-campo-modelos')).toBeHidden();
+    await expect(page.getByTestId('btn-dirs-salvar')).toBeDisabled();
+    await expect(page.getByTestId('dirs-status')).toContainText('de onde vem a instalação');
+  });
+
+  test('caminhos inválidos mostram o motivo do core e nunca viram sucesso', async ({ page }) => {
+    await comDiretorios(
+      page,
+      [vistaDirs('corrigir_diretorios', ['livre', 'livre', 'livre'], { motivo: 'iguais' })],
+      {
+        escolhas: escolhasComDestino({
+          programa: '/opt/garra',
+          dados: '/opt/garra',
+          modelos: '/opt/garra/models',
+        }),
+      },
+    );
+
+    await page.getByTestId('btn-dirs-ver').click();
+
+    await expect(page.getByTestId('dirs-erro')).toBeVisible();
+    await expect(page.getByTestId('dirs-erro')).toContainText('iguais');
+    await expect(page.getByTestId('dirs-status')).not.toContainText('conferidos');
+  });
+
+  test('falha do comando vira erro acionável e a nova tentativa renderiza', async ({ page }) => {
+    await comDiretorios(page, [
+      { __rejeitar: 'sonda indisponível' },
+      vistaDirs('ok', ['livre', 'livre', 'livre']),
+    ]);
+
+    await page.getByTestId('btn-dirs-ver').click();
+    await expect(page.getByTestId('dirs-erro')).toBeVisible();
+    await expect(page.getByTestId('dirs-erro')).toContainText('sonda indisponível');
+    await expect(page.getByTestId('btn-dirs-ver')).toBeEnabled();
+
+    await page.getByTestId('btn-dirs-ver').click();
+    await expect(page.getByTestId('dirs-papeis')).toBeVisible();
+    await expect(page.getByTestId('dirs-erro')).toBeHidden();
+  });
+
+  test('trocar de idioma repinta os diretórios já exibidos', async ({ page }) => {
+    await comDiretorios(page, [
+      vistaDirs('ok', ['livre', 'livre', 'livre'], {
+        caminhos: ['/opt/garra', '/srv/garra', '/srv/modelos'],
+      }),
+    ]);
+
+    await page.getByTestId('btn-dirs-ver').click();
+    await expect(page.getByTestId('dirs-programa')).toContainText('Diretório do programa');
+
+    await page.getByTestId('setup-idioma').selectOption('en');
+    await expect(page.getByTestId('dirs-programa')).toContainText('program directory');
+    await expect(page.getByTestId('btn-dirs-salvar')).toContainText('Save directories');
+  });
+});

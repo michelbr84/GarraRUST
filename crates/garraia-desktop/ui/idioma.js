@@ -269,6 +269,34 @@
     cred_credencial_nao_configurada: 'Sem credencial',
     cred_credencial_ilegivel: 'Credencial ilegível',
     cred_desconhecido: 'Estado desconhecido',
+
+    dirs_titulo: 'Diretórios',
+    dirs_intro:
+      'Programa, dados e modelos são três diretórios distintos. Em pacote nativo, ' +
+      'o caminho do programa e dos dados é do gerenciador; os modelos continuam seus.',
+    btn_dirs_ver: 'Ver diretórios',
+    btn_dirs_salvar: 'Salvar diretórios',
+    dirs_papel_programa: 'Diretório do programa',
+    dirs_papel_dados: 'Diretório de dados e configuração',
+    dirs_papel_modelos: 'Diretório dos modelos',
+    dirs_fixacao_livre: 'escolhido por você nesta tela',
+    dirs_fixacao_gerenciador: 'caminho do gerenciador de pacotes ({gerenciador}) — o upgrade é dele',
+    dirs_fixacao_indefinida: 'origem desconhecida: nada será prometido',
+    dirs_fixacao_desconhecida: 'fixação não informada pelo aplicativo',
+    dirs_definir: 'programa, dados e modelos são três diretórios separados',
+    dirs_ok: 'diretórios conferidos: programa, dados e modelos separados',
+    dirs_status_corrigir: 'corrija os diretórios antes de continuar',
+    dirs_informar_origem: 'informe de onde vem a instalação antes de escolher diretórios',
+    dirs_sem_escolhas: 'o Setup ainda não tem escolhas gravadas',
+    dirs_corrigir: 'os diretórios não foram aceitos: {motivo}.',
+    dirs_motivo_vazio: 'todo diretório precisa de um caminho',
+    dirs_motivo_relativo: 'o caminho precisa ser absoluto',
+    dirs_motivo_nao_normalizado: 'o caminho tem trecho de navegação (..)',
+    dirs_motivo_iguais: 'os caminhos não podem ser iguais',
+    dirs_motivo_sobreposto: 'um diretório não pode conter outro',
+    dirs_motivo_desconhecido: 'motivo não informado pelo aplicativo',
+    erro_dirs: 'não foi possível ler os diretórios: {msg}.',
+    erro_dirs_salvar: 'não foi possível salvar os diretórios: {msg}.',
   };
 
   const EN = {
@@ -522,6 +550,34 @@
     cred_credencial_nao_configurada: 'No credential',
     cred_credencial_ilegivel: 'Unreadable credential',
     cred_desconhecido: 'Unknown state',
+
+    dirs_titulo: 'Directories',
+    dirs_intro:
+      'Program, data and models are three separate directories. In a native package, ' +
+      'the program and data paths belong to the package manager; the models remain yours.',
+    btn_dirs_ver: 'Show directories',
+    btn_dirs_salvar: 'Save directories',
+    dirs_papel_programa: 'program directory',
+    dirs_papel_dados: 'data and configuration directory',
+    dirs_papel_modelos: 'models directory',
+    dirs_fixacao_livre: 'chosen by you on this screen',
+    dirs_fixacao_gerenciador: 'path of the package manager ({gerenciador}) — upgrades are its job',
+    dirs_fixacao_indefinida: 'unknown origin: nothing will be promised',
+    dirs_fixacao_desconhecida: 'fixation not reported by the application',
+    dirs_definir: 'program, data and models are three separate directories',
+    dirs_ok: 'directories checked: program, data and models are separate',
+    dirs_status_corrigir: 'fix the directories before continuing',
+    dirs_informar_origem: 'tell where the installation comes from before choosing directories',
+    dirs_sem_escolhas: 'Setup has no saved choices yet',
+    dirs_corrigir: 'the directories were not accepted: {motivo}.',
+    dirs_motivo_vazio: 'every directory needs a path',
+    dirs_motivo_relativo: 'the path must be absolute',
+    dirs_motivo_nao_normalizado: 'the path has a navigation segment (..)',
+    dirs_motivo_iguais: 'paths cannot be equal',
+    dirs_motivo_sobreposto: 'one directory cannot contain another',
+    dirs_motivo_desconhecido: 'reason not reported by the application',
+    erro_dirs: 'could not read the directories: {msg}.',
+    erro_dirs_salvar: 'could not save the directories: {msg}.',
   };
 
   const ES = {
@@ -775,6 +831,34 @@
     cred_credencial_nao_configurada: 'Sin credencial',
     cred_credencial_ilegivel: 'Credencial ilegible',
     cred_desconhecido: 'Estado desconocido',
+
+    dirs_titulo: 'Directorios',
+    dirs_intro:
+      'Programa, datos y modelos son tres directorios distintos. En paquete nativo, ' +
+      'las rutas de programa y datos son del gestor; los modelos siguen siendo suyos.',
+    btn_dirs_ver: 'Ver directorios',
+    btn_dirs_salvar: 'Guardar directorios',
+    dirs_papel_programa: 'directorio del programa',
+    dirs_papel_dados: 'directorio de datos y configuración',
+    dirs_papel_modelos: 'directorio de los modelos',
+    dirs_fixacao_livre: 'elegido por usted en esta pantalla',
+    dirs_fixacao_gerenciador: 'ruta del gestor de paquetes ({gerenciador}) — la actualización es suya',
+    dirs_fixacao_indefinida: 'origen desconocido: no se prometerá nada',
+    dirs_fixacao_desconhecida: 'fijación no informada por la aplicación',
+    dirs_definir: 'programa, datos y modelos son tres directorios separados',
+    dirs_ok: 'directorios verificados: programa, datos y modelos separados',
+    dirs_status_corrigir: 'corrija los directorios antes de continuar',
+    dirs_informar_origem: 'indique de dónde viene la instalación antes de elegir directorios',
+    dirs_sem_escolhas: 'el Setup aún no tiene elecciones guardadas',
+    dirs_corrigir: 'los directorios no fueron aceptados: {motivo}.',
+    dirs_motivo_vazio: 'todo directorio necesita una ruta',
+    dirs_motivo_relativo: 'la ruta debe ser absoluta',
+    dirs_motivo_nao_normalizado: 'la ruta tiene un tramo de navegación (..)',
+    dirs_motivo_iguais: 'las rutas no pueden ser iguales',
+    dirs_motivo_sobreposto: 'un directorio no puede contener a otro',
+    dirs_motivo_desconhecido: 'motivo no informado por la aplicación',
+    erro_dirs: 'no fue posible leer los directorios: {msg}.',
+    erro_dirs_salvar: 'no fue posible guardar los directorios: {msg}.',
   };
 
   const FR = {
@@ -1028,6 +1112,34 @@
     cred_credencial_nao_configurada: 'Aucun credential',
     cred_credencial_ilegivel: 'Credential illisible',
     cred_desconhecido: 'État inconnu',
+
+    dirs_titulo: 'Dossiers',
+    dirs_intro:
+      'Programme, données et modèles sont trois dossiers distincts. En paquet natif, ' +
+      'les chemins du programme et des données appartiennent au gestionnaire ; les modèles restent les vôtres.',
+    btn_dirs_ver: 'Voir les dossiers',
+    btn_dirs_salvar: 'Enregistrer les dossiers',
+    dirs_papel_programa: 'dossier du programme',
+    dirs_papel_dados: 'dossier des données et de la configuration',
+    dirs_papel_modelos: 'dossier des modèles',
+    dirs_fixacao_livre: 'choisi par vous sur cet écran',
+    dirs_fixacao_gerenciador: 'chemin du gestionnaire de paquets ({gerenciador}) — la mise à jour lui revient',
+    dirs_fixacao_indefinida: 'origine inconnue : rien ne sera promis',
+    dirs_fixacao_desconhecida: 'fixation non signalée par l’application',
+    dirs_definir: 'programme, données et modèles sont trois dossiers séparés',
+    dirs_ok: 'dossiers vérifiés : programme, données et modèles séparés',
+    dirs_status_corrigir: 'corrigez les dossiers avant de continuer',
+    dirs_informar_origem: 'indiquez d’où vient l’installation avant de choisir les dossiers',
+    dirs_sem_escolhas: 'le Setup n’a pas encore d’options enregistrées',
+    dirs_corrigir: 'les dossiers n’ont pas été acceptés : {motivo}.',
+    dirs_motivo_vazio: 'chaque dossier a besoin d’un chemin',
+    dirs_motivo_relativo: 'le chemin doit être absolu',
+    dirs_motivo_nao_normalizado: 'le chemin contient un segment de navigation (..)',
+    dirs_motivo_iguais: 'les chemins ne peuvent pas être identiques',
+    dirs_motivo_sobreposto: 'un dossier ne peut pas en contenir un autre',
+    dirs_motivo_desconhecido: 'motif non signalé par l’application',
+    erro_dirs: 'impossible de lire les dossiers : {msg}.',
+    erro_dirs_salvar: 'impossible d’enregistrer les dossiers : {msg}.',
   };
 
   const TEXTOS = { pt_br: PT_BR, en: EN, es: ES, fr: FR };
