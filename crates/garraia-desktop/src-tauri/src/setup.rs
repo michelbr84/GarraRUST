@@ -544,7 +544,7 @@ pub async fn setup_download_iniciar(
                 .map(|m| m.len())
                 .unwrap_or(0),
         )
-        .map_err(ErroDownloadVista::interna)?;
+        .map_err(|e| ErroDownloadVista::interna(e.to_string()))?;
         let app_progresso = app.clone();
         let saida =
             download_casca::baixar_da_release(&pedido, &CANCELAR_DOWNLOAD, |baixados, total| {
