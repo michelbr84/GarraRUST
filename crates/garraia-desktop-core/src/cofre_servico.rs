@@ -30,7 +30,9 @@
 //! escolhendo o backend do alvo e nunca caindo para texto aberto.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 
+use crate::cofre_arquivo::{CofreArquivo, ErroDesbloqueio};
 use crate::credenciais::{Alvo, Cofre, ErroCofre, EstadoCofre, Segredo};
 
 /// Prefixo de aplicacao gravado nos atributos do item do chaveiro. Nao e
@@ -348,6 +350,108 @@ pub fn cofre_com(conector: impl FnOnce() -> Option<Box<dyn Transporte>>) -> Box<
 /// Keychain. Demais alvos: [`CofreIndisponivel`] (nunca texto aberto).
 pub fn cofre_do_sistema() -> Box<dyn Cofre> {
     cofre_com(conectar_transporte)
+}
+
+/// De onde o cofre do alvo veio (#2087, S04-h).
+///
+/// A tela precisa saber a origem para oferecer o fluxo certo: chaveiro do SO
+/// ja disponivel, ou alternativa criptografada propria com desbloqueio por
+/// senha. Nunca existe uma terceira origem "texto aberto".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrigemCofre {
+    /// Chaveiro do sistema operacional.
+    Servico,
+    /// Cofre criptografado proprio, aberto por senha do usuario.
+    AlternativaPropria,
+}
+
+/// Resultado de desbloquear a alternativa quando a origem nao e ela.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DesbloqueioDaAlternativa {
+    /// O alvo usa o chaveiro do SO; a senha do cofre proprio nao se aplica.
+    NaoSeAplica,
+    /// A senha nao abre o arquivo existente; o arquivo ficou intacto.
+    SenhaIncorreta,
+    /// O arquivo existe mas nao e um cofre legivel; nada foi escrito.
+    ArquivoIlegivel,
+}
+
+/// Cofre escolhido para o alvo, com a origem explícita.
+///
+/// A fabrica nunca devolve "sem cofre" quando ha alternativa possivel:
+/// quando o SO nao oferece chaveiro, o produto entrega
+/// [`CofreArquivo`](crate::cofre_arquivo::CofreArquivo) — criptografado e
+/// bloqueado ate a senha — em vez de cair para texto aberto ou `.env`.
+pub enum CofreDoAlvo {
+    /// Chaveiro do sistema operacional.
+    Servico(Box<dyn Cofre>),
+    /// Alternativa criptografada propria, bloqueada ate a senha.
+    Alternativa(CofreArquivo),
+}
+
+impl CofreDoAlvo {
+    /// Origem escolhida, para a tela decidir o fluxo.
+    pub fn origem(&self) -> OrigemCofre {
+        match self {
+            CofreDoAlvo::Servico(_) => OrigemCofre::Servico,
+            CofreDoAlvo::Alternativa(_) => OrigemCofre::AlternativaPropria,
+        }
+    }
+
+    /// Cofre escolhido, para leitura e diagnostico.
+    pub fn cofre(&self) -> &dyn Cofre {
+        match self {
+            CofreDoAlvo::Servico(cofre) => cofre.as_ref(),
+            CofreDoAlvo::Alternativa(cofre) => cofre,
+        }
+    }
+
+    /// Cofre escolhido, para gravar, revogar, backup e migracao.
+    pub fn cofre_mut(&mut self) -> &mut dyn Cofre {
+        match self {
+            CofreDoAlvo::Servico(cofre) => cofre.as_mut(),
+            CofreDoAlvo::Alternativa(cofre) => cofre,
+        }
+    }
+
+    /// Abre a alternativa criptografada com a senha do usuario.
+    ///
+    /// No chaveiro do SO a senha nao se aplica e nada e alterado. Na
+    /// alternativa, senha errada e arquivo ilegivel devolvem recusa sem
+    /// escrita — o cofre ja aberto neste processo nao e descartado.
+    pub fn desbloquear_com_senha(&mut self, senha: &str) -> Result<(), DesbloqueioDaAlternativa> {
+        match self {
+            CofreDoAlvo::Servico(_) => Err(DesbloqueioDaAlternativa::NaoSeAplica),
+            CofreDoAlvo::Alternativa(cofre) => {
+                cofre.desbloquear(senha).map_err(|erro| match erro {
+                    ErroDesbloqueio::SenhaIncorreta => DesbloqueioDaAlternativa::SenhaIncorreta,
+                    ErroDesbloqueio::ArquivoIlegivel => DesbloqueioDaAlternativa::ArquivoIlegivel,
+                })
+            }
+        }
+    }
+}
+
+/// Monta o cofre do alvo a partir de um conector de transporte e do caminho da
+/// alternativa criptografada.
+///
+/// Chaveiro do SO disponivel -> [`CofreDoAlvo::Servico`]; sem backend ->
+/// [`CofreDoAlvo::Alternativa`] bloqueada no caminho dado (nada e criado antes
+/// do desbloqueio). Nao existe caminho para texto aberto.
+pub fn cofre_do_alvo_com(
+    conector: impl FnOnce() -> Option<Box<dyn Transporte>>,
+    caminho_alternativa: impl Into<PathBuf>,
+) -> CofreDoAlvo {
+    match conector() {
+        Some(transporte) => CofreDoAlvo::Servico(Box::new(CofreSecretService::novo(transporte))),
+        None => CofreDoAlvo::Alternativa(CofreArquivo::novo(caminho_alternativa.into())),
+    }
+}
+
+/// Cofre do alvo no alvo atual, com a alternativa criptografada em
+/// `caminho_alternativa` quando o SO nao oferece chaveiro.
+pub fn cofre_do_alvo(caminho_alternativa: impl Into<PathBuf>) -> CofreDoAlvo {
+    cofre_do_alvo_com(conectar_transporte, caminho_alternativa)
 }
 
 #[cfg(any(target_os = "windows", test))]
