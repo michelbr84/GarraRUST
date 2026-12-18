@@ -192,11 +192,25 @@ impl CredentialVault {
         }
     }
 
+    /// Nome do cofre substituído que fica guardado ao lado (#2087 S04).
+    pub fn caminho_preservado(path: &Path) -> PathBuf {
+        let mut nome = path.as_os_str().to_os_string();
+        nome.push(".pre-restore");
+        PathBuf::from(nome)
+    }
+
     /// Restaura o cofre a partir de `backup` (#2087 S04).
     ///
     /// A cópia é aberta **antes** de qualquer escrita: um backup que não
     /// decifra com `passphrase` deixa o cofre atual intacto. Só então o
     /// conteúdo é trocado atomicamente sobre `path`.
+    ///
+    /// O cofre que será substituído é preservado byte a byte em
+    /// [`Self::caminho_preservado`] antes da troca: restaurar um backup antigo
+    /// não descarta, sem caminho de volta, uma credencial gravada depois dele.
+    /// A preservação acontece sem decifrar (o cofre atual pode ter outra
+    /// passphrase) e sem tocar em `path` se ela falhar — a troca é a última
+    /// operação.
     pub fn restore(backup: &Path, path: &Path, passphrase: &str) -> Result<Self, CredentialError> {
         let mut verificado = Self::open(backup, passphrase)?;
         let conteudo = std::fs::read(backup).map_err(|e| {
@@ -205,6 +219,15 @@ impl CredentialVault {
                 backup.display()
             ))
         })?;
+        if path.exists() {
+            let atual = std::fs::read(path).map_err(|e| {
+                CredentialError::Io(format!(
+                    "failed to read current vault at {} before restore: {e}",
+                    path.display()
+                ))
+            })?;
+            gravar_atomico(&Self::caminho_preservado(path), &atual)?;
+        }
         gravar_atomico(path, &conteudo)?;
         verificado.path = path.to_path_buf();
         Ok(verificado)
@@ -936,6 +959,48 @@ mod tests {
         assert!(erro.is_err(), "o destino não pode ser o cofre em uso");
         let relido = CredentialVault::open(&path, "pass").unwrap();
         assert_eq!(relido.get("OPENAI_API_KEY"), Some("sk-original"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restaurar_preserva_o_cofre_atual_antes_de_substituir() {
+        let dir = temp_vault_dir("restaurar-preserva");
+        let path = dir.join("vault.json");
+        let destino = dir.join("backup.json");
+
+        let mut vault = CredentialVault::create(&path, "pass").unwrap();
+        vault.set("OPENAI_API_KEY", "sk-antiga");
+        vault.save().unwrap();
+        vault.backup(&destino, "pass").unwrap();
+
+        // Credencial gravada DEPOIS do backup não pode ser descartada sem
+        // deixar caminho de volta: restaurar é uma troca, não uma amputação.
+        vault.set("OPENAI_API_KEY", "sk-nova");
+        vault.save().unwrap();
+
+        CredentialVault::restore(&destino, &path, "pass").unwrap();
+        assert_eq!(
+            CredentialVault::open(&path, "pass")
+                .unwrap()
+                .get("OPENAI_API_KEY"),
+            Some("sk-antiga")
+        );
+
+        let preservado = CredentialVault::open(&CredentialVault::caminho_preservado(&path), "pass")
+            .expect("o cofre substituído fica guardado ao lado");
+        assert_eq!(preservado.get("OPENAI_API_KEY"), Some("sk-nova"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let modo = fs::metadata(CredentialVault::caminho_preservado(&path))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(modo, 0o600, "o cofre preservado continua sendo segredo");
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }
