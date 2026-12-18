@@ -2156,3 +2156,121 @@ test.describe('#2087 — credencial protegida na tela (S04)', () => {
     await expect(page.getByTestId('btn-credenciais-atualizar')).toHaveText('Read credential state');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Plano antes do download (#2085, S02)
+// ---------------------------------------------------------------------------
+
+function vistaPlano(over: Record<string, unknown> = {}) {
+  return {
+    instalado_estimado: true,
+    vista: {
+      passos: [
+        { etapa: 'baixar', elevacao: false, destrutivo: false,
+          download_bytes: 40_000_000, disco_bytes: 40_000_000 },
+        { etapa: 'verificar_artefato', elevacao: false, destrutivo: false,
+          download_bytes: 0, disco_bytes: 0 },
+        { etapa: 'instalar_pacote_nativo', elevacao: true, destrutivo: false,
+          download_bytes: 0, disco_bytes: 120_000_000 },
+      ],
+      download_total: 40_000_000,
+      disco_total: 160_000_000,
+      espaco_necessario: 160_000_000,
+      espaco_disponivel: 2_000_000_000,
+      cabe: true,
+      falta_bytes: 0,
+      requer_elevacao: true,
+      tem_passo_destrutivo: false,
+      ...over,
+    },
+  };
+}
+
+async function comRespostaPlano(page: Page, resposta: unknown) {
+  await instalarTauriFalso(page);
+  await page.addInitScript(
+    (r) => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: { setup_plano_vista: [r] },
+      };
+    },
+    resposta,
+  );
+  await page.goto(PAGE_URL);
+}
+
+test('plano mostra passos, totais e estimativa antes de baixar', async ({ page }) => {
+  await comRespostaPlano(page, vistaPlano());
+  await expect(page.getByTestId('plano')).toBeHidden();
+  await page.getByTestId('btn-plano').click();
+
+  await expect(page.getByTestId('plano')).toBeVisible();
+  const passos = page.getByTestId('plano-passos').locator('li');
+  await expect(passos).toHaveCount(3);
+  await expect(passos.nth(0)).toContainText('Baixar o artefato oficial');
+  await expect(passos.nth(2)).toContainText('pede administrador');
+  await expect(page.getByTestId('plano-totais')).toContainText('Download');
+  await expect(page.getByTestId('plano-totais')).toContainText('pico com backup');
+  // O custo instalado de um pacote e estimativa: a tela precisa dizer isso.
+  await expect(page.getByTestId('plano-estimado')).toBeVisible();
+  await expect(page.getByTestId('plano-espaco')).toContainText('Cabe');
+  await expect(page.getByTestId('plano-falta')).toBeHidden();
+  await expect(page.getByTestId('plano-erro')).toBeHidden();
+  await expect(page.getByTestId('btn-plano')).toBeEnabled();
+
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+  );
+  expect(invokes.filter((i) => i.cmd === 'setup_plano_vista')).toHaveLength(1);
+});
+
+test('plano que nao cabe diz quanto falta em vez de so recusar', async ({ page }) => {
+  await comRespostaPlano(page, vistaPlano({ cabe: false, falta_bytes: 60_000_000 }));
+  await page.getByTestId('btn-plano').click();
+
+  await expect(page.getByTestId('card-plano-espaco')).toHaveClass(/estado-insuficiente/);
+  await expect(page.getByTestId('card-plano-falta')).toBeVisible();
+  await expect(page.getByTestId('plano-falta')).toContainText('Faltam');
+  await expect(page.getByTestId('plano-falta')).toContainText('MB');
+  // Nada de download: o plano e so leitura, e a acao de baixar segue visivel.
+  await expect(page.getByTestId('btn-download-resolver')).toBeVisible();
+});
+
+test('medida AppImage nao aparece rotulada como estimativa', async ({ page }) => {
+  await comRespostaPlano(page, { ...vistaPlano(), instalado_estimado: false });
+  await page.getByTestId('btn-plano').click();
+
+  await expect(page.getByTestId('plano')).toBeVisible();
+  await expect(page.getByTestId('plano-estimado')).toBeHidden();
+});
+
+test('falha ao montar o plano mostra mensagem acionavel e permite nova tentativa', async ({ page }) => {
+  await instalarTauriFalso(page);
+  await page.addInitScript(
+    (fila) => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: { setup_plano_vista: fila },
+      };
+    },
+    [
+      { __rejeitar: 'nao foi possivel medir o espaco livre do destino' },
+      vistaPlano(),
+    ] as unknown[],
+  );
+  await page.goto(PAGE_URL);
+
+  await page.getByTestId('btn-plano').click();
+  await expect(page.getByTestId('plano-erro')).toBeVisible();
+  await expect(page.getByTestId('plano-erro')).toContainText('espaco livre');
+  await expect(page.getByTestId('plano')).toBeHidden();
+  await expect(page.getByTestId('btn-plano')).toBeEnabled();
+
+  await page.getByTestId('btn-plano').click();
+  await expect(page.getByTestId('plano')).toBeVisible();
+  await expect(page.getByTestId('plano-erro')).toBeHidden();
+
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+  );
+  expect(invokes.filter((i) => i.cmd === 'setup_plano_vista')).toHaveLength(2);
+});

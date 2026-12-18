@@ -900,6 +900,107 @@
     texto($('preparar-erro'), '');
   }
 
+  // ---- Plano antes do download (#2085, S02) -------------------------------
+  // A tela não calcula custo nenhum: exibe os passos, os totais e o veredito
+  // de espaço que o core devolveu em `setup_plano_vista`. Quando não cabe, a
+  // tela diz quanto falta em vez de só recusar; estimativa aparece como
+  // estimativa, nunca como medida.
+
+  let ultimoPlano = null;
+
+  function rotuloPasso(etapa) {
+    switch (etapa) {
+      case 'remover_anterior':
+        return t('passo_remover_anterior');
+      case 'baixar':
+        return t('passo_baixar');
+      case 'verificar_artefato':
+        return t('passo_verificar_artefato');
+      case 'instalar_pacote_nativo':
+        return t('passo_instalar_pacote_nativo');
+      case 'substituir_binario':
+        return t('passo_substituir_binario');
+      case 'criar_atalho':
+        return t('passo_criar_atalho');
+      default:
+        // Etapa nova do core aparece pelo nome estável, nunca some da lista.
+        return String(etapa);
+    }
+  }
+
+  function limparPlano() {
+    mostrar($('plano'), false);
+    mostrar($('plano-erro'), false);
+    texto($('plano-erro'), '');
+    mostrar($('plano-estimado'), false);
+    mostrar($('card-plano-falta'), false);
+  }
+
+  function pintarPlano(resultado) {
+    const vista = (resultado && resultado.vista) || {};
+    const passos = Array.isArray(vista.passos) ? vista.passos : [];
+    const lista = $('plano-passos');
+    lista.textContent = '';
+    for (const passo of passos) {
+      const li = document.createElement('li');
+      li.setAttribute('data-passo', passo.etapa);
+      let rotulo = rotuloPasso(passo.etapa);
+      if (passo.elevacao) rotulo += ' · ' + t('plano_passo_eleva');
+      if (passo.destrutivo) rotulo += ' · ' + t('plano_passo_destrutivo');
+      const custo = t('plano_passo_custo', {
+        download: bytes(passo.download_bytes),
+        disco: bytes(passo.disco_bytes),
+      });
+      li.textContent = rotulo + ' — ' + custo;
+      lista.appendChild(li);
+    }
+
+    texto(
+      $('plano-totais'),
+      t('plano_totais_texto', {
+        download: bytes(vista.download_total),
+        disco: bytes(vista.disco_total),
+        pico: bytes(vista.espaco_necessario),
+      }),
+    );
+    mostrar($('plano-estimado'), Boolean(resultado && resultado.instalado_estimado));
+
+    texto(
+      $('plano-espaco'),
+      vista.cabe
+        ? t('plano_cabe', { disponivel: bytes(vista.espaco_disponivel) })
+        : t('plano_nao_cabe', { disponivel: bytes(vista.espaco_disponivel) }),
+    );
+    $('card-plano-espaco').classList.toggle('estado-insuficiente', !vista.cabe);
+    if (!vista.cabe) {
+      texto($('plano-falta'), t('plano_falta_texto', { falta: bytes(vista.falta_bytes) }));
+      mostrar($('card-plano-falta'), true);
+    } else {
+      mostrar($('card-plano-falta'), false);
+    }
+    mostrar($('plano'), true);
+  }
+
+  async function conferirPlano() {
+    const botao = $('btn-plano');
+    limparPlano();
+    ultimoPlano = null;
+    botao.disabled = true;
+    mostrar($('plano-status'), true);
+    try {
+      const invoke = ponte();
+      const resultado = await invoke('setup_plano_vista');
+      ultimoPlano = resultado || {};
+      pintarPlano(ultimoPlano);
+    } catch (erro) {
+      texto($('plano-erro'), t('erro_plano', { msg: mensagem(erro) }));
+      mostrar($('plano-erro'), true);
+    } finally {
+      mostrar($('plano-status'), false);
+      botao.disabled = false;
+    }
+  }
+
   async function preparar() {
     const botao = $('btn-preparar');
     const status = $('preparar-status');
@@ -1607,6 +1708,7 @@
     $('setup-idioma').addEventListener('change', aoEscolherIdioma);
     $('btn-verificar').addEventListener('click', verificar);
     $('btn-preparar').addEventListener('click', preparar);
+    $('btn-plano').addEventListener('click', conferirPlano);
     $('btn-canais-resumo').addEventListener('click', resumoDosCanais);
     $('btn-canais-telegram-verificar').addEventListener('click', verificarBotDoTelegram);
     $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);

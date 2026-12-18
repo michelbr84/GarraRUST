@@ -24,6 +24,7 @@ use tauri_plugin_shell::ShellExt;
 
 use garraia_config::ConfigLoader;
 use garraia_desktop_core::cofre_servico;
+use garraia_desktop_core::instalacao::Origem;
 use garraia_desktop_core::instalacao::aplicacao::Acao;
 use garraia_desktop_core::instalacao::artefato;
 use garraia_desktop_core::instalacao::canais;
@@ -31,6 +32,7 @@ use garraia_desktop_core::instalacao::canais_pareamento;
 use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa};
 use garraia_desktop_core::instalacao::canais_vista::{EstadoDaAssociacao, estado_da_associacao};
 use garraia_desktop_core::instalacao::credenciais_vista;
+use garraia_desktop_core::instalacao::destino;
 use garraia_desktop_core::instalacao::download_casca::{
     self, ErroDownloadVista, ProgressoDownload, VistaDownload,
 };
@@ -43,6 +45,9 @@ use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
 use garraia_desktop_core::instalacao::passo_elevacao;
 use garraia_desktop_core::instalacao::passo_execucao::{self, Executado};
+use garraia_desktop_core::instalacao::passo_instalacao;
+use garraia_desktop_core::instalacao::plano;
+use garraia_desktop_core::instalacao::plano_vista;
 use garraia_desktop_core::instalacao::preparo::RegistroPreparos;
 use garraia_desktop_core::instalacao::provedor_online;
 use garraia_desktop_core::instalacao::provedor_prova;
@@ -50,6 +55,7 @@ use garraia_desktop_core::instalacao::provedor_requisicao;
 use garraia_desktop_core::instalacao::resolver::{
     self, DownloadDaTela, FonteRelease, PedidoOficial,
 };
+use garraia_desktop_core::instalacao::sonda;
 use garraia_desktop_core::instalacao::sonda_host::{HostReal, LeitorHost, RaizesHost, sondar};
 use garraia_desktop_core::instalacao::trava;
 use garraia_desktop_core::instalacao::{nuvem_fluxo, nuvem_login};
@@ -377,6 +383,102 @@ pub async fn setup_verificar_computador() -> Result<Diagnostico, String> {
         Ok(Err(e)) => Err(format!("sondar o host: {e}")),
         Err(_) => Ok(diagnostico_sem_sonda()),
     }
+}
+
+// ── Vista do plano (#2085, S02) ─────────────────────────────────────────────
+
+/// Vista pronta para a tela: o plano concreto mais a marca de estimativa.
+///
+/// `instalado_estimado` não entra no core porque é informação de exibição: o
+/// manifesto publica só o tamanho comprimido, então a tela precisa dizer que o
+/// custo instalado é estimativa em vez de mostrá-lo como medida.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct VistaDaTela {
+    pub vista: garraia_desktop_core::instalacao::plano_vista::VistaDoPlano,
+    pub instalado_estimado: bool,
+}
+
+/// Monta o plano concreto da instalação/atualização para a tela exibir antes
+/// do download (#2085, S02).
+///
+/// Tudo sai do core: a origem instalada é a mesma classificação do pré-voo
+/// (sonda que falha vira `None`, nunca "instalação direta" por omissão), a
+/// nova vem do asset que o resolver devolveu, os diretórios são os escolhidos
+/// e o pico inclui os dados em uso quando é atualização. Espaço livre que não
+/// pôde ser medido é erro, não zero — "não medido" não pode virar "não cabe".
+#[tauri::command]
+pub fn setup_plano_vista() -> Result<VistaDaTela, String> {
+    let pedido = com_pedido(|p| p.clone())
+        .ok_or_else(|| "resolva o artefato oficial antes de conferir o plano".to_string())?;
+    let dir = dir_do_produto();
+    let escolhas = escolhas_ler_em(&dir)?.ok_or_else(|| {
+        "as escolhas de destino ainda não foram gravadas; grave-as e tente de novo".to_string()
+    })?;
+
+    let plataforma = garraia_desktop_core::locate::Platform::current();
+    let exe = std::env::current_exe().map_err(|e| format!("executavel atual: {e}"))?;
+    let instalada = sonda::dicas_do_sistema(plataforma, &exe, "garraia")
+        .ok()
+        .map(|dicas| garraia_desktop_core::instalacao::classificar(plataforma, &exe, &dicas))
+        .filter(|o| *o != Origem::Desconhecida);
+
+    let nova = passo_instalacao::origem_do_asset(&pedido.asset)
+        .map_err(|e| format!("asset oficial sem origem conhecida: {e}"))?;
+    let custos = plano_vista::tamanhos_do_plano(nova, pedido.total);
+
+    // Programa do sistema = escrita que exige elevação. `decidir` é a regra já
+    // testada do `install.sh`; passamos `raiz = false` porque um Setup rodando
+    // como root é raro e mostrar elevação a mais é conservador — o passo
+    // aprovado nunca é escondido.
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let prefixo = std::env::var_os("PREFIX").map(PathBuf::from);
+    let local_bin_no_path = home
+        .as_ref()
+        .and_then(|h| std::env::var_os("PATH").map(|p| (h.clone(), p)))
+        .map(|(h, p)| std::env::split_paths(&p).any(|d| d == h.join(".local/bin")))
+        .unwrap_or(false);
+    let pedido_programa = nova
+        .gerenciador()
+        .is_none()
+        .then(|| escolhas.destino.programa.clone());
+    let destino = destino::decidir(
+        nova,
+        plataforma,
+        pedido_programa.as_deref(),
+        home.as_deref(),
+        prefixo.as_deref(),
+        local_bin_no_path,
+        false,
+    )
+    .map_err(|e| format!("destino do programa: {e}"))?;
+    let programa_do_sistema = match destino {
+        destino::Destino::DoGerenciador(_) => true,
+        destino::Destino::Direto { elevacao, .. } => elevacao,
+    };
+
+    let plano = plano::planejar(plano::EntradaPlano {
+        instalada,
+        nova,
+        dirs: plano::Diretorios::de_escolhas(&escolhas.destino),
+        programa_do_sistema,
+        tamanhos: custos.tamanhos,
+    })
+    .map_err(|e| format!("plano da instalacao: {e}"))?;
+
+    let leitor = HostReal::do_sistema(dir.clone());
+    let disponivel = leitor
+        .disco_livre_bytes(&escolhas.destino.programa)
+        .ok_or_else(|| "nao foi possivel medir o espaco livre do destino".to_string())?;
+    let dados = if instalada.is_some() {
+        plano_vista::dados_em_uso(&escolhas.destino.dados)
+    } else {
+        0
+    };
+
+    Ok(VistaDaTela {
+        vista: plano_vista::vista(&plano, disponivel, dados),
+        instalado_estimado: custos.instalado_estimado,
+    })
 }
 
 // ── Download do artefato (#2085, S02) ───────────────────────────────────────

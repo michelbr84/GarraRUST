@@ -119,6 +119,42 @@ pub fn tamanhos_do_plano(nova: Origem, download: u64) -> TamanhosDoPlano {
     }
 }
 
+/// Tamanho dos dados do usuário que um backup precisa copiar antes da troca.
+///
+/// Numa atualização, o pico de disco soma os dados em uso porque a cópia de
+/// backup coexiste com o original durante a troca. Medir **de menos** aqui
+/// aprovaria uma atualização que estoura o disco no meio; por isso só entram
+/// arquivos regulares: symlink não é copiado pelo backup e contá-lo inflaria o
+/// pico com bytes que nunca serão gravados. Raiz ausente ou ilegível devolve
+/// zero — numa instalação limpa não há dados a preservar —, e a soma satura em
+/// vez de estourar.
+pub fn dados_em_uso(raiz: &std::path::Path) -> u64 {
+    fn somar(dir: &std::path::Path, total: &mut u64) {
+        let Ok(entradas) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entrada in entradas.flatten() {
+            let Ok(tipo) = entrada.file_type() else {
+                continue;
+            };
+            let caminho = entrada.path();
+            if tipo.is_dir() {
+                somar(&caminho, total);
+            } else if tipo.is_file() {
+                // Metadado do symlink, nunca do alvo: `file_type` já separa
+                // link de arquivo regular, então este ramo é só regular.
+                if let Ok(meta) = entrada.metadata() {
+                    *total = total.saturating_add(meta.len());
+                }
+            }
+        }
+    }
+
+    let mut total = 0u64;
+    somar(raiz, &mut total);
+    total
+}
+
 /// Monta a vista do plano para o espaço livre e os dados em uso informados.
 ///
 /// `dados_em_uso` é o tamanho dos dados/configuração do usuário que uma

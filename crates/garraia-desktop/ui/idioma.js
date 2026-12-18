@@ -71,6 +71,37 @@
     btn_preparar: 'Preparar atualização',
     preparo_resumo_ok: 'Pronto: a atualização não vai pedir {itens} de novo.',
     preparo_resumo_nada: 'A atualização já estava preparada; nada mudou desde a última leitura.',
+
+    plano_titulo: 'Plano antes do download',
+    plano_intro:
+      'O plano mostra cada passo, o download e o espaço em disco — incluindo ' +
+      'a cópia de backup numa atualização — antes de qualquer byte ser baixado.',
+    btn_plano: 'Conferir o plano',
+    plano_status: 'Montando o plano da instalação…',
+    plano_passos: 'Passos na ordem',
+    plano_totais: 'Download e disco',
+    plano_estimado:
+      'O custo instalado é uma estimativa para cima: o manifesto publica só o ' +
+      'tamanho comprimido do arquivo.',
+    plano_espaco: 'Espaço em disco',
+    plano_falta_rotulo: 'Falta espaço',
+    plano_cabe: 'Cabe: {disponivel} livres no destino.',
+    plano_nao_cabe: 'Não cabe nos {disponivel} livres do destino.',
+    plano_falta_texto: 'Faltam {falta}. Libere esse espaço antes de baixar.',
+    plano_totais_texto:
+      'Download {download}; disco {disco}; pico com backup {pico}.',
+    plano_passo_custo: 'download {download}, disco {disco}',
+    plano_passo_eleva: 'pede administrador',
+    plano_passo_destrutivo: 'remove o que existe',
+    erro_plano:
+      'Não foi possível montar o plano: {msg}. Nada foi baixado; confira o ' +
+      'destino e tente de novo.',
+    passo_remover_anterior: 'Remover a instalação anterior',
+    passo_baixar: 'Baixar o artefato oficial',
+    passo_verificar_artefato: 'Conferir checksum e assinatura',
+    passo_instalar_pacote_nativo: 'Instalar o pacote nativo',
+    passo_substituir_binario: 'Copiar o binário para o destino',
+    passo_criar_atalho: 'Criar o atalho',
     erro_preparar:
       'Não foi possível preparar a atualização: {msg}. Tente de novo; se continuar, ' +
       'use o Garra da linha de comando.',
@@ -324,6 +355,37 @@
     btn_preparar: 'Prepare update',
     preparo_resumo_ok: 'Ready: the update will not ask for {itens} again.',
     preparo_resumo_nada: 'The update was already prepared; nothing changed since the last read.',
+
+    plano_titulo: 'Plan before the download',
+    plano_intro:
+      'The plan shows each step, the download and the disk space — including ' +
+      'the backup copy on an update — before any byte is downloaded.',
+    btn_plano: 'Check the plan',
+    plano_status: 'Building the installation plan…',
+    plano_passos: 'Steps in order',
+    plano_totais: 'Download and disk',
+    plano_estimado:
+      'The installed cost is an upper estimate: the manifest publishes only ' +
+      'the compressed size of the file.',
+    plano_espaco: 'Disk space',
+    plano_falta_rotulo: 'Not enough space',
+    plano_cabe: 'Fits: {disponivel} free at the destination.',
+    plano_nao_cabe: 'Does not fit in the {disponivel} free at the destination.',
+    plano_falta_texto: 'Missing {falta}. Free that space before downloading.',
+    plano_totais_texto:
+      'Download {download}; disk {disco}; peak with backup {pico}.',
+    plano_passo_custo: 'download {download}, disk {disco}',
+    plano_passo_eleva: 'needs administrator',
+    plano_passo_destrutivo: 'removes what exists',
+    erro_plano:
+      'The plan could not be built: {msg}. Nothing was downloaded; check the ' +
+      'destination and try again.',
+    passo_remover_anterior: 'Remove the previous installation',
+    passo_baixar: 'Download the official artifact',
+    passo_verificar_artefato: 'Verify checksum and signature',
+    passo_instalar_pacote_nativo: 'Install the native package',
+    passo_substituir_binario: 'Copy the binary to the destination',
+    passo_criar_atalho: 'Create the shortcut',
     erro_preparar:
       'The update could not be prepared: {msg}. Try again; if it persists, ' +
       'use Garra from the command line.',
@@ -577,6 +639,37 @@
     btn_preparar: 'Preparar actualización',
     preparo_resumo_ok: 'Listo: la actualización no volverá a pedir {itens}.',
     preparo_resumo_nada: 'La actualización ya estaba preparada; nada cambió desde la última lectura.',
+
+    plano_titulo: 'Plan antes de la descarga',
+    plano_intro:
+      'El plan muestra cada paso, la descarga y el espacio en disco — incluida ' +
+      'la copia de respaldo en una actualización — antes de descargar un byte.',
+    btn_plano: 'Revisar el plan',
+    plano_status: 'Armando el plan de instalación…',
+    plano_passos: 'Pasos en orden',
+    plano_totais: 'Descarga y disco',
+    plano_estimado:
+      'El costo instalado es una estimación por arriba: el manifiesto publica ' +
+      'solo el tamaño comprimido del archivo.',
+    plano_espaco: 'Espacio en disco',
+    plano_falta_rotulo: 'Falta espacio',
+    plano_cabe: 'Cabe: {disponivel} libres en el destino.',
+    plano_nao_cabe: 'No cabe en los {disponivel} libres del destino.',
+    plano_falta_texto: 'Faltan {falta}. Libere ese espacio antes de descargar.',
+    plano_totais_texto:
+      'Descarga {download}; disco {disco}; pico con respaldo {pico}.',
+    plano_passo_custo: 'descarga {download}, disco {disco}',
+    plano_passo_eleva: 'pide administrador',
+    plano_passo_destrutivo: 'elimina lo existente',
+    erro_plano:
+      'No fue posible armar el plan: {msg}. Nada se descargó; revise el ' +
+      'destino e intente de nuevo.',
+    passo_remover_anterior: 'Quitar la instalación anterior',
+    passo_baixar: 'Descargar el artefacto oficial',
+    passo_verificar_artefato: 'Verificar checksum y firma',
+    passo_instalar_pacote_nativo: 'Instalar el paquete nativo',
+    passo_substituir_binario: 'Copiar el binario al destino',
+    passo_criar_atalho: 'Crear el acceso directo',
     erro_preparar:
       'No fue posible preparar la actualización: {msg}. Inténtalo de nuevo; si persiste, ' +
       'usa Garra desde la línea de comandos.',
@@ -830,6 +923,37 @@
     btn_preparar: 'Préparer la mise à jour',
     preparo_resumo_ok: 'Prêt : la mise à jour ne redemandera pas {itens}.',
     preparo_resumo_nada: 'La mise à jour était déjà préparée ; rien n’a changé depuis la dernière lecture.',
+
+    plano_titulo: 'Plan avant le téléchargement',
+    plano_intro:
+      'Le plan montre chaque étape, le téléchargement et l’espace disque — y ' +
+      'compris la copie de sauvegarde lors d’une mise à jour — avant tout octet.',
+    btn_plano: 'Vérifier le plan',
+    plano_status: 'Préparation du plan d’installation…',
+    plano_passos: 'Étapes dans l’ordre',
+    plano_totais: 'Téléchargement et disque',
+    plano_estimado:
+      'Le coût installé est une estimation haute : le manifeste ne publie que ' +
+      'la taille compressée du fichier.',
+    plano_espaco: 'Espace disque',
+    plano_falta_rotulo: 'Espace insuffisant',
+    plano_cabe: 'Tient : {disponivel} libres à la destination.',
+    plano_nao_cabe: 'Ne tient pas dans les {disponivel} libres de la destination.',
+    plano_falta_texto: 'Il manque {falta}. Libérez cet espace avant de télécharger.',
+    plano_totais_texto:
+      'Téléchargement {download} ; disque {disco} ; pic avec sauvegarde {pico}.',
+    plano_passo_custo: 'téléchargement {download}, disque {disco}',
+    plano_passo_eleva: 'demande un administrateur',
+    plano_passo_destrutivo: 'supprime l’existant',
+    erro_plano:
+      'Impossible de construire le plan : {msg}. Rien n’a été téléchargé ; ' +
+      'vérifiez la destination et réessayez.',
+    passo_remover_anterior: 'Supprimer l’installation précédente',
+    passo_baixar: 'Télécharger l’artefact officiel',
+    passo_verificar_artefato: 'Vérifier le checksum et la signature',
+    passo_instalar_pacote_nativo: 'Installer le paquet natif',
+    passo_substituir_binario: 'Copier le binaire vers la destination',
+    passo_criar_atalho: 'Créer le raccourci',
     erro_preparar:
       'Impossible de préparer la mise à jour : {msg}. Réessayez ; si le problème persiste, ' +
       'utilisez Garra en ligne de commande.',

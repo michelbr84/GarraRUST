@@ -216,6 +216,43 @@
       Preparar atualização
     </button>
 
+    <h2 data-i18n="plano_titulo">Plano antes do download</h2>
+    <p data-i18n="plano_intro">
+      O plano mostra cada passo, o download e o espaço em disco — incluindo a
+      cópia de backup numa atualização — antes de qualquer byte ser baixado.
+    </p>
+
+    <button class="btn-primario" id="btn-plano" data-testid="btn-plano" data-i18n="btn_plano">
+      Conferir o plano
+    </button>
+
+    <div class="status hidden" id="plano-status" data-testid="plano-status" role="status">
+      <span data-i18n="plano_status">Montando o plano da instalação…</span>
+    </div>
+
+    <div class="cards hidden" id="plano" data-testid="plano" aria-live="polite">
+      <div class="card">
+        <span class="rotulo" data-i18n="plano_passos">Passos na ordem</span>
+        <ul class="herdadas" id="plano-passos" data-testid="plano-passos"></ul>
+      </div>
+      <div class="card">
+        <span class="rotulo" data-i18n="plano_totais">Download e disco</span>
+        <span class="detalhe" id="plano-totais" data-testid="plano-totais"></span>
+        <span class="detalhe hidden" id="plano-estimado" data-testid="plano-estimado"
+              data-i18n="plano_estimado"></span>
+      </div>
+      <div class="card" id="card-plano-espaco" data-testid="card-plano-espaco">
+        <span class="rotulo" data-i18n="plano_espaco">Espaço em disco</span>
+        <span class="detalhe" id="plano-espaco" data-testid="plano-espaco"></span>
+      </div>
+      <div class="card hidden" id="card-plano-falta" data-testid="card-plano-falta">
+        <span class="rotulo" data-i18n="plano_falta_rotulo">Falta espaço</span>
+        <span class="detalhe" id="plano-falta" data-testid="plano-falta"></span>
+      </div>
+    </div>
+
+    <div class="erro hidden" id="plano-erro" data-testid="plano-erro" role="alert"></div>
+
     <h2 data-i18n="dl_titulo">Baixar e instalar</h2>
     <p data-i18n="dl_intro">
       O download pode ser retomado e cancelado; o que já veio fica guardado

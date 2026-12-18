@@ -188,3 +188,52 @@ fn estimativa_satura_em_vez_de_estourar() {
     assert_eq!(custos.tamanhos.download, u64::MAX);
     assert_eq!(custos.tamanhos.instalado, u64::MAX);
 }
+
+// ---------------------------------------------------------------------------
+// Dados em uso que o backup da atualização precisa copiar (#2085, S02)
+// ---------------------------------------------------------------------------
+
+/// Raiz isolada por teste, sem depender de caminho fixo entre execuções.
+fn raiz_isolada(nome: &str) -> PathBuf {
+    let raiz =
+        std::env::temp_dir().join(format!("garraia-plano-vista-{nome}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&raiz);
+    std::fs::create_dir_all(&raiz).expect("criar raiz do teste");
+    raiz
+}
+
+#[test]
+fn dados_em_uso_soma_arquivos_numa_arvore() {
+    let raiz = raiz_isolada("soma");
+    std::fs::write(raiz.join("banco.db"), vec![0u8; 1_000]).expect("arquivo 1");
+    let sub = raiz.join("sessoes");
+    std::fs::create_dir_all(&sub).expect("criar subdir");
+    std::fs::write(sub.join("sessao.json"), vec![0u8; 2_500]).expect("arquivo 2");
+    std::fs::write(sub.join("config.toml"), vec![0u8; 500]).expect("arquivo 3");
+
+    assert_eq!(super::plano_vista::dados_em_uso(&raiz), 4_000);
+}
+
+#[test]
+fn dados_em_uso_de_raiz_ausente_e_zero_sem_prometer() {
+    let raiz = raiz_isolada("ausente").join("nao-existe");
+    assert_eq!(super::plano_vista::dados_em_uso(&raiz), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn dados_em_uso_nao_segue_symlink_que_sairia_da_raiz() {
+    let raiz = raiz_isolada("symlink");
+    let fora = raiz.join("fora");
+    std::fs::create_dir_all(&fora).expect("criar pasta de fora");
+    std::fs::write(fora.join("grande.bin"), vec![0u8; 10_000]).expect("arquivo grande");
+    let dados = raiz.join("dados");
+    std::fs::create_dir_all(&dados).expect("criar dados");
+    std::fs::write(dados.join("pequeno.bin"), vec![0u8; 300]).expect("arquivo pequeno");
+    std::os::unix::fs::symlink(fora.join("grande.bin"), dados.join("atalho.bin"))
+        .expect("criar symlink");
+
+    // Só o arquivo regular conta: o symlink não é copiado pelo backup e
+    // contá-lo inflaria o pico com bytes que não serão gravados.
+    assert_eq!(super::plano_vista::dados_em_uso(&dados), 300);
+}
