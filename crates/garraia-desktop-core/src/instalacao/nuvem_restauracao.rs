@@ -20,6 +20,7 @@
 
 use super::nuvem::{Autorizacao, CONTRATO, Conexao, ErroNuvem, Estado};
 use super::nuvem_persistencia::{self, ErroSessao, EstadoSessao};
+use super::nuvem_sessao::Sessao;
 use super::nuvem_vista::Vista;
 use crate::credenciais::Cofre;
 
@@ -69,5 +70,87 @@ pub fn restaurar(cofre: &dyn Cofre, agora: u64) -> Result<Restaurada, ErroSessao
                 conexao: Some(conexao),
             })
         }
+    }
+}
+
+/// Restauração do boot da casca: **uma leitura do cofre por processo**.
+///
+/// [`restaurar`] é a leitura pura. Falta a decisão de *quando* ela roda: a
+/// tela do Setup consulta o estado Cloud ao abrir e de novo depois de cada
+/// gesto, e cada consulta que relesse o cofre poderia adotar uma cópia velha
+/// por cima de uma sessão viva (inclusive no meio de um login).
+///
+/// Regras desta porta:
+///
+/// - sessão em memória com conexão/pedido ([`Sessao::tem_conexao`]) → o cofre
+///   **não é lido**: a sessão viva vence, e o boot fica marcado como feito;
+/// - primeira consulta sem sessão viva → [`restaurar`] uma vez e, quando há
+///   conexão, [`Sessao::adotar`] (a guarda de conta/instância continua valendo);
+/// - erro do cofre **não** marca a tentativa: depois de desbloquear o chaveiro,
+///   a próxima consulta tenta de novo em vez de ficar "desconectado" até
+///   reiniciar o aplicativo;
+/// - consultas seguintes devolvem a vista guardada (ou a da sessão, se ela
+///   mudou) — `Expirada`/`Incompativel` não viram `Desconectado` na segunda
+///   leitura da tela.
+///
+/// Somente leitura do cofre: nada aqui grava, apaga ou renova.
+#[derive(Debug, Default)]
+pub struct RestauracaoDoBoot {
+    /// O cofre já foi lido (ou a sessão viva já dispensou a leitura)?
+    tentada: bool,
+    /// Vista da restauração, para as consultas seguintes enquanto a sessão
+    /// não tiver estado próprio para mostrar.
+    vista: Option<Vista>,
+}
+
+impl RestauracaoDoBoot {
+    pub fn nova() -> Self {
+        Self::default()
+    }
+
+    /// Vista do estado Cloud para a tela, restaurando no máximo uma vez.
+    ///
+    /// A vista devolvida é sempre a que a tela desenha: a da adoção quando a
+    /// conexão foi restaurada (sucesso ou recusa da guarda), a da restauração
+    /// quando não havia conexão, e a da sessão viva nas consultas seguintes.
+    pub fn vista(
+        &mut self,
+        sessao: &mut Sessao,
+        cofre: &dyn Cofre,
+        agora: u64,
+    ) -> Result<Vista, ErroSessao> {
+        if self.tentada {
+            return Ok(self.da_sessao(sessao));
+        }
+        if sessao.tem_conexao() {
+            // Login já começou (ou sessão já foi adotada) antes desta consulta:
+            // ler o cofre aqui adotaria uma cópia por cima do estado vivo.
+            self.tentada = true;
+            self.vista = Some(sessao.vista());
+            return Ok(sessao.vista());
+        }
+        // `?`: erro do cofre não marca a tentativa — desbloquear e consultar de
+        // novo restaura, sem exigir reinício do aplicativo.
+        let restaurada = restaurar(cofre, agora)?;
+        let vista = match restaurada.conexao {
+            Some(conexao) => match sessao.adotar(conexao) {
+                Ok(vista) | Err(vista) => vista,
+            },
+            None => restaurada.vista,
+        };
+        self.tentada = true;
+        self.vista = Some(vista.clone());
+        Ok(vista)
+    }
+
+    /// Estado a desenhar depois da restauração: sessão com conexão manda;
+    /// sem ela, vale a vista guardada (nunca um "desconectado" inventado).
+    fn da_sessao(&self, sessao: &Sessao) -> Vista {
+        if sessao.tem_conexao() {
+            return sessao.vista();
+        }
+        self.vista
+            .clone()
+            .unwrap_or_else(|| Vista::de(Estado::Desconectado, None))
     }
 }
