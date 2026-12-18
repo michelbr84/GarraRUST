@@ -980,10 +980,66 @@ pub fn setup_nuvem_estado() -> Vista {
 /// atravessa a IPC: a vista não tem campo para o valor.
 #[tauri::command]
 pub fn setup_credenciais_estado() -> credenciais_vista::Vista {
-    let cofre = cofre_servico::cofre_do_sistema();
-    // `as_ref()`: `Box<dyn Cofre>` não implementa `Cofre`, e a coerção
-    // `&Box<dyn Cofre>` → `&dyn Cofre` não é automática (E0277 no CI).
-    credenciais_vista::vista_da_sessao(cofre.as_ref(), agora_segundos())
+    com_cofre_do_alvo(|alvo| {
+        credenciais_vista::vista_da_sessao_com(
+            alvo.cofre(),
+            alvo.origem() == cofre_servico::OrigemCofre::AlternativaPropria,
+            agora_segundos(),
+        )
+    })
+}
+
+/// Cofre do alvo, um por processo (#2087, S04-j).
+///
+/// A fábrica (`cofre_servico::cofre_do_alvo`) escolhe entre o chaveiro do SO e
+/// a alternativa criptografada própria; sem chaveiro, o alvo nasce com o
+/// `CofreArquivo` **bloqueado** — nunca texto aberto nem `.env`. Guardar o alvo
+/// (e não o cofre solto) preserva a origem para a tela e mantém a alternativa
+/// aberta entre comandos, sem reler a senha a cada consulta.
+static COFRE_DO_ALVO: std::sync::Mutex<Option<cofre_servico::CofreDoAlvo>> =
+    std::sync::Mutex::new(None);
+
+/// Envenenar o mutex não pode derrubar a tela: o pior caso é reconstruir o
+/// alvo (a alternativa voltaria bloqueada, nunca aberta por engano).
+fn com_cofre_do_alvo<T>(f: impl FnOnce(&mut cofre_servico::CofreDoAlvo) -> T) -> T {
+    let mut guard = COFRE_DO_ALVO.lock().unwrap_or_else(|e| e.into_inner());
+    let alvo = guard.get_or_insert_with(|| {
+        cofre_servico::cofre_do_alvo(dir_do_produto().join("cofre-de-credenciais.bin"))
+    });
+    f(alvo)
+}
+
+/// Abre a alternativa criptografada própria com a senha digitada na tela
+/// (#2087, S04-j).
+///
+/// A senha é **transitória**: entra por argumento, não é gravada, não volta na
+/// vista e é zerada da memória antes do retorno. Só a alternativa aceita senha;
+/// no chaveiro do SO o core responde `nao_se_aplica` sem alterar estado. Senha
+/// errada ou arquivo ilegível recusam com código estável, sem escrita e sem
+/// descartar um cofre já aberto neste processo.
+#[tauri::command]
+pub fn setup_credenciais_desbloquear(senha: String) -> Result<credenciais_vista::Vista, String> {
+    // `String` do IPC vira vetor zerável: `String::clear` não apaga os bytes,
+    // e a senha não pode ficar na memória até o alocador reaproveitá-la.
+    let mut bytes = senha.into_bytes();
+    let saida = com_cofre_do_alvo(|alvo| {
+        let senha = std::str::from_utf8(&bytes).map_err(|_| "senha_invalida".to_string())?;
+        alvo.desbloquear_com_senha(senha).map_err(|falha| {
+            match falha {
+                cofre_servico::DesbloqueioDaAlternativa::NaoSeAplica => "nao_se_aplica",
+                cofre_servico::DesbloqueioDaAlternativa::SenhaIncorreta => "senha_incorreta",
+                cofre_servico::DesbloqueioDaAlternativa::ArquivoIlegivel => "arquivo_ilegivel",
+            }
+            .to_string()
+        })?;
+        Ok(credenciais_vista::vista_da_sessao_com(
+            alvo.cofre(),
+            alvo.origem() == cofre_servico::OrigemCofre::AlternativaPropria,
+            agora_segundos(),
+        ))
+    });
+    bytes.fill(0);
+    saida
 }
 
 /// Vista dos três diretórios do Setup (#2085, S02) — só leitura.

@@ -133,6 +133,7 @@ fn vista_serializada_nao_tem_campo_de_segredo() {
         [
             "acao",
             "acao_codigo",
+            "alternativa",
             "codigo",
             "coletar_valor",
             "estado",
@@ -142,6 +143,11 @@ fn vista_serializada_nao_tem_campo_de_segredo() {
         .collect()
     );
     assert_eq!(obj["coletar_valor"], serde_json::json!(false));
+    assert_eq!(
+        obj["alternativa"],
+        serde_json::json!(false),
+        "vista sem origem explicita nunca se declara cofre proprio"
+    );
     assert!(obj["mensagem"].is_string());
     // O valor guardado nunca aparece: nenhum campo tem conteudo com cara de
     // segredo (string longa opaca) alem da mensagem de apoio.
@@ -159,7 +165,7 @@ fn vista_serializada_nao_tem_campo_de_segredo() {
 }
 
 use crate::credenciais::{Alvo, Cofre, ErroCofre, Segredo};
-use crate::instalacao::credenciais_vista::vista_da_sessao;
+use crate::instalacao::credenciais_vista::{vista_da_sessao, vista_da_sessao_com};
 
 /// Cofre mínimo: estado fixo e zero ou um valor gravado no alvo da sessão.
 struct CofreFixo {
@@ -232,6 +238,50 @@ fn conteudo_ilegivel_nunca_vira_nao_configurada() {
     assert!(
         v.coletar_valor,
         "cofre disponivel aceita gravar credencial nova"
+    );
+}
+
+#[test]
+fn alternativa_propria_e_marcada_para_a_tela_pedir_a_senha() {
+    // Cofre proprio bloqueado (sem chaveiro no SO): a tela precisa saber que o
+    // desbloqueio e por senha, e nao o dialogo grafico do chaveiro.
+    let cofre = CofreFixo {
+        estado: EstadoCofre::Bloqueado,
+        valor: None,
+    };
+    let v = vista_da_sessao_com(&cofre, true, 10);
+    assert_eq!(v.codigo, "cofre_bloqueado");
+    assert!(
+        v.alternativa,
+        "alternativa propria bloqueada: a tela oferece a senha"
+    );
+    assert!(
+        !v.coletar_valor,
+        "cofre trancado nao aceita valor novo antes de abrir"
+    );
+
+    // O chaveiro do SO nao usa a senha do cofre proprio: marcar `alternativa`
+    // ali ofereceria um campo que nao abre nada.
+    let v = vista_da_sessao_com(&cofre, false, 10);
+    assert!(
+        !v.alternativa,
+        "chaveiro do SO nao pede senha do cofre proprio"
+    );
+    assert_eq!(v.codigo, "cofre_bloqueado");
+}
+
+#[test]
+fn alternativa_aberta_com_credencial_configurada_nao_volta_a_pedir_senha() {
+    let cofre = CofreFixo {
+        estado: EstadoCofre::Disponivel,
+        valor: Some(SESSAO_VALIDA.to_string()),
+    };
+    let v = vista_da_sessao_com(&cofre, true, 10);
+    assert!(v.alternativa);
+    assert_eq!(v.codigo, "credencial_configurada");
+    assert!(
+        !v.coletar_valor,
+        "cofre aberto e credencial valida: nada a coletar"
     );
 }
 

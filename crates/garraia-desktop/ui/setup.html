@@ -543,6 +543,24 @@
     <p class="detalhe hidden" id="credenciais-coletar" data-testid="credenciais-coletar"
        data-i18n="credenciais_coletar_aviso"></p>
 
+    <!-- Alternativa criptografada própria (#2087, S04-j): só aparece quando o
+         core diz que o cofre do alvo é a alternativa e ele está bloqueado. A
+         senha é transitória — o campo é limpo em todo caminho de saída e nunca
+         volta preenchido da vista. -->
+    <div class="campo hidden" id="credenciais-alternativa" data-testid="credenciais-alternativa">
+      <label for="credenciais-senha" data-i18n="credenciais_senha_rotulo">Senha do cofre criptografado</label>
+      <input id="credenciais-senha" data-testid="credenciais-senha" type="password"
+             autocomplete="off" spellcheck="false" />
+      <span class="detalhe" data-i18n="credenciais_senha_ajuda">
+        A senha abre o cofre só neste computador. Ela não é gravada nem enviada a lugar nenhum.
+      </span>
+    </div>
+    <div class="erro hidden" id="credenciais-alternativa-erro" data-testid="credenciais-alternativa-erro" role="alert"></div>
+    <button class="btn-primario hidden" id="btn-credenciais-desbloquear"
+            data-testid="btn-credenciais-desbloquear" data-i18n="btn_credenciais_desbloquear">
+      Desbloquear cofre
+    </button>
+
     <button class="btn-primario" id="btn-credenciais-atualizar" data-testid="btn-credenciais-atualizar" data-i18n="btn_credenciais_ler">
       Ler estado da credencial
     </button>

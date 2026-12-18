@@ -2161,6 +2161,118 @@ test.describe('#2087 — credencial protegida na tela (S04)', () => {
     await expect(page.getByTestId('credenciais-valor')).toHaveText('Credential stored');
     await expect(page.getByTestId('btn-credenciais-atualizar')).toHaveText('Read credential state');
   });
+
+  // Alternativa criptografada própria (#2087, S04-j): o campo de senha só
+  // existe onde ele abre o cofre — nunca no chaveiro do SO, nunca com a senha
+  // ficando na tela depois de um envio.
+  const VISTA_ALTERNATIVA_BLOQUEADA = {
+    estado: 'bloqueado',
+    codigo: 'cofre_bloqueado',
+    mensagem: 'O cofre criptografado próprio está trancado.',
+    acao: 'desbloquear_grafico',
+    acao_codigo: 'desbloquear_grafico',
+    coletar_valor: false,
+    alternativa: true,
+  };
+
+  test('cofre próprio bloqueado pede a senha; chaveiro do SO não', async ({ page }) => {
+    await comCredencial(page, [
+      VISTA_ALTERNATIVA_BLOQUEADA,
+      { ...VISTA_ALTERNATIVA_BLOQUEADA, alternativa: false },
+    ]);
+
+    await expect(page.getByTestId('credenciais-alternativa')).toBeVisible();
+    await expect(page.getByTestId('btn-credenciais-desbloquear')).toBeVisible();
+
+    // Mesmo estado, cofre do sistema: o desbloqueio é o diálogo do chaveiro.
+    await page.getByTestId('btn-credenciais-atualizar').click();
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Chaveiro trancado');
+    await expect(page.getByTestId('credenciais-alternativa')).toBeHidden();
+    await expect(page.getByTestId('btn-credenciais-desbloquear')).toBeHidden();
+  });
+
+  test('senha vazia não chega à casca', async ({ page }) => {
+    await comCredencial(page, [VISTA_ALTERNATIVA_BLOQUEADA]);
+
+    await page.getByTestId('btn-credenciais-desbloquear').click();
+
+    await expect(page.getByTestId('credenciais-alternativa-erro')).toBeVisible();
+    await expect(page.getByTestId('credenciais-alternativa-erro')).toHaveText(
+      'Digite a senha do cofre.',
+    );
+    const chamadas = await page.evaluate(
+      () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+    );
+    expect(chamadas.filter((c) => c.cmd === 'setup_credenciais_desbloquear')).toHaveLength(0);
+  });
+
+  test('senha correta abre o cofre e o campo volta vazio', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(
+      ([vistaInicial, vistaDepois]) => {
+        (window as unknown as { __cfg: unknown }).__cfg = {
+          porComando: {
+            setup_credenciais_estado: [vistaInicial],
+            setup_credenciais_desbloquear: [vistaDepois],
+          },
+          delayMs: 0,
+        };
+      },
+      [
+        VISTA_ALTERNATIVA_BLOQUEADA,
+        {
+          estado: 'nao_configurado',
+          codigo: 'credencial_nao_configurada',
+          mensagem: 'Cofre aberto; informe a credencial.',
+          acao: 'configurar',
+          acao_codigo: 'configurar',
+          coletar_valor: true,
+          alternativa: true,
+        },
+      ],
+    );
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('credenciais-senha').fill('senha-de-teste-123');
+    await page.getByTestId('btn-credenciais-desbloquear').click();
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Sem credencial');
+    await expect(page.getByTestId('credenciais-senha')).toHaveValue('');
+    await expect(page.getByTestId('credenciais-alternativa-erro')).toBeHidden();
+
+    const chamada = await page.evaluate(() => {
+      const inv = (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> })
+        .__invokes;
+      return inv.find((c) => c.cmd === 'setup_credenciais_desbloquear');
+    });
+    expect(chamada?.args).toEqual({ senha: 'senha-de-teste-123' });
+  });
+
+  test('senha errada mostra recusa, mantém o cofre trancado e limpa o campo', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(
+      (vistaInicial) => {
+        (window as unknown as { __cfg: unknown }).__cfg = {
+          porComando: {
+            setup_credenciais_estado: [vistaInicial],
+            setup_credenciais_desbloquear: [{ __rejeitarCom: 'senha_incorreta' }],
+          },
+          delayMs: 0,
+        };
+      },
+      VISTA_ALTERNATIVA_BLOQUEADA,
+    );
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('credenciais-senha').fill('errada');
+    await page.getByTestId('btn-credenciais-desbloquear').click();
+
+    await expect(page.getByTestId('credenciais-alternativa-erro')).toBeVisible();
+    await expect(page.getByTestId('credenciais-alternativa-erro')).toContainText('Senha incorreta');
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Chaveiro trancado');
+    await expect(page.getByTestId('credenciais-senha')).toHaveValue('');
+    await expect(page.getByTestId('btn-credenciais-desbloquear')).toBeEnabled();
+  });
 });
 
 // ---------------------------------------------------------------------------
