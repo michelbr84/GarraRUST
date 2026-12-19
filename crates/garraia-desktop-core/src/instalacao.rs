@@ -623,6 +623,9 @@ mod conferencia_execucao_tests;
 pub mod conferencia_health;
 #[cfg(test)]
 mod conferencia_health_tests;
+pub mod credenciais_desbloqueio;
+#[cfg(test)]
+mod credenciais_desbloqueio_tests;
 pub mod credenciais_vista;
 #[cfg(test)]
 mod credenciais_vista_tests;

@@ -348,6 +348,13 @@ impl ConfigLoader {
             }
         }
 
+        // #2087 (S04): `credentials/` guarda o cofre. O `0600` do arquivo
+        // protege o ciphertext, mas o diretorio tambem precisa ser so do dono
+        // — e uma instalacao antiga o criou com o umask (`0755`), entao ele e
+        // apertado sempre, nao so na criacao. So a folha: os vizinhos seguem
+        // com o modo que tinham.
+        garraia_common::fs_perms::create_secret_dir(&self.config_dir.join("credentials"))?;
+
         Ok(())
     }
 
@@ -1216,6 +1223,31 @@ mod tests {
         assert!(dir.join("plugins").exists());
         assert!(dir.join("skills").exists());
         assert!(dir.join("data").exists());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// #2087 (S04): o cofre mora em `credentials/`; o diretorio nasce `0700`
+    /// e, numa instalacao antiga criada com o umask (`0755`), volta a `0700`
+    /// na proxima chamada. Os vizinhos (`sessions/`, `data/`...) nao mudam.
+    #[cfg(unix)]
+    #[test]
+    fn ensure_dirs_deixa_credentials_privado_e_aperta_o_existente() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("ensure-dirs-credentials");
+        let loader = ConfigLoader::with_dir(&dir);
+        let modo =
+            |p: &std::path::Path| fs::metadata(p).expect("meta").permissions().mode() & 0o777;
+
+        loader.ensure_dirs().expect("ensure_dirs");
+        assert_eq!(modo(&dir.join("credentials")), 0o700);
+
+        fs::set_permissions(dir.join("credentials"), fs::Permissions::from_mode(0o755))
+            .expect("afrouxa");
+        fs::set_permissions(dir.join("data"), fs::Permissions::from_mode(0o755)).expect("data");
+        loader.ensure_dirs().expect("ensure_dirs de novo");
+        assert_eq!(modo(&dir.join("credentials")), 0o700);
+        assert_eq!(modo(&dir.join("data")), 0o755, "so credentials/ e apertado");
 
         let _ = fs::remove_dir_all(dir);
     }

@@ -344,6 +344,16 @@ impl Sessao {
         }
     }
 
+    /// Há conexão adotada ou pedido em andamento nesta sessão?
+    ///
+    /// É a pergunta que a restauração do boot faz antes de ler o cofre: com
+    /// sessão viva (conectada ou aguardando o navegador), adotar a cópia
+    /// gravada **sobrescreveria** o estado em memória — inclusive um login que
+    /// começou antes da primeira consulta da tela.
+    pub fn tem_conexao(&self) -> bool {
+        self.atual.is_some() || self.pendente.is_some()
+    }
+
     /// Estado atual para a tela abrir já sabendo onde parou.
     pub fn vista(&self) -> Vista {
         if self.pendente.is_some() {

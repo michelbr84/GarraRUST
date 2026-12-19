@@ -153,25 +153,192 @@ impl CredentialVault {
             ciphertext: BASE64.encode(&in_out),
         };
 
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
+        let json = serde_json::to_string_pretty(&vault_file)
+            .map_err(|e| CredentialError::Format(format!("failed to serialize vault file: {e}")))?;
+        gravar_atomico(&self.path, json.as_bytes())?;
+
+        Ok(())
+    }
+}
+
+/// Falha injetada por teste na janela entre gravar o temporário e trocar o
+/// arquivo final — exatamente onde um `write` direto já teria truncado o
+/// cofre anterior. É **por caminho**: os testes do crate rodam em paralelo e
+/// uma flag global derrubaria o `save` de outro cofre.
+#[cfg(test)]
+pub(crate) static FALHA_ANTES_DA_TROCA: std::sync::Mutex<Option<std::path::PathBuf>> =
+    std::sync::Mutex::new(None);
+
+/// Diretório onde mora o cofre. Um caminho relativo nu (`vault.json`) tem
+/// `parent() == Some("")`, que não é diretório nenhum: `set_permissions("")`
+/// falharia com `ENOENT`. Nesse caso o diretório é o corrente (`.`).
+fn diretorio_do_cofre(path: &Path) -> Option<&Path> {
+    path.parent().map(|p| {
+        if p.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            p
+        }
+    })
+}
+
+/// Garante que o diretório do cofre existe e é privado **sem tocar em
+/// diretório alheio**.
+///
+/// O diretório que o próprio cofre cria nasce `0700` pela política única do
+/// workspace ([`garraia_common::fs_perms::create_secret_dir`]). Um pai que já
+/// existia (`/tmp`, `~/.config`) não é nosso: apertá-lo mudaria as permissões
+/// de um diretório compartilhado — e num runner o `chmod` de `/tmp` chega a
+/// falhar com `EPERM`, derrubando o `save`. Nesses casos a garantia é o
+/// arquivo `0600`, que é onde a credencial mora; o diretório fica como está.
+fn criar_diretorio_privado(parent: &Path) -> Result<(), CredentialError> {
+    if parent.is_dir() {
+        return Ok(());
+    }
+
+    garraia_common::fs_perms::create_secret_dir(parent).map_err(|e| {
+        CredentialError::Io(format!(
+            "failed to create vault directory {}: {e}",
+            parent.display()
+        ))
+    })
+}
+
+/// Grava `conteudo` em `path` por troca atômica: escreve um temporário no
+/// **mesmo diretório** (mesmo sistema de arquivos), sincroniza, e só então
+/// renomeia sobre o arquivo final. Uma falha em qualquer passo remove o
+/// temporário e deixa o cofre anterior intacto.
+///
+/// No Unix o arquivo nasce `0600` e o diretório criado pelo cofre nasce
+/// `0700`; nos demais alvos o temporário é criado com `create_new` e a troca
+/// usa o caminho de reserva de [`substituir_arquivo`].
+fn gravar_atomico(path: &Path, conteudo: &[u8]) -> Result<(), CredentialError> {
+    use std::io::Write;
+
+    let parent = diretorio_do_cofre(path).ok_or_else(|| {
+        CredentialError::Io(format!("vault path has no parent: {}", path.display()))
+    })?;
+
+    // O diretório que o cofre cria nasce privado; um que já existia fica como
+    // está (ver [`criar_diretorio_privado`]) e a garantia é o arquivo `0600`.
+    criar_diretorio_privado(parent)?;
+
+    let nome = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "vault.json".to_string());
+    let sufixo = crate::random_bytes::<8>()
+        .map_err(|_| CredentialError::Crypto("failed to generate temp suffix".into()))?;
+    let hex: String = sufixo.iter().map(|b| format!("{b:02x}")).collect();
+    let temporario = parent.join(format!(".{nome}.tmp-{hex}"));
+
+    let resultado = (|| -> Result<(), CredentialError> {
+        let mut opcoes = std::fs::OpenOptions::new();
+        opcoes.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opcoes.mode(0o600);
+        }
+        let mut arquivo = opcoes.open(&temporario).map_err(|e| {
+            CredentialError::Io(format!(
+                "failed to create vault temp {}: {e}",
+                temporario.display()
+            ))
+        })?;
+        arquivo.write_all(conteudo).map_err(|e| {
+            CredentialError::Io(format!(
+                "failed to write vault temp {}: {e}",
+                temporario.display()
+            ))
+        })?;
+        arquivo.sync_all().map_err(|e| {
+            CredentialError::Io(format!(
+                "failed to sync vault temp {}: {e}",
+                temporario.display()
+            ))
+        })?;
+        drop(arquivo);
+
+        #[cfg(test)]
+        {
+            let mut alvo = FALHA_ANTES_DA_TROCA
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if alvo.as_deref() == Some(path) {
+                *alvo = None;
+                return Err(CredentialError::Crypto(
+                    "falha simulada antes da troca atomica".into(),
+                ));
+            }
+        }
+
+        substituir_arquivo(&temporario, path)?;
+
+        // Durabilidade da troca: sem o sync do diretório o rename pode não
+        // sobreviver a uma queda logo depois do save.
+        #[cfg(unix)]
+        {
+            let dir = std::fs::File::open(parent).map_err(|e| {
                 CredentialError::Io(format!(
-                    "failed to create vault directory {}: {e}",
+                    "failed to open vault directory {}: {e}",
+                    parent.display()
+                ))
+            })?;
+            dir.sync_all().map_err(|e| {
+                CredentialError::Io(format!(
+                    "failed to sync vault directory {}: {e}",
                     parent.display()
                 ))
             })?;
         }
 
-        let json = serde_json::to_string_pretty(&vault_file)
-            .map_err(|e| CredentialError::Format(format!("failed to serialize vault file: {e}")))?;
-        std::fs::write(&self.path, json).map_err(|e| {
-            CredentialError::Io(format!(
-                "failed to write vault at {}: {e}",
-                self.path.display()
-            ))
-        })?;
-
         Ok(())
+    })();
+
+    if resultado.is_err() {
+        let _ = std::fs::remove_file(&temporario);
+    }
+    resultado
+}
+
+/// Troca o temporário pelo arquivo final. No Unix o `rename` substitui
+/// atomicamente. No Windows o rename não sobrescreve: o anterior vai para um
+/// `.bak-troca` e é restaurado se a segunda troca falhar.
+fn substituir_arquivo(temporario: &Path, destino: &Path) -> Result<(), CredentialError> {
+    match std::fs::rename(temporario, destino) {
+        Ok(()) => Ok(()),
+        Err(primeiro) => {
+            #[cfg(windows)]
+            {
+                if destino.exists() {
+                    let backup = destino.with_extension("bak-troca");
+                    std::fs::rename(destino, &backup).map_err(|e| {
+                        CredentialError::Io(format!(
+                            "failed to move previous vault {} aside: {e}",
+                            destino.display()
+                        ))
+                    })?;
+                    return match std::fs::rename(temporario, destino) {
+                        Ok(()) => {
+                            let _ = std::fs::remove_file(&backup);
+                            Ok(())
+                        }
+                        Err(segundo) => {
+                            let _ = std::fs::rename(&backup, destino);
+                            Err(CredentialError::Io(format!(
+                                "failed to replace vault {}: {segundo}",
+                                destino.display()
+                            )))
+                        }
+                    };
+                }
+            }
+            Err(CredentialError::Io(format!(
+                "failed to replace vault {}: {primeiro}",
+                destino.display()
+            )))
+        }
     }
 }
 
@@ -339,6 +506,20 @@ pub enum CredentialError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn caminho_relativo_nu_grava_no_diretorio_corrente() {
+        use std::path::Path;
+        assert_eq!(
+            super::diretorio_do_cofre(Path::new("vault.json")),
+            Some(Path::new("."))
+        );
+        assert_eq!(
+            super::diretorio_do_cofre(Path::new("dir/vault.json")),
+            Some(Path::new("dir"))
+        );
+        assert_eq!(super::diretorio_do_cofre(Path::new("/")), None);
+    }
+
     use super::*;
     use std::fs;
 
@@ -493,5 +674,153 @@ mod tests {
         );
 
         let _ = fs::remove_file(&path);
+    }
+
+    // ── #2087: gravação atômica e permissões restritas ───────────────────
+    //
+    // O cofre guarda a única credencial válida de uma instalação. Um `write`
+    // direto no arquivo final trunca o conteúdo antes de gravar: uma queda no
+    // meio do `save` deixa o cofre ilegível e a credencial perdida. E o
+    // arquivo nasce com a permissão do umask (0644), legível por qualquer
+    // usuário do host. Os testes abaixo fixam as duas garantias.
+
+    fn temp_vault_dir_path(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "garraia-vault-dir-{label}-{}-{nanos}",
+            std::process::id()
+        ))
+    }
+
+    fn temp_vault_dir(label: &str) -> PathBuf {
+        let dir = temp_vault_dir_path(label);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn entradas_do_diretorio(dir: &Path) -> Vec<String> {
+        let mut nomes: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        nomes.sort();
+        nomes
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_torna_cofre_e_diretorio_privados() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // O diretório NÃO pré-existe: o `save` o cria, e é esse diretório
+        // criado pelo cofre que deve nascer 0700.
+        let dir = temp_vault_dir_path("perm");
+        let path = dir.join("vault.json");
+
+        let mut vault = CredentialVault::create(&path, "pass").unwrap();
+        vault.set("ANTHROPIC_API_KEY", "sk-ant-test");
+        vault.save().unwrap();
+
+        let modo_cofre = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(modo_cofre, 0o600, "cofre deve ficar 0600, nunca 0644");
+
+        let modo_dir = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(modo_dir, 0o700, "diretório do cofre deve ficar 0700");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Regressão que só apareceu no CI: o cofre dentro de `/tmp` direto fazia o
+    // `save` tentar apertar um diretório que não é dele (`/tmp` é do root no
+    // runner) e o `save` falhava com EPERM. Um cofre em diretório
+    // pré-existente e compartilhado (`/tmp`, `~/.config`) não pode ter as
+    // permissões trocadas — só o arquivo é nosso.
+    #[cfg(unix)]
+    #[test]
+    fn save_nao_mexe_nas_permissoes_de_diretorio_preexistente() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_vault_dir("preexistente");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = dir.join("vault.json");
+
+        let mut vault = CredentialVault::create(&path, "pass").unwrap();
+        vault.set("ANTHROPIC_API_KEY", "sk-ant-test");
+        vault.save().unwrap();
+
+        let modo_dir = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            modo_dir, 0o755,
+            "save não pode apertar diretório que já existia e não é exclusivo do cofre"
+        );
+        let modo_cofre = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            modo_cofre, 0o600,
+            "mesmo em diretório pré-existente o cofre é 0600"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_nao_deixa_arquivo_temporario_para_tras() {
+        let dir = temp_vault_dir("temp-lixo");
+        let path = dir.join("vault.json");
+
+        let mut vault = CredentialVault::create(&path, "pass").unwrap();
+        vault.set("ANTHROPIC_API_KEY", "sk-ant-test");
+        vault.save().unwrap();
+
+        assert_eq!(
+            entradas_do_diretorio(&dir),
+            vec!["vault.json".to_string()],
+            "uma troca concluída não pode deixar temporário no diretório"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_falho_antes_da_troca_preserva_o_cofre_anterior() {
+        let dir = temp_vault_dir("troca-falha");
+        let path = dir.join("vault.json");
+        let passphrase = "pass";
+
+        let mut vault = CredentialVault::create(&path, passphrase).unwrap();
+        vault.set("ANTHROPIC_API_KEY", "sk-ant-antiga");
+        vault.save().unwrap();
+
+        // Injeta a falha depois de o temporário estar gravado e antes da
+        // troca: é exatamente a janela em que um `write` direto já teria
+        // truncado o cofre.
+        vault.set("OPENAI_API_KEY", "sk-nova");
+        *FALHA_ANTES_DA_TROCA
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
+        let erro = vault.save();
+        assert!(erro.is_err(), "a falha injetada deve ser propagada");
+
+        assert_eq!(
+            entradas_do_diretorio(&dir),
+            vec!["vault.json".to_string()],
+            "o temporário da tentativa falha deve ser removido"
+        );
+
+        let relido = CredentialVault::open(&path, passphrase).unwrap();
+        assert_eq!(
+            relido.get("ANTHROPIC_API_KEY"),
+            Some("sk-ant-antiga"),
+            "o cofre anterior precisa continuar legível e intacto"
+        );
+        assert_eq!(
+            relido.get("OPENAI_API_KEY"),
+            None,
+            "a credencial da tentativa falha não pode aparecer como gravada"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

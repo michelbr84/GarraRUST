@@ -44,6 +44,7 @@ use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
 };
 use garraia_desktop_core::instalacao::nuvem::{self, Autorizacao};
+use garraia_desktop_core::instalacao::nuvem_restauracao::RestauracaoDoBoot;
 use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
 use garraia_desktop_core::instalacao::passo_elevacao;
@@ -950,6 +951,12 @@ pub fn setup_instalacao_elevar(preparo: String) -> Result<passo_elevacao::Elevac
 /// conexões concorrentes na mesma instalação não têm significado.
 static SESSAO_NUVEM: std::sync::Mutex<Option<Sessao>> = std::sync::Mutex::new(None);
 
+/// Restauração do cofre no boot: uma leitura por processo (#2087, S04).
+///
+/// Vive ao lado da sessão porque decide *quando* ler o cofre e adotar a
+/// conexão gravada — depois disso, a sessão em memória manda.
+static RESTAURACAO_BOOT: std::sync::Mutex<Option<RestauracaoDoBoot>> = std::sync::Mutex::new(None);
+
 fn agora_segundos() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -966,11 +973,27 @@ fn com_sessao<T>(f: impl FnOnce(&mut Sessao) -> T) -> T {
 
 /// Estado atual da conexão Cloud, pronto para a tela.
 ///
+/// A primeira consulta do processo também **restaura** a sessão gravada no
+/// cofre (`nuvem_restauracao::RestauracaoDoBoot`): sem isso, reabrir o
+/// aplicativo mostrava "desconectado" e oferecia parear de novo com a sessão
+/// válida guardada (#2087). A decisão de quando ler e quando adotar é do core;
+/// a casca só entrega o cofre do sistema e o instante. Erro do cofre (chaveiro
+/// trancado/ausente) devolve `Desconectado` nesta vista — a tela de credenciais
+/// mostra o desbloqueio — e a tentativa **não** fica marcada: consultar de novo
+/// depois de desbloquear restaura sem reiniciar.
+///
 /// `Incompativel` chega aqui com código próprio e ação de atualizar — a tela
 /// nunca deve desenhar isso como "conectado" nem como "indisponível".
 #[tauri::command]
 pub fn setup_nuvem_estado() -> Vista {
-    com_sessao(|sessao| sessao.vista())
+    let cofre = cofre_servico::cofre_do_sistema();
+    let agora = agora_segundos();
+    let mut guard = RESTAURACAO_BOOT.lock().unwrap_or_else(|e| e.into_inner());
+    let boot = guard.get_or_insert_with(RestauracaoDoBoot::nova);
+    com_sessao(|sessao| match boot.vista(sessao, cofre.as_ref(), agora) {
+        Ok(vista) => vista,
+        Err(_) => Vista::de(nuvem::Estado::Desconectado, None),
+    })
 }
 
 /// Estado da credencial protegida do Setup (#2087, S04) — só leitura.
