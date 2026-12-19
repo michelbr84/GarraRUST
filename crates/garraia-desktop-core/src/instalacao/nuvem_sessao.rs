@@ -466,6 +466,34 @@ impl Sessao {
         Ok(vista)
     }
 
+    /// Logout completo, com o cofre na mão (#2087, S04-l).
+    ///
+    /// Diferente de [`Self::desconectar_apagando`], nunca falha: a memória é
+    /// limpa primeiro (a sessão para de valer neste processo mesmo com cofre
+    /// travado) e o resultado diz à tela se a cópia persistida **também** saiu.
+    ///
+    /// - cofre disponível: apaga só o alvo `nuvem_sessao` desta conta; chave de
+    ///   provedor, token de bot e material de canal ficam intactos;
+    /// - cofre bloqueado/ausente/sem permissão ou recusa: devolve
+    ///   [`crate::instalacao::nuvem_vista::CODIGO_LOGOUT_NAO_PERSISTIDO`] com a
+    ///   ação de resolver o cofre — reabrir o app ainda restauraria a sessão;
+    /// - sem sessão persistida: idempotente, devolve `desconectado`.
+    pub fn logout(&mut self, cofre: &mut dyn Cofre) -> Vista {
+        let vista = self.desconectar();
+        match nuvem_persistencia::apagar(cofre) {
+            Ok(_) => vista,
+            Err(erro) => {
+                // O estado que a tela mostra é o do cofre agora; a mensagem
+                // nunca cita o valor, só o estado.
+                let estado = match &erro {
+                    ErroSessao::Cofre(ErroCofre::Indisponivel { estado }) => *estado,
+                    _ => cofre.estado(),
+                };
+                Vista::logout_nao_persistido(&estado.to_string())
+            }
+        }
+    }
+
     /// Erro sempre acompanhado do estado **depois** da recusa: é o estado que
     /// a tela desenha, não um "falhou" genérico.
     fn erro_de(&self, erro: &ErroNuvem) -> Vista {

@@ -271,6 +271,10 @@
         return t('nuvem_conta_diferente');
       case 'outra_instancia_exige_confirmacao':
         return t('nuvem_outra_instancia');
+      case 'logout_nao_persistido':
+        // O logout valeu neste aplicativo, mas a copia no cofre ficou la:
+        // reabrir o app restauraria a sessao. Nao pode ler como "sem conexao".
+        return t('nuvem_logout_nao_persistido');
       default:
         return t('nuvem_desconhecido');
     }
@@ -287,7 +291,7 @@
     texto($('nuvem-mensagem'), v.mensagem || '');
     const card = $('nuvem-card');
     card.classList.toggle('estado-ok', codigo === 'conectada');
-    card.classList.toggle('estado-insuficiente', codigo === 'contrato_incompativel' || codigo === 'indisponivel');
+    card.classList.toggle('estado-insuficiente', codigo === 'contrato_incompativel' || codigo === 'indisponivel' || codigo === 'logout_nao_persistido');
     card.classList.toggle('estado-ausente', codigo === 'desconectado' || codigo === 'cancelada');
     mostrar($('nuvem-atualizar'), v.acao === 'atualizar_aplicativo');
     // "Desconectar / trocar de conta" so faz sentido com uma conta conectada:

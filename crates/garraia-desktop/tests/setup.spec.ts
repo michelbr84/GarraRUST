@@ -657,6 +657,45 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     expect(invokes.filter((i) => i.cmd === 'setup_nuvem_desconectar')).toHaveLength(1);
   });
 
+  test('logout que nao apagou a copia do cofre nao le como sem conexao', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'conectada',
+              codigo: 'conectada',
+              mensagem: 'Conta e modelo autorizados.',
+              acao: null,
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_desconectar: [
+            {
+              estado: 'desconectado',
+              codigo: 'logout_nao_persistido',
+              mensagem:
+                'A sessão foi encerrada neste aplicativo, mas a cópia guardada no cofre não pôde ser apagada (cofre bloqueado).',
+              acao: 'desbloquear_cofre',
+              contrato_cliente: 1,
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('btn-nuvem-desconectar').click();
+
+    // Nomear o codigo novo: "Sem conexao" faria o usuario achar que o logout
+    // persistiu, e reabrir o app restauraria a sessao.
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Logout só neste aplicativo');
+    await expect(page.getByTestId('nuvem-mensagem')).toContainText('cópia guardada no cofre');
+    // Nao oferecer reconectar por cima de uma sessao que ainda existe no cofre.
+    await expect(page.getByTestId('btn-nuvem-conectar')).toBeHidden();
+  });
+
   test('conta diferente nomeia o estado e oferece desconectar para trocar de conta', async ({ page }) => {
     await comVista(page, {
       estado: 'conectada',

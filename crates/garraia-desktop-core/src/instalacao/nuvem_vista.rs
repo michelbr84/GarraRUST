@@ -37,6 +37,15 @@ pub const ACAO_ATUALIZAR: &str = "atualizar_aplicativo";
 pub const ACAO_DESCONECTAR: &str = "desconectar";
 /// Ação exibida quando é a mesma conta em outra instância.
 pub const ACAO_CONFIRMAR_OUTRA_INSTANCIA: &str = "confirmar_outra_instancia";
+/// Ação exibida quando o logout encerrou a memória mas a cópia persistida
+/// continua no cofre e o usuário precisa resolver o cofre (#2087, S04-l).
+pub const ACAO_DESBLOQUEAR_COFRE: &str = "desbloquear_cofre";
+/// Código do logout que **não** conseguiu apagar a cópia persistida.
+///
+/// Distinto de `desconectado` de propósito: a sessão morreu neste aplicativo,
+/// mas reabrir o app ainda a restauraria do cofre. A tela não pode dizer que o
+/// logout persistiu.
+pub const CODIGO_LOGOUT_NAO_PERSISTIDO: &str = "logout_nao_persistido";
 
 impl Vista {
     /// Converte estado + erro opcional na vista da tela.
@@ -164,5 +173,23 @@ impl Vista {
     /// nunca é conectado, mesmo que o serviço tenha autorizado algo.
     pub fn conectada(&self) -> bool {
         self.estado == Estado::Conectada && self.codigo == "conectada"
+    }
+
+    /// Vista do logout que encerrou a memória mas não apagou a cópia persistida
+    /// (#2087, S04-l).
+    ///
+    /// O estado continua `Desconectado` — é o que o aplicativo É agora. O
+    /// código e a ação é que dizem que a cópia no cofre segue lá e que reabrir
+    /// o app a restauraria. Nunca cita segredo: só o estado do cofre.
+    pub fn logout_nao_persistido(estado_cofre: &str) -> Self {
+        Self {
+            estado: Estado::Desconectado,
+            codigo: CODIGO_LOGOUT_NAO_PERSISTIDO,
+            mensagem: format!(
+                "A sessão foi encerrada neste aplicativo, mas a cópia guardada no cofre não pôde ser apagada (cofre {estado_cofre}). Resolva o cofre e saia de novo para que o logout valha também depois de reabrir."
+            ),
+            acao: Some(ACAO_DESBLOQUEAR_COFRE),
+            contrato_cliente: CONTRATO,
+        }
     }
 }

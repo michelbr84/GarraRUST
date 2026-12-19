@@ -1110,13 +1110,20 @@ pub fn setup_nuvem_cancelar() -> Vista {
     com_sessao(|sessao| sessao.cancelar())
 }
 
-/// Logout / troca de conta do Garra Cloud (#2090).
+/// Logout / troca de conta do Garra Cloud (#2090, #2087 S04-l).
 ///
 /// Encerra a conexão e invalida um login pendente: o retorno do navegador que
-/// chegar depois é descartado e a tela volta a "desconectado".
+/// chegar depois é descartado e a tela volta a "desconectado". Passa o cofre do
+/// alvo para que a cópia **persistida** da sessão também saia — sem isso o app
+/// restauraria a sessão no próximo boot (`nuvem_restauracao`), como se o
+/// logout não tivesse acontecido. Só o alvo `nuvem_sessao` é apagado; chave de
+/// provedor e tokens de canal ficam intactos.
+///
+/// A ordem dos locks é sempre cofre → sessão (aqui é o único comando que usa
+/// os dois), então não há ciclo com os comandos que travam apenas um.
 #[tauri::command]
 pub fn setup_nuvem_desconectar() -> Vista {
-    com_sessao(|sessao| sessao.desconectar())
+    com_cofre_do_alvo(|alvo| com_sessao(|sessao| sessao.logout(alvo.cofre_mut())))
 }
 
 /// Prazo do retorno do navegador. Curto o bastante para o usuário ver a falha
