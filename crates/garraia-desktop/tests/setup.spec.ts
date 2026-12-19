@@ -750,6 +750,43 @@ test.describe('#2087 — pareamento do Telegram na tela', () => {
     await expect(page.getByTestId('canais-telegram-pareamento')).toBeHidden();
     expect(await invokesDe(page, 'setup_canais_telegram_parear')).toHaveLength(0);
   });
+
+  test('token digitado sai do campo depois de abrir a espera', async ({ page }) => {
+    await comPareamento(page, {
+      setup_canais_opcoes: [{ opcoes: [{ id: 'chat_local', inicial: true }] }],
+      setup_canais_telegram_parear: [guiaAguardando()],
+    });
+
+    await invocarPareamento(page);
+
+    await expect(page.getByTestId('canais-telegram-token')).toHaveValue('');
+    const corpo = await page.locator('body').innerText();
+    expect(corpo).not.toContain(TOKEN);
+  });
+
+  test('cancelar encerra a espera, para o pulso e explica o motivo', async ({ page }) => {
+    await comPareamento(page, {
+      setup_canais_opcoes: [{ opcoes: [{ id: 'chat_local', inicial: true }] }],
+      setup_canais_telegram_parear: [guiaAguardando()],
+      setup_canais_telegram_cancelar: [{ estado: 'encerrada', motivo: 'cancelado' }],
+    });
+
+    await invocarPareamento(page);
+    await expect(page.getByTestId('btn-canais-telegram-cancelar')).toBeVisible();
+
+    await page.getByTestId('btn-canais-telegram-cancelar').click();
+    await page.clock.runFor(1);
+
+    expect(await invokesDe(page, 'setup_canais_telegram_cancelar')).toHaveLength(1);
+    await expect(page.getByTestId('canais-telegram-pareamento-estado')).toContainText('cancelado');
+    await expect(page.getByTestId('canais-telegram-link')).toBeHidden();
+    await expect(page.getByTestId('btn-canais-telegram-cancelar')).toBeHidden();
+    await expect(page.getByTestId('canais-telegram-token')).toHaveValue('');
+
+    // Espera encerrada: mais tempo nao dispara consulta ao Telegram.
+    await page.clock.runFor(9000);
+    expect(await invokesDe(page, 'setup_canais_telegram_pulsar')).toHaveLength(0);
+  });
 });
 
 test.describe('#2090 — conexão Cloud na tela', () => {

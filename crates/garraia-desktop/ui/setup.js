@@ -835,12 +835,17 @@
 
   function pintarPareamento() {
     const alvo = $('canais-telegram-pareamento');
+    const cancelar = $('btn-canais-telegram-cancelar');
     const guia = ultimoGuiaPareamento;
     if (!guia) {
       mostrar(alvo, false);
+      mostrar(cancelar, false);
       return;
     }
     mostrar(alvo, true);
+    // Cancelar so existe enquanto ha espera: codigo morto ou dono ja
+    // associado nao tem o que cancelar.
+    mostrar(cancelar, guia.estado === 'aguardando');
     const link = $('canais-telegram-link');
     const prazo = $('canais-telegram-prazo');
     const estado = $('canais-telegram-pareamento-estado');
@@ -903,6 +908,8 @@
     try {
       const invoke = ponte();
       const guia = await invoke('setup_canais_telegram_parear', { token: token });
+      // O token cumpriu seu papel: sai do campo agora, nao no fim da sessao.
+      campo.value = '';
       ultimoGuiaPareamento = guia || null;
       pintarPareamento();
       if (guia && guia.estado === 'aguardando') {
@@ -945,6 +952,28 @@
       pararPulso();
       texto($('canais-telegram-erro'), t('erro_telegram_pulso', { msg: mensagem(erro) }));
       mostrar($('canais-telegram-erro'), true);
+    }
+  }
+
+  async function cancelarPareamento() {
+    const botao = $('btn-canais-telegram-cancelar');
+    botao.disabled = true;
+    // A espera acabou por decisao da pessoa: o intervalo para antes da
+    // resposta, e a geracao invalida qualquer pulso ainda em voo.
+    pararPulso();
+    geracaoPareamento += 1;
+    try {
+      const invoke = ponte();
+      const guia = await invoke('setup_canais_telegram_cancelar');
+      $('canais-telegram-token').value = '';
+      ultimoGuiaPareamento = guia || null;
+      ultimoPulsoPareamento = null;
+      pintarPareamento();
+    } catch (erro) {
+      texto($('canais-telegram-erro'), t('erro_telegram_cancelar', { msg: mensagem(erro) }));
+      mostrar($('canais-telegram-erro'), true);
+    } finally {
+      botao.disabled = false;
     }
   }
 
@@ -2149,6 +2178,7 @@
     $('btn-canais-resumo').addEventListener('click', resumoDosCanais);
     $('btn-canais-telegram-verificar').addEventListener('click', verificarBotDoTelegram);
     $('btn-canais-telegram-parear').addEventListener('click', parearBotDoTelegram);
+    $('btn-canais-telegram-cancelar').addEventListener('click', cancelarPareamento);
     $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);
     $('btn-nuvem-conectar').addEventListener('click', conectarNuvem);
     $('btn-nuvem-desconectar').addEventListener('click', desconectarNuvem);

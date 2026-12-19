@@ -1412,6 +1412,27 @@ pub async fn setup_canais_telegram_pulsar() -> Result<PulsoDaPareamento, String>
         .map_err(|_| "a consulta do pareamento foi interrompida".to_owned())?
 }
 
+/// Cancela a espera a pedido da pessoa: encerra a sessao, libera o token do
+/// bot e devolve a vista terminal (`motivo = "cancelado"`). Sem sessao e erro
+/// de uso da tela, como o pulso.
+fn cancelar_pareamento() -> Result<GuiaDaAssociacao, String> {
+    com_pareamento(|atual| {
+        let sessao = atual
+            .as_mut()
+            .ok_or_else(|| "nao ha pareamento do Telegram em andamento".to_owned())?;
+        sessao.cancelar();
+        Ok(sessao.guia(agora_segundos()))
+    })
+}
+
+#[tauri::command]
+pub async fn setup_canais_telegram_cancelar() -> Result<GuiaDaAssociacao, String> {
+    let tarefa = tauri::async_runtime::spawn_blocking(cancelar_pareamento);
+    tarefa
+        .await
+        .map_err(|_| "o cancelamento do pareamento foi interrompido".to_owned())?
+}
+
 // ── Teste de conversa (#2092, S09) ──────────────────────────────────────────
 
 /// Convites emitidos neste processo, por id. A prova vale uma vez; guardar o

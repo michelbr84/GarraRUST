@@ -229,6 +229,56 @@ fn codigo_expirado_encerra_e_nao_associa_depois_do_prazo() {
 }
 
 #[test]
+fn cancelar_encerra_com_motivo_libera_o_token_e_nao_grava() {
+    let dir = tempfile::tempdir().expect("diretorio descartavel");
+    let mut sessao = sessao();
+    sessao.cancelar();
+    assert!(!sessao.tem_token(), "cancelar tem de liberar o token");
+    assert!(sessao.encerrada());
+    let guia = sessao.guia(T0 + 1);
+    assert_eq!(guia.estado, "encerrada");
+    assert_eq!(
+        guia.motivo,
+        Some("cancelado"),
+        "a tela precisa saber que foi a pessoa que cancelou"
+    );
+    assert_eq!(guia.link, None, "cancelado nao oferece link de novo");
+    sem_documento(dir.path());
+}
+
+#[test]
+fn pulsar_depois_do_cancelamento_nao_toca_a_rede() {
+    let dir = tempfile::tempdir().expect("diretorio descartavel");
+    let mut sessao = sessao();
+    sessao.cancelar();
+    let transporte = Resposta::ok(lote_texto(77));
+    let passo = sessao.pulsar(&transporte, dir.path(), T0 + 1);
+    assert_eq!(passo.falha_de_leitura, Some("encerrada"));
+    assert_eq!(passo.guia.motivo, Some("cancelado"));
+    assert!(
+        transporte.urls.borrow().is_empty(),
+        "sessao cancelada nao pode consultar o Telegram"
+    );
+    sem_documento(dir.path());
+}
+
+#[test]
+fn motivo_do_fim_sobrevive_ao_guia_seguinte() {
+    let dir = tempfile::tempdir().expect("diretorio descartavel");
+    let mut sessao = sessao();
+    let depois_do_prazo = T0 + PRAZO_ASSOCIACAO_S + 1;
+    let transporte = Resposta::ok(lote_start(11, CODIGO, "private"));
+    let passo = sessao.pulsar(&transporte, dir.path(), depois_do_prazo);
+    assert_eq!(passo.guia.motivo, Some("expirado"));
+    // A vista pedida depois (pela casca, sem lote novo) nao pode trocar o
+    // motivo terminal por "aguardando" so porque o token saiu da memoria.
+    let guia = sessao.guia(depois_do_prazo + 1);
+    assert_eq!(guia.estado, "encerrada");
+    assert_eq!(guia.motivo, Some("expirado"));
+    assert_eq!(guia.link, None);
+}
+
+#[test]
 fn codigos_de_persistencia_sao_estaveis_para_a_tela() {
     assert_eq!(
         codigo_de_persistencia(&Persistencia::NaoAplicavel),

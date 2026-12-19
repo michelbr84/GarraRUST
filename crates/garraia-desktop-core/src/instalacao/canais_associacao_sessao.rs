@@ -95,6 +95,11 @@ pub struct SessaoDePareamento {
     token: String,
     offset: i64,
     encerrada: bool,
+    /// Motivo terminal da espera (`expirado`, `esgotado`, `cancelado`). O
+    /// token sai da memoria quando a sessao encerra, mas a tela ainda precisa
+    /// dizer **por que** acabou — reconstruir isso do relogio trocaria um
+    /// cancelamento por "expirado" minutos depois.
+    motivo_do_fim: Option<ErroAssociacao>,
 }
 
 impl std::fmt::Debug for SessaoDePareamento {
@@ -118,6 +123,7 @@ impl SessaoDePareamento {
             token,
             offset: 0,
             encerrada: false,
+            motivo_do_fim: None,
         })
     }
 
@@ -141,8 +147,21 @@ impl SessaoDePareamento {
         self.encerrada = true;
     }
 
+    /// Cancela a espera a pedido da pessoa: encerra e guarda o motivo para a
+    /// vista seguinte. Encerrar nao revoga o dono ja gravado.
+    pub fn cancelar(&mut self) {
+        self.motivo_do_fim = Some(ErroAssociacao::Cancelado);
+        self.encerrar();
+    }
+
     /// A vista de agora, sem consultar o Telegram.
     pub fn guia(&self, agora: u64) -> GuiaDaAssociacao {
+        // Fim com motivo conhecido (cancelado, expirado, esgotado) continua
+        // terminal mesmo com o token ja liberado: a tela repinta pelo motivo,
+        // nunca reabre o link de um codigo morto.
+        if let Some(motivo) = self.motivo_do_fim {
+            return super::canais_vista::GuiaDaAssociacao::encerrada(motivo);
+        }
         guia_da_associacao(&self.associacao, ResultadoDaPulsacao::Aguardando, agora)
     }
 
@@ -203,7 +222,13 @@ impl SessaoDePareamento {
             };
         let pulso = pulsar_lote(config_dir, &mut self.associacao, &lote, self.offset, agora);
         self.offset = pulso.proximo_offset;
-        let codigo_morreu = matches!(pulso.passo.resultado, ResultadoDaPulsacao::Encerrada(_));
+        let mut codigo_morreu = false;
+        if let ResultadoDaPulsacao::Encerrada(motivo) = pulso.passo.resultado {
+            // Guarda o motivo antes de liberar o token: a proxima vista (e a
+            // tela) ainda precisa dele para explicar por que a espera acabou.
+            self.motivo_do_fim = Some(motivo);
+            codigo_morreu = true;
+        }
         let guia = guia_da_associacao(&self.associacao, pulso.passo.resultado, agora);
         // Achou dono ou o codigo morreu (prazo ou tentativas): a espera acabou.
         // O token do bot deixa de ser necessario e sai da memoria nesta

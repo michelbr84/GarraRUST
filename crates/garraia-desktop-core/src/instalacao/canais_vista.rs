@@ -240,6 +240,7 @@ pub fn codigo_de_erro_associacao(erro: ErroAssociacao) -> &'static str {
         ErroAssociacao::JaAssociado => "ja_associado",
         ErroAssociacao::Expirado => "expirado",
         ErroAssociacao::Esgotado => "esgotado",
+        ErroAssociacao::Cancelado => "cancelado",
     }
 }
 
@@ -289,7 +290,7 @@ impl GuiaDaAssociacao {
         }
     }
 
-    fn encerrada(motivo: ErroAssociacao) -> Self {
+    pub(crate) fn encerrada(motivo: ErroAssociacao) -> Self {
         Self {
             estado: "encerrada",
             link: None,
