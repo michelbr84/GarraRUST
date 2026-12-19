@@ -780,6 +780,167 @@
     }
   }
 
+  // ---- Pareamento do Telegram (#2087, S04-v) ------------------------------
+  // A tela conduz a sessao que a casca abriu. Regras travadas pelos testes:
+  //   1. link, prazo e tentativas vem do core; o token nunca volta para o texto;
+  //   2. o pulso e ritmo da tela e PARA quando o contrato diz `terminada`;
+  //   3. "associado" so quando a persistencia nao falhou; gravacao que falhou e
+  //      erro acionavel (o codigo `falhou` e a unica fonte desse veredito);
+  //   4. falha de leitura tem mensagem por codigo e NAO encerra o intervalo: o
+  //      cursor nao andou, entao a proxima passada ainda pode associar.
+  const INTERVALO_PULSO_MS = 3000;
+  let timerPareamento = null;
+  let ultimoGuiaPareamento = null;
+  // `{ persistencia, falha_de_leitura }` do ultimo pulso. Repintado no idioma
+  // novo sem repetir a consulta; nunca guarda token nem codigo.
+  let ultimoPulsoPareamento = null;
+
+  function pararPulso() {
+    if (timerPareamento !== null) {
+      clearInterval(timerPareamento);
+      timerPareamento = null;
+    }
+  }
+
+  function iniciarPulso() {
+    pararPulso();
+    timerPareamento = setInterval(function () {
+      pulsarPareamento();
+    }, INTERVALO_PULSO_MS);
+  }
+
+  function minutosDe(guia) {
+    if (!guia || !guia.expira_em) return null;
+    const falta = Number(guia.expira_em) - Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(falta)) return null;
+    return falta > 0 ? Math.ceil(falta / 60) : 0;
+  }
+
+  function motivoDoGuia(codigo) {
+    return t('telegram_motivo_' + String(codigo || 'expirado'));
+  }
+
+  function mensagemDoPulso() {
+    const pulso = ultimoPulsoPareamento;
+    if (!pulso) return null;
+    if (pulso.persistencia === 'falhou') return t('telegram_persistencia_falhou');
+    if (pulso.falha_de_leitura) {
+      return t('telegram_falha_leitura_' + String(pulso.falha_de_leitura));
+    }
+    return null;
+  }
+
+  function pintarPareamento() {
+    const alvo = $('canais-telegram-pareamento');
+    const guia = ultimoGuiaPareamento;
+    if (!guia) {
+      mostrar(alvo, false);
+      return;
+    }
+    mostrar(alvo, true);
+    const link = $('canais-telegram-link');
+    const prazo = $('canais-telegram-prazo');
+    const estado = $('canais-telegram-pareamento-estado');
+    const erro = $('canais-telegram-pareamento-erro');
+    if (guia.link) {
+      link.href = String(guia.link);
+      texto(link, t('telegram_pareamento_abrir'));
+      mostrar(link, true);
+    } else {
+      link.removeAttribute('href');
+      texto(link, '');
+      mostrar(link, false);
+    }
+    const minutos = minutosDe(guia);
+    if (guia.estado === 'aguardando' && minutos !== null) {
+      texto(
+        prazo,
+        t('telegram_pareamento_prazo', {
+          minutos: minutos,
+          tentativas: Number(guia.tentativas_restantes || 0),
+        }),
+      );
+      mostrar(prazo, true);
+    } else {
+      texto(prazo, '');
+      mostrar(prazo, false);
+    }
+    const persistencia = ultimoPulsoPareamento && ultimoPulsoPareamento.persistencia;
+    if (guia.estado === 'aguardando') {
+      texto(estado, t('telegram_pareamento_aguardando'));
+    } else if (guia.estado === 'associado' && persistencia !== 'falhou') {
+      texto(estado, t('telegram_pareamento_associado'));
+    } else if (guia.estado === 'associado') {
+      texto(estado, t('telegram_pareamento_associado_nao_gravado'));
+    } else {
+      texto(estado, t('telegram_pareamento_encerrado', { motivo: motivoDoGuia(guia.motivo) }));
+    }
+    const aviso = mensagemDoPulso();
+    texto(erro, aviso || '');
+    mostrar(erro, Boolean(aviso));
+  }
+
+  async function parearBotDoTelegram() {
+    const botao = $('btn-canais-telegram-parear');
+    const campo = $('canais-telegram-token');
+    const token = String(campo.value || '').trim();
+    mostrar($('canais-telegram-erro'), false);
+    texto($('canais-telegram-erro'), '');
+    pararPulso();
+    ultimoGuiaPareamento = null;
+    ultimoPulsoPareamento = null;
+    mostrar($('canais-telegram-pareamento'), false);
+    if (!token) {
+      texto($('canais-telegram-erro'), t('erro_telegram_vazio'));
+      mostrar($('canais-telegram-erro'), true);
+      return;
+    }
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const guia = await invoke('setup_canais_telegram_parear', { token: token });
+      ultimoGuiaPareamento = guia || null;
+      pintarPareamento();
+      if (guia && guia.estado === 'aguardando') {
+        iniciarPulso();
+      } else if (guia && guia.estado === 'associado') {
+        lerAssociacaoDoTelegram();
+      }
+    } catch (erro) {
+      texto($('canais-telegram-erro'), t('erro_telegram_pareamento', { msg: mensagem(erro) }));
+      mostrar($('canais-telegram-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  async function pulsarPareamento() {
+    try {
+      const invoke = ponte();
+      const pulso = await invoke('setup_canais_telegram_pulsar');
+      if (pulso && pulso.guia) ultimoGuiaPareamento = pulso.guia;
+      ultimoPulsoPareamento = pulso
+        ? { persistencia: pulso.persistencia, falha_de_leitura: pulso.falha_de_leitura }
+        : null;
+      if (pulso && pulso.terminada) pararPulso();
+      pintarPareamento();
+      if (
+        pulso &&
+        pulso.guia &&
+        pulso.guia.estado === 'associado' &&
+        pulso.persistencia !== 'falhou'
+      ) {
+        lerAssociacaoDoTelegram();
+      }
+    } catch (erro) {
+      // Erro do comando (sem sessao, interrompido) nao e falha de leitura:
+      // insistir no intervalo so repetiria a mesma recusa.
+      pararPulso();
+      texto($('canais-telegram-erro'), t('erro_telegram_pulso', { msg: mensagem(erro) }));
+      mostrar($('canais-telegram-erro'), true);
+    }
+  }
+
   // ── Teste de conversa (#2092, S09) ─────────────────────────────────────
   //
   // Regras da tela:
@@ -1948,6 +2109,7 @@
     if (ultimoBotTelegram) pintarBotTelegram(ultimoBotTelegram);
     if (ultimoErroTelegram) pintarErroTelegram(ultimoErroTelegram);
     if (ultimaAssociacao) pintarAssociacaoTelegram(ultimaAssociacao);
+    if (ultimoGuiaPareamento) pintarPareamento();
     if (ultimoCatalogo) {
       renderizarCatalogo(ultimoCatalogo, $('provedor-servico').value, $('provedor-metodo').value);
     }
@@ -1979,6 +2141,7 @@
     $('btn-plano').addEventListener('click', conferirPlano);
     $('btn-canais-resumo').addEventListener('click', resumoDosCanais);
     $('btn-canais-telegram-verificar').addEventListener('click', verificarBotDoTelegram);
+    $('btn-canais-telegram-parear').addEventListener('click', parearBotDoTelegram);
     $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);
     $('btn-nuvem-conectar').addEventListener('click', conectarNuvem);
     $('btn-nuvem-desconectar').addEventListener('click', desconectarNuvem);
