@@ -57,6 +57,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+use crate::credenciais::EstadoCredencial;
 use crate::instalacao::{PreVoo, Situacao};
 
 mod assistente;
@@ -390,6 +391,13 @@ pub struct Observacao {
     pub config_presente: bool,
     /// Ha um gateway desta instalacao rodando.
     pub gateway_rodando: bool,
+    /// Estado da credencial do provedor escolhido, como o cofre o apresenta
+    /// nesta execucao — sem o valor (#2087).
+    ///
+    /// `None` quando a casca nao a observou (provedor Cloud, cuja sessao tem
+    /// restauracao propria, ou cofre ainda nao consultado): ausencia de
+    /// observacao nao e evidencia de perda.
+    pub credencial_provedor: Option<crate::credenciais::EstadoCredencial>,
 }
 
 /// Diferenca entre o que o checkpoint afirma e o que existe agora.
@@ -411,6 +419,18 @@ pub enum Divergencia {
     /// Ja existe um gateway desta instalacao rodando: a casca nao pode subir
     /// um segundo supervisor. Nao reabre etapa alguma.
     ProcessoEmExecucao,
+    /// O checkpoint afirma a Inteligencia validada, mas o cofre observado nao
+    /// tem credencial utilizavel para o provedor escolhido (ausente, nao
+    /// configurada ou expirada). Reabre a Inteligencia e o que depende dela:
+    /// sem isso a tela diria "pronto" e a conversa falharia na hora.
+    CredencialPerdida {
+        /// Estado observado no cofre, sem o valor.
+        estado: crate::credenciais::EstadoCredencial,
+    },
+    /// O cofre observado esta trancado. Nao prova perda — o valor continua
+    /// la —, entao a evidencia continua valendo; a divergencia existe para a
+    /// tela oferecer o desbloqueio guiado em vez de recadastrar a chave.
+    CredencialBloqueada,
 }
 
 /// Por que a heranca da instalacao anterior foi recusada (#2085, S02).
@@ -441,6 +461,37 @@ pub enum ErroHeranca {
     /// As escolhas persistidas nao passam na validacao do contrato.
     #[error("as escolhas persistidas nao passam na validacao: {0}")]
     EscolhasInvalidas(#[from] ErroEscolha),
+}
+
+/// Alvo do cofre que guarda a credencial do provedor escolhido (#2087).
+///
+/// So o provedor online autenticado por chave tem credencial propria no alvo
+/// `provedor_api`, identificado pelo mesmo nome que o `config.yml` usa
+/// (`llm.openrouter`, `llm.openai`, `llm.claude`, `llm.chatgpt`). A sessao
+/// Garra Cloud tem restauracao propria no boot (S04-i), o modelo local nao
+/// guarda chave e o provedor por navegador oficial nao mora nesse alvo: para
+/// esses `None` — alvo ausente e observacao ausente, nunca evidencia de perda.
+pub fn alvo_da_credencial_do_provedor(backend: &Backend) -> Option<crate::credenciais::Alvo> {
+    use crate::credenciais::{Alvo, CampoCredencial};
+    use crate::instalacao::provedor_online::{Metodo, Provedor};
+    let Backend::Online {
+        provedor,
+        autenticacao,
+        ..
+    } = backend
+    else {
+        return None;
+    };
+    if *autenticacao != Metodo::ChaveApi {
+        return None;
+    }
+    let nome = match provedor {
+        Provedor::ChatGpt => "chatgpt",
+        Provedor::OpenAi => "openai",
+        Provedor::Claude => "claude",
+        Provedor::OpenRouter => "openrouter",
+    };
+    Some(Alvo::new(nome, CampoCredencial::ProvedorApi))
 }
 
 /// A maquina de estados do Setup.
@@ -508,7 +559,7 @@ impl Setup {
 
     /// Confere o checkpoint contra o que existe agora e reabre so as etapas
     /// cuja evidencia nao vale mais. Devolve as divergencias encontradas, em
-    /// ordem fixa (versao, destino, configuracao, processo).
+    /// ordem fixa (versao, destino, configuracao, processo, credencial).
     ///
     /// Divergencia so e relatada quando ha evidencia a perder: instalacao
     /// nova (tudo nao iniciado) com destino ausente e o esperado.
@@ -535,6 +586,25 @@ impl Setup {
         }
         if obs.gateway_rodando {
             divergencias.push(Divergencia::ProcessoEmExecucao);
+        }
+        // A credencial do provedor so e conferida quando ha evidencia a perder.
+        // Cofre trancado nao prova perda: o valor continua la e o desbloqueio
+        // guiado resolve, entao a evidencia fica e so a divergencia e relatada.
+        if self.estado(Etapa::Inteligencia) != EstadoEtapa::NaoIniciado {
+            match obs.credencial_provedor {
+                Some(EstadoCredencial::Bloqueado) => {
+                    divergencias.push(Divergencia::CredencialBloqueada);
+                }
+                Some(
+                    estado @ (EstadoCredencial::Ausente
+                    | EstadoCredencial::NaoConfigurado
+                    | EstadoCredencial::Expirado),
+                ) => {
+                    divergencias.push(Divergencia::CredencialPerdida { estado });
+                    self.reabrir(Etapa::Inteligencia);
+                }
+                Some(EstadoCredencial::Configurado) | None => {}
+            }
         }
         divergencias
     }
