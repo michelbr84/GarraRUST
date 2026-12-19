@@ -95,6 +95,11 @@ mod credenciais_migracao_config_tests;
 pub mod escrita_atomica;
 #[cfg(test)]
 mod escrita_atomica_tests;
+// #2087 (S04-i): fiacao em disco — le o `config.yml` legado, migra para o cofre
+// e grava o texto migrado atomicamente, conferindo o resultado relido.
+pub mod credenciais_migracao_arquivo;
+#[cfg(test)]
+mod credenciais_migracao_arquivo_tests;
 pub mod state;
 pub mod supervise;
 
