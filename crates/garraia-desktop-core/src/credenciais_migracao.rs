@@ -27,13 +27,16 @@ use std::fmt;
 use zeroize::Zeroizing;
 
 use crate::credenciais::{
-    Alvo, Cofre, ErroCofre, EstadoCofre, FalhaTroca, RelatoTroca, substituir,
+    Alvo, CampoCredencial, Cofre, ErroCofre, EstadoCofre, FalhaTroca, RelatoTroca, substituir,
 };
 
 /// Credencial que a instalacao antiga guardou em texto aberto.
 ///
 /// `instalacao` e o identificador da instalacao que gravou o legado — um dado
-/// de diagnostico, nunca o segredo.
+/// de diagnostico, nunca o segredo. Na fiacao de `config.yml`
+/// ([`migrar_do_texto`]) esse identificador e o nome da entrada do provedor
+/// (`llm.<provedor>`), a mesma identidade que o cofre guarda para
+/// `ProvedorApi`; a proveniencia do arquivo e decidida pelo chamador.
 ///
 /// O `Debug` e manual e redige o valor (como o de `Segredo`), e o valor e
 /// zerado da memoria quando o `Legado` cai.
@@ -168,5 +171,227 @@ pub fn migrar(
         Err(FalhaTroca::Recusada(_)) => Err(FalhaMigracao::ValorVazio),
         Err(FalhaTroca::Verificacao) => Err(FalhaMigracao::NaoConfirmada),
         Err(FalhaTroca::EstadoIncerto) => Err(FalhaMigracao::EstadoIncerto),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fiacao: ler o legado do texto do `config.yml` e remover a linha so depois do
+// relato de sucesso.
+//
+// A instalacao antiga deixou a chave em `llm.<provedor>.api_key`, em texto
+// aberto. Este trecho e a porta unica dessa leitura: ele **nao** toca no disco
+// (a casca grava o texto devolvido, e so com `Ok`), le apenas o bloco `llm:` do
+// topo e recusa o que nao consegue reproduzir com seguranca — ambiguidade,
+// valor vazio, bloco/flow/alias, aspas com escape.
+//
+// [`Legado::instalacao`] aqui e o **nome da entrada do provedor**, a mesma
+// identidade que [`Alvo::conta`] guarda no cofre para `ProvedorApi`; a
+// proveniencia do arquivo (de qual instalacao ele veio) e decidida pelo
+// chamador, que so entrega o `config.yml` do alvo escolhido.
+// ---------------------------------------------------------------------------
+
+/// Falha ao ler/remover a credencial legada do texto de um `config.yml`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FalhaLegado {
+    /// Mais de um `api_key` no bloco do mesmo provedor: nao ha como escolher.
+    #[error("o config.yml tem mais de um `api_key` para o provedor '{provedor}'")]
+    Ambiguo {
+        /// Provedor consultado.
+        provedor: String,
+    },
+    /// A chave existe, mas sem valor. Gravar vazio apagaria a credencial util.
+    #[error("o `api_key` do provedor '{provedor}' esta vazio")]
+    ValorVazio {
+        /// Provedor consultado.
+        provedor: String,
+    },
+    /// Valor que nao e um escalar simples (bloco, flow, ancora, escape): ler
+    /// seria adivinhar o valor que o runtime viu.
+    #[error("o `api_key` do provedor '{provedor}' nao e um escalar simples")]
+    Formato {
+        /// Provedor consultado.
+        provedor: String,
+    },
+}
+
+/// Erro da fiacao: legado ilegivel ou migracao recusada. Nenhum dos dois
+/// carrega o segredo.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ErroMigracaoDoTexto {
+    /// O texto do `config.yml` nao pode ser lido com seguranca.
+    #[error("legado: {0}")]
+    Legado(#[from] FalhaLegado),
+    /// A migracao recusou; o texto original continua valido e intocado.
+    #[error("migracao: {0}")]
+    Migracao(#[from] FalhaMigracao),
+}
+
+/// Uma linha do `config.yml` com o `api_key` do provedor.
+#[derive(Debug)]
+struct LinhaLegado {
+    /// Indice (0-based) na lista de linhas com terminador.
+    indice: usize,
+    /// Valor ja desembrulhado (sem aspas nem comentario).
+    valor: String,
+}
+
+/// Le `llm.<provedor>.api_key` do texto de um `config.yml`.
+///
+/// `Ok(None)` quando a entrada nao existe; `Err` quando existe e nao pode ser
+/// lida com seguranca (ambiguidade, valor vazio ou formato).
+pub fn legado_da_config(texto: &str, provedor: &str) -> Result<Option<Legado>, FalhaLegado> {
+    Ok(localizar(texto, provedor)?.map(|linha| Legado::new(linha.valor, provedor)))
+}
+
+/// Migra a chave de `llm.<provedor>` para o cofre e devolve o texto **sem** a
+/// linha do segredo.
+///
+/// - `Ok(None)`: nao ha legado; nada foi escrito e o texto nao precisa mudar.
+/// - `Ok(Some((relato, texto)))`: o valor esta confirmado no cofre (relato de
+///   [`migrar`]) e `texto` e o original menos a linha do `api_key`, byte a byte
+///   no resto. A casca grava esse texto; o modulo nunca grava sozinho.
+/// - `Err`: nada foi gravado no cofre e **nao** ha texto novo — a casca nao
+///   reescreve o arquivo legado.
+pub fn migrar_do_texto(
+    cofre: &mut dyn Cofre,
+    texto: &str,
+    provedor: &str,
+) -> Result<Option<(RelatoMigracao, String)>, ErroMigracaoDoTexto> {
+    let Some(linha) = localizar(texto, provedor)? else {
+        return Ok(None);
+    };
+    let alvo = Alvo::new(provedor, CampoCredencial::ProvedorApi);
+    let legado = Legado::new(linha.valor, provedor);
+    // `migrar` so devolve `Ok` com o valor confirmado no cofre; a remocao do
+    // legado vem depois disso e nunca antes.
+    let relato = migrar(cofre, &alvo, &legado)?;
+    Ok(Some((relato, sem_a_linha(texto, linha.indice))))
+}
+
+/// Texto original sem a linha `indice`, preservando terminadores de todas as
+/// outras (inclusive CRLF e a ultima linha sem `\n`).
+fn sem_a_linha(texto: &str, indice: usize) -> String {
+    texto
+        .split_inclusive('\n')
+        .enumerate()
+        .filter(|(i, _)| *i != indice)
+        .map(|(_, parte)| parte)
+        .collect()
+}
+
+/// Indentacao em espacos, ou `None` quando a linha usa tab na indentacao (YAML
+/// nao aceita, e o runtime nunca leu essa chave assim).
+fn indentacao(linha: &str) -> Option<usize> {
+    let mut n = 0;
+    for c in linha.chars() {
+        match c {
+            ' ' => n += 1,
+            '\t' => return None,
+            _ => break,
+        }
+    }
+    Some(n)
+}
+
+/// Localiza o `api_key` do provedor dentro do bloco `llm:` do topo.
+fn localizar(texto: &str, provedor: &str) -> Result<Option<LinhaLegado>, FalhaLegado> {
+    let alvo = format!("{provedor}:");
+    let mut em_llm = false;
+    let mut no_provedor = false;
+    let mut achado: Option<LinhaLegado> = None;
+    for (indice, parte) in texto.split('\n').enumerate() {
+        let conteudo = parte.trim_end_matches('\r');
+        let util = conteudo.trim();
+        if util.is_empty() || util.starts_with('#') {
+            continue;
+        }
+        let Some(indent) = indentacao(conteudo) else {
+            // Tab na indentacao: linha nao pertence a nenhum bloco valido.
+            no_provedor = false;
+            continue;
+        };
+        let resto = &conteudo[indent..];
+        if indent == 0 {
+            em_llm = resto == "llm:";
+            no_provedor = false;
+            continue;
+        }
+        if !em_llm {
+            continue;
+        }
+        if indent == 2 {
+            no_provedor = resto == alvo;
+            continue;
+        }
+        if !no_provedor || indent != 4 {
+            continue;
+        }
+        let Some(valor_bruto) = resto.strip_prefix("api_key:") else {
+            continue;
+        };
+        if achado.is_some() {
+            return Err(FalhaLegado::Ambiguo {
+                provedor: provedor.to_string(),
+            });
+        }
+        achado = Some(LinhaLegado {
+            indice,
+            valor: escalar(valor_bruto, provedor)?,
+        });
+    }
+    Ok(achado)
+}
+
+/// Le um escalar simples depois de `api_key:`. Recusa o que nao se reproduz
+/// sem adivinhacao.
+fn escalar(resto: &str, provedor: &str) -> Result<String, FalhaLegado> {
+    let r = resto.trim_start_matches([' ', '\t']);
+    let formato = || FalhaLegado::Formato {
+        provedor: provedor.to_string(),
+    };
+    let vazio = || FalhaLegado::ValorVazio {
+        provedor: provedor.to_string(),
+    };
+    if r.is_empty() || r.starts_with('#') {
+        return Err(vazio());
+    }
+    match r.as_bytes()[0] {
+        b'"' | b'\'' => {
+            let aspas = r.as_bytes()[0] as char;
+            let depois = &r[1..];
+            let Some(fim) = depois.find(aspas) else {
+                return Err(formato());
+            };
+            let valor = &depois[..fim];
+            let cauda = depois[fim + 1..].trim_start_matches([' ', '\t']);
+            if !cauda.is_empty() && !cauda.starts_with('#') {
+                return Err(formato());
+            }
+            // Escape/duplicacao de aspas muda o valor real; nao interpretar.
+            if valor.contains('\\') || valor.contains(aspas) {
+                return Err(formato());
+            }
+            if valor.trim().is_empty() {
+                return Err(vazio());
+            }
+            Ok(valor.to_string())
+        }
+        b'|' | b'>' | b'{' | b'[' | b'&' | b'*' | b'!' => Err(formato()),
+        _ => {
+            // Comentario YAML so comeca com `#` precedido de espaco/tab.
+            let mut fim = r.len();
+            for (pos, _) in r.match_indices('#') {
+                let antes = r[..pos].chars().next_back();
+                if matches!(antes, Some(' ') | Some('\t')) {
+                    fim = pos;
+                    break;
+                }
+            }
+            let valor = r[..fim].trim_end_matches([' ', '\t']);
+            if valor.is_empty() {
+                return Err(vazio());
+            }
+            Ok(valor.to_string())
+        }
     }
 }

@@ -88,6 +88,10 @@ pub mod cofre_arquivo;
 mod cofre_arquivo_tests;
 #[cfg(test)]
 mod credenciais_migracao_tests;
+// #2087 (S04-f): fiacao da migracao — leitura do `api_key` legado do texto do
+// `config.yml` e remocao da linha so depois do relato de sucesso.
+#[cfg(test)]
+mod credenciais_migracao_config_tests;
 pub mod state;
 pub mod supervise;
 
