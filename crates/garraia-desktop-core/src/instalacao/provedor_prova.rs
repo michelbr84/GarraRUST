@@ -53,6 +53,29 @@ pub enum ErroProva {
     EtapasIncompletas,
 }
 
+/// Tamanho minimo para a credencial ser redigida por comparacao exata.
+///
+/// Abaixo disso nao e credencial real (nada em nenhum provedor tem 1-3
+/// caracteres) e a substituicao destruiria o texto: uma chave `a` trocaria
+/// todo `a` da mensagem por `[REDACTED]`.
+const MIN_CHAVE_REDIGIVEL: usize = 4;
+
+/// Troca a credencial **exata** por `[REDACTED]` no texto que sai do core.
+///
+/// O `TransporteHttp` e da casca: o cliente HTTP monta o `String` de erro, e
+/// um diagnostico de cliente pode ecoar a URL com a credencial. O padrao
+/// canonico do repo (`garraia_security::redact_secrets`) reconhece formatos
+/// conhecidos; credencial sem formato (`chv-...`, base64 de provedor novo)
+/// escaparia dele. Aqui a comparacao e com o valor que o core tem em maos, o
+/// que cobre qualquer formato — ao custo de nao reconhecer variacoes
+/// (percent-encoding, truncamento) que o transporte tenha criado.
+pub(crate) fn redigir_credencial(mensagem: &str, chave: &str) -> String {
+    if chave.len() < MIN_CHAVE_REDIGIVEL || !mensagem.contains(chave) {
+        return mensagem.to_owned();
+    }
+    mensagem.replace(chave, "[REDACTED]")
+}
+
 /// Executa a prova completa do modelo escolhido e, **só no sucesso**, avança a
 /// validação. Em qualquer falha a validação fica como estava: um passo que não
 /// provou nada não pode ser confundido com um passo provado.
@@ -63,7 +86,9 @@ pub fn executar_prova<T: TransporteHttp>(
     validacao: &mut Validacao,
 ) -> Result<RespostaProvedor, ErroProva> {
     let requisicao = requisicao_de_teste(escolha, chave)?;
-    let bruta = transporte.enviar(&requisicao).map_err(ErroProva::Rede)?;
+    let bruta = transporte
+        .enviar(&requisicao)
+        .map_err(|erro| ErroProva::Rede(redigir_credencial(&erro, chave)))?;
 
     let resposta = match escolha.provedor {
         // O envelope da Anthropic não tem `choices`/`finish_reason`.
