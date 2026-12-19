@@ -236,6 +236,8 @@ pub fn observacao_do_disco(
         gateway_rodando: crate::gateway::algum_rodando(dir),
         credencial_provedor: credencial.estado,
         cofre_ilegivel: credencial.ilegivel,
+        id_boot: setup::identidade_do_boot(),
+        modo_inicio: setup::modo_de_inicio(),
     }
 }
 

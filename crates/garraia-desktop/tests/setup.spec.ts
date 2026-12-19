@@ -349,6 +349,24 @@ test('credencial perdida e cofre trancado tem texto proprio, nao o generico', as
   await expect(page.getByTestId('preparar-erro')).toBeHidden();
 });
 
+test('reinicio do computador tem texto proprio e avisa do servico do sistema', async ({ page }) => {
+  await comRespostaPreparo(page, preparo({
+    herdadas: [],
+    divergencias: [
+      { tipo: 'reinicio_do_sistema', modo_inicio: 'servico_sistema' },
+    ],
+  }));
+  await page.getByTestId('btn-preparar').click();
+
+  const divs = page.getByTestId('preparo-divergencias');
+  await expect(divs.locator('li')).toHaveCount(1);
+  await expect(divs).toContainText('computador foi reiniciado');
+  await expect(divs).toContainText('serviço do sistema');
+  await expect(divs).toContainText('desbloqueie');
+  await expect(divs).not.toContainText('não reconhecida');
+  await expect(page.getByTestId('preparar-erro')).toBeHidden();
+});
+
 test('preparo ja feito nao repete etapas nem inventa heranca', async ({ page }) => {
   await comRespostaPreparo(page, preparo({ herdadas: [] }));
   await page.getByTestId('btn-preparar').click();
