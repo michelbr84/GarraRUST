@@ -111,6 +111,7 @@
     div_processo: 'O Garra já está rodando: feche-o antes de atualizar.',
     div_credencial_perdida: 'A credencial do provedor não está mais no cofre (estado: {estado}). Configure de novo.',
     div_credencial_bloqueada: 'O cofre está trancado: desbloqueie para usar a credencial guardada de novo.',
+    div_cofre_ilegivel: 'O cofre recusou a leitura da credencial: verifique as permissões do chaveiro e tente de novo.',
     div_outro: 'Mudança não reconhecida: {tipo}',
 
     dl_titulo: 'Baixar e instalar',
@@ -450,6 +451,7 @@
     div_processo: 'Garra is already running: close it before updating.',
     div_credencial_perdida: 'The provider credential is no longer in the vault (state: {estado}). Configure it again.',
     div_credencial_bloqueada: 'The vault is locked: unlock it to use the stored credential again.',
+    div_cofre_ilegivel: 'The vault refused to read the credential: check the keyring permissions and try again.',
     div_outro: 'Unrecognized change: {tipo}',
 
     dl_titulo: 'Download and install',
@@ -789,6 +791,7 @@
     div_processo: 'Garra ya está en ejecución: ciérralo antes de actualizar.',
     div_credencial_perdida: 'La credencial del proveedor ya no está en el cofre (estado: {estado}). Configúrala de nuevo.',
     div_credencial_bloqueada: 'El cofre está bloqueado: desbloquéalo para usar la credencial guardada.',
+    div_cofre_ilegivel: 'El cofre rechazó la lectura de la credencial: revisa los permisos del llavero e inténtalo de nuevo.',
     div_outro: 'Cambio no reconocido: {tipo}',
 
     dl_titulo: 'Descargar e instalar',
@@ -1128,6 +1131,7 @@
     div_processo: 'Garra est déjà en cours d’exécution : fermez-le avant de mettre à jour.',
     div_credencial_perdida: 'La clé du fournisseur n’est plus dans le coffre (état : {estado}). Reconfigurez-la.',
     div_credencial_bloqueada: 'Le coffre est verrouillé : déverrouillez-le pour réutiliser la clé enregistrée.',
+    div_cofre_ilegivel: 'Le coffre a refusé la lecture de la clé : vérifiez les permissions du trousseau et réessayez.',
     div_outro: 'Changement non reconnu : {tipo}',
 
     dl_titulo: 'Télécharger et installer',

@@ -314,6 +314,22 @@ test('divergencias da atualizacao aparecem com as duas versoes e o processo em u
   await expect(page.getByTestId('preparar-erro')).toBeHidden();
 });
 
+test('cofre ilegivel tem texto proprio e nao vira o generico', async ({ page }) => {
+  await comRespostaPreparo(page, preparo({
+    herdadas: [],
+    divergencias: [
+      { tipo: 'cofre_ilegivel' },
+    ],
+  }));
+  await page.getByTestId('btn-preparar').click();
+
+  const divs = page.getByTestId('preparo-divergencias');
+  await expect(divs.locator('li')).toHaveCount(1);
+  await expect(divs).toContainText('recusou a leitura');
+  await expect(divs).not.toContainText('não reconhecida');
+  await expect(page.getByTestId('preparar-erro')).toBeHidden();
+});
+
 test('credencial perdida e cofre trancado tem texto proprio, nao o generico', async ({ page }) => {
   await comRespostaPreparo(page, preparo({
     herdadas: [],

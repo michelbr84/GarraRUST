@@ -988,6 +988,9 @@
     if (tipo === 'credencial_bloqueada') {
       return t('div_credencial_bloqueada');
     }
+    if (tipo === 'cofre_ilegivel') {
+      return t('div_cofre_ilegivel');
+    }
     return t('div_outro', { tipo: String(tipo) });
   }
 
