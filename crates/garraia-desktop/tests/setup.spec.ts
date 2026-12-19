@@ -314,6 +314,25 @@ test('divergencias da atualizacao aparecem com as duas versoes e o processo em u
   await expect(page.getByTestId('preparar-erro')).toBeHidden();
 });
 
+test('credencial perdida e cofre trancado tem texto proprio, nao o generico', async ({ page }) => {
+  await comRespostaPreparo(page, preparo({
+    herdadas: [],
+    divergencias: [
+      { tipo: 'credencial_perdida', estado: 'nao_configurado' },
+      { tipo: 'credencial_bloqueada' },
+    ],
+  }));
+  await page.getByTestId('btn-preparar').click();
+
+  const divs = page.getByTestId('preparo-divergencias');
+  await expect(divs.locator('li')).toHaveCount(2);
+  await expect(divs).toContainText('não está mais no cofre');
+  await expect(divs).toContainText('nao_configurado');
+  await expect(divs).toContainText('trancado');
+  await expect(divs).not.toContainText('não reconhecida');
+  await expect(page.getByTestId('preparar-erro')).toBeHidden();
+});
+
 test('preparo ja feito nao repete etapas nem inventa heranca', async ({ page }) => {
   await comRespostaPreparo(page, preparo({ herdadas: [] }));
   await page.getByTestId('btn-preparar').click();

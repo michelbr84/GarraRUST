@@ -552,6 +552,7 @@ fn obs_igual() -> Observacao {
         destino_presente: true,
         config_presente: true,
         gateway_rodando: false,
+        credencial_provedor: None,
     }
 }
 
@@ -683,6 +684,7 @@ fn reconciliar_relata_na_ordem_versao_destino_config_processo() {
         destino_presente: false,
         config_presente: false,
         gateway_rodando: true,
+        credencial_provedor: None,
     };
     let d = s.reconciliar(&obs);
     // Destino ausente ja cobre config ausente: nao repetir a mesma causa.
@@ -697,6 +699,136 @@ fn reconciliar_relata_na_ordem_versao_destino_config_processo() {
             Divergencia::ProcessoEmExecucao,
         ]
     );
+}
+
+// --- Reinicio: checkpoint x estado real da credencial no cofre (#2087) ---
+
+/// Jornada concluida da versao `0.6.0`, como fica no checkpoint antes do
+/// reinicio.
+fn concluida() -> Setup {
+    let mut s = ate(Etapa::TesteConversa);
+    s.concluir().unwrap();
+    s
+}
+
+#[test]
+fn reconciliar_credencial_configurada_preserva_inteligencia_e_o_aceite() {
+    // Reinicio com o cofre intacto: a autenticacao sobrevive, nada reabre e o
+    // aceite do checkpoint continua valendo — e o criterio de "reinicio
+    // preserva autenticacao e conversa".
+    let mut s = concluida();
+    let antes = s.clone();
+    let mut obs = obs_igual();
+    obs.credencial_provedor = Some(EstadoCredencial::Configurado);
+    assert!(s.reconciliar(&obs).is_empty());
+    assert_eq!(s, antes);
+    assert_eq!(s.estado_global(), EstadoGlobal::Pronto);
+    assert!(s.concluido());
+}
+
+#[test]
+fn reconciliar_credencial_perdida_reabre_inteligencia_e_o_teste_de_conversa() {
+    // O checkpoint afirma Inteligencia validada, mas o cofre nao tem mais a
+    // credencial (outro usuario do SO, cofre recriado). Sem isso a tela diria
+    // "pronto" e a conversa falharia na hora.
+    for estado in [EstadoCredencial::NaoConfigurado, EstadoCredencial::Ausente] {
+        let mut s = concluida();
+        let mut obs = obs_igual();
+        obs.credencial_provedor = Some(estado);
+        let d = s.reconciliar(&obs);
+        assert_eq!(
+            d,
+            vec![Divergencia::CredencialPerdida { estado }],
+            "{estado}"
+        );
+        assert_eq!(s.estado(Etapa::Inteligencia), EstadoEtapa::NaoIniciado);
+        assert_eq!(s.estado(Etapa::TesteConversa), EstadoEtapa::NaoIniciado);
+        // O que nao depende da credencial continua valido.
+        assert_eq!(s.estado(Etapa::Preparacao), EstadoEtapa::Validado);
+        assert_eq!(s.estado(Etapa::Identidade), EstadoEtapa::Validado);
+        assert!(!s.concluido());
+        assert_eq!(s.estado_global(), EstadoGlobal::Incompleto);
+    }
+}
+
+#[test]
+fn reconciliar_credencial_expirada_reabre_inteligencia_para_reautenticar() {
+    let mut s = concluida();
+    let mut obs = obs_igual();
+    obs.credencial_provedor = Some(EstadoCredencial::Expirado);
+    let d = s.reconciliar(&obs);
+    assert_eq!(
+        d,
+        vec![Divergencia::CredencialPerdida {
+            estado: EstadoCredencial::Expirado
+        }]
+    );
+    assert_eq!(s.estado(Etapa::Inteligencia), EstadoEtapa::NaoIniciado);
+    assert!(!s.concluido());
+}
+
+#[test]
+fn reconciliar_cofre_bloqueado_relata_sem_reabrir_a_evidencia() {
+    // Cofre trancado nao prova perda: o valor continua la e o desbloqueio
+    // guiado resolve. Reabrir a etapa faria o usuario recadastrar a chave sem
+    // necessidade.
+    let mut s = concluida();
+    let antes = s.clone();
+    let mut obs = obs_igual();
+    obs.credencial_provedor = Some(EstadoCredencial::Bloqueado);
+    assert_eq!(s.reconciliar(&obs), vec![Divergencia::CredencialBloqueada]);
+    assert_eq!(s, antes);
+    assert!(s.concluido());
+}
+
+#[test]
+fn reconciliar_sem_credencial_observada_nao_inventa_divergencia() {
+    // Ausencia de observacao nao e evidencia de perda: a casca pode nao ter
+    // consultado o cofre nesta execucao.
+    let mut s = concluida();
+    assert!(s.reconciliar(&obs_igual()).is_empty());
+    assert_eq!(s.estado(Etapa::Inteligencia), EstadoEtapa::Validado);
+}
+
+#[test]
+fn alvo_da_credencial_do_provedor_so_para_online_por_chave() {
+    use crate::instalacao::provedor_online::{Metodo, Provedor};
+    // Online por chave: alvo `provedor_api` com o mesmo nome do config.yml.
+    for (provedor, nome) in [
+        (Provedor::OpenRouter, "openrouter"),
+        (Provedor::OpenAi, "openai"),
+        (Provedor::Claude, "claude"),
+    ] {
+        let backend = Backend::Online {
+            provedor,
+            autenticacao: Metodo::ChaveApi,
+            modelo: "m".to_string(),
+        };
+        let alvo = alvo_da_credencial_do_provedor(&backend).expect("online por chave tem alvo");
+        assert_eq!(alvo.chave(), format!("provedor_api::{nome}"));
+    }
+    // Navegador oficial, Cloud e local nao guardam chave nesse alvo.
+    let navegador = Backend::Online {
+        provedor: Provedor::ChatGpt,
+        autenticacao: Metodo::NavegadorOficial,
+        modelo: "m".to_string(),
+    };
+    assert!(alvo_da_credencial_do_provedor(&navegador).is_none());
+    assert!(alvo_da_credencial_do_provedor(&Backend::GarraCloud).is_none());
+    assert!(
+        alvo_da_credencial_do_provedor(&Backend::Local {
+            modelo: "m".to_string()
+        })
+        .is_none()
+    );
+}
+
+#[test]
+fn reconciliar_credencial_nao_divergencia_sem_evidencia_de_inteligencia() {
+    let mut s = Setup::novo(Intencao::Instalar);
+    let mut obs = obs_igual();
+    obs.credencial_provedor = Some(EstadoCredencial::NaoConfigurado);
+    assert!(s.reconciliar(&obs).is_empty());
 }
 
 #[test]
@@ -781,6 +913,7 @@ fn obs_instalada() -> Observacao {
         destino_presente: true,
         config_presente: true,
         gateway_rodando: false,
+        credencial_provedor: None,
     }
 }
 

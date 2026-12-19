@@ -24,6 +24,7 @@ use tauri_plugin_shell::ShellExt;
 
 use garraia_config::ConfigLoader;
 use garraia_desktop_core::cofre_servico;
+use garraia_desktop_core::credenciais;
 use garraia_desktop_core::credenciais_migracao_inicio::{ResultadoInicio, migrar_todos_no_inicio};
 use garraia_desktop_core::instalacao::Origem;
 use garraia_desktop_core::instalacao::aplicacao::Acao;
@@ -226,13 +227,27 @@ pub fn observacao_do_disco(
     escolhas: &Escolhas,
     dir: &Path,
     versao_gateway: Option<String>,
+    credencial_provedor: Option<credenciais::EstadoCredencial>,
 ) -> Observacao {
     Observacao {
         versao_programa: versao_gateway,
         destino_presente: escolhas.destino.programa.is_dir(),
         config_presente: escolhas.destino.dados.join("config.yml").is_file(),
         gateway_rodando: crate::gateway::algum_rodando(dir),
+        credencial_provedor,
     }
+}
+
+/// Estado da credencial do provedor escolhido, lido do cofre do alvo **sem o
+/// valor** (#2087).
+///
+/// Quem decide se há credencial a conferir é o core
+/// ([`setup::alvo_da_credencial_do_provedor`]): Cloud, local e navegador
+/// oficial não têm chave nesse alvo e ficam `None`. `None` também quando a
+/// leitura do cofre falha: ausência de observação não é evidência de perda.
+fn credencial_do_provedor(escolhas: &Escolhas) -> Option<credenciais::EstadoCredencial> {
+    let alvo = setup::alvo_da_credencial_do_provedor(&escolhas.backend)?;
+    com_cofre_do_alvo(|alvo_cofre| credenciais::observar(alvo_cofre.cofre(), &alvo, false).ok())
 }
 
 /// Prepara a jornada de atualizacao: le escolhas e checkpoint, herda o que a
@@ -243,7 +258,12 @@ pub async fn preparar_atualizacao_em(dir: &Path) -> Result<PreparoAtualizacao, S
         .ok_or_else(|| "o Setup ainda nao tem escolhas gravadas".to_string())?;
     let checkpoint = checkpoint_ler_em(dir)?;
     let saude = crate::onboarding::gateway_saude().await;
-    let obs = observacao_do_disco(&escolhas, dir, saude.versao);
+    let obs = observacao_do_disco(
+        &escolhas,
+        dir,
+        saude.versao,
+        credencial_do_provedor(&escolhas),
+    );
     let preparo = setup::preparar_atualizacao(&escolhas, checkpoint, &obs)
         .map_err(|e| format!("preparar a atualizacao: {e}"))?;
     let novo = preparo.setup.checkpoint();

@@ -980,6 +980,14 @@
     if (tipo === 'processo_em_execucao') {
       return t('div_processo');
     }
+    if (tipo === 'credencial_perdida') {
+      return t('div_credencial_perdida', {
+        estado: d.estado ? String(d.estado) : t('valor_desconhecido'),
+      });
+    }
+    if (tipo === 'credencial_bloqueada') {
+      return t('div_credencial_bloqueada');
+    }
     return t('div_outro', { tipo: String(tipo) });
   }
 

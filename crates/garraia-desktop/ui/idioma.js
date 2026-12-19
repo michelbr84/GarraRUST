@@ -109,6 +109,8 @@
     div_destino: 'A pasta do programa não está mais no disco.',
     div_config: 'A configuração não foi encontrada no destino.',
     div_processo: 'O Garra já está rodando: feche-o antes de atualizar.',
+    div_credencial_perdida: 'A credencial do provedor não está mais no cofre (estado: {estado}). Configure de novo.',
+    div_credencial_bloqueada: 'O cofre está trancado: desbloqueie para usar a credencial guardada de novo.',
     div_outro: 'Mudança não reconhecida: {tipo}',
 
     dl_titulo: 'Baixar e instalar',
@@ -446,6 +448,8 @@
     div_destino: 'The program folder is no longer on disk.',
     div_config: 'The configuration was not found in the destination.',
     div_processo: 'Garra is already running: close it before updating.',
+    div_credencial_perdida: 'The provider credential is no longer in the vault (state: {estado}). Configure it again.',
+    div_credencial_bloqueada: 'The vault is locked: unlock it to use the stored credential again.',
     div_outro: 'Unrecognized change: {tipo}',
 
     dl_titulo: 'Download and install',
@@ -783,6 +787,8 @@
     div_destino: 'La carpeta del programa ya no está en el disco.',
     div_config: 'La configuración no se encontró en el destino.',
     div_processo: 'Garra ya está en ejecución: ciérralo antes de actualizar.',
+    div_credencial_perdida: 'La credencial del proveedor ya no está en el cofre (estado: {estado}). Configúrala de nuevo.',
+    div_credencial_bloqueada: 'El cofre está bloqueado: desbloquéalo para usar la credencial guardada.',
     div_outro: 'Cambio no reconocido: {tipo}',
 
     dl_titulo: 'Descargar e instalar',
@@ -1120,6 +1126,8 @@
     div_destino: 'Le dossier du programme n’est plus sur le disque.',
     div_config: 'La configuration n’a pas été trouvée à la destination.',
     div_processo: 'Garra est déjà en cours d’exécution : fermez-le avant de mettre à jour.',
+    div_credencial_perdida: 'La clé du fournisseur n’est plus dans le coffre (état : {estado}). Reconfigurez-la.',
+    div_credencial_bloqueada: 'Le coffre est verrouillé : déverrouillez-le pour réutiliser la clé enregistrée.',
     div_outro: 'Changement non reconnu : {tipo}',
 
     dl_titulo: 'Télécharger et installer',
