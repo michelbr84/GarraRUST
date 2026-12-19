@@ -293,6 +293,48 @@ fn indentacao(linha: &str) -> Option<usize> {
     Some(n)
 }
 
+/// Nomes das entradas de provedor declaradas no bloco `llm:` do topo, na ordem
+/// do arquivo e sem repeticao (#2087, S04-n).
+///
+/// E so o nome da chave YAML (`openrouter:`, `openai:`, ...); nao diz se a
+/// entrada tem `api_key`. Quem decide o que migrar continua sendo
+/// [`migrar_do_texto`], que recusa ambiguidade e formato em vez de adivinhar.
+/// A varredura respeita os mesmos limites de [`localizar`]: tab na indentacao e
+/// bloco `llm:` aninhado em outra secao nao contam.
+pub fn provedores_do_bloco_llm(texto: &str) -> Vec<String> {
+    let mut em_llm = false;
+    let mut nomes: Vec<String> = Vec::new();
+    for parte in texto.split('\n') {
+        let conteudo = parte.trim_end_matches('\r');
+        let util = conteudo.trim();
+        if util.is_empty() || util.starts_with('#') {
+            continue;
+        }
+        let Some(indent) = indentacao(conteudo) else {
+            continue;
+        };
+        let resto = &conteudo[indent..];
+        if indent == 0 {
+            em_llm = resto == "llm:";
+            continue;
+        }
+        if !em_llm || indent != 2 {
+            continue;
+        }
+        let Some((nome, _)) = resto.split_once(':') else {
+            continue;
+        };
+        let nome = nome.trim();
+        if nome.is_empty() {
+            continue;
+        }
+        if !nomes.iter().any(|existente| existente == nome) {
+            nomes.push(nome.to_string());
+        }
+    }
+    nomes
+}
+
 /// Localiza o `api_key` do provedor dentro do bloco `llm:` do topo.
 fn localizar(texto: &str, provedor: &str) -> Result<Option<LinhaLegado>, FalhaLegado> {
     let alvo = format!("{provedor}:");

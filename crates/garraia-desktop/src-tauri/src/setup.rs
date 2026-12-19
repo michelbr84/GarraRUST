@@ -24,6 +24,7 @@ use tauri_plugin_shell::ShellExt;
 
 use garraia_config::ConfigLoader;
 use garraia_desktop_core::cofre_servico;
+use garraia_desktop_core::credenciais_migracao_inicio::{ResultadoInicio, migrar_todos_no_inicio};
 use garraia_desktop_core::instalacao::Origem;
 use garraia_desktop_core::instalacao::aplicacao::Acao;
 use garraia_desktop_core::instalacao::artefato;
@@ -1063,6 +1064,58 @@ pub fn setup_credenciais_desbloquear(senha: String) -> Result<credenciais_vista:
     });
     bytes.fill(0);
     saida
+}
+
+/// Vista da migracao das chaves de provedor do `config.yml` legado (#2087,
+/// S04-n).
+///
+/// A tela so precisa saber o que aconteceu; nenhum nome de chave nem valor
+/// atravessa a IPC — `gravados`/`ja_presentes` listam provedores, nao segredos.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(tag = "estado", rename_all = "snake_case")]
+pub enum MigracaoLegado {
+    /// Nao havia chave de provedor no arquivo (ou o arquivo nao existe).
+    SemLegado,
+    /// As chaves estao no cofre e o arquivo foi reescrito e conferido.
+    Migrado {
+        gravados: Vec<String>,
+        ja_presentes: Vec<String>,
+    },
+}
+
+impl MigracaoLegado {
+    fn de(resultado: ResultadoInicio) -> Self {
+        match resultado {
+            ResultadoInicio::SemLegado => MigracaoLegado::SemLegado,
+            ResultadoInicio::Migrado(resumo) => MigracaoLegado::Migrado {
+                gravados: resumo.gravados,
+                ja_presentes: resumo.ja_presentes,
+            },
+        }
+    }
+}
+
+/// Migra, no inicio do Setup, as chaves de provedor do `config.yml` legado para
+/// o cofre do alvo (#2087, S04-n).
+///
+/// O arquivo lido e **o que o runtime le**: `dir_do_produto()` e o mesmo
+/// `ConfigLoader::default_config_dir()` do sidecar `garra start` (respeita
+/// `GARRAIA_CONFIG_DIR` e o legado `~/.garraia`). A tela nao manda caminho:
+/// migrar de outro arquivo deixaria a chave no lugar onde o gateway nao le e o
+/// usuario sem credencial.
+///
+/// Recusa nao toca no arquivo: cofre bloqueado, `api_key` ambigua ou formato
+/// fora da convencao abortam com a mensagem do core, sem segredo nela. Migrar
+/// de novo depois de desbloquear e seguro — a segunda passada ve as linhas ja
+/// removidas e devolve `SemLegado`.
+#[tauri::command]
+pub fn setup_credenciais_migrar_legado() -> Result<MigracaoLegado, String> {
+    let caminho = dir_do_produto().join("config.yml");
+    com_cofre_do_alvo(|alvo| {
+        migrar_todos_no_inicio(&caminho, alvo.cofre_mut())
+            .map(MigracaoLegado::de)
+            .map_err(|e| e.to_string())
+    })
 }
 
 /// Vista dos três diretórios do Setup (#2085, S02) — só leitura.
