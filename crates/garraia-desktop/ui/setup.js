@@ -352,6 +352,64 @@
   // ausente ou sem permissão nunca aparece como "credencial guardada" — o
   // chaveiro decide antes do estado da credencial.
 
+  // ---- Migração do config.yml legado no início (#2087, S04-n) --------------
+  // O runtime lia as chaves de provedor do `config.yml`; no início do Setup elas
+  // vão para o cofre do alvo antes de a tela pedir credencial. A chamada é
+  // automática e única: `sem_legado` (arquivo ausente, já migrado ou sem chave)
+  // não vira aviso. Falha (cofre trancado etc.) mostra o motivo do core — sem
+  // segredo na mensagem — e libera nova tentativa, segura depois de desbloquear:
+  // a passada seguinte relê o arquivo já conferido.
+  let ultimaMigracao = null;
+
+  function pintarMigracao(resultado) {
+    const r = resultado || {};
+    ultimaMigracao = r;
+    const migrado = r.estado === 'migrado';
+    mostrar($('credenciais-migracao'), migrado);
+    if (!migrado) return;
+    const gravados = Array.isArray(r.gravados) ? r.gravados : [];
+    texto($('credenciais-migracao-valor'), t('cred_migracao_importadas', { n: gravados.length }));
+    const lista = $('credenciais-migracao-chaves');
+    lista.textContent = '';
+    for (const nome of gravados) {
+      const li = document.createElement('li');
+      li.textContent = String(nome);
+      lista.appendChild(li);
+    }
+    mostrar(lista, gravados.length > 0);
+    const presentes = Array.isArray(r.ja_presentes) ? r.ja_presentes : [];
+    mostrar($('credenciais-migracao-detalhe'), presentes.length > 0);
+    texto(
+      $('credenciais-migracao-detalhe'),
+      presentes.length > 0 ? t('cred_migracao_ja_presentes', { nomes: presentes.join(', ') }) : '',
+    );
+  }
+
+  async function migrarLegado() {
+    const botao = $('btn-credenciais-migrar');
+    mostrar($('credenciais-migracao-erro'), false);
+    texto($('credenciais-migracao-erro'), '');
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const resultado = await invoke('setup_credenciais_migrar_legado');
+      pintarMigracao(resultado);
+      mostrar(botao, false);
+      return true;
+    } catch (erro) {
+      pintarMigracao(null);
+      texto(
+        $('credenciais-migracao-erro'),
+        t('erro_credenciais_migracao', { msg: mensagem(erro) }),
+      );
+      mostrar($('credenciais-migracao-erro'), true);
+      mostrar(botao, true);
+      return false;
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
   function rotuloCredenciais(codigo) {
     switch (codigo) {
       case 'cofre_bloqueado':
@@ -442,6 +500,9 @@
       const vista = await invoke('setup_credenciais_desbloquear', { senha });
       ultimaCredencial = vista || {};
       pintarCredenciais(ultimaCredencial);
+      // A migração do legado só é possível com o cofre aberto: a passada que
+      // falhou no início roda agora, sem pedir clique extra.
+      migrarLegado();
     } catch (erro) {
       const codigo = typeof erro === 'string' ? erro : '';
       const rotulo = rotuloFalhaSenha(codigo);
@@ -1943,6 +2004,7 @@
     if (ultimoResumo) pintarResumo(ultimoResumo);
     if (ultimaNuvem) pintarNuvem(ultimaNuvem);
     if (ultimaCredencial) pintarCredenciais(ultimaCredencial);
+    if (ultimaMigracao) pintarMigracao(ultimaMigracao);
     if (ultimaVistaDirs) pintarDiretorios(ultimaVistaDirs);
     pintarWa(ultimaWa, true);
     if (ultimoBotTelegram) pintarBotTelegram(ultimoBotTelegram);
@@ -1983,6 +2045,7 @@
     $('btn-nuvem-conectar').addEventListener('click', conectarNuvem);
     $('btn-nuvem-desconectar').addEventListener('click', desconectarNuvem);
     $('btn-credenciais-atualizar').addEventListener('click', lerCredenciais);
+    $('btn-credenciais-migrar').addEventListener('click', migrarLegado);
     $('btn-credenciais-desbloquear').addEventListener('click', desbloquearCredenciais);
     // Enter no campo de senha é o gesto natural: mesma rotina do botão.
     $('credenciais-senha').addEventListener('keydown', function (evento) {
@@ -2001,7 +2064,8 @@
     habilitarTeste();
     lerIdiomaDoCore();
     lerNuvem();
-    lerCredenciais();
+    // Migração do legado primeiro: é ela que enche o cofre que o estado lê.
+    migrarLegado().finally(lerCredenciais);
     carregarCanais();
     lerAssociacaoDoTelegram();
     carregarProvedores();

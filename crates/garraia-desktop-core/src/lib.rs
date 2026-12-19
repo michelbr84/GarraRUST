@@ -100,6 +100,11 @@ mod escrita_atomica_tests;
 pub mod credenciais_migracao_arquivo;
 #[cfg(test)]
 mod credenciais_migracao_arquivo_tests;
+// #2087 (S04-n): o passo de inicio do Setup migra TODAS as chaves de provedor
+// do `config.yml` legado e reescreve o arquivo uma unica vez.
+pub mod credenciais_migracao_inicio;
+#[cfg(test)]
+mod credenciais_migracao_inicio_tests;
 pub mod state;
 pub mod supervise;
 
