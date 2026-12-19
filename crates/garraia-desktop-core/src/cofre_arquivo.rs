@@ -22,6 +22,11 @@
 //!    criado e depois de cada gravacao.
 //! 5. **Nada de diagnostico carrega senha ou valor.** O `Debug` mostra so o
 //!    caminho e se esta aberto; os erros nao repetem a senha.
+//! 6. **O diretório do cofre também é restrito.** `0600` no arquivo não basta:
+//!    num diretório gravável por outro usuário local ele poderia renomear o
+//!    cofre e pôr outro no lugar, colhendo a senha digitada. Antes de abrir,
+//!    o diretório do dono é restringido a `0700` e reconferido; se continuar
+//!    aberto (ou não for diretório), o desbloqueio é recusado.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -38,6 +43,9 @@ pub enum ErroDesbloqueio {
     /// O arquivo existe mas nao e um cofre legivel (formato corrompido ou
     /// I/O). Nada e escrito por cima.
     ArquivoIlegivel,
+    /// O diretorio onde o cofre mora nao pode ser restrito ao dono (ou nao e
+    /// diretorio). Abrir ali permitiria troca/renomeio por outro usuario local.
+    DiretorioInvalido,
 }
 
 impl fmt::Display for ErroDesbloqueio {
@@ -45,6 +53,9 @@ impl fmt::Display for ErroDesbloqueio {
         f.write_str(match self {
             ErroDesbloqueio::SenhaIncorreta => "senha incorreta para o cofre local",
             ErroDesbloqueio::ArquivoIlegivel => "o arquivo do cofre local nao pode ser lido",
+            ErroDesbloqueio::DiretorioInvalido => {
+                "o diretorio do cofre nao pode ser restrito ao dono"
+            }
         })
     }
 }
@@ -87,6 +98,8 @@ impl CofreArquivo {
         if self.aberto.is_some() {
             return Ok(());
         }
+
+        restringir_diretorio(&self.caminho)?;
 
         let vault = if self.caminho.is_file() {
             CredentialVault::open(&self.caminho, senha).map_err(classificar)?
@@ -221,6 +234,55 @@ fn classificar(erro: CredentialError) -> ErroDesbloqueio {
     match erro {
         CredentialError::WrongPassphrase => ErroDesbloqueio::SenhaIncorreta,
         _ => ErroDesbloqueio::ArquivoIlegivel,
+    }
+}
+
+/// Restringe o diretório do cofre ao dono (`0700`) antes de abrir.
+///
+/// O arquivo `0600` não protege contra outro usuário local que possa escrever
+/// no diretório: ele renomeia o cofre e deixa outro no lugar para colher a
+/// senha. Diretório ausente é criado já restrito; diretório sem permissão de
+/// escrita para grupo/outros é aceito como está. Se a restrição não pegar
+/// (ou o caminho existente não for diretório), recusa — nunca abre com ACL
+/// larga em silêncio.
+fn restringir_diretorio(caminho: &Path) -> Result<(), ErroDesbloqueio> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(dir) = caminho.parent() else {
+            return Ok(());
+        };
+
+        let meta = match std::fs::metadata(dir) {
+            Ok(meta) => Some(meta),
+            Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return Err(ErroDesbloqueio::DiretorioInvalido),
+        };
+
+        if let Some(meta) = &meta {
+            if !meta.is_dir() {
+                return Err(ErroDesbloqueio::DiretorioInvalido);
+            }
+            if meta.permissions().mode() & 0o022 != 0 {
+                let mut permissoes = meta.permissions();
+                permissoes.set_mode(0o700);
+                std::fs::set_permissions(dir, permissoes)
+                    .map_err(|_| ErroDesbloqueio::DiretorioInvalido)?;
+            }
+        }
+
+        if meta.is_some() {
+            let depois = std::fs::metadata(dir).map_err(|_| ErroDesbloqueio::DiretorioInvalido)?;
+            if depois.permissions().mode() & 0o077 != 0 {
+                return Err(ErroDesbloqueio::DiretorioInvalido);
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = caminho;
+        Ok(())
     }
 }
 

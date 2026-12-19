@@ -142,6 +142,56 @@ fn cofre_novo_e_restrito_ao_dono_quando_criado() {
 }
 
 #[test]
+#[cfg(unix)]
+fn diretorio_gravavel_por_outros_e_restrito_antes_de_abrir_o_cofre() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o777)).unwrap();
+    let path = dir.path().join("cofre.bin");
+    let mut cofre = CofreArquivo::novo(&path);
+    cofre
+        .desbloquear(SENHA)
+        .expect("diretorio do proprio dono pode ser restringido");
+
+    let modo = std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777;
+    assert_eq!(
+        modo, 0o700,
+        "outro usuario local nao pode renomear/trocar o arquivo do cofre"
+    );
+
+    // Segundo desbloqueio sobre o cofre existente continua valendo.
+    let mut relido = CofreArquivo::novo(&path);
+    relido
+        .desbloquear(SENHA)
+        .expect("cofre existente abre apos a restricao");
+    cofre
+        .gravar(
+            &alvo("principal"),
+            crate::credenciais::Segredo::novo("sk-1"),
+        )
+        .unwrap();
+}
+
+#[test]
+fn caminho_de_cofre_dentro_de_arquivo_regular_e_recusado() {
+    let dir = tempfile::tempdir().unwrap();
+    let arquivo = dir.path().join("nao-e-diretorio");
+    std::fs::write(&arquivo, b"conteudo").unwrap();
+
+    let mut cofre = CofreArquivo::novo(arquivo.join("cofre.bin"));
+    assert_eq!(
+        cofre.desbloquear(SENHA),
+        Err(ErroDesbloqueio::DiretorioInvalido)
+    );
+    assert_eq!(cofre.estado(), EstadoCofre::Bloqueado);
+    assert_eq!(
+        std::fs::read(&arquivo).unwrap(),
+        b"conteudo",
+        "o arquivo comum no lugar do diretorio nao pode ser tocado"
+    );
+}
+
+#[test]
 fn apagar_remove_apenas_o_alvo_escolhido() {
     let dir = tempfile::tempdir().unwrap();
     let mut cofre = cofre_aberto(&dir, SENHA);

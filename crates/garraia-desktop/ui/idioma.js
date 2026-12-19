@@ -316,6 +316,8 @@
     btn_credenciais_desbloquear: 'Desbloquear cofre',
     erro_credenciais_desbloqueio: 'Não foi possível desbloquear o cofre: {msg}.',
     cred_senha_incorreta: 'Senha incorreta. O cofre continua trancado e intacto.',
+    cred_senha_diretorio_invalido:
+      'O diretório do cofre não pôde ser restrito ao dono. Nada foi alterado.',
     cred_senha_arquivo_ilegivel: 'O arquivo do cofre não pôde ser lido. Nada foi alterado.',
     cred_senha_nao_se_aplica: 'Este sistema usa o chaveiro do SO; a senha do cofre próprio não se aplica.',
     cred_senha_invalida: 'A senha precisa ser texto.',
@@ -655,6 +657,8 @@
     btn_credenciais_desbloquear: 'Unlock vault',
     erro_credenciais_desbloqueio: 'Could not unlock the vault: {msg}.',
     cred_senha_incorreta: 'Wrong passphrase. The vault stays locked and intact.',
+    cred_senha_diretorio_invalido:
+      'The vault directory could not be restricted to its owner. Nothing was changed.',
     cred_senha_arquivo_ilegivel: 'The vault file could not be read. Nothing was changed.',
     cred_senha_nao_se_aplica: 'This system uses the OS keyring; the own-vault passphrase does not apply.',
     cred_senha_invalida: 'The passphrase must be text.',
@@ -994,6 +998,8 @@
     btn_credenciais_desbloquear: 'Desbloquear cofre',
     erro_credenciais_desbloqueio: 'No se pudo desbloquear el cofre: {msg}.',
     cred_senha_incorreta: 'Contraseña incorrecta. El cofre sigue bloqueado e intacto.',
+    cred_senha_diretorio_invalido:
+      'No se pudo restringir al dueño el directorio del cofre. No se cambió nada.',
     cred_senha_arquivo_ilegivel: 'No se pudo leer el archivo del cofre. No se cambió nada.',
     cred_senha_nao_se_aplica: 'Este sistema usa el llavero del SO; la contraseña del cofre propio no aplica.',
     cred_senha_invalida: 'La contraseña debe ser texto.',
@@ -1333,6 +1339,8 @@
     btn_credenciais_desbloquear: 'Déverrouiller le coffre',
     erro_credenciais_desbloqueio: 'Impossible de déverrouiller le coffre : {msg}.',
     cred_senha_incorreta: 'Phrase secrète incorrecte. Le coffre reste verrouillé et intact.',
+    cred_senha_diretorio_invalido:
+      'Le dossier du coffre n’a pas pu être réservé à son propriétaire. Rien n’a été modifié.',
     cred_senha_arquivo_ilegivel: 'Le fichier du coffre n’a pas pu être lu. Rien n’a été modifié.',
     cred_senha_nao_se_aplica: 'Ce système utilise le trousseau du système ; la phrase du coffre propre ne s’applique pas.',
     cred_senha_invalida: 'La phrase secrète doit être du texte.',

@@ -1059,8 +1059,9 @@ fn com_cofre_do_alvo<T>(f: impl FnOnce(&mut cofre_servico::CofreDoAlvo) -> T) ->
 /// A senha é **transitória**: entra por argumento, não é gravada, não volta na
 /// vista e é zerada da memória antes do retorno. Só a alternativa aceita senha;
 /// no chaveiro do SO o core responde `nao_se_aplica` sem alterar estado. Senha
-/// errada ou arquivo ilegível recusam com código estável, sem escrita e sem
-/// descartar um cofre já aberto neste processo.
+/// errada, arquivo ilegível ou diretório do cofre que não pode ser restrito ao
+/// dono recusam com código estável, sem escrita e sem descartar um cofre já
+/// aberto neste processo.
 #[tauri::command]
 pub fn setup_credenciais_desbloquear(senha: String) -> Result<credenciais_vista::Vista, String> {
     // `String` do IPC vira vetor zerável: `String::clear` não apaga os bytes,
@@ -1073,6 +1074,7 @@ pub fn setup_credenciais_desbloquear(senha: String) -> Result<credenciais_vista:
                 cofre_servico::DesbloqueioDaAlternativa::NaoSeAplica => "nao_se_aplica",
                 cofre_servico::DesbloqueioDaAlternativa::SenhaIncorreta => "senha_incorreta",
                 cofre_servico::DesbloqueioDaAlternativa::ArquivoIlegivel => "arquivo_ilegivel",
+                cofre_servico::DesbloqueioDaAlternativa::DiretorioInvalido => "diretorio_invalido",
             }
             .to_string()
         })?;
