@@ -5,7 +5,8 @@
 //! disco que recusa nao desfaz o dono em memoria nem inventa documento.
 
 use super::canais::*;
-use super::canais_associacao::{Persistencia, associar_e_persistir};
+use super::canais::{Lote, ResultadoDaPulsacao};
+use super::canais_associacao::{Persistencia, associar_e_persistir, pulsar_lote};
 use super::canais_persistencia::{ErroAssociacaoDisco, ler_associacao};
 
 const BOT_ID: i64 = 4242;
@@ -171,4 +172,52 @@ fn caminho_que_nao_e_diretorio_e_falha_de_configuracao_em_todo_so() {
         ler_associacao(vazio.path()).expect("leitura do vazio"),
         None
     );
+}
+
+#[test]
+fn lote_sem_start_avanca_o_offset_e_nao_grava() {
+    // O cursor é do lote INTEIRO: um lote só de texto comum tem de avançar,
+    // senão o mesmo lote volta para sempre e esconde o /start que vier depois.
+    let dir = tempfile::tempdir().expect("diretorio descartavel");
+    let mut assoc = associacao();
+    let lote = Lote {
+        inicios: Vec::new(),
+        maior_update_id: Some(50),
+    };
+    let pulso = pulsar_lote(dir.path(), &mut assoc, &lote, 10, T0 + 5);
+    assert_eq!(pulso.proximo_offset, 51, "offset avanca pelo lote inteiro");
+    assert_eq!(pulso.passo.resultado, ResultadoDaPulsacao::Aguardando);
+    assert_eq!(pulso.passo.persistencia, Persistencia::NaoAplicavel);
+    assert_eq!(ler_associacao(dir.path()).expect("leitura"), None);
+}
+
+#[test]
+fn lote_com_start_associado_grava_e_avanca_o_offset() {
+    let dir = tempfile::tempdir().expect("diretorio descartavel");
+    let mut assoc = associacao();
+    let lote = Lote {
+        inicios: vec![inicio(60, CODIGO, 7001)],
+        maior_update_id: Some(60),
+    };
+    let pulso = pulsar_lote(dir.path(), &mut assoc, &lote, 10, T0 + 5);
+    assert_eq!(pulso.proximo_offset, 61);
+    assert_eq!(pulso.passo.persistencia, Persistencia::Gravada);
+    let gravada = ler_associacao(dir.path())
+        .expect("leitura")
+        .expect("documento gravado pelo /start");
+    assert_eq!(gravada.dono().map(|d| d.usuario_id), Some(7001));
+}
+
+#[test]
+fn lote_antigo_nao_recua_o_offset_ja_confirmado() {
+    // Um lote repetido (offset menor que o confirmado) nunca faz o cursor
+    // andar para trás: seria pedir ao Telegram updates já consumidos.
+    let dir = tempfile::tempdir().expect("diretorio descartavel");
+    let mut assoc = associacao();
+    let lote = Lote {
+        inicios: Vec::new(),
+        maior_update_id: Some(3),
+    };
+    let pulso = pulsar_lote(dir.path(), &mut assoc, &lote, 80, T0 + 5);
+    assert_eq!(pulso.proximo_offset, 80);
 }

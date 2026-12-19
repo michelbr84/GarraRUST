@@ -17,7 +17,7 @@
 
 use std::path::Path;
 
-use super::canais::{Associacao, Inicio, ResultadoDaPulsacao, pulsar};
+use super::canais::{Associacao, Inicio, Lote, ResultadoDaPulsacao, proximo_offset, pulsar};
 use super::canais_persistencia::{ErroAssociacaoDisco, gravar_associacao};
 
 /// Se o documento da associacao foi gravado nesta passada.
@@ -63,5 +63,35 @@ pub fn associar_e_persistir(
     Passo {
         resultado,
         persistencia,
+    }
+}
+
+/// O que uma passada de pulsacao devolve a quem consulta o lote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pulso {
+    /// Resultado + persistencia da passada ([`associar_e_persistir`]).
+    pub passo: Passo,
+    /// Cursor para o proximo `getUpdates` (o do lote **inteiro**).
+    pub proximo_offset: i64,
+}
+
+/// Aplica um [`Lote`] ja lido e devolve a tela e o cursor seguinte.
+///
+/// A casca nao calcula o offset sozinha de proposito: contar apenas os
+/// `/start` deixaria o mesmo lote voltando para sempre quando ele trouxer so
+/// texto comum — e, com `limit=100`, esconderia o `/start` do dono que chegasse
+/// depois. [`proximo_offset`] usa o maior `update_id` do lote inteiro e nunca
+/// anda para tras.
+pub fn pulsar_lote(
+    config_dir: &Path,
+    associacao: &mut Associacao,
+    lote: &Lote,
+    offset_atual: i64,
+    agora: u64,
+) -> Pulso {
+    let passo = associar_e_persistir(config_dir, associacao, &lote.inicios, agora);
+    Pulso {
+        passo,
+        proximo_offset: proximo_offset(offset_atual, lote),
     }
 }
