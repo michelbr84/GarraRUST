@@ -57,6 +57,22 @@ impl From<std::io::Error> for ErroAssociacaoDisco {
     }
 }
 
+/// `config_dir` que existe e não é diretório é configuração quebrada, não
+/// "ainda não pareou".
+///
+/// O Windows responde `NotFound` ao abrir `arquivo_comum/filho` (o Linux
+/// responde `Not a directory`), então a leitura crua viraria `Ok(None)` só
+/// naquele SO — a tela mostraria "primeiro pareamento" e esconderia a falha.
+/// O erro tem motivo próprio e estável para o mesmo caminho nos dois SOs.
+fn conferir_diretorio(config_dir: &Path) -> Result<(), ErroAssociacaoDisco> {
+    match std::fs::metadata(config_dir) {
+        Ok(meta) if !meta.is_dir() => Err(ErroAssociacaoDisco::Io(
+            "o caminho da configuracao do Setup nao e diretorio".to_owned(),
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// O documento a gravar, se a associação já tem dono.
 pub fn documento_da_associacao(associacao: &Associacao) -> Option<DocumentoAssociacao> {
     associacao.dono().map(|dono| DocumentoAssociacao {
@@ -128,6 +144,7 @@ pub fn gravar_associacao(
 /// existe (primeiro pareamento). Arquivo ilegível, de outra versão, com campo
 /// desconhecido ou com ids inválidos é erro.
 pub fn ler_associacao(config_dir: &Path) -> Result<Option<Associacao>, ErroAssociacaoDisco> {
+    conferir_diretorio(config_dir)?;
     let bytes = match std::fs::read(config_dir.join(ARQUIVO_ASSOCIACAO)) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),

@@ -149,3 +149,26 @@ fn pulsacao_repetida_depois_de_associado_mantem_o_documento() {
         .expect("documento continua valido");
     assert_eq!(gravada.dono().map(|d| d.usuario_id), Some(7001));
 }
+
+#[test]
+fn caminho_que_nao_e_diretorio_e_falha_de_configuracao_em_todo_so() {
+    // O Windows responde `NotFound` ao abrir `arquivo_comum/filho`; sem um
+    // teste proprio do diretorio, `ler_associacao` devolveria `Ok(None)`
+    // ("primeiro pareamento") e esconderia a configuracao quebrada.
+    let base = tempfile::tempdir().expect("diretorio descartavel");
+    let arquivo = base.path().join("nao-e-diretorio");
+    std::fs::write(&arquivo, b"x").expect("arquivo comum");
+    match ler_associacao(&arquivo) {
+        Err(ErroAssociacaoDisco::Io(motivo)) => assert!(
+            motivo.contains("nao e diretorio"),
+            "o motivo tem de nomear a configuracao quebrada, nao o erro cru do SO: {motivo}"
+        ),
+        outro => panic!("caminho que nao e diretorio tem de ser erro de disco: {outro:?}"),
+    }
+    // Diretório que existe e não tem o documento segue sendo "sem documento".
+    let vazio = tempfile::tempdir().expect("diretorio descartavel");
+    assert_eq!(
+        ler_associacao(vazio.path()).expect("leitura do vazio"),
+        None
+    );
+}
