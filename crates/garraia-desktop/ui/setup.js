@@ -794,6 +794,9 @@
   // `{ persistencia, falha_de_leitura }` do ultimo pulso. Repintado no idioma
   // novo sem repetir a consulta; nunca guarda token nem codigo.
   let ultimoPulsoPareamento = null;
+  // Geracao do pareamento: um pulso que ainda estava em voo quando o usuario
+  // pediu um codigo novo nao pode repintar o link do codigo antigo.
+  let geracaoPareamento = 0;
 
   function pararPulso() {
     if (timerPareamento !== null) {
@@ -887,6 +890,7 @@
     mostrar($('canais-telegram-erro'), false);
     texto($('canais-telegram-erro'), '');
     pararPulso();
+    geracaoPareamento += 1;
     ultimoGuiaPareamento = null;
     ultimoPulsoPareamento = null;
     mostrar($('canais-telegram-pareamento'), false);
@@ -915,9 +919,11 @@
   }
 
   async function pulsarPareamento() {
+    const geracao = geracaoPareamento;
     try {
       const invoke = ponte();
       const pulso = await invoke('setup_canais_telegram_pulsar');
+      if (geracao !== geracaoPareamento) return;
       if (pulso && pulso.guia) ultimoGuiaPareamento = pulso.guia;
       ultimoPulsoPareamento = pulso
         ? { persistencia: pulso.persistencia, falha_de_leitura: pulso.falha_de_leitura }
@@ -933,6 +939,7 @@
         lerAssociacaoDoTelegram();
       }
     } catch (erro) {
+      if (geracao !== geracaoPareamento) return;
       // Erro do comando (sem sessao, interrompido) nao e falha de leitura:
       // insistir no intervalo so repetiria a mesma recusa.
       pararPulso();

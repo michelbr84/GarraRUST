@@ -203,10 +203,12 @@ impl SessaoDePareamento {
             };
         let pulso = pulsar_lote(config_dir, &mut self.associacao, &lote, self.offset, agora);
         self.offset = pulso.proximo_offset;
+        let codigo_morreu = matches!(pulso.passo.resultado, ResultadoDaPulsacao::Encerrada(_));
         let guia = guia_da_associacao(&self.associacao, pulso.passo.resultado, agora);
-        // Achou dono: a espera acabou. O token do bot deixa de ser necessario
-        // e sai da memoria nesta passada, nao no fim do processo.
-        if self.associacao.dono().is_some() {
+        // Achou dono ou o codigo morreu (prazo ou tentativas): a espera acabou.
+        // O token do bot deixa de ser necessario e sai da memoria nesta
+        // passada, nao no fim do processo.
+        if codigo_morreu || self.terminada(agora) {
             self.encerrar();
         }
         PassoDaSessao {

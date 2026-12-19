@@ -337,3 +337,50 @@ fn encerrar_antes_de_associar_nao_grava_documento() {
     );
     sem_documento(dir.path());
 }
+
+// --- Codigo morto (prazo ou tentativas) tambem libera o token ---------------
+
+#[test]
+fn codigo_expirado_libera_o_token_e_nao_volta_a_rede() {
+    let dir = tempfile::tempdir().expect("diretorio descartavel");
+    let mut sessao = sessao();
+    let depois_do_prazo = T0 + PRAZO_ASSOCIACAO_S + 1;
+    let vazio = Resposta::ok(r#"{"ok":true,"result":[]}"#.to_owned());
+    let passo = sessao.pulsar(&vazio, dir.path(), depois_do_prazo);
+    assert_eq!(passo.guia.estado, "encerrada");
+    assert!(
+        !sessao.tem_token(),
+        "codigo expirado: o token do bot nao pode ficar na memoria"
+    );
+    assert!(sessao.encerrada());
+    let seguinte = Resposta::ok(r#"{"ok":true,"result":[]}"#.to_owned());
+    let depois = sessao.pulsar(&seguinte, dir.path(), depois_do_prazo + 1);
+    assert_eq!(depois.falha_de_leitura, Some("encerrada"));
+    assert!(seguinte.urls.borrow().is_empty());
+    sem_documento(dir.path());
+}
+
+#[test]
+fn codigo_esgotado_por_tentativas_libera_o_token() {
+    let dir = tempfile::tempdir().expect("diretorio descartavel");
+    let mut sessao = sessao();
+    let mut update_id = 100;
+    let mut ultimo = None;
+    while sessao.tem_token() && update_id < 200 {
+        let transporte = Resposta::ok(lote_start(update_id, "codigoerrado0000", "private"));
+        let passo = sessao.pulsar(&transporte, dir.path(), T0 + 5);
+        ultimo = Some(passo.guia.estado);
+        update_id += 1;
+    }
+    assert_eq!(
+        ultimo,
+        Some("encerrada"),
+        "tentativas erradas esgotam o codigo"
+    );
+    assert!(
+        !sessao.tem_token(),
+        "codigo esgotado: o token nao pode ficar na memoria"
+    );
+    assert!(sessao.encerrada());
+    sem_documento(dir.path());
+}

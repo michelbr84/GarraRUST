@@ -1374,6 +1374,9 @@ fn um_pulso() -> Result<PulsoDaPareamento, String> {
             .ok_or_else(|| "nao ha pareamento do Telegram em andamento".to_owned())?;
         let agora = agora_segundos();
         if sessao.terminada(agora) {
+            // Codigo morto nao precisa mais do token: libera nesta passada,
+            // mesmo que nenhum pulso anterior tenha visto o fim.
+            sessao.encerrar();
             return Ok(PulsoDaPareamento {
                 guia: sessao.guia(agora),
                 persistencia: canais_associacao_sessao::codigo_de_persistencia(
