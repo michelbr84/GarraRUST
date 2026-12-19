@@ -318,6 +318,13 @@
     cred_senha_nao_se_aplica: 'Este sistema usa o chaveiro do SO; a senha do cofre próprio não se aplica.',
     cred_senha_invalida: 'A senha precisa ser texto.',
     cred_senha_vazia: 'Digite a senha do cofre.',
+    cred_migracao_rotulo: 'Configuração anterior',
+    cred_migracao_importadas: '{n} chave(s) de provedor importada(s) do config.yml anterior',
+    cred_migracao_ja_presentes: 'Já estavam no cofre: {nomes}',
+    btn_credenciais_migrar: 'Importar de novo',
+    erro_credenciais_migracao:
+      'Não foi possível importar a configuração anterior: {msg}. Se o cofre está ' +
+      'trancado, desbloqueie e tente de novo.',
 
     dirs_titulo: 'Diretórios',
     dirs_intro:
@@ -648,6 +655,13 @@
     cred_senha_nao_se_aplica: 'This system uses the OS keyring; the own-vault passphrase does not apply.',
     cred_senha_invalida: 'The passphrase must be text.',
     cred_senha_vazia: 'Type the vault passphrase.',
+    cred_migracao_rotulo: 'Previous configuration',
+    cred_migracao_importadas: '{n} provider key(s) imported from the previous config.yml',
+    cred_migracao_ja_presentes: 'Already in the vault: {nomes}',
+    btn_credenciais_migrar: 'Import again',
+    erro_credenciais_migracao:
+      'Could not import the previous configuration: {msg}. If the vault is locked, ' +
+      'unlock it and try again.',
 
     dirs_titulo: 'Directories',
     dirs_intro:
@@ -978,6 +992,13 @@
     cred_senha_nao_se_aplica: 'Este sistema usa el llavero del SO; la contraseña del cofre propio no aplica.',
     cred_senha_invalida: 'La contraseña debe ser texto.',
     cred_senha_vazia: 'Escriba la contraseña del cofre.',
+    cred_migracao_rotulo: 'Configuración anterior',
+    cred_migracao_importadas: '{n} clave(s) de proveedor importada(s) del config.yml anterior',
+    cred_migracao_ja_presentes: 'Ya estaban en el cofre: {nomes}',
+    btn_credenciais_migrar: 'Importar de nuevo',
+    erro_credenciais_migracao:
+      'No se pudo importar la configuración anterior: {msg}. Si el cofre está ' +
+      'bloqueado, desbloquéelo y vuelva a intentarlo.',
 
     dirs_titulo: 'Directorios',
     dirs_intro:
@@ -1308,6 +1329,13 @@
     cred_senha_nao_se_aplica: 'Ce système utilise le trousseau du système ; la phrase du coffre propre ne s’applique pas.',
     cred_senha_invalida: 'La phrase secrète doit être du texte.',
     cred_senha_vazia: 'Saisissez la phrase secrète du coffre.',
+    cred_migracao_rotulo: 'Configuration précédente',
+    cred_migracao_importadas: '{n} clé(s) de fournisseur importée(s) du config.yml précédent',
+    cred_migracao_ja_presentes: 'Déjà dans le coffre : {nomes}',
+    btn_credenciais_migrar: 'Importer à nouveau',
+    erro_credenciais_migracao:
+      'Impossible d’importer la configuration précédente : {msg}. Si le coffre est ' +
+      'verrouillé, déverrouillez-le et réessayez.',
 
     dirs_titulo: 'Dossiers',
     dirs_intro:

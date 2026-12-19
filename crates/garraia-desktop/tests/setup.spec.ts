@@ -2314,6 +2314,99 @@ test.describe('#2087 — credencial protegida na tela (S04)', () => {
   });
 });
 
+test.describe('#2087 S04-n — migração do config.yml legado no início', () => {
+  async function comMigracao(page: Page, respostas: unknown[]) {
+    await instalarTauriFalso(page);
+    await page.addInitScript(
+      (fila) => {
+        (window as unknown as { __cfg: unknown }).__cfg = {
+          porComando: { setup_credenciais_migrar_legado: fila },
+        };
+      },
+      respostas,
+    );
+    await page.goto(PAGE_URL);
+  }
+
+  test('a tela importa o legado uma vez ao abrir, sem clique e sem segredo', async ({
+    page,
+  }) => {
+    await comMigracao(page, [
+      { estado: 'migrado', gravados: ['openrouter', 'anthropic'], ja_presentes: ['ollama'] },
+    ]);
+
+    await expect(page.getByTestId('credenciais-migracao')).toBeVisible();
+    await expect(page.getByTestId('credenciais-migracao-valor')).toContainText('2 chave');
+    await expect(page.getByTestId('credenciais-migracao-chaves')).toContainText('openrouter');
+    await expect(page.getByTestId('credenciais-migracao-chaves')).toContainText('anthropic');
+    await expect(page.getByTestId('credenciais-migracao-detalhe')).toContainText('ollama');
+    await expect(page.getByTestId('credenciais-migracao-erro')).toBeHidden();
+
+    const chamadas = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes.filter(
+          (c) => c.cmd === 'setup_credenciais_migrar_legado',
+        ).length,
+    );
+    expect(chamadas).toBe(1);
+    // Falso positivo se o texto listasse segredo: a vista só tem provedores.
+    const secao = await page.getByTestId('credenciais-migracao').innerText();
+    expect(secao).not.toContain('sk-');
+  });
+
+  test('sem legado não vira aviso nem afirma importação', async ({ page }) => {
+    await comMigracao(page, [{ estado: 'sem_legado' }]);
+
+    await expect(page.getByTestId('credenciais-migracao')).toBeHidden();
+    await expect(page.getByTestId('credenciais-migracao-erro')).toBeHidden();
+    const chamadas = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes.filter(
+          (c) => c.cmd === 'setup_credenciais_migrar_legado',
+        ).length,
+    );
+    expect(chamadas).toBe(1);
+  });
+
+  test('falha mostra motivo acionável e nova tentativa importa de verdade', async ({
+    page,
+  }) => {
+    await comMigracao(page, [
+      { __rejeitarCom: 'cofre_bloqueado' },
+      { estado: 'migrado', gravados: ['openrouter'], ja_presentes: [] },
+    ]);
+
+    await expect(page.getByTestId('credenciais-migracao-erro')).toBeVisible();
+    await expect(page.getByTestId('credenciais-migracao-erro')).toContainText('cofre');
+    await expect(page.getByTestId('credenciais-migracao')).toBeHidden();
+    await expect(page.getByTestId('btn-credenciais-migrar')).toBeEnabled();
+
+    await page.getByTestId('btn-credenciais-migrar').click();
+
+    await expect(page.getByTestId('credenciais-migracao')).toBeVisible();
+    await expect(page.getByTestId('credenciais-migracao-valor')).toContainText('1 chave');
+    await expect(page.getByTestId('credenciais-migracao-erro')).toBeHidden();
+    const chamadas = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes.filter(
+          (c) => c.cmd === 'setup_credenciais_migrar_legado',
+        ).length,
+    );
+    expect(chamadas).toBe(2);
+  });
+
+  test('o resultado da migração acompanha a troca de idioma', async ({ page }) => {
+    await comMigracao(page, [
+      { estado: 'migrado', gravados: ['openrouter'], ja_presentes: [] },
+    ]);
+
+    await expect(page.getByTestId('credenciais-migracao-valor')).toContainText('1 chave');
+    await page.getByTestId('setup-idioma').selectOption('en');
+    await expect(page.getByTestId('credenciais-migracao-valor')).toContainText('provider key');
+    await expect(page.getByTestId('btn-credenciais-migrar')).toHaveText('Import again');
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Plano antes do download (#2085, S02)
 // ---------------------------------------------------------------------------
