@@ -44,6 +44,13 @@ impl TransporteFalso {
         }
     }
 
+    fn com_erro(mensagem: &str) -> Self {
+        Self {
+            resposta: Err(mensagem.to_owned()),
+            chamadas: RefCell::new(Vec::new()),
+        }
+    }
+
     fn chamou_algo(&self) -> bool {
         !self.chamadas.borrow().is_empty()
     }
@@ -364,4 +371,83 @@ fn resposta_aceita_que_nao_conclui_e_erro_explicito() {
 
     assert_eq!(erro, ErroProva::EtapasIncompletas);
     assert_eq!(validacao, antes, "validacao nao avanca em caminho de erro");
+}
+
+/// Criterio da #2087: a chave nao aparece em relatorio nem no texto de erro.
+/// O transporte (casca) monta a mensagem; um erro de cliente HTTP pode ecoar a
+/// URL com a credencial. O core nao pode devolver esse texto como veio.
+#[test]
+fn erro_de_rede_que_ecoa_a_credencial_sai_redigido() {
+    // Credencial sem formato reconhecivel (`chv-...`): so a comparacao exata
+    // com a chave em maos a reconhece.
+    let chave = "chv-teste-Q7r2-9Xk4";
+    let transporte = TransporteFalso::com_erro(&format!(
+        "timed out abrindo https://provedor.example/v1?key={chave}"
+    ));
+    let mut validacao = Validacao::para(escolha(Provedor::OpenAi, "gpt-4.1-mini"));
+
+    let erro = executar_prova(
+        &escolha(Provedor::OpenAi, "gpt-4.1-mini"),
+        chave,
+        &transporte,
+        &mut validacao,
+    )
+    .expect_err("falha de rede nao prova nada");
+    let texto = erro.to_string();
+
+    assert!(
+        !texto.contains(chave),
+        "a credencial vazou no erro: {texto}"
+    );
+    assert!(
+        texto.contains("timed out"),
+        "o diagnostico nao pode ser perdido: {texto}"
+    );
+    assert!(
+        texto.contains("[REDACTED]"),
+        "redacao precisa ser visivel: {texto}"
+    );
+}
+
+#[test]
+fn relatorio_de_falha_de_rede_nao_devolve_a_credencial() {
+    let chave = "chv-teste-Q7r2-9Xk4";
+    let transporte = TransporteFalso::com_erro(&format!(
+        "falha ao enviar authorization={chave} ao provedor"
+    ));
+
+    let relatorio = prova_e_relatorio(
+        &escolha(Provedor::OpenRouter, "anthropic/claude-sonnet-4"),
+        chave,
+        &transporte,
+    );
+
+    let motivo = relatorio.motivo.expect("falha de rede tem motivo");
+    assert!(!relatorio.proved);
+    assert!(
+        !motivo.contains(chave),
+        "a credencial vazou no relatorio: {motivo}"
+    );
+    assert!(
+        motivo.contains("ao provedor"),
+        "o resto do diagnostico fica: {motivo}"
+    );
+}
+
+/// Chave curta (nao e credencial real) nao pode ser substituida em qualquer
+/// ocorrencia — trocar `a` por `[REDACTED]` destruiria a mensagem inteira.
+#[test]
+fn chave_curta_demais_nao_destroi_a_mensagem() {
+    let transporte = TransporteFalso::com_erro("conexao recusada em casa");
+    let mut validacao = Validacao::para(escolha(Provedor::OpenAi, "gpt-4.1-mini"));
+
+    let erro = executar_prova(
+        &escolha(Provedor::OpenAi, "gpt-4.1-mini"),
+        "a",
+        &transporte,
+        &mut validacao,
+    )
+    .expect_err("falha de rede nao prova nada");
+
+    assert_eq!(erro.to_string(), "falha de rede: conexao recusada em casa");
 }
