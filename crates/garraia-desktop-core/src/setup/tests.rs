@@ -553,6 +553,7 @@ fn obs_igual() -> Observacao {
         config_presente: true,
         gateway_rodando: false,
         credencial_provedor: None,
+        cofre_ilegivel: false,
     }
 }
 
@@ -685,6 +686,7 @@ fn reconciliar_relata_na_ordem_versao_destino_config_processo() {
         config_presente: false,
         gateway_rodando: true,
         credencial_provedor: None,
+        cofre_ilegivel: false,
     };
     let d = s.reconciliar(&obs);
     // Destino ausente ja cobre config ausente: nao repetir a mesma causa.
@@ -779,6 +781,32 @@ fn reconciliar_cofre_bloqueado_relata_sem_reabrir_a_evidencia() {
     assert_eq!(s.reconciliar(&obs), vec![Divergencia::CredencialBloqueada]);
     assert_eq!(s, antes);
     assert!(s.concluido());
+}
+
+#[test]
+fn reconciliar_cofre_ilegivel_relata_sem_reabrir_a_evidencia() {
+    // Cofre que recusou a leitura (indisponivel ou sem permissao) nao prova
+    // perda: o valor pode estar la, fora do alcance deste processo. Sem essa
+    // distincao o preparo cairia no silencio de "nao observado" e o
+    // checkpoint diria "pronto" sem que a conversa fosse possivel.
+    let mut s = concluida();
+    let antes = s.clone();
+    let mut obs = obs_igual();
+    obs.credencial_provedor = None;
+    obs.cofre_ilegivel = true;
+    assert_eq!(s.reconciliar(&obs), vec![Divergencia::CofreIlegivel]);
+    assert_eq!(s, antes);
+    assert!(s.concluido());
+}
+
+#[test]
+fn reconciliar_cofre_ilegivel_sem_evidencia_a_perder_nao_relata() {
+    // Instalacao nova (Inteligencia nao iniciada) nao tem credencial a
+    // conferir: cofre ilegivel ali e esperado e nao vira aviso.
+    let mut s = Setup::novo(Intencao::Instalar);
+    let mut obs = obs_igual();
+    obs.cofre_ilegivel = true;
+    assert!(s.reconciliar(&obs).is_empty());
 }
 
 #[test]
@@ -914,6 +942,7 @@ fn obs_instalada() -> Observacao {
         config_presente: true,
         gateway_rodando: false,
         credencial_provedor: None,
+        cofre_ilegivel: false,
     }
 }
 
