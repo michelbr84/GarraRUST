@@ -271,6 +271,10 @@
         return t('nuvem_conta_diferente');
       case 'outra_instancia_exige_confirmacao':
         return t('nuvem_outra_instancia');
+      case 'logout_nao_persistido':
+        // O logout valeu neste aplicativo, mas a copia no cofre ficou la:
+        // reabrir o app restauraria a sessao. Nao pode ler como "sem conexao".
+        return t('nuvem_logout_nao_persistido');
       default:
         return t('nuvem_desconhecido');
     }
@@ -287,7 +291,7 @@
     texto($('nuvem-mensagem'), v.mensagem || '');
     const card = $('nuvem-card');
     card.classList.toggle('estado-ok', codigo === 'conectada');
-    card.classList.toggle('estado-insuficiente', codigo === 'contrato_incompativel' || codigo === 'indisponivel');
+    card.classList.toggle('estado-insuficiente', codigo === 'contrato_incompativel' || codigo === 'indisponivel' || codigo === 'logout_nao_persistido');
     card.classList.toggle('estado-ausente', codigo === 'desconectado' || codigo === 'cancelada');
     mostrar($('nuvem-atualizar'), v.acao === 'atualizar_aplicativo');
     // "Desconectar / trocar de conta" so faz sentido com uma conta conectada:
@@ -394,6 +398,65 @@
     // Esta fatia só lê o estado. `coletar_valor` é a promessa do core de que há
     // onde gravar; dizer isso evita um botão que não faz nada.
     mostrar($('credenciais-coletar'), v.coletar_valor === true);
+    // Senha da alternativa própria (#2087, S04-j): o campo só aparece onde ele
+    // abre alguma coisa — cofre próprio **bloqueado**. No chaveiro do SO o
+    // desbloqueio é o diálogo do sistema, e um campo de senha ali mentiria.
+    const pedeSenha = v.alternativa === true && codigo === 'cofre_bloqueado';
+    mostrar($('credenciais-alternativa'), pedeSenha);
+    mostrar($('btn-credenciais-desbloquear'), pedeSenha);
+  }
+
+  // Código estável do core -> chave de texto. Erro desconhecido não vira
+  // "senha errada": mostra o texto genérico com o código entre parênteses.
+  function rotuloFalhaSenha(codigo) {
+    switch (codigo) {
+      case 'senha_incorreta':
+        return t('cred_senha_incorreta');
+      case 'arquivo_ilegivel':
+        return t('cred_senha_arquivo_ilegivel');
+      case 'nao_se_aplica':
+        return t('cred_senha_nao_se_aplica');
+      case 'senha_invalida':
+        return t('cred_senha_invalida');
+      default:
+        return null;
+    }
+  }
+
+  async function desbloquearCredenciais() {
+    const botao = $('btn-credenciais-desbloquear');
+    const campo = $('credenciais-senha');
+    const senha = campo.value;
+    mostrar($('credenciais-alternativa-erro'), false);
+    texto($('credenciais-alternativa-erro'), '');
+    if (!senha) {
+      // Sem senha não há chamada: nada é enviado nem gravado.
+      mostrar($('credenciais-alternativa-erro'), true);
+      texto($('credenciais-alternativa-erro'), t('cred_senha_vazia'));
+      return;
+    }
+    botao.disabled = true;
+    campo.disabled = true;
+    try {
+      const invoke = ponte();
+      const vista = await invoke('setup_credenciais_desbloquear', { senha });
+      ultimaCredencial = vista || {};
+      pintarCredenciais(ultimaCredencial);
+    } catch (erro) {
+      const codigo = typeof erro === 'string' ? erro : '';
+      const rotulo = rotuloFalhaSenha(codigo);
+      mostrar($('credenciais-alternativa-erro'), true);
+      texto(
+        $('credenciais-alternativa-erro'),
+        rotulo || t('erro_credenciais_desbloqueio', { msg: mensagem(erro) }),
+      );
+    } finally {
+      // Transitória de verdade: a senha sai do campo em todo caminho, inclusive
+      // sucesso e exceção. Reabrir a tela nunca mostra a senha anterior.
+      campo.value = '';
+      campo.disabled = false;
+      botao.disabled = false;
+    }
   }
 
   async function lerCredenciais() {
@@ -1920,6 +1983,14 @@
     $('btn-nuvem-conectar').addEventListener('click', conectarNuvem);
     $('btn-nuvem-desconectar').addEventListener('click', desconectarNuvem);
     $('btn-credenciais-atualizar').addEventListener('click', lerCredenciais);
+    $('btn-credenciais-desbloquear').addEventListener('click', desbloquearCredenciais);
+    // Enter no campo de senha é o gesto natural: mesma rotina do botão.
+    $('credenciais-senha').addEventListener('keydown', function (evento) {
+      if (evento.key === 'Enter') {
+        evento.preventDefault();
+        desbloquearCredenciais();
+      }
+    });
     $('provedor-servico').addEventListener('change', function () { pintarMetodos(true); });
     $('provedor-metodo').addEventListener('change', function () { pintarMetodos(); });
     $('btn-provedor-testar').addEventListener('click', testarProvedor);

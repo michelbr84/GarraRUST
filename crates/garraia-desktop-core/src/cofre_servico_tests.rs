@@ -6,7 +6,8 @@
 //! exercitada aqui por um transporte falso, sem tocar no chaveiro do usuario.
 
 use crate::cofre_servico::{
-    APLICACAO, CofreSecretService, EstadoColecao, Falha, ItemId, Transporte, atributos,
+    APLICACAO, CofreSecretService, DesbloqueioDaAlternativa, EstadoColecao, Falha, ItemId,
+    OrigemCofre, Transporte, atributos, cofre_do_alvo_com,
 };
 use crate::credenciais::{
     Alvo, CampoCredencial, Cofre as _, ErroCofre, EstadoCofre, EstadoCredencial, Segredo,
@@ -406,7 +407,7 @@ fn fabrica_sem_backend_devolve_indisponivel() {
 #[test]
 fn fabrica_com_backend_entrega_cofre_sobre_o_transporte() {
     let mut c = crate::cofre_servico::cofre_com(|| {
-        Some(Box::new(Falso::com_estado(EstadoColecao::Aberta)) as Box<dyn Transporte>)
+        Some(Box::new(Falso::com_estado(EstadoColecao::Aberta)) as Box<dyn Transporte + Send>)
     });
     assert_eq!(c.estado(), EstadoCofre::Disponivel);
     let alvo = alvo_api();
@@ -421,7 +422,7 @@ fn fabrica_com_backend_entrega_cofre_sobre_o_transporte() {
 #[test]
 fn fabrica_com_backend_trancado_devolve_bloqueado() {
     let c = crate::cofre_servico::cofre_com(|| {
-        Some(Box::new(Falso::com_estado(EstadoColecao::Trancada)) as Box<dyn Transporte>)
+        Some(Box::new(Falso::com_estado(EstadoColecao::Trancada)) as Box<dyn Transporte + Send>)
     });
     assert_eq!(c.estado(), EstadoCofre::Bloqueado);
 }
@@ -621,4 +622,109 @@ fn valor_do_segredo_e_utf8_e_respeita_o_teto() {
     );
     let excedente = "a".repeat(PREDIO_SEGREDO_MAXIMO + 1);
     assert_eq!(valor_de(&excedente).unwrap_err(), Falha::Recusado);
+}
+
+/// A fabrica do alvo entrega o chaveiro quando o SO responde, mesmo com o
+/// caminho da alternativa disponivel: o servico do SO tem precedencia.
+#[test]
+fn fabrica_do_alvo_prefere_o_chaveiro_do_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut alvo_cofre = cofre_do_alvo_com(
+        || Some(Box::new(Falso::com_estado(EstadoColecao::Aberta)) as Box<dyn Transporte + Send>),
+        dir.path().join("cofre.bin"),
+    );
+
+    assert_eq!(alvo_cofre.origem(), OrigemCofre::Servico);
+    let alvo = alvo_api();
+    alvo_cofre
+        .cofre_mut()
+        .gravar(&alvo, Segredo::novo("valor-servico"))
+        .unwrap();
+    assert_eq!(
+        alvo_cofre.cofre().ler(&alvo).unwrap().unwrap().expor(),
+        "valor-servico"
+    );
+    assert_eq!(
+        alvo_cofre.desbloquear_com_senha("qualquer"),
+        Err(DesbloqueioDaAlternativa::NaoSeAplica),
+        "chaveiro do SO nao pede senha do cofre proprio"
+    );
+}
+
+/// Sem backend de chaveiro o alvo NAO fica sem cofre e NAO cai para texto
+/// aberto: entrega a alternativa criptografada bloqueada, que a tela
+/// desbloqueia por senha. O segredo gravado nunca aparece em claro no disco.
+#[test]
+fn fabrica_do_alvo_sem_chaveiro_entrega_alternativa_bloqueada() {
+    let dir = tempfile::tempdir().unwrap();
+    let caminho = dir.path().join("cofre.bin");
+    let mut alvo_cofre = cofre_do_alvo_com(|| None, caminho.clone());
+
+    assert_eq!(alvo_cofre.origem(), OrigemCofre::AlternativaPropria);
+    assert_eq!(alvo_cofre.cofre().estado(), EstadoCofre::Bloqueado);
+    let alvo = alvo_api();
+    assert_eq!(
+        alvo_cofre.cofre().ler(&alvo).err(),
+        Some(ErroCofre::Indisponivel {
+            estado: EstadoCofre::Bloqueado
+        }),
+        "alternativa sem desbloqueio nao le"
+    );
+    assert!(
+        !caminho.exists(),
+        "nada e criado em disco antes do desbloqueio"
+    );
+
+    alvo_cofre
+        .desbloquear_com_senha("senha-do-usuario-4d2a")
+        .expect("primeiro desbloqueio cria o cofre proprio");
+    assert_eq!(alvo_cofre.cofre().estado(), EstadoCofre::Disponivel);
+    alvo_cofre
+        .cofre_mut()
+        .gravar(&alvo, Segredo::novo("sk-nao-pode-vazar"))
+        .unwrap();
+    assert_eq!(
+        alvo_cofre.cofre().ler(&alvo).unwrap().unwrap().expor(),
+        "sk-nao-pode-vazar"
+    );
+
+    let bruto = std::fs::read(&caminho).unwrap();
+    let texto = String::from_utf8_lossy(&bruto);
+    assert!(
+        !texto.contains("sk-nao-pode-vazar"),
+        "cofre proprio nao pode guardar o segredo em claro"
+    );
+    assert!(
+        !texto.contains("senha-do-usuario-4d2a"),
+        "cofre proprio nao pode guardar a senha em claro"
+    );
+}
+
+/// Senha errada na alternativa nao troca a origem nem descarta o cofre ja
+/// aberto no processo.
+#[test]
+fn senha_errada_na_alternativa_preserva_o_estado() {
+    let dir = tempfile::tempdir().unwrap();
+    let caminho = dir.path().join("cofre.bin");
+    let mut primeiro = cofre_do_alvo_com(|| None, caminho.clone());
+    primeiro.desbloquear_com_senha("senha-certa-77aa").unwrap();
+    primeiro
+        .cofre_mut()
+        .gravar(&alvo_api(), Segredo::novo("valor-preservado"))
+        .unwrap();
+    drop(primeiro);
+
+    let mut segundo = cofre_do_alvo_com(|| None, caminho.clone());
+    assert_eq!(
+        segundo.desbloquear_com_senha("senha-errada-77aa"),
+        Err(DesbloqueioDaAlternativa::SenhaIncorreta)
+    );
+    assert_eq!(segundo.origem(), OrigemCofre::AlternativaPropria);
+    assert_eq!(segundo.cofre().estado(), EstadoCofre::Bloqueado);
+
+    segundo.desbloquear_com_senha("senha-certa-77aa").unwrap();
+    assert_eq!(
+        segundo.cofre().ler(&alvo_api()).unwrap().unwrap().expor(),
+        "valor-preservado"
+    );
 }

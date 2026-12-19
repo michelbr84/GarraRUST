@@ -43,6 +43,13 @@ pub struct Vista {
     /// isso. Verdadeiro so quando o cofre aceita escrita e a credencial ainda
     /// nao serve (ausente ou expirada).
     pub coletar_valor: bool,
+    /// O cofre do alvo e a alternativa criptografada propria?
+    ///
+    /// Quando verdadeiro, o desbloqueio e **por senha** do usuario, e nao o
+    /// dialogo grafico do chaveiro do SO. A tela usa isto para oferecer o campo
+    /// de senha so onde ele abre alguma coisa — no chaveiro do sistema a senha
+    /// do cofre proprio nao se aplica (`NaoSeAplica` no core).
+    pub alternativa: bool,
 }
 
 impl AcaoRecuperacao {
@@ -137,6 +144,7 @@ pub fn vista(estado_cofre: EstadoCofre, credencial: EstadoCredencial) -> Vista {
         acao,
         acao_codigo: acao.codigo(),
         coletar_valor,
+        alternativa: false,
     }
 }
 
@@ -155,6 +163,7 @@ Entre de novo para gravar uma credencial neste formato."
         acao,
         acao_codigo: acao.codigo(),
         coletar_valor: true,
+        alternativa: false,
     }
 }
 
@@ -166,6 +175,24 @@ Entre de novo para gravar uma credencial neste formato."
 /// disponível, a leitura distingue sessão ausente, ativa e vencida, e conteúdo
 /// ilegível vira [`vista_ilegivel`] — nunca "não configurada".
 pub fn vista_da_sessao(cofre: &dyn Cofre, agora: u64) -> Vista {
+    vista_da_sessao_com(cofre, false, agora)
+}
+
+/// Igual a [`vista_da_sessao`], marcando se o cofre do alvo e a alternativa
+/// criptografada propria (#2087, S04-j).
+///
+/// `alternativa` nao muda o estado nem o codigo: e so a origem do cofre, que a
+/// tela precisa para pedir a senha em vez do dialogo grafico do chaveiro. A
+/// marca vale para qualquer estado — um cofre proprio ja aberto continua sendo
+/// a alternativa, e a tela nao deve esconder de onde vem a credencial.
+pub fn vista_da_sessao_com(cofre: &dyn Cofre, alternativa: bool, agora: u64) -> Vista {
+    let mut v = estado_da_sessao(cofre, agora);
+    v.alternativa = alternativa;
+    v
+}
+
+/// Estado/codigo/acao da sessao, sem a origem do cofre.
+fn estado_da_sessao(cofre: &dyn Cofre, agora: u64) -> Vista {
     let estado_cofre = cofre.estado();
     if estado_cofre != EstadoCofre::Disponivel {
         return vista(estado_cofre, EstadoCredencial::Bloqueado);

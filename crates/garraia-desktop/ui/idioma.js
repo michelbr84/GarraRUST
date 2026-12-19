@@ -289,6 +289,7 @@
     nuvem_contrato: 'Atualização necessária',
     nuvem_conta_diferente: 'Outra conta conectada',
     nuvem_outra_instancia: 'Conta em outra instância',
+    nuvem_logout_nao_persistido: 'Logout só neste aplicativo',
     nuvem_desconhecido: 'Estado desconhecido',
     credenciais_titulo: 'Credencial protegida',
     credenciais_intro:
@@ -307,6 +308,16 @@
     cred_credencial_nao_configurada: 'Sem credencial',
     cred_credencial_ilegivel: 'Credencial ilegível',
     cred_desconhecido: 'Estado desconhecido',
+    credenciais_senha_rotulo: 'Senha do cofre criptografado',
+    credenciais_senha_ajuda:
+      'A senha abre o cofre só neste computador. Ela não é gravada nem enviada a lugar nenhum.',
+    btn_credenciais_desbloquear: 'Desbloquear cofre',
+    erro_credenciais_desbloqueio: 'Não foi possível desbloquear o cofre: {msg}.',
+    cred_senha_incorreta: 'Senha incorreta. O cofre continua trancado e intacto.',
+    cred_senha_arquivo_ilegivel: 'O arquivo do cofre não pôde ser lido. Nada foi alterado.',
+    cred_senha_nao_se_aplica: 'Este sistema usa o chaveiro do SO; a senha do cofre próprio não se aplica.',
+    cred_senha_invalida: 'A senha precisa ser texto.',
+    cred_senha_vazia: 'Digite a senha do cofre.',
 
     dirs_titulo: 'Diretórios',
     dirs_intro:
@@ -608,6 +619,7 @@
     nuvem_contrato: 'Update required',
     nuvem_conta_diferente: 'Another account connected',
     nuvem_outra_instancia: 'Account on another instance',
+    nuvem_logout_nao_persistido: 'Logout only in this app',
     nuvem_desconhecido: 'Unknown state',
     credenciais_titulo: 'Protected credential',
     credenciais_intro:
@@ -626,6 +638,16 @@
     cred_credencial_nao_configurada: 'No credential',
     cred_credencial_ilegivel: 'Unreadable credential',
     cred_desconhecido: 'Unknown state',
+    credenciais_senha_rotulo: 'Passphrase for the encrypted vault',
+    credenciais_senha_ajuda:
+      'The passphrase opens the vault on this computer only. It is never stored or sent anywhere.',
+    btn_credenciais_desbloquear: 'Unlock vault',
+    erro_credenciais_desbloqueio: 'Could not unlock the vault: {msg}.',
+    cred_senha_incorreta: 'Wrong passphrase. The vault stays locked and intact.',
+    cred_senha_arquivo_ilegivel: 'The vault file could not be read. Nothing was changed.',
+    cred_senha_nao_se_aplica: 'This system uses the OS keyring; the own-vault passphrase does not apply.',
+    cred_senha_invalida: 'The passphrase must be text.',
+    cred_senha_vazia: 'Type the vault passphrase.',
 
     dirs_titulo: 'Directories',
     dirs_intro:
@@ -927,6 +949,7 @@
     nuvem_contrato: 'Actualización necesaria',
     nuvem_conta_diferente: 'Otra cuenta conectada',
     nuvem_outra_instancia: 'Cuenta en otra instancia',
+    nuvem_logout_nao_persistido: 'Cierre de sesión solo en esta app',
     nuvem_desconhecido: 'Estado desconocido',
     credenciais_titulo: 'Credencial protegida',
     credenciais_intro:
@@ -945,6 +968,16 @@
     cred_credencial_nao_configurada: 'Sin credencial',
     cred_credencial_ilegivel: 'Credencial ilegible',
     cred_desconhecido: 'Estado desconocido',
+    credenciais_senha_rotulo: 'Contraseña del cofre cifrado',
+    credenciais_senha_ajuda:
+      'La contraseña abre el cofre solo en este equipo. No se guarda ni se envía a ningún lugar.',
+    btn_credenciais_desbloquear: 'Desbloquear cofre',
+    erro_credenciais_desbloqueio: 'No se pudo desbloquear el cofre: {msg}.',
+    cred_senha_incorreta: 'Contraseña incorrecta. El cofre sigue bloqueado e intacto.',
+    cred_senha_arquivo_ilegivel: 'No se pudo leer el archivo del cofre. No se cambió nada.',
+    cred_senha_nao_se_aplica: 'Este sistema usa el llavero del SO; la contraseña del cofre propio no aplica.',
+    cred_senha_invalida: 'La contraseña debe ser texto.',
+    cred_senha_vazia: 'Escriba la contraseña del cofre.',
 
     dirs_titulo: 'Directorios',
     dirs_intro:
@@ -1246,6 +1279,7 @@
     nuvem_contrato: 'Mise à jour requise',
     nuvem_conta_diferente: 'Autre compte connecté',
     nuvem_outra_instancia: 'Compte sur une autre instance',
+    nuvem_logout_nao_persistido: 'Déconnexion dans cette app seulement',
     nuvem_desconhecido: 'État inconnu',
     credenciais_titulo: 'Credential protégé',
     credenciais_intro:
@@ -1264,6 +1298,16 @@
     cred_credencial_nao_configurada: 'Aucun credential',
     cred_credencial_ilegivel: 'Credential illisible',
     cred_desconhecido: 'État inconnu',
+    credenciais_senha_rotulo: 'Phrase secrète du coffre chiffré',
+    credenciais_senha_ajuda:
+      'La phrase secrète ouvre le coffre uniquement sur cet ordinateur. Elle n’est ni enregistrée ni envoyée.',
+    btn_credenciais_desbloquear: 'Déverrouiller le coffre',
+    erro_credenciais_desbloqueio: 'Impossible de déverrouiller le coffre : {msg}.',
+    cred_senha_incorreta: 'Phrase secrète incorrecte. Le coffre reste verrouillé et intact.',
+    cred_senha_arquivo_ilegivel: 'Le fichier du coffre n’a pas pu être lu. Rien n’a été modifié.',
+    cred_senha_nao_se_aplica: 'Ce système utilise le trousseau du système ; la phrase du coffre propre ne s’applique pas.',
+    cred_senha_invalida: 'La phrase secrète doit être du texte.',
+    cred_senha_vazia: 'Saisissez la phrase secrète du coffre.',
 
     dirs_titulo: 'Dossiers',
     dirs_intro:

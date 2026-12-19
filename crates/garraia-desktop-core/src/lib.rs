@@ -81,6 +81,11 @@ pub mod credenciais_migracao;
 pub mod credenciais_backup;
 #[cfg(test)]
 mod credenciais_backup_tests;
+// #2087 (S04-h): alternativa criptografada propria quando o SO nao oferece
+// chaveiro — cofre em arquivo cifrado, desbloqueio guiado por senha.
+pub mod cofre_arquivo;
+#[cfg(test)]
+mod cofre_arquivo_tests;
 #[cfg(test)]
 mod credenciais_migracao_tests;
 pub mod state;

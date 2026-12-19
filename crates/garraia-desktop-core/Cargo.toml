@@ -26,6 +26,9 @@ garraia-setup-transport = { workspace = true }
 # #2085 (S02): autenticidade do artefato baixado — mesmo formato/chave que o
 # updater Tauri ja verifica. Zero dependencias proprias, ja no Cargo.lock.
 minisign-verify = "0.3"
+# #2087 (S04-h): a alternativa criptografada reusa o cofre AES-256-GCM +
+# PBKDF2 que ja existe em `garraia-security` (nenhuma crate nova de crypto).
+garraia-security = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 

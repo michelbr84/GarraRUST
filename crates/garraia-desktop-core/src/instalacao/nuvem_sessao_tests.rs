@@ -460,3 +460,82 @@ fn desconectar_libera_a_guarda_para_outra_conta() {
         .expect("apos desconectar a guarda nao bloqueia a conta nova");
     assert!(sessao.vista().conectada());
 }
+
+// ── Logout revoga só a sessão da conta escolhida (#2087, S04-l) ─────────────
+
+#[test]
+fn logout_remove_so_a_sessao_da_conta_escolhida() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    let mut sessao = conectada();
+    sessao.gravar_no_cofre(&mut cofre).expect("gravar");
+    let chave_api = Alvo::new("openrouter", CampoCredencial::ProvedorApi);
+    let chave_bot = Alvo::new("telegram-bot", CampoCredencial::CanalBot);
+    cofre
+        .gravar(&chave_api, Segredo::novo("chave-de-teste"))
+        .expect("chave do provedor");
+    cofre
+        .gravar(&chave_bot, Segredo::novo("bot-de-teste"))
+        .expect("token do bot");
+
+    let vista = sessao.logout(&mut cofre);
+    assert_eq!(vista.estado, Estado::Desconectado);
+    assert_eq!(vista.codigo, "desconectado", "logout persistido nao avisa");
+    assert!(cofre.bruto().is_none(), "a sessao Cloud sai do cofre");
+    assert_eq!(
+        cofre
+            .ler(&chave_api)
+            .expect("ler api")
+            .expect("a chave do provedor continua")
+            .expor(),
+        "chave-de-teste",
+        "logout nao revoga a chave do provedor"
+    );
+    assert_eq!(
+        cofre
+            .ler(&chave_bot)
+            .expect("ler bot")
+            .expect("o token do bot continua")
+            .expor(),
+        "bot-de-teste",
+        "logout nao revoga o token do bot"
+    );
+    assert_eq!(sessao.vista().estado, Estado::Desconectado);
+}
+
+#[test]
+fn logout_com_cofre_bloqueado_limpa_memoria_e_avisa() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    let mut sessao = conectada();
+    sessao.gravar_no_cofre(&mut cofre).expect("gravar");
+    // O cofre tranca entre a conexao e o logout: a copia persistida continua la.
+    let mut bloqueado = CofreEmMemoria::com(EstadoCofre::Bloqueado);
+
+    let vista = sessao.logout(&mut bloqueado);
+    assert_eq!(
+        vista.estado,
+        Estado::Desconectado,
+        "a memoria desconecta mesmo sem o cofre"
+    );
+    assert_eq!(
+        vista.codigo, "logout_nao_persistido",
+        "a tela nao pode dizer que o logout persistiu"
+    );
+    assert_eq!(vista.acao, Some("desbloquear_cofre"));
+    assert!(!vista.mensagem.contains("chave-de-teste"));
+    assert!(!sessao.vista().conectada());
+}
+
+#[test]
+fn logout_e_idempotente() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    let mut sessao = conectada();
+    sessao.gravar_no_cofre(&mut cofre).expect("gravar");
+
+    assert_eq!(sessao.logout(&mut cofre).codigo, "desconectado");
+    let segunda = sessao.logout(&mut cofre);
+    assert_eq!(segunda.estado, Estado::Desconectado);
+    assert_eq!(
+        segunda.codigo, "desconectado",
+        "sem sessao nao ha copia a avisar"
+    );
+}
