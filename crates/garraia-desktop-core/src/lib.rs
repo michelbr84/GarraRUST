@@ -92,6 +92,9 @@ mod credenciais_migracao_tests;
 // `config.yml` e remocao da linha so depois do relato de sucesso.
 #[cfg(test)]
 mod credenciais_migracao_config_tests;
+pub mod escrita_atomica;
+#[cfg(test)]
+mod escrita_atomica_tests;
 pub mod state;
 pub mod supervise;
 
