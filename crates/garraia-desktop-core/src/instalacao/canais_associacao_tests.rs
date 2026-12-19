@@ -1,0 +1,151 @@
+//! O `/start` que associa vira documento persistido (#2091, S29).
+//!
+//! O que se prova aqui: um lote sem dono **nao** escreve nada; o `/start` certo
+//! grava o documento que a tela le como `associado`; codigo errado nao grava;
+//! disco que recusa nao desfaz o dono em memoria nem inventa documento.
+
+use super::canais::*;
+use super::canais_associacao::{Persistencia, associar_e_persistir};
+use super::canais_persistencia::{ErroAssociacaoDisco, ler_associacao};
+
+const BOT_ID: i64 = 4242;
+const CODIGO: &str = "k7Qp2x9Zasese-teste_01";
+const T0: u64 = 1_000;
+
+fn bot() -> Bot {
+    Bot {
+        id: BOT_ID,
+        usuario: "garra_teste_bot".to_owned(),
+    }
+}
+
+fn associacao() -> Associacao {
+    Associacao::aguardar(bot(), CODIGO, T0).unwrap()
+}
+
+fn inicio(update_id: i64, codigo: &str, usuario_id: i64) -> Inicio {
+    Inicio {
+        update_id,
+        codigo: codigo.to_owned(),
+        usuario_id,
+        chat_id: usuario_id,
+        chat_privado: true,
+        remetente_e_bot: false,
+    }
+}
+
+#[test]
+fn lote_sem_dono_nao_grava_documento() {
+    let dir = tempfile::tempdir().expect("diretorio descartavel");
+    let mut assoc = associacao();
+    let passo = associar_e_persistir(dir.path(), &mut assoc, &[], T0 + 1);
+    assert_eq!(passo.resultado, ResultadoDaPulsacao::Aguardando);
+    assert_eq!(passo.persistencia, Persistencia::NaoAplicavel);
+    assert!(
+        ler_associacao(dir.path()).expect("ler").is_none(),
+        "aguardando nao pode deixar documento no disco"
+    );
+}
+
+#[test]
+fn codigo_errado_nao_grava_documento() {
+    let dir = tempfile::tempdir().expect("diretorio descartavel");
+    let mut assoc = associacao();
+    let errado = inicio(11, "codigo-do-outro", 7001);
+    let passo = associar_e_persistir(dir.path(), &mut assoc, &[errado], T0 + 1);
+    assert_eq!(passo.resultado, ResultadoDaPulsacao::Aguardando);
+    assert_eq!(passo.persistencia, Persistencia::NaoAplicavel);
+    assert!(
+        ler_associacao(dir.path()).expect("ler").is_none(),
+        "codigo divergente nao autoriza nem grava"
+    );
+}
+
+#[test]
+fn start_do_dono_grava_o_documento_que_a_tela_le() {
+    let dir = tempfile::tempdir().expect("diretorio descartavel");
+    let mut assoc = associacao();
+    let certo = inicio(11, CODIGO, 7001);
+    let passo = associar_e_persistir(dir.path(), &mut assoc, &[certo], T0 + 5);
+    assert_eq!(
+        passo.resultado,
+        ResultadoDaPulsacao::Associado(Dono {
+            usuario_id: 7001,
+            chat_id: 7001
+        })
+    );
+    assert_eq!(passo.persistencia, Persistencia::Gravada);
+    let gravada = ler_associacao(dir.path())
+        .expect("ler")
+        .expect("documento gravado pelo /start");
+    assert_eq!(gravada.bot().id, BOT_ID);
+    assert_eq!(gravada.bot().usuario, "garra_teste_bot");
+    assert_eq!(
+        gravada.dono(),
+        Some(Dono {
+            usuario_id: 7001,
+            chat_id: 7001
+        })
+    );
+    // O estado que a tela mostra depois de reabrir sai do MESMO documento.
+    assert_eq!(
+        super::canais_vista::estado_da_associacao(dir.path()),
+        super::canais_vista::EstadoDaAssociacao::Associado {
+            bot_usuario: "garra_teste_bot".to_owned(),
+            dono_usuario_id: 7001,
+        }
+    );
+}
+
+#[test]
+fn disco_que_recusa_nao_desfaz_o_dono_nem_inventa_documento() {
+    // `config_dir` apontando para um arquivo comum: qualquer criacao dentro
+    // dele falha com "nao e um diretorio".
+    let base = tempfile::tempdir().expect("diretorio descartavel");
+    let arquivo = base.path().join("nao-e-diretorio");
+    std::fs::write(&arquivo, b"x").expect("arquivo comum");
+    let mut assoc = associacao();
+    let certo = inicio(11, CODIGO, 7001);
+    let passo = associar_e_persistir(&arquivo, &mut assoc, &[certo], T0 + 5);
+    assert_eq!(
+        passo.resultado,
+        ResultadoDaPulsacao::Associado(Dono {
+            usuario_id: 7001,
+            chat_id: 7001
+        }),
+        "o /start associou; o disco nao muda o fato"
+    );
+    assert!(
+        matches!(passo.persistencia, Persistencia::Falhou(_)),
+        "falha de disco tem de chegar a tela, nao virar silencio: {:?}",
+        passo.persistencia
+    );
+    // A associacao em memoria segue valida; nenhum documento apareceu.
+    assert_eq!(assoc.dono().map(|d| d.usuario_id), Some(7001));
+    assert!(
+        matches!(ler_associacao(&arquivo), Err(ErroAssociacaoDisco::Io(_))),
+        "ler um caminho que nao e diretorio e erro de disco, nao documento"
+    );
+}
+
+#[test]
+fn pulsacao_repetida_depois_de_associado_mantem_o_documento() {
+    let dir = tempfile::tempdir().expect("diretorio descartavel");
+    let mut assoc = associacao();
+    let certo = inicio(11, CODIGO, 7001);
+    associar_e_persistir(dir.path(), &mut assoc, std::slice::from_ref(&certo), T0 + 5);
+    // O lote seguinte costuma repetir o mesmo update antes do offset avancar.
+    let passo = associar_e_persistir(dir.path(), &mut assoc, &[certo], T0 + 6);
+    assert_eq!(
+        passo.resultado,
+        ResultadoDaPulsacao::Associado(Dono {
+            usuario_id: 7001,
+            chat_id: 7001
+        })
+    );
+    assert_eq!(passo.persistencia, Persistencia::Gravada);
+    let gravada = ler_associacao(dir.path())
+        .expect("ler")
+        .expect("documento continua valido");
+    assert_eq!(gravada.dono().map(|d| d.usuario_id), Some(7001));
+}
