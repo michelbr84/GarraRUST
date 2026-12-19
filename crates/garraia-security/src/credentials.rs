@@ -159,6 +159,79 @@ impl CredentialVault {
 
         Ok(())
     }
+
+    /// Cópia de segurança verificável do cofre (#2087 S04).
+    ///
+    /// Grava `destino` por troca atômica (`0600` no Unix) e só retorna `Ok`
+    /// depois de reabrir a cópia com `passphrase` e conferir que o conteúdo é
+    /// idêntico ao que está em memória. Sem essa releitura, um destino cifrado
+    /// com outra chave (ou truncado) passaria por backup aceito. A cópia que
+    /// não abre é removida — nunca fica arquivo inválido ocupando o nome.
+    /// O próprio cofre não pode ser o destino.
+    pub fn backup(&self, destino: &Path, passphrase: &str) -> Result<(), CredentialError> {
+        if destino == self.path {
+            return Err(CredentialError::Io(
+                "backup destination is the vault itself".into(),
+            ));
+        }
+
+        let conteudo = std::fs::read(&self.path).map_err(|e| {
+            CredentialError::Io(format!(
+                "failed to read vault at {}: {e}",
+                self.path.display()
+            ))
+        })?;
+        gravar_atomico(destino, &conteudo)?;
+
+        match Self::open(destino, passphrase) {
+            Ok(copia) if copia.entries == self.entries => Ok(()),
+            _ => {
+                let _ = std::fs::remove_file(destino);
+                Err(CredentialError::WrongPassphrase)
+            }
+        }
+    }
+
+    /// Nome do cofre substituído que fica guardado ao lado (#2087 S04).
+    pub fn caminho_preservado(path: &Path) -> PathBuf {
+        let mut nome = path.as_os_str().to_os_string();
+        nome.push(".pre-restore");
+        PathBuf::from(nome)
+    }
+
+    /// Restaura o cofre a partir de `backup` (#2087 S04).
+    ///
+    /// A cópia é aberta **antes** de qualquer escrita: um backup que não
+    /// decifra com `passphrase` deixa o cofre atual intacto. Só então o
+    /// conteúdo é trocado atomicamente sobre `path`.
+    ///
+    /// O cofre que será substituído é preservado byte a byte em
+    /// [`Self::caminho_preservado`] antes da troca: restaurar um backup antigo
+    /// não descarta, sem caminho de volta, uma credencial gravada depois dele.
+    /// A preservação acontece sem decifrar (o cofre atual pode ter outra
+    /// passphrase) e sem tocar em `path` se ela falhar — a troca é a última
+    /// operação.
+    pub fn restore(backup: &Path, path: &Path, passphrase: &str) -> Result<Self, CredentialError> {
+        let mut verificado = Self::open(backup, passphrase)?;
+        let conteudo = std::fs::read(backup).map_err(|e| {
+            CredentialError::Io(format!(
+                "failed to read backup at {}: {e}",
+                backup.display()
+            ))
+        })?;
+        if path.exists() {
+            let atual = std::fs::read(path).map_err(|e| {
+                CredentialError::Io(format!(
+                    "failed to read current vault at {} before restore: {e}",
+                    path.display()
+                ))
+            })?;
+            gravar_atomico(&Self::caminho_preservado(path), &atual)?;
+        }
+        gravar_atomico(path, &conteudo)?;
+        verificado.path = path.to_path_buf();
+        Ok(verificado)
+    }
 }
 
 /// Falha injetada por teste na janela entre gravar o temporário e trocar o
@@ -819,6 +892,157 @@ mod tests {
             relido.get("OPENAI_API_KEY"),
             None,
             "a credencial da tentativa falha não pode aparecer como gravada"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backup_do_cofre_reabre_com_a_mesma_passphrase() {
+        let dir = temp_vault_dir("backup-reabre");
+        let path = dir.join("vault.json");
+        let destino = dir.join("backup.json");
+
+        let mut vault = CredentialVault::create(&path, "pass").unwrap();
+        vault.set("ANTHROPIC_API_KEY", "«redacted:sk-…»");
+        vault.set("TELEGRAM_BOT_TOKEN", "«redacted:123:…»");
+        vault.save().unwrap();
+
+        vault.backup(&destino, "pass").unwrap();
+
+        let copia = CredentialVault::open(&destino, "pass").unwrap();
+        assert_eq!(copia.get("ANTHROPIC_API_KEY"), Some("«redacted:sk-…»"));
+        assert_eq!(copia.get("TELEGRAM_BOT_TOKEN"), Some("«redacted:123:…»"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let modo = fs::metadata(&destino).unwrap().permissions().mode() & 0o777;
+            assert_eq!(modo, 0o600, "a cópia de segurança também é segredo");
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backup_recusa_passphrase_que_nao_abre_e_nao_deixa_copia() {
+        let dir = temp_vault_dir("backup-passphrase");
+        let path = dir.join("vault.json");
+        let destino = dir.join("backup.json");
+
+        let mut vault = CredentialVault::create(&path, "certa").unwrap();
+        vault.set("OPENAI_API_KEY", "sk-nova");
+        vault.save().unwrap();
+
+        // A cópia só é aceita se reabrir com a passphrase informada; sem essa
+        // releitura um backup cifrado com outra chave ficaria no disco.
+        let erro = vault.backup(&destino, "errada");
+        assert!(
+            erro.is_err(),
+            "passphrase errada não pode gerar backup aceito"
+        );
+        assert!(!destino.exists(), "cópia não verificada é removida");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backup_nao_sobrescreve_o_proprio_cofre() {
+        let dir = temp_vault_dir("backup-proprio");
+        let path = dir.join("vault.json");
+
+        let mut vault = CredentialVault::create(&path, "pass").unwrap();
+        vault.set("OPENAI_API_KEY", "sk-original");
+        vault.save().unwrap();
+
+        let erro = vault.backup(&path, "pass");
+        assert!(erro.is_err(), "o destino não pode ser o cofre em uso");
+        let relido = CredentialVault::open(&path, "pass").unwrap();
+        assert_eq!(relido.get("OPENAI_API_KEY"), Some("sk-original"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restaurar_preserva_o_cofre_atual_antes_de_substituir() {
+        let dir = temp_vault_dir("restaurar-preserva");
+        let path = dir.join("vault.json");
+        let destino = dir.join("backup.json");
+
+        let mut vault = CredentialVault::create(&path, "pass").unwrap();
+        vault.set("OPENAI_API_KEY", "sk-antiga");
+        vault.save().unwrap();
+        vault.backup(&destino, "pass").unwrap();
+
+        // Credencial gravada DEPOIS do backup não pode ser descartada sem
+        // deixar caminho de volta: restaurar é uma troca, não uma amputação.
+        vault.set("OPENAI_API_KEY", "sk-nova");
+        vault.save().unwrap();
+
+        CredentialVault::restore(&destino, &path, "pass").unwrap();
+        assert_eq!(
+            CredentialVault::open(&path, "pass")
+                .unwrap()
+                .get("OPENAI_API_KEY"),
+            Some("sk-antiga")
+        );
+
+        let preservado = CredentialVault::open(&CredentialVault::caminho_preservado(&path), "pass")
+            .expect("o cofre substituído fica guardado ao lado");
+        assert_eq!(preservado.get("OPENAI_API_KEY"), Some("sk-nova"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let modo = fs::metadata(CredentialVault::caminho_preservado(&path))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(modo, 0o600, "o cofre preservado continua sendo segredo");
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restaurar_substitui_o_cofre_so_com_backup_verificado() {
+        let dir = temp_vault_dir("restaurar");
+        let path = dir.join("vault.json");
+        let destino = dir.join("backup.json");
+        let corrompido = dir.join("corrompido.json");
+
+        let mut vault = CredentialVault::create(&path, "pass").unwrap();
+        vault.set("OPENAI_API_KEY", "sk-antiga");
+        vault.save().unwrap();
+        vault.backup(&destino, "pass").unwrap();
+
+        // O cofre atual muda depois do backup.
+        vault.set("OPENAI_API_KEY", "sk-nova");
+        vault.save().unwrap();
+
+        // Backup que não decifra não toca no cofre atual.
+        fs::write(
+            &corrompido,
+            "{\"salt\":\"x\",\"nonce\":\"y\",\"ciphertext\":\"z\"}",
+        )
+        .unwrap();
+        assert!(CredentialVault::restore(&corrompido, &path, "pass").is_err());
+        let intacto = CredentialVault::open(&path, "pass").unwrap();
+        assert_eq!(intacto.get("OPENAI_API_KEY"), Some("sk-nova"));
+
+        // Backup verificado restaura o estado anterior.
+        let restaurado = CredentialVault::restore(&destino, &path, "pass").unwrap();
+        assert_eq!(restaurado.get("OPENAI_API_KEY"), Some("sk-antiga"));
+        let relido = CredentialVault::open(&path, "pass").unwrap();
+        assert_eq!(relido.get("OPENAI_API_KEY"), Some("sk-antiga"));
+        assert_eq!(
+            entradas_do_diretorio(&dir)
+                .into_iter()
+                .filter(|n| n.contains("tmp-"))
+                .count(),
+            0,
+            "restaurar não pode deixar temporário no diretório"
         );
 
         let _ = fs::remove_dir_all(&dir);
