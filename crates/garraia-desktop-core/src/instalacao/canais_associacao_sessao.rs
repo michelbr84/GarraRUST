@@ -18,6 +18,9 @@
 //!   repete o mesmo `offset` e o `/start` do dono ainda pode chegar.
 //! * Codigo expirado ou gasto e terminal: a vista vem `encerrada` com motivo
 //!   estavel e a tela gera outro codigo, nunca reabre o link.
+//! * Fim da sessao (associou, cancelou ou o codigo morreu) **libera o token**:
+//!   ele e transitorio, vive so enquanto ha `/start` a esperar. Sessao
+//!   encerrada nao consulta o Telegram nem regrava documento.
 
 use std::path::Path;
 
@@ -91,6 +94,7 @@ pub struct SessaoDePareamento {
     associacao: super::canais::Associacao,
     token: String,
     offset: i64,
+    encerrada: bool,
 }
 
 impl std::fmt::Debug for SessaoDePareamento {
@@ -113,7 +117,28 @@ impl SessaoDePareamento {
             associacao: super::canais::Associacao::aguardar(bot, codigo, agora)?,
             token,
             offset: 0,
+            encerrada: false,
         })
+    }
+
+    /// Se a sessao foi encerrada (associou, cancelou ou o codigo morreu).
+    pub fn encerrada(&self) -> bool {
+        self.encerrada
+    }
+
+    /// Se o token do bot ainda vive em memoria. Verdadeiro so enquanto ha
+    /// `/start` a esperar: o token e transitorio e nao sobrevive ao fim.
+    pub fn tem_token(&self) -> bool {
+        !self.token.is_empty()
+    }
+
+    /// Encerra a sessao e libera o token da memoria. O documento ja gravado
+    /// permanece — encerrar nao revoga a associacao do dono.
+    ///
+    /// Chamar duas vezes nao muda nada.
+    pub fn encerrar(&mut self) {
+        self.token.clear();
+        self.encerrada = true;
     }
 
     /// A vista de agora, sem consultar o Telegram.
@@ -129,7 +154,7 @@ impl SessaoDePareamento {
     /// Se o codigo morreu (prazo ou tentativas) ou ja tem dono: pulsar de novo
     /// nao muda nada. A tela usa isto para parar o intervalo.
     pub fn terminada(&self, agora: u64) -> bool {
-        self.associacao.dono().is_some() || agora >= self.associacao.expira_em()
+        self.encerrada || self.associacao.dono().is_some() || agora >= self.associacao.expira_em()
     }
 
     /// Uma passada: le o lote, aplica, grava quando associa e devolve a vista.
@@ -142,6 +167,17 @@ impl SessaoDePareamento {
         config_dir: &Path,
         agora: u64,
     ) -> PassoDaSessao {
+        // Sessao encerrada (ou token ja liberado) nao fala com o Telegram: o
+        // token e transitorio e deixa de existir junto com a espera. O codigo
+        // e estavel para a tela parar o intervalo sem reabrir a sessao.
+        if self.encerrada || self.token.is_empty() {
+            self.encerrada = true;
+            return PassoDaSessao {
+                guia: self.guia(agora),
+                persistencia: Persistencia::NaoAplicavel,
+                falha_de_leitura: Some("encerrada"),
+            };
+        }
         let pedido = match pedido_atualizacoes(&self.token, self.offset, ESPERA_DA_SESSAO_S) {
             Ok(pedido) => pedido,
             // Token validado no inicio; se o formato mudar, nao ha lote a
@@ -167,8 +203,14 @@ impl SessaoDePareamento {
             };
         let pulso = pulsar_lote(config_dir, &mut self.associacao, &lote, self.offset, agora);
         self.offset = pulso.proximo_offset;
+        let guia = guia_da_associacao(&self.associacao, pulso.passo.resultado, agora);
+        // Achou dono: a espera acabou. O token do bot deixa de ser necessario
+        // e sai da memoria nesta passada, nao no fim do processo.
+        if self.associacao.dono().is_some() {
+            self.encerrar();
+        }
         PassoDaSessao {
-            guia: guia_da_associacao(&self.associacao, pulso.passo.resultado, agora),
+            guia,
             persistencia: pulso.passo.persistencia,
             falha_de_leitura: None,
         }

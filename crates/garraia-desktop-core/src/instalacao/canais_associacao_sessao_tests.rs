@@ -274,3 +274,66 @@ fn lote_vazio_mantem_o_codigo_vivo_e_a_vista_de_espera() {
     assert_eq!(sessao.proximo_offset(), 0);
     sem_documento(dir.path());
 }
+
+// --- S04-t: o token transitorio nao sobrevive ao fim da sessao -------------
+
+#[test]
+fn sucesso_no_pareamento_nao_deixa_o_token_na_memoria_nem_volta_a_rede() {
+    let dir = tempfile::tempdir().expect("diretorio descartavel");
+    let mut sessao = sessao();
+    let transporte = Resposta::ok(lote_start(11, CODIGO, "private"));
+    let passo = sessao.pulsar(&transporte, dir.path(), T0 + 5);
+    assert_eq!(passo.guia.estado, "associado");
+    assert_eq!(passo.persistencia, Persistencia::Gravada);
+    assert!(
+        !sessao.tem_token(),
+        "o token do bot e transitorio: nao pode sobreviver ao pareamento"
+    );
+    assert!(sessao.encerrada(), "associado encerra a sessao de espera");
+    let seguinte = Resposta::ok(r#"{"ok":true,"result":[]}"#.to_owned());
+    let depois = sessao.pulsar(&seguinte, dir.path(), T0 + 6);
+    assert_eq!(depois.falha_de_leitura, Some("encerrada"));
+    assert!(
+        seguinte.urls.borrow().is_empty(),
+        "sessao encerrada nao pode chamar a rede"
+    );
+}
+
+#[test]
+fn encerrar_limpa_o_token_e_preserva_o_documento_gravado() {
+    let dir = tempfile::tempdir().expect("diretorio descartavel");
+    let mut sessao = sessao();
+    let transporte = Resposta::ok(lote_start(11, CODIGO, "private"));
+    sessao.pulsar(&transporte, dir.path(), T0 + 5);
+    sessao.encerrar();
+    assert!(!sessao.tem_token(), "encerrar limpa o token da memoria");
+    assert!(sessao.encerrada());
+    assert!(sessao.terminada(T0 + 6), "encerrada nao pulsa mais");
+    let gravada = ler_associacao(dir.path())
+        .expect("ler")
+        .expect("encerrar nao apaga o dono ja gravado");
+    assert_eq!(
+        gravada.dono(),
+        Some(Dono {
+            usuario_id: 7001,
+            chat_id: 7001
+        })
+    );
+}
+
+#[test]
+fn encerrar_antes_de_associar_nao_grava_documento() {
+    let dir = tempfile::tempdir().expect("diretorio descartavel");
+    let mut sessao = sessao();
+    sessao.encerrar();
+    let transporte = Resposta::ok(lote_start(11, CODIGO, "private"));
+    let passo = sessao.pulsar(&transporte, dir.path(), T0 + 5);
+    assert_eq!(passo.falha_de_leitura, Some("encerrada"));
+    assert_eq!(passo.persistencia, Persistencia::NaoAplicavel);
+    assert_eq!(sessao.proximo_offset(), 0);
+    assert!(
+        transporte.urls.borrow().is_empty(),
+        "cancelado nao consulta o Telegram"
+    );
+    sem_documento(dir.path());
+}
