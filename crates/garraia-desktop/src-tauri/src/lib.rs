@@ -128,6 +128,7 @@ pub fn run() {
             setup::setup_nuvem_estado,
             // #2087 (S04): estado da credencial protegida — só leitura, sem segredo.
             setup::setup_credenciais_estado,
+            setup::setup_credenciais_restaurar,
             setup::setup_credenciais_desbloquear,
             setup::setup_credenciais_desbloquear_so,
             setup::setup_credenciais_migrar_legado,

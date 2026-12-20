@@ -371,3 +371,107 @@ fn modo_nao_muda_a_vista_com_o_cofre_utilizavel() {
         }
     }
 }
+
+// --- S04-aa: a vista da sessao conhece a copia confirmada -------------------
+
+use crate::instalacao::credenciais_vista::vista_da_sessao_recuperavel;
+use std::collections::BTreeMap;
+
+/// Cofre por chave: distingue o alvo principal do alvo do backup, ao contrario
+/// do `CofreFixo`, que devolve o mesmo valor para qualquer alvo.
+struct CofrePorAlvo {
+    estado: EstadoCofre,
+    valores: BTreeMap<String, String>,
+}
+
+impl CofrePorAlvo {
+    fn novo(estado: EstadoCofre) -> Self {
+        Self {
+            estado,
+            valores: BTreeMap::new(),
+        }
+    }
+
+    fn com_backup(mut self, alvo: &Alvo) -> Self {
+        let chave = crate::credenciais_backup::alvo_backup(alvo).chave();
+        self.valores.insert(chave, "sessao-de-backup".to_string());
+        self
+    }
+}
+
+impl Cofre for CofrePorAlvo {
+    fn estado(&self) -> EstadoCofre {
+        self.estado
+    }
+    fn ler(&self, alvo: &Alvo) -> Result<Option<Segredo>, ErroCofre> {
+        if self.estado != EstadoCofre::Disponivel {
+            return Err(ErroCofre::Indisponivel {
+                estado: self.estado,
+            });
+        }
+        Ok(self
+            .valores
+            .get(&alvo.chave())
+            .map(|v| Segredo::novo(v.clone())))
+    }
+    fn gravar(&mut self, _alvo: &Alvo, _segredo: Segredo) -> Result<(), ErroCofre> {
+        Err(ErroCofre::Recusado)
+    }
+    fn apagar(&mut self, _alvo: &Alvo) -> Result<(), ErroCofre> {
+        Err(ErroCofre::Recusado)
+    }
+}
+
+fn alvo_da_sessao() -> Alvo {
+    crate::instalacao::nuvem_persistencia::alvo()
+}
+
+#[test]
+fn sessao_ausente_com_copia_confirmada_oferece_restaurar_do_backup() {
+    // O caso que a tela prometia errado: cofre aberto, principal sumido e uma
+    // copia confirmada ao lado. Antes, a tela mandava digitar o segredo de novo.
+    let cofre = CofrePorAlvo::novo(EstadoCofre::Disponivel).com_backup(&alvo_da_sessao());
+    let v = vista_da_sessao_recuperavel(&cofre, false, &alvo_da_sessao(), 10);
+    assert_eq!(v.codigo, "credencial_restauravel");
+    assert_eq!(v.acao, AcaoRecuperacao::RestaurarBackup);
+    assert_eq!(v.acao_codigo, "restaurar_backup");
+    assert!(
+        v.coletar_valor,
+        "informar uma credencial nova continua valendo como alternativa a restauracao"
+    );
+    assert!(
+        v.mensagem.to_lowercase().contains("cópia"),
+        "a mensagem precisa dizer que ha copia confirmada: {}",
+        v.mensagem
+    );
+}
+
+#[test]
+fn sessao_ausente_sem_copia_continua_pedindo_configuracao() {
+    let cofre = CofrePorAlvo::novo(EstadoCofre::Disponivel);
+    let v = vista_da_sessao_recuperavel(&cofre, false, &alvo_da_sessao(), 10);
+    assert_eq!(v.codigo, "credencial_nao_configurada");
+    assert_eq!(v.acao, AcaoRecuperacao::Configurar);
+}
+
+#[test]
+fn sessao_viva_nao_e_substituida_pela_copia() {
+    let mut cofre = CofrePorAlvo::novo(EstadoCofre::Disponivel).com_backup(&alvo_da_sessao());
+    cofre
+        .valores
+        .insert(alvo_da_sessao().chave(), SESSAO_VALIDA.to_string());
+    let v = vista_da_sessao_recuperavel(&cofre, false, &alvo_da_sessao(), 999);
+    assert_eq!(v.codigo, "credencial_configurada");
+    assert_eq!(v.acao, AcaoRecuperacao::Nenhuma);
+}
+
+#[test]
+fn cofre_trancado_nao_oferece_restauracao_com_a_copia_ao_lado() {
+    // Sem leitura nao ha prova de copia, e prometer restauracao seria oferecer
+    // um clique que falharia: o desbloqueio vem primeiro.
+    let cofre = CofrePorAlvo::novo(EstadoCofre::Bloqueado).com_backup(&alvo_da_sessao());
+    let v = vista_da_sessao_recuperavel(&cofre, true, &alvo_da_sessao(), 10);
+    assert_eq!(v.codigo, "cofre_bloqueado");
+    assert_eq!(v.acao, AcaoRecuperacao::DesbloquearGrafico);
+    assert!(!v.coletar_valor);
+}

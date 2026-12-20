@@ -3184,6 +3184,97 @@ test.describe('#2085 — diretórios do programa, dados e modelos na tela', () =
   });
 });
 
+test.describe('#2087 S04-ab — restaurar a credencial a partir da cópia confirmada', () => {
+  const VISTA_RESTAURAVEL = {
+    estado: 'nao_configurado',
+    codigo: 'credencial_restauravel',
+    mensagem: 'A credencial sumiu, mas há uma cópia confirmada no chaveiro.',
+    acao: 'restaurar_backup',
+    acao_codigo: 'restaurar_backup',
+    coletar_valor: true,
+    alternativa: false,
+  };
+
+  function comRestauracao(page: Page, porComando: Record<string, unknown[]>) {
+    return page.addInitScript((cfg) => {
+      (window as unknown as { __cfg: unknown }).__cfg = { porComando: cfg, delayMs: 0 };
+    }, porComando);
+  }
+
+  test('a cópia confirmada vira botão e a restauração repinta a vista', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await comRestauracao(page, {
+      setup_credenciais_estado: [VISTA_RESTAURAVEL],
+      setup_credenciais_restaurar: [
+        {
+          estado: 'configurado',
+          codigo: 'credencial_configurada',
+          mensagem: 'Credencial guardada no chaveiro do sistema e pronta para uso.',
+          acao: 'nenhuma',
+          acao_codigo: 'nenhuma',
+          coletar_valor: false,
+          alternativa: false,
+        },
+      ],
+    });
+    await page.goto(PAGE_URL);
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Cópia confirmada');
+    await expect(page.getByTestId('btn-credenciais-restaurar')).toBeVisible();
+    await expect(page.getByTestId('btn-credenciais-restaurar')).toHaveText('Restaurar do backup');
+
+    await page.getByTestId('btn-credenciais-restaurar').click();
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Credencial guardada');
+    await expect(page.getByTestId('btn-credenciais-restaurar')).toBeHidden();
+    await expect(page.getByTestId('credenciais-erro')).toBeHidden();
+
+    const chamadas = await page.evaluate(
+      () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+    );
+    expect(chamadas.filter((c) => c.cmd === 'setup_credenciais_restaurar')).toHaveLength(1);
+  });
+
+  test('restauração recusada mostra o motivo e mantém o botão para nova tentativa', async ({
+    page,
+  }) => {
+    await instalarTauriFalso(page);
+    await comRestauracao(page, {
+      setup_credenciais_estado: [VISTA_RESTAURAVEL],
+      setup_credenciais_restaurar: [{ __rejeitarCom: 'backup_ilegivel' }],
+    });
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('btn-credenciais-restaurar').click();
+
+    await expect(page.getByTestId('credenciais-erro')).toBeVisible();
+    await expect(page.getByTestId('credenciais-erro')).toContainText('backup_ilegivel');
+    await expect(page.getByTestId('btn-credenciais-restaurar')).toBeVisible();
+    await expect(page.getByTestId('btn-credenciais-restaurar')).toBeEnabled();
+  });
+
+  test('sem cópia confirmada não há botão de restauração', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await comRestauracao(page, {
+      setup_credenciais_estado: [
+        {
+          estado: 'nao_configurado',
+          codigo: 'credencial_nao_configurada',
+          mensagem: 'Ainda não há credencial guardada.',
+          acao: 'configurar',
+          acao_codigo: 'configurar',
+          coletar_valor: true,
+          alternativa: false,
+        },
+      ],
+    });
+    await page.goto(PAGE_URL);
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Sem credencial');
+    await expect(page.getByTestId('btn-credenciais-restaurar')).toBeHidden();
+  });
+});
+
 test.describe('#2087 S04-y — desbloqueio gráfico do chaveiro do SO na tela', () => {
   async function comAlvo(
     page: Page,

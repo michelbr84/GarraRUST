@@ -26,6 +26,7 @@ use garraia_config::ConfigLoader;
 use garraia_desktop_core::cofre_servico;
 use garraia_desktop_core::credenciais;
 use garraia_desktop_core::credenciais_migracao_inicio::{ResultadoInicio, migrar_todos_no_inicio};
+use garraia_desktop_core::credenciais_recuperacao;
 use garraia_desktop_core::instalacao::Origem;
 use garraia_desktop_core::instalacao::aplicacao::Acao;
 use garraia_desktop_core::instalacao::artefato;
@@ -51,6 +52,7 @@ use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
 };
 use garraia_desktop_core::instalacao::nuvem::{self, Autorizacao};
+use garraia_desktop_core::instalacao::nuvem_persistencia;
 use garraia_desktop_core::instalacao::nuvem_restauracao::RestauracaoDoBoot;
 use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
@@ -1055,16 +1057,43 @@ pub fn setup_nuvem_estado() -> Vista {
 /// Estado da credencial protegida do Setup (#2087, S04) — só leitura.
 ///
 /// A casca entrega o cofre do sistema e o instante; quem escolhe estado, código
-/// e ação é o core (`credenciais_vista::vista_da_sessao`). Nenhum segredo
-/// atravessa a IPC: a vista não tem campo para o valor.
+/// e ação é o core (`credenciais_vista::vista_da_sessao_recuperavel`). Nenhum
+/// segredo atravessa a IPC: a vista não tem campo para o valor.
+///
+/// A variante que conhece o backup (S04-aa/S04-ab) é a mesma regra da tela e da
+/// restauração: credencial ausente **com** cópia confirmada aparece como
+/// `restaurar_backup`, nunca como "configure de novo" sem alternativa.
 #[tauri::command]
 pub fn setup_credenciais_estado() -> credenciais_vista::Vista {
     com_cofre_do_alvo(|alvo| {
-        credenciais_vista::vista_da_sessao_com(
+        credenciais_vista::vista_da_sessao_recuperavel(
             alvo.cofre(),
             alvo.origem() == cofre_servico::OrigemCofre::AlternativaPropria,
+            &nuvem_persistencia::alvo(),
             agora_segundos(),
         )
+    })
+}
+
+/// Promove a cópia confirmada da credencial Cloud ao alvo principal (#2087,
+/// S04-ab).
+///
+/// O caminho único é `credenciais_recuperacao::recuperar`: ele recusa cofre
+/// indisponível, nunca passa por cima de credencial viva e confirma por
+/// releitura. A casca só entrega o cofre do alvo; o resultado volta como a
+/// **vista repintada**, sem segredo e sem relato técnico para a tela.
+#[tauri::command]
+pub fn setup_credenciais_restaurar() -> Result<credenciais_vista::Vista, String> {
+    com_cofre_do_alvo(|alvo| {
+        let destino = nuvem_persistencia::alvo();
+        credenciais_recuperacao::recuperar(alvo.cofre_mut(), &destino)
+            .map_err(|e| e.to_string())?;
+        Ok(credenciais_vista::vista_da_sessao_recuperavel(
+            alvo.cofre(),
+            alvo.origem() == cofre_servico::OrigemCofre::AlternativaPropria,
+            &destino,
+            agora_segundos(),
+        ))
     })
 }
 

@@ -81,6 +81,11 @@ pub mod credenciais_migracao;
 pub mod credenciais_backup;
 #[cfg(test)]
 mod credenciais_backup_tests;
+// #2087 (S04-z): recuperacao da credencial a partir do backup confirmado —
+// o backup deixa de ser so uma copia guardada e passa a ter caminho de volta.
+pub mod credenciais_recuperacao;
+#[cfg(test)]
+mod credenciais_recuperacao_tests;
 // #2087 (S04-h): alternativa criptografada propria quando o SO nao oferece
 // chaveiro — cofre em arquivo cifrado, desbloqueio guiado por senha.
 pub mod cofre_arquivo;

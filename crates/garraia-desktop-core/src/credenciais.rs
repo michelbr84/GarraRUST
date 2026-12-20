@@ -328,6 +328,10 @@ pub enum AcaoRecuperacao {
     /// nunca abre. A tela encaminha a credencial para a sessao do usuario em
     /// vez de recadastrar a chave.
     AbrirSessaoDoUsuario,
+    /// Promover ao principal a copia confirmada que ja esta no cofre (#2087
+    /// S04-z). So aparece com credencial ausente e backup nao vazio; nunca
+    /// substitui credencial viva.
+    RestaurarBackup,
 }
 
 impl fmt::Display for AcaoRecuperacao {
@@ -340,6 +344,7 @@ impl fmt::Display for AcaoRecuperacao {
             AcaoRecuperacao::ReconfigurarPermissoes => "corrigir permissoes",
             AcaoRecuperacao::Reautenticar => "reautenticar",
             AcaoRecuperacao::AbrirSessaoDoUsuario => "abrir a sessao do usuario",
+            AcaoRecuperacao::RestaurarBackup => "restaurar backup",
         })
     }
 }

@@ -582,6 +582,14 @@
     <p class="detalhe hidden" id="credenciais-coletar" data-testid="credenciais-coletar"
        data-i18n="credenciais_coletar_aviso"></p>
 
+    <!-- Cópia confirmada (#2087, S04-ab): só aparece quando o core diz que a
+         credencial sumiu e existe um backup verificado no mesmo cofre. O clique
+         não pede segredo: promove a cópia pelo caminho único do core. -->
+    <button class="btn-secundario hidden" id="btn-credenciais-restaurar"
+            data-testid="btn-credenciais-restaurar" data-i18n="btn_credenciais_restaurar">
+      Restaurar do backup
+    </button>
+
     <!-- Alternativa criptografada própria (#2087, S04-j): só aparece quando o
          core diz que o cofre do alvo é a alternativa e ele está bloqueado. A
          senha é transitória — o campo é limpo em todo caminho de saída e nunca

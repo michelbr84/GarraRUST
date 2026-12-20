@@ -22,6 +22,7 @@
 use serde::Serialize;
 
 use crate::credenciais::{AcaoRecuperacao, Cofre, EstadoCofre, EstadoCredencial};
+use crate::credenciais_recuperacao;
 use crate::instalacao::nuvem_persistencia::{self as persistencia, ErroSessao, EstadoSessao};
 
 /// O que a tela de credenciais desenha.
@@ -65,6 +66,7 @@ impl AcaoRecuperacao {
             AcaoRecuperacao::ReconfigurarPermissoes => "reconfigurar_permissoes",
             AcaoRecuperacao::Reautenticar => "reautenticar",
             AcaoRecuperacao::AbrirSessaoDoUsuario => "abrir_sessao_do_usuario",
+            AcaoRecuperacao::RestaurarBackup => "restaurar_backup",
         }
     }
 }
@@ -236,4 +238,40 @@ fn estado_da_sessao(cofre: &dyn Cofre, agora: u64) -> Vista {
         Err(ErroSessao::Cofre(_)) => vista(cofre.estado(), EstadoCredencial::Bloqueado),
         Err(_) => vista_ilegivel(),
     }
+}
+
+/// Vista da sessao que conhece a **copia confirmada** do alvo (#2087, S04-aa).
+///
+/// Igual a [`vista_da_sessao_com`], exceto quando a acao seria `configurar`
+/// (sessao ausente com o cofre disponivel) **e** existe copia confirmada do
+/// mesmo alvo: a tela passa a oferecer `restaurar_backup` antes de pedir o
+/// segredo de novo. A regra da decisao continua sendo a de
+/// [`crate::credenciais_recuperacao::acao_com_backup`] — aqui so se traduz o
+/// resultado para a vista, sem reimplementar o criterio.
+///
+/// Cofre trancado/ausente/sem permissao nao le backup nenhum: sem leitura nao
+/// ha prova de copia, e a acao segue sendo a de sempre (desbloquear, oferecer a
+/// alternativa, corrigir permissoes).
+pub fn vista_da_sessao_recuperavel(
+    cofre: &dyn Cofre,
+    alternativa: bool,
+    alvo: &crate::credenciais::Alvo,
+    agora: u64,
+) -> Vista {
+    let mut v = vista_da_sessao_com(cofre, alternativa, agora);
+    if v.acao != AcaoRecuperacao::Configurar {
+        return v;
+    }
+    if credenciais_recuperacao::acao_com_backup(cofre, alvo, EstadoCredencial::NaoConfigurado)
+        != AcaoRecuperacao::RestaurarBackup
+    {
+        return v;
+    }
+    v.codigo = "credencial_restauravel";
+    v.mensagem = "A credencial sumiu, mas há uma cópia confirmada no chaveiro. \
+Restaure do backup em vez de digitar o segredo de novo."
+        .to_string();
+    v.acao = AcaoRecuperacao::RestaurarBackup;
+    v.acao_codigo = v.acao.codigo();
+    v
 }
