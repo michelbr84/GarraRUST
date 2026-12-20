@@ -310,6 +310,9 @@
     cred_credencial_expirada: 'Credencial vencida',
     cred_credencial_nao_configurada: 'Sem credencial',
     cred_credencial_ilegivel: 'Credencial ilegível',
+    cred_credencial_restauravel: 'Cópia confirmada',
+    btn_credenciais_restaurar: 'Restaurar do backup',
+    erro_credenciais_restauracao: 'Não foi possível restaurar a cópia confirmada: {msg}.',
     cred_desconhecido: 'Estado desconhecido',
     credenciais_senha_rotulo: 'Senha do cofre criptografado',
     credenciais_senha_ajuda:
@@ -650,6 +653,9 @@
     cred_credencial_expirada: 'Credential expired',
     cred_credencial_nao_configurada: 'No credential',
     cred_credencial_ilegivel: 'Unreadable credential',
+    cred_credencial_restauravel: 'Confirmed copy',
+    btn_credenciais_restaurar: 'Restore from backup',
+    erro_credenciais_restauracao: 'Could not restore the confirmed copy: {msg}.',
     cred_desconhecido: 'Unknown state',
     credenciais_senha_rotulo: 'Passphrase for the encrypted vault',
     credenciais_senha_ajuda:
@@ -990,6 +996,9 @@
     cred_credencial_expirada: 'Credencial vencida',
     cred_credencial_nao_configurada: 'Sin credencial',
     cred_credencial_ilegivel: 'Credencial ilegible',
+    cred_credencial_restauravel: 'Copia confirmada',
+    btn_credenciais_restaurar: 'Restaurar desde la copia',
+    erro_credenciais_restauracao: 'No se pudo restaurar la copia confirmada: {msg}.',
     cred_desconhecido: 'Estado desconocido',
     credenciais_senha_rotulo: 'Contraseña del cofre cifrado',
     credenciais_senha_ajuda:
@@ -1330,6 +1339,9 @@
     cred_credencial_expirada: 'Credential expiré',
     cred_credencial_nao_configurada: 'Aucun credential',
     cred_credencial_ilegivel: 'Credential illisible',
+    cred_credencial_restauravel: 'Copie confirmée',
+    btn_credenciais_restaurar: 'Restaurer depuis la sauvegarde',
+    erro_credenciais_restauracao: 'Impossible de restaurer la copie confirmée : {msg}.',
     cred_desconhecido: 'État inconnu',
     credenciais_senha_rotulo: 'Phrase secrète du coffre chiffré',
     credenciais_senha_ajuda:
