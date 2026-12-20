@@ -1228,7 +1228,13 @@ jobs:
   update-windows:
     name: Update/Uninstall Windows (MSI v0.4.9 -> 0.4.10, sessao sobrevive)
     runs-on: windows-latest
-    timeout-minutes: 60
+    # Orcamento: medido em sete runs verdes (18-19/12): 34m15s .. 51m13s — build
+    # do MSI 0.4.10 + instalacao da v0.4.9 + upgrade + self-test + uninstall.
+    # Com o teto antigo (60) a variacao de runner virava check vermelho sem
+    # defeito: o job 155771788413 (run 50483936743) foi cancelado em 1h5m1s com
+    # "The job has exceeded the maximum execution time of 1h0m0s" e o build ja
+    # verde. Mesmo padrao do `Build macOS Intel .dmg` (#2239, 90 -> 120).
+    timeout-minutes: 90
     permissions:
       contents: read
     steps:
@@ -1262,6 +1268,12 @@ jobs:
 
       - name: Instala v0.4.9, marca sessao, atualiza para 0.4.10, self-test, desinstala
         shell: pwsh
+        # Orcamento do passo: tetos internos (2x msiexec 900 s + self-test 180 s
+        # = 33 min) + download da v0.4.9. O teto PROPRIO e o que garante despejo
+        # de log quando algo pendura: com o passo sem teto, quem cancela e o job,
+        # e o log do msiexec (i1.log/i2.log) nunca aparece — foi o que aconteceu
+        # no job 155771788413.
+        timeout-minutes: 45
         run: |
           $ErrorActionPreference = "Stop"
           $new = "$env:RUNNER_TEMP\bundles\garraia-desktop-windows-x86_64.msi"

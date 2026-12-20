@@ -352,6 +352,64 @@
   // ausente ou sem permissão nunca aparece como "credencial guardada" — o
   // chaveiro decide antes do estado da credencial.
 
+  // ---- Migração do config.yml legado no início (#2087, S04-n) --------------
+  // O runtime lia as chaves de provedor do `config.yml`; no início do Setup elas
+  // vão para o cofre do alvo antes de a tela pedir credencial. A chamada é
+  // automática e única: `sem_legado` (arquivo ausente, já migrado ou sem chave)
+  // não vira aviso. Falha (cofre trancado etc.) mostra o motivo do core — sem
+  // segredo na mensagem — e libera nova tentativa, segura depois de desbloquear:
+  // a passada seguinte relê o arquivo já conferido.
+  let ultimaMigracao = null;
+
+  function pintarMigracao(resultado) {
+    const r = resultado || {};
+    ultimaMigracao = r;
+    const migrado = r.estado === 'migrado';
+    mostrar($('credenciais-migracao'), migrado);
+    if (!migrado) return;
+    const gravados = Array.isArray(r.gravados) ? r.gravados : [];
+    texto($('credenciais-migracao-valor'), t('cred_migracao_importadas', { n: gravados.length }));
+    const lista = $('credenciais-migracao-chaves');
+    lista.textContent = '';
+    for (const nome of gravados) {
+      const li = document.createElement('li');
+      li.textContent = String(nome);
+      lista.appendChild(li);
+    }
+    mostrar(lista, gravados.length > 0);
+    const presentes = Array.isArray(r.ja_presentes) ? r.ja_presentes : [];
+    mostrar($('credenciais-migracao-detalhe'), presentes.length > 0);
+    texto(
+      $('credenciais-migracao-detalhe'),
+      presentes.length > 0 ? t('cred_migracao_ja_presentes', { nomes: presentes.join(', ') }) : '',
+    );
+  }
+
+  async function migrarLegado() {
+    const botao = $('btn-credenciais-migrar');
+    mostrar($('credenciais-migracao-erro'), false);
+    texto($('credenciais-migracao-erro'), '');
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const resultado = await invoke('setup_credenciais_migrar_legado');
+      pintarMigracao(resultado);
+      mostrar(botao, false);
+      return true;
+    } catch (erro) {
+      pintarMigracao(null);
+      texto(
+        $('credenciais-migracao-erro'),
+        t('erro_credenciais_migracao', { msg: mensagem(erro) }),
+      );
+      mostrar($('credenciais-migracao-erro'), true);
+      mostrar(botao, true);
+      return false;
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
   function rotuloCredenciais(codigo) {
     switch (codigo) {
       case 'cofre_bloqueado':
@@ -404,6 +462,18 @@
     const pedeSenha = v.alternativa === true && codigo === 'cofre_bloqueado';
     mostrar($('credenciais-alternativa'), pedeSenha);
     mostrar($('btn-credenciais-desbloquear'), pedeSenha);
+    // Diálogo do chaveiro do SO (#2087, S04-y): o cofre do serviço trancado
+    // pede o prompt do sistema. A alternativa própria fica com o campo de
+    // senha, e um cofre ausente/sem permissão não tem diálogo a abrir.
+    const pedeGrafico =
+      v.alternativa !== true &&
+      codigo === 'cofre_bloqueado' &&
+      v.acao_codigo === 'desbloquear_grafico';
+    mostrar($('btn-credenciais-desbloquear-so'), pedeGrafico);
+    if (!pedeGrafico) {
+      texto($('credenciais-so-status'), '');
+      mostrar($('credenciais-so-status'), false);
+    }
   }
 
   // Código estável do core -> chave de texto. Erro desconhecido não vira
@@ -416,6 +486,8 @@
         return t('cred_senha_arquivo_ilegivel');
       case 'nao_se_aplica':
         return t('cred_senha_nao_se_aplica');
+      case 'diretorio_invalido':
+        return t('cred_senha_diretorio_invalido');
       case 'senha_invalida':
         return t('cred_senha_invalida');
       default:
@@ -442,6 +514,9 @@
       const vista = await invoke('setup_credenciais_desbloquear', { senha });
       ultimaCredencial = vista || {};
       pintarCredenciais(ultimaCredencial);
+      // A migração do legado só é possível com o cofre aberto: a passada que
+      // falhou no início roda agora, sem pedir clique extra.
+      migrarLegado();
     } catch (erro) {
       const codigo = typeof erro === 'string' ? erro : '';
       const rotulo = rotuloFalhaSenha(codigo);
@@ -455,6 +530,37 @@
       // sucesso e exceção. Reabrir a tela nunca mostra a senha anterior.
       campo.value = '';
       campo.disabled = false;
+      botao.disabled = false;
+    }
+  }
+
+  // Pede ao SO o desbloqueio do chaveiro (#2087, S04-y). A tela não recebe
+  // segredo: o comando devolve `{resultado, vista}` e a repintura usa a vista
+  // relida do estado vivo. "Não concluído" é dito na tela — um diálogo
+  // cancelado pelo próprio SO não pode parecer falha de senha nem sucesso.
+  async function desbloquearNoSistema() {
+    const botao = $('btn-credenciais-desbloquear-so');
+    mostrar($('credenciais-erro'), false);
+    texto($('credenciais-erro'), '');
+    texto($('credenciais-so-status'), '');
+    mostrar($('credenciais-so-status'), false);
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const resposta = (await invoke('setup_credenciais_desbloquear_so')) || {};
+      ultimaCredencial = resposta.vista || {};
+      pintarCredenciais(ultimaCredencial);
+      if (resposta.resultado === 'nao_concluido') {
+        mostrar($('credenciais-so-status'), true);
+        texto($('credenciais-so-status'), t('cred_desbloqueio_so_nao_concluido'));
+      } else if (resposta.resultado === 'desbloqueado') {
+        // Cofre aberto: a migração do legado pode rodar agora, sem clique.
+        migrarLegado();
+      }
+    } catch (erro) {
+      mostrar($('credenciais-erro'), true);
+      texto($('credenciais-erro'), t('erro_credenciais_desbloqueio', { msg: mensagem(erro) }));
+    } finally {
       botao.disabled = false;
     }
   }
@@ -1115,6 +1221,22 @@
     }
     if (tipo === 'processo_em_execucao') {
       return t('div_processo');
+    }
+    if (tipo === 'credencial_perdida') {
+      return t('div_credencial_perdida', {
+        estado: d.estado ? String(d.estado) : t('valor_desconhecido'),
+      });
+    }
+    if (tipo === 'credencial_bloqueada') {
+      return t('div_credencial_bloqueada');
+    }
+    if (tipo === 'cofre_ilegivel') {
+      return t('div_cofre_ilegivel');
+    }
+    if (tipo === 'reinicio_do_sistema') {
+      const modo =
+        d.modo_inicio === 'servico_sistema' ? t('div_reinicio_servico') : '';
+      return t('div_reinicio', { modo });
     }
     return t('div_outro', { tipo: String(tipo) });
   }
@@ -2140,6 +2262,7 @@
     if (ultimoResumo) pintarResumo(ultimoResumo);
     if (ultimaNuvem) pintarNuvem(ultimaNuvem);
     if (ultimaCredencial) pintarCredenciais(ultimaCredencial);
+    if (ultimaMigracao) pintarMigracao(ultimaMigracao);
     if (ultimaVistaDirs) pintarDiretorios(ultimaVistaDirs);
     pintarWa(ultimaWa, true);
     if (ultimoBotTelegram) pintarBotTelegram(ultimoBotTelegram);
@@ -2183,7 +2306,9 @@
     $('btn-nuvem-conectar').addEventListener('click', conectarNuvem);
     $('btn-nuvem-desconectar').addEventListener('click', desconectarNuvem);
     $('btn-credenciais-atualizar').addEventListener('click', lerCredenciais);
+    $('btn-credenciais-migrar').addEventListener('click', migrarLegado);
     $('btn-credenciais-desbloquear').addEventListener('click', desbloquearCredenciais);
+    $('btn-credenciais-desbloquear-so').addEventListener('click', desbloquearNoSistema);
     // Enter no campo de senha é o gesto natural: mesma rotina do botão.
     $('credenciais-senha').addEventListener('keydown', function (evento) {
       if (evento.key === 'Enter') {
@@ -2201,7 +2326,8 @@
     habilitarTeste();
     lerIdiomaDoCore();
     lerNuvem();
-    lerCredenciais();
+    // Migração do legado primeiro: é ela que enche o cofre que o estado lê.
+    migrarLegado().finally(lerCredenciais);
     carregarCanais();
     lerAssociacaoDoTelegram();
     carregarProvedores();

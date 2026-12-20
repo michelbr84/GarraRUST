@@ -336,7 +336,9 @@ fn checkpoint_so_tem_campos_conhecidos_e_recusa_extra() {
         [
             "concluido",
             "etapas",
+            "id_boot",
             "intencao",
+            "modo_inicio",
             "versao",
             "versao_programa"
         ]
@@ -552,6 +554,10 @@ fn obs_igual() -> Observacao {
         destino_presente: true,
         config_presente: true,
         gateway_rodando: false,
+        credencial_provedor: None,
+        cofre_ilegivel: false,
+        id_boot: None,
+        modo_inicio: None,
     }
 }
 
@@ -683,6 +689,10 @@ fn reconciliar_relata_na_ordem_versao_destino_config_processo() {
         destino_presente: false,
         config_presente: false,
         gateway_rodando: true,
+        credencial_provedor: None,
+        cofre_ilegivel: false,
+        id_boot: None,
+        modo_inicio: None,
     };
     let d = s.reconciliar(&obs);
     // Destino ausente ja cobre config ausente: nao repetir a mesma causa.
@@ -697,6 +707,162 @@ fn reconciliar_relata_na_ordem_versao_destino_config_processo() {
             Divergencia::ProcessoEmExecucao,
         ]
     );
+}
+
+// --- Reinicio: checkpoint x estado real da credencial no cofre (#2087) ---
+
+/// Jornada concluida da versao `0.6.0`, como fica no checkpoint antes do
+/// reinicio.
+fn concluida() -> Setup {
+    let mut s = ate(Etapa::TesteConversa);
+    s.concluir().unwrap();
+    s
+}
+
+#[test]
+fn reconciliar_credencial_configurada_preserva_inteligencia_e_o_aceite() {
+    // Reinicio com o cofre intacto: a autenticacao sobrevive, nada reabre e o
+    // aceite do checkpoint continua valendo — e o criterio de "reinicio
+    // preserva autenticacao e conversa".
+    let mut s = concluida();
+    let antes = s.clone();
+    let mut obs = obs_igual();
+    obs.credencial_provedor = Some(EstadoCredencial::Configurado);
+    assert!(s.reconciliar(&obs).is_empty());
+    assert_eq!(s, antes);
+    assert_eq!(s.estado_global(), EstadoGlobal::Pronto);
+    assert!(s.concluido());
+}
+
+#[test]
+fn reconciliar_credencial_perdida_reabre_inteligencia_e_o_teste_de_conversa() {
+    // O checkpoint afirma Inteligencia validada, mas o cofre nao tem mais a
+    // credencial (outro usuario do SO, cofre recriado). Sem isso a tela diria
+    // "pronto" e a conversa falharia na hora.
+    for estado in [EstadoCredencial::NaoConfigurado, EstadoCredencial::Ausente] {
+        let mut s = concluida();
+        let mut obs = obs_igual();
+        obs.credencial_provedor = Some(estado);
+        let d = s.reconciliar(&obs);
+        assert_eq!(
+            d,
+            vec![Divergencia::CredencialPerdida { estado }],
+            "{estado}"
+        );
+        assert_eq!(s.estado(Etapa::Inteligencia), EstadoEtapa::NaoIniciado);
+        assert_eq!(s.estado(Etapa::TesteConversa), EstadoEtapa::NaoIniciado);
+        // O que nao depende da credencial continua valido.
+        assert_eq!(s.estado(Etapa::Preparacao), EstadoEtapa::Validado);
+        assert_eq!(s.estado(Etapa::Identidade), EstadoEtapa::Validado);
+        assert!(!s.concluido());
+        assert_eq!(s.estado_global(), EstadoGlobal::Incompleto);
+    }
+}
+
+#[test]
+fn reconciliar_credencial_expirada_reabre_inteligencia_para_reautenticar() {
+    let mut s = concluida();
+    let mut obs = obs_igual();
+    obs.credencial_provedor = Some(EstadoCredencial::Expirado);
+    let d = s.reconciliar(&obs);
+    assert_eq!(
+        d,
+        vec![Divergencia::CredencialPerdida {
+            estado: EstadoCredencial::Expirado
+        }]
+    );
+    assert_eq!(s.estado(Etapa::Inteligencia), EstadoEtapa::NaoIniciado);
+    assert!(!s.concluido());
+}
+
+#[test]
+fn reconciliar_cofre_bloqueado_relata_sem_reabrir_a_evidencia() {
+    // Cofre trancado nao prova perda: o valor continua la e o desbloqueio
+    // guiado resolve. Reabrir a etapa faria o usuario recadastrar a chave sem
+    // necessidade.
+    let mut s = concluida();
+    let antes = s.clone();
+    let mut obs = obs_igual();
+    obs.credencial_provedor = Some(EstadoCredencial::Bloqueado);
+    assert_eq!(s.reconciliar(&obs), vec![Divergencia::CredencialBloqueada]);
+    assert_eq!(s, antes);
+    assert!(s.concluido());
+}
+
+#[test]
+fn reconciliar_cofre_ilegivel_relata_sem_reabrir_a_evidencia() {
+    // Cofre que recusou a leitura (indisponivel ou sem permissao) nao prova
+    // perda: o valor pode estar la, fora do alcance deste processo. Sem essa
+    // distincao o preparo cairia no silencio de "nao observado" e o
+    // checkpoint diria "pronto" sem que a conversa fosse possivel.
+    let mut s = concluida();
+    let antes = s.clone();
+    let mut obs = obs_igual();
+    obs.credencial_provedor = None;
+    obs.cofre_ilegivel = true;
+    assert_eq!(s.reconciliar(&obs), vec![Divergencia::CofreIlegivel]);
+    assert_eq!(s, antes);
+    assert!(s.concluido());
+}
+
+#[test]
+fn reconciliar_cofre_ilegivel_sem_evidencia_a_perder_nao_relata() {
+    // Instalacao nova (Inteligencia nao iniciada) nao tem credencial a
+    // conferir: cofre ilegivel ali e esperado e nao vira aviso.
+    let mut s = Setup::novo(Intencao::Instalar);
+    let mut obs = obs_igual();
+    obs.cofre_ilegivel = true;
+    assert!(s.reconciliar(&obs).is_empty());
+}
+
+#[test]
+fn reconciliar_sem_credencial_observada_nao_inventa_divergencia() {
+    // Ausencia de observacao nao e evidencia de perda: a casca pode nao ter
+    // consultado o cofre nesta execucao.
+    let mut s = concluida();
+    assert!(s.reconciliar(&obs_igual()).is_empty());
+    assert_eq!(s.estado(Etapa::Inteligencia), EstadoEtapa::Validado);
+}
+
+#[test]
+fn alvo_da_credencial_do_provedor_so_para_online_por_chave() {
+    use crate::instalacao::provedor_online::{Metodo, Provedor};
+    // Online por chave: alvo `provedor_api` com o mesmo nome do config.yml.
+    for (provedor, nome) in [
+        (Provedor::OpenRouter, "openrouter"),
+        (Provedor::OpenAi, "openai"),
+        (Provedor::Claude, "claude"),
+    ] {
+        let backend = Backend::Online {
+            provedor,
+            autenticacao: Metodo::ChaveApi,
+            modelo: "m".to_string(),
+        };
+        let alvo = alvo_da_credencial_do_provedor(&backend).expect("online por chave tem alvo");
+        assert_eq!(alvo.chave(), format!("provedor_api::{nome}"));
+    }
+    // Navegador oficial, Cloud e local nao guardam chave nesse alvo.
+    let navegador = Backend::Online {
+        provedor: Provedor::ChatGpt,
+        autenticacao: Metodo::NavegadorOficial,
+        modelo: "m".to_string(),
+    };
+    assert!(alvo_da_credencial_do_provedor(&navegador).is_none());
+    assert!(alvo_da_credencial_do_provedor(&Backend::GarraCloud).is_none());
+    assert!(
+        alvo_da_credencial_do_provedor(&Backend::Local {
+            modelo: "m".to_string()
+        })
+        .is_none()
+    );
+}
+
+#[test]
+fn reconciliar_credencial_nao_divergencia_sem_evidencia_de_inteligencia() {
+    let mut s = Setup::novo(Intencao::Instalar);
+    let mut obs = obs_igual();
+    obs.credencial_provedor = Some(EstadoCredencial::NaoConfigurado);
+    assert!(s.reconciliar(&obs).is_empty());
 }
 
 #[test]
@@ -781,6 +947,10 @@ fn obs_instalada() -> Observacao {
         destino_presente: true,
         config_presente: true,
         gateway_rodando: false,
+        credencial_provedor: None,
+        cofre_ilegivel: false,
+        id_boot: None,
+        modo_inicio: None,
     }
 }
 
@@ -1425,4 +1595,176 @@ fn documento_gravado_nasce_legivel_so_pelo_dono() {
         .mode();
     assert_eq!(modo & 0o777, 0o600, "modo {modo:o}");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+// --- Reinicio do SO: identidade de boot x reinicio do app (#2087, S04-q) ---
+
+/// Checkpoint como fica no disco depois de uma execucao concluida, com a
+/// identidade do boot em que foi gravado.
+fn checkpoint_em_boot(id_boot: Option<&str>, modo: Option<ModoInicio>) -> CheckpointSetup {
+    let mut s = concluida();
+    s.registrar_inicio(id_boot.map(str::to_string), modo);
+    s.checkpoint()
+}
+
+#[test]
+fn reinicio_do_so_relata_sem_reabrir_nem_derrubar_o_aceite() {
+    // Reiniciar o computador nao invalida o que foi validado: o cofre e o
+    // destinos continuam la. A divergencia existe para a tela explicar que a
+    // sessao e nova — e, no modo servico do sistema, que o cofre do usuario
+    // pode chegar trancado — em vez de tratar tudo como reinicio do app.
+    let mut s = Setup::retomar(checkpoint_em_boot(
+        Some("unixboot:100"),
+        Some(ModoInicio::SessaoUsuario),
+    ))
+    .unwrap();
+    let antes = s.clone();
+    let mut obs = obs_igual();
+    obs.id_boot = Some("unixboot:200".to_string());
+    obs.modo_inicio = Some(ModoInicio::ServicoSistema);
+    obs.credencial_provedor = Some(EstadoCredencial::Configurado);
+    assert_eq!(
+        s.reconciliar(&obs),
+        vec![Divergencia::ReinicioDoSistema {
+            modo_inicio: Some(ModoInicio::ServicoSistema),
+        }]
+    );
+    assert_eq!(s, antes, "reinicio do SO nao reabre etapa alguma");
+    assert!(s.concluido(), "o aceite anterior continua valendo");
+}
+
+#[test]
+fn boot_igual_nao_e_reinicio_do_so() {
+    // Reinicio do app no mesmo boot: a identidade bate, nada e relatado.
+    let mut s = Setup::retomar(checkpoint_em_boot(Some("unixboot:100"), None)).unwrap();
+    let antes = s.clone();
+    let mut obs = obs_igual();
+    obs.id_boot = Some("unixboot:100".to_string());
+    obs.modo_inicio = Some(ModoInicio::SessaoUsuario);
+    assert!(s.reconciliar(&obs).is_empty());
+    assert_eq!(s, antes);
+}
+
+#[test]
+fn reinicio_sem_prova_nao_e_relatado() {
+    // Sem identidade nos dois lados nao ha prova de reinicio: checkpoint
+    // antigo (campo ausente) ou leitura indisponivel nao viram afirmacao.
+    for (gravado, agora) in [
+        (None, Some("unixboot:200")),
+        (Some("unixboot:100"), None),
+        (None, None),
+    ] {
+        let mut s = Setup::retomar(checkpoint_em_boot(gravado, None)).unwrap();
+        let antes = s.clone();
+        let mut obs = obs_igual();
+        obs.id_boot = agora.map(str::to_string);
+        assert!(
+            s.reconciliar(&obs).is_empty(),
+            "gravado={gravado:?} agora={agora:?}"
+        );
+        assert_eq!(s, antes);
+    }
+}
+
+#[test]
+fn retomada_preserva_identidade_de_boot_e_modo_no_checkpoint() {
+    let cp = checkpoint_em_boot(Some("unixboot:100"), Some(ModoInicio::ServicoSistema));
+    let s = Setup::retomar(cp.clone()).unwrap();
+    assert_eq!(s.checkpoint(), cp);
+    // Checkpoint anterior a S04-q (sem os campos) continua legivel e retoma
+    // sem inventar identidade.
+    let json = serde_json::to_value(cp).unwrap();
+    let mut antigo = json;
+    antigo.as_object_mut().unwrap().remove("id_boot");
+    antigo.as_object_mut().unwrap().remove("modo_inicio");
+    let lido: CheckpointSetup = serde_json::from_value(antigo).unwrap();
+    assert!(lido.id_boot.is_none());
+    assert!(lido.modo_inicio.is_none());
+    assert_eq!(
+        Setup::retomar(lido).unwrap().estado_global(),
+        EstadoGlobal::Pronto
+    );
+}
+
+#[test]
+fn registrar_inicio_nao_mexe_nas_etapas_nem_no_aceite() {
+    let mut s = concluida();
+    let antes = s.checkpoint();
+    s.registrar_inicio(
+        Some("unixboot:100".to_string()),
+        Some(ModoInicio::SessaoUsuario),
+    );
+    let depois = s.checkpoint();
+    // Etapas e aceite intactos: so a identidade de inicio muda.
+    assert_eq!(depois.etapas, antes.etapas);
+    assert_eq!(depois.concluido, antes.concluido);
+    assert_eq!(s.estado_global(), EstadoGlobal::Pronto);
+    assert_eq!(depois.id_boot.as_deref(), Some("unixboot:100"));
+    // Observacao sem identidade nao apaga a que ja foi registrada: leitura
+    // indisponivel nao e prova de que o boot mudou.
+    s.registrar_inicio(None, None);
+    assert_eq!(s.checkpoint().id_boot.as_deref(), Some("unixboot:100"));
+    assert_eq!(s.checkpoint().modo_inicio, Some(ModoInicio::SessaoUsuario));
+}
+
+#[test]
+fn preparar_atualizacao_grava_o_boot_observado_no_checkpoint() {
+    // O proximo preparo tem de carregar a identidade desta execucao; sem
+    // isso o reinicio do SO nunca seria detectavel.
+    let escolhas = escolhas_de_instalacao(Intencao::Atualizar);
+    let obs = Observacao {
+        id_boot: Some("unixboot:300".to_string()),
+        modo_inicio: Some(ModoInicio::SessaoUsuario),
+        credencial_provedor: Some(EstadoCredencial::Configurado),
+        ..obs_igual()
+    };
+    let preparo =
+        preparar_atualizacao(&escolhas, Some(checkpoint_da_instalacao_anterior()), &obs).unwrap();
+    let cp = preparo.setup.checkpoint();
+    assert_eq!(cp.id_boot.as_deref(), Some("unixboot:300"));
+    assert_eq!(cp.modo_inicio, Some(ModoInicio::SessaoUsuario));
+}
+
+#[test]
+fn modo_de_inicio_sai_da_fatia_de_cgroup_sem_adivinhar() {
+    // Servico do sistema (systemd) roda em system.slice; sessao do usuario
+    // em user.slice. Forma desconhecida vira None — nunca um palpite.
+    assert_eq!(
+        modo_de_inicio_de_cgroup("0::/system.slice/garraia.service"),
+        Some(ModoInicio::ServicoSistema)
+    );
+    assert_eq!(
+        modo_de_inicio_de_cgroup("0::/user.slice/user-1000.slice/session-2.scope"),
+        Some(ModoInicio::SessaoUsuario)
+    );
+    assert_eq!(modo_de_inicio_de_cgroup("0::/"), None);
+    assert_eq!(modo_de_inicio_de_cgroup(""), None);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn minuto_do_boot_arredonda_e_nao_estoura_com_relogio_ajustado() {
+    // 2h05m de uptime -> instante do boot em minutos inteiros.
+    assert_eq!(minuto_do_boot(10_000.0, 2_500.0), 125);
+    // Meio minuto arredonda para cima: dois boots do mesmo minuto nao podem
+    // colidir por truncamento.
+    assert_eq!(minuto_do_boot(1_000.0, 969.0), 1);
+    // Uptime maior que o relogio (ajuste de NTP) vira 0, nunca underflow.
+    assert_eq!(minuto_do_boot(5.0, 9_999.0), 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn identidade_do_boot_e_estavel_e_nao_carrega_segredo() {
+    // Duas leituras na mesma execucao descrevem o mesmo boot; o valor e um
+    // rotulo curto, nunca caminho ou segredo.
+    let a = identidade_do_boot().expect("Linux expõe /proc/uptime");
+    let b = identidade_do_boot().expect("Linux expõe /proc/uptime");
+    assert_eq!(a, b);
+    assert!(a.starts_with("unixboot:"), "{a}");
+    assert!(a.len() <= 32, "{a}");
+    assert!(
+        a["unixboot:".len()..].chars().all(|c| c.is_ascii_digit()),
+        "{a}"
+    );
 }

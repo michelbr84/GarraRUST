@@ -34,6 +34,10 @@ use std::path::PathBuf;
 
 use crate::cofre_arquivo::{CofreArquivo, ErroDesbloqueio};
 use crate::credenciais::{Alvo, Cofre, ErroCofre, EstadoCofre, Segredo};
+use crate::instalacao::credenciais_desbloqueio::{
+    PedidoDoCofre, Resposta, ResultadoDesbloqueio, desbloquear_e_reavaliar,
+};
+use crate::instalacao::credenciais_vista::vista_da_sessao_com;
 
 /// Prefixo de aplicacao gravado nos atributos do item do chaveiro. Nao e
 /// segredo: permite listar/apagar so o que e do Garra Setup.
@@ -248,6 +252,11 @@ impl<T: Transporte> Cofre for CofreSecretService<T> {
         }
         Ok(())
     }
+
+    /// O chaveiro do SO e o unico cofre com dialogo grafico (#2087, S04-y).
+    fn desbloquear_grafico(&self) -> Result<(), ErroCofre> {
+        self.desbloquear()
+    }
 }
 
 /// Cofre de plataforma sem adaptador: responde `Ausente` e recusa tudo, sem
@@ -379,6 +388,9 @@ pub enum DesbloqueioDaAlternativa {
     SenhaIncorreta,
     /// O arquivo existe mas nao e um cofre legivel; nada foi escrito.
     ArquivoIlegivel,
+    /// O diretorio do cofre nao pode ser restrito ao dono; abrir ali
+    /// permitiria que outro usuario local trocasse o arquivo.
+    DiretorioInvalido,
 }
 
 /// Cofre escolhido para o alvo, com a origem explícita.
@@ -439,8 +451,30 @@ impl CofreDoAlvo {
                 cofre.desbloquear(senha).map_err(|erro| match erro {
                     ErroDesbloqueio::SenhaIncorreta => DesbloqueioDaAlternativa::SenhaIncorreta,
                     ErroDesbloqueio::ArquivoIlegivel => DesbloqueioDaAlternativa::ArquivoIlegivel,
+                    ErroDesbloqueio::DiretorioInvalido => {
+                        DesbloqueioDaAlternativa::DiretorioInvalido
+                    }
                 })
             }
+        }
+    }
+
+    /// Executa o desbloqueio grafico do alvo e devolve a vista pos-tentativa
+    /// (#2087, S04-y).
+    ///
+    /// So o chaveiro do SO tem dialogo. Na alternativa propria nada e pedido:
+    /// o desbloqueio dela e por senha, e a tela recebe a vista com
+    /// `alternativa = true` para oferecer o campo. Nenhum segredo atravessa.
+    pub fn desbloquear_grafico(&self, agora: u64) -> Resposta {
+        match self {
+            CofreDoAlvo::Servico(_) => {
+                let cofre = self.cofre();
+                desbloquear_e_reavaliar(cofre, &PedidoDoCofre(cofre), agora)
+            }
+            CofreDoAlvo::Alternativa(_) => Resposta {
+                resultado: ResultadoDesbloqueio::NaoSolicitado,
+                vista: vista_da_sessao_com(self.cofre(), true, agora),
+            },
         }
     }
 }

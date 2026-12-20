@@ -557,6 +557,21 @@
       aberto. Esta tela mostra o estado que o aplicativo consegue ler agora.
     </p>
 
+    <!-- Migração do config.yml legado (#2087, S04-n): roda uma vez quando a
+         tela abre e só aparece quando havia chave para importar. A lista tem
+         NOMES de provedor; nenhum valor de chave atravessa a IPC. -->
+    <div class="card hidden" id="credenciais-migracao" data-testid="credenciais-migracao">
+      <span class="rotulo" data-i18n="cred_migracao_rotulo">Configuração anterior</span>
+      <span class="valor" id="credenciais-migracao-valor" data-testid="credenciais-migracao-valor"></span>
+      <ul class="herdadas" id="credenciais-migracao-chaves" data-testid="credenciais-migracao-chaves"></ul>
+      <span class="detalhe" id="credenciais-migracao-detalhe" data-testid="credenciais-migracao-detalhe"></span>
+    </div>
+    <div class="erro hidden" id="credenciais-migracao-erro" data-testid="credenciais-migracao-erro" role="alert"></div>
+    <button class="btn-secundario hidden" id="btn-credenciais-migrar"
+            data-testid="btn-credenciais-migrar" data-i18n="btn_credenciais_migrar">
+      Importar de novo
+    </button>
+
     <div class="card" id="credenciais-card" data-testid="credenciais-card">
       <span class="rotulo" data-i18n="card_credencial">Credencial</span>
       <span class="valor" id="credenciais-valor" data-testid="credenciais-valor"></span>
@@ -584,6 +599,16 @@
             data-testid="btn-credenciais-desbloquear" data-i18n="btn_credenciais_desbloquear">
       Desbloquear cofre
     </button>
+
+    <!-- Diálogo do chaveiro do SO (#2087, S04-y): só no cofre do serviço
+         trancado. Abre o prompt do sistema; a tela não recebe segredo de
+         volta, só a vista relida depois. -->
+    <button class="btn-primario hidden" id="btn-credenciais-desbloquear-so"
+            data-testid="btn-credenciais-desbloquear-so" data-i18n="btn_credenciais_desbloquear_so">
+      Desbloquear no sistema
+    </button>
+    <p class="detalhe hidden" id="credenciais-so-status" data-testid="credenciais-so-status"
+       role="status"></p>
 
     <button class="btn-primario" id="btn-credenciais-atualizar" data-testid="btn-credenciais-atualizar" data-i18n="btn_credenciais_ler">
       Ler estado da credencial

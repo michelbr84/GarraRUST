@@ -12,6 +12,7 @@ use crate::cofre_servico::{
 use crate::credenciais::{
     Alvo, CampoCredencial, Cofre as _, ErroCofre, EstadoCofre, EstadoCredencial, Segredo,
 };
+use crate::instalacao::credenciais_desbloqueio::ResultadoDesbloqueio;
 
 /// Item do chaveiro falso: id, atributos e valor.
 type ItemFalso = (ItemId, Vec<(String, String)>, String);
@@ -727,4 +728,58 @@ fn senha_errada_na_alternativa_preserva_o_estado() {
         segundo.cofre().ler(&alvo_api()).unwrap().unwrap().expor(),
         "valor-preservado"
     );
+}
+
+/// O alvo do chaveiro do SO pede o desbloqueio gráfico e reavalia o estado
+/// vivo: "Desbloqueado" só quando a releitura encontra o cofre disponível
+/// (#2087, S04-y).
+#[test]
+fn alvo_do_servico_pede_o_dialogo_do_so_e_reavalia() {
+    let alvo_cofre = cofre_do_alvo_com(
+        || Some(Box::new(Falso::com_estado(EstadoColecao::Trancada)) as Box<dyn Transporte + Send>),
+        "nao-usado.bin",
+    );
+
+    let resposta = alvo_cofre.desbloquear_grafico(0);
+
+    assert_eq!(
+        resposta.resultado,
+        ResultadoDesbloqueio::Desbloqueado,
+        "estado vivo disponivel apos o pedido vira Desbloqueado"
+    );
+    assert!(!resposta.vista.alternativa);
+    assert_eq!(resposta.vista.codigo, "credencial_nao_configurada");
+}
+
+/// Pedido aceito pelo SO que não destranca o cofre continua `NaoConcluido`:
+/// a tela não pode prometer acesso.
+#[test]
+fn alvo_do_servico_que_nao_destranca_nao_promete_acesso() {
+    let alvo_cofre = cofre_do_alvo_com(
+        || {
+            let mut falso = Falso::com_estado(EstadoColecao::Trancada);
+            falso.falha_desbloqueio = Some(Falha::Recusado);
+            Some(Box::new(falso) as Box<dyn Transporte + Send>)
+        },
+        "nao-usado.bin",
+    );
+
+    let resposta = alvo_cofre.desbloquear_grafico(0);
+
+    assert_eq!(resposta.resultado, ResultadoDesbloqueio::NaoConcluido);
+    assert_eq!(resposta.vista.codigo, "cofre_bloqueado");
+}
+
+/// A alternativa criptografada própria não abre o diálogo do SO: o
+/// desbloqueio dela é por senha, e pedir o diálogo seria um beco sem saída.
+#[test]
+fn alternativa_nao_pede_dialogo_do_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let alvo_cofre = cofre_do_alvo_com(|| None, dir.path().join("cofre.bin"));
+
+    let resposta = alvo_cofre.desbloquear_grafico(0);
+
+    assert_eq!(resposta.resultado, ResultadoDesbloqueio::NaoSolicitado);
+    assert!(resposta.vista.alternativa, "tela pede senha, nao dialogo");
+    assert_eq!(resposta.vista.codigo, "cofre_bloqueado");
 }

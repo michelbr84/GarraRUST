@@ -314,6 +314,59 @@ test('divergencias da atualizacao aparecem com as duas versoes e o processo em u
   await expect(page.getByTestId('preparar-erro')).toBeHidden();
 });
 
+test('cofre ilegivel tem texto proprio e nao vira o generico', async ({ page }) => {
+  await comRespostaPreparo(page, preparo({
+    herdadas: [],
+    divergencias: [
+      { tipo: 'cofre_ilegivel' },
+    ],
+  }));
+  await page.getByTestId('btn-preparar').click();
+
+  const divs = page.getByTestId('preparo-divergencias');
+  await expect(divs.locator('li')).toHaveCount(1);
+  await expect(divs).toContainText('recusou a leitura');
+  await expect(divs).not.toContainText('não reconhecida');
+  await expect(page.getByTestId('preparar-erro')).toBeHidden();
+});
+
+test('credencial perdida e cofre trancado tem texto proprio, nao o generico', async ({ page }) => {
+  await comRespostaPreparo(page, preparo({
+    herdadas: [],
+    divergencias: [
+      { tipo: 'credencial_perdida', estado: 'nao_configurado' },
+      { tipo: 'credencial_bloqueada' },
+    ],
+  }));
+  await page.getByTestId('btn-preparar').click();
+
+  const divs = page.getByTestId('preparo-divergencias');
+  await expect(divs.locator('li')).toHaveCount(2);
+  await expect(divs).toContainText('não está mais no cofre');
+  await expect(divs).toContainText('nao_configurado');
+  await expect(divs).toContainText('trancado');
+  await expect(divs).not.toContainText('não reconhecida');
+  await expect(page.getByTestId('preparar-erro')).toBeHidden();
+});
+
+test('reinicio do computador tem texto proprio e avisa do servico do sistema', async ({ page }) => {
+  await comRespostaPreparo(page, preparo({
+    herdadas: [],
+    divergencias: [
+      { tipo: 'reinicio_do_sistema', modo_inicio: 'servico_sistema' },
+    ],
+  }));
+  await page.getByTestId('btn-preparar').click();
+
+  const divs = page.getByTestId('preparo-divergencias');
+  await expect(divs.locator('li')).toHaveCount(1);
+  await expect(divs).toContainText('computador foi reiniciado');
+  await expect(divs).toContainText('serviço do sistema');
+  await expect(divs).toContainText('desbloqueie');
+  await expect(divs).not.toContainText('não reconhecida');
+  await expect(page.getByTestId('preparar-erro')).toBeHidden();
+});
+
 test('preparo ja feito nao repete etapas nem inventa heranca', async ({ page }) => {
   await comRespostaPreparo(page, preparo({ herdadas: [] }));
   await page.getByTestId('btn-preparar').click();
@@ -2550,6 +2603,128 @@ test.describe('#2087 — credencial protegida na tela (S04)', () => {
     await expect(page.getByTestId('credenciais-senha')).toHaveValue('');
     await expect(page.getByTestId('btn-credenciais-desbloquear')).toBeEnabled();
   });
+
+  test('diretório do cofre não restrito recusa com motivo e segue trancado', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(
+      (vistaInicial) => {
+        (window as unknown as { __cfg: unknown }).__cfg = {
+          porComando: {
+            setup_credenciais_estado: [vistaInicial],
+            setup_credenciais_desbloquear: [{ __rejeitarCom: 'diretorio_invalido' }],
+          },
+          delayMs: 0,
+        };
+      },
+      VISTA_ALTERNATIVA_BLOQUEADA,
+    );
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('credenciais-senha').fill('senha-de-teste-123');
+    await page.getByTestId('btn-credenciais-desbloquear').click();
+
+    // Código desconhecido não pode virar "senha errada": o motivo real aparece.
+    await expect(page.getByTestId('credenciais-alternativa-erro')).toBeVisible();
+    await expect(page.getByTestId('credenciais-alternativa-erro')).toContainText('diretório');
+    await expect(page.getByTestId('credenciais-alternativa-erro')).not.toContainText(
+      'Senha incorreta',
+    );
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Chaveiro trancado');
+    await expect(page.getByTestId('btn-credenciais-desbloquear')).toBeEnabled();
+  });
+});
+
+test.describe('#2087 S04-n — migração do config.yml legado no início', () => {
+  async function comMigracao(page: Page, respostas: unknown[]) {
+    await instalarTauriFalso(page);
+    await page.addInitScript(
+      (fila) => {
+        (window as unknown as { __cfg: unknown }).__cfg = {
+          porComando: { setup_credenciais_migrar_legado: fila },
+        };
+      },
+      respostas,
+    );
+    await page.goto(PAGE_URL);
+  }
+
+  test('a tela importa o legado uma vez ao abrir, sem clique e sem segredo', async ({
+    page,
+  }) => {
+    await comMigracao(page, [
+      { estado: 'migrado', gravados: ['openrouter', 'anthropic'], ja_presentes: ['ollama'] },
+    ]);
+
+    await expect(page.getByTestId('credenciais-migracao')).toBeVisible();
+    await expect(page.getByTestId('credenciais-migracao-valor')).toContainText('2 chave');
+    await expect(page.getByTestId('credenciais-migracao-chaves')).toContainText('openrouter');
+    await expect(page.getByTestId('credenciais-migracao-chaves')).toContainText('anthropic');
+    await expect(page.getByTestId('credenciais-migracao-detalhe')).toContainText('ollama');
+    await expect(page.getByTestId('credenciais-migracao-erro')).toBeHidden();
+
+    const chamadas = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes.filter(
+          (c) => c.cmd === 'setup_credenciais_migrar_legado',
+        ).length,
+    );
+    expect(chamadas).toBe(1);
+    // Falso positivo se o texto listasse segredo: a vista só tem provedores.
+    const secao = await page.getByTestId('credenciais-migracao').innerText();
+    expect(secao).not.toContain('sk-');
+  });
+
+  test('sem legado não vira aviso nem afirma importação', async ({ page }) => {
+    await comMigracao(page, [{ estado: 'sem_legado' }]);
+
+    await expect(page.getByTestId('credenciais-migracao')).toBeHidden();
+    await expect(page.getByTestId('credenciais-migracao-erro')).toBeHidden();
+    const chamadas = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes.filter(
+          (c) => c.cmd === 'setup_credenciais_migrar_legado',
+        ).length,
+    );
+    expect(chamadas).toBe(1);
+  });
+
+  test('falha mostra motivo acionável e nova tentativa importa de verdade', async ({
+    page,
+  }) => {
+    await comMigracao(page, [
+      { __rejeitarCom: 'cofre_bloqueado' },
+      { estado: 'migrado', gravados: ['openrouter'], ja_presentes: [] },
+    ]);
+
+    await expect(page.getByTestId('credenciais-migracao-erro')).toBeVisible();
+    await expect(page.getByTestId('credenciais-migracao-erro')).toContainText('cofre');
+    await expect(page.getByTestId('credenciais-migracao')).toBeHidden();
+    await expect(page.getByTestId('btn-credenciais-migrar')).toBeEnabled();
+
+    await page.getByTestId('btn-credenciais-migrar').click();
+
+    await expect(page.getByTestId('credenciais-migracao')).toBeVisible();
+    await expect(page.getByTestId('credenciais-migracao-valor')).toContainText('1 chave');
+    await expect(page.getByTestId('credenciais-migracao-erro')).toBeHidden();
+    const chamadas = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes.filter(
+          (c) => c.cmd === 'setup_credenciais_migrar_legado',
+        ).length,
+    );
+    expect(chamadas).toBe(2);
+  });
+
+  test('o resultado da migração acompanha a troca de idioma', async ({ page }) => {
+    await comMigracao(page, [
+      { estado: 'migrado', gravados: ['openrouter'], ja_presentes: [] },
+    ]);
+
+    await expect(page.getByTestId('credenciais-migracao-valor')).toContainText('1 chave');
+    await page.getByTestId('setup-idioma').selectOption('en');
+    await expect(page.getByTestId('credenciais-migracao-valor')).toContainText('provider key');
+    await expect(page.getByTestId('btn-credenciais-migrar')).toHaveText('Import again');
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -2989,5 +3164,100 @@ test.describe('#2085 — diretórios do programa, dados e modelos na tela', () =
     await page.getByTestId('setup-idioma').selectOption('en');
     await expect(page.getByTestId('dirs-programa')).toContainText('program directory');
     await expect(page.getByTestId('btn-dirs-salvar')).toContainText('Save directories');
+  });
+});
+
+test.describe('#2087 S04-y — desbloqueio gráfico do chaveiro do SO na tela', () => {
+  async function comAlvo(
+    page: Page,
+    estadoInicial: unknown,
+    respostaDesbloqueio: unknown,
+  ) {
+    await instalarTauriFalso(page);
+    await page.addInitScript(
+      ([inicial, desbloqueio]) => {
+        (window as unknown as { __cfg: unknown }).__cfg = {
+          porComando: {
+            setup_credenciais_estado: [inicial],
+            setup_credenciais_desbloquear_so: [desbloqueio],
+          },
+        };
+      },
+      [estadoInicial, respostaDesbloqueio] as [unknown, unknown],
+    );
+    await page.goto(PAGE_URL);
+  }
+
+  const bloqueadoSo = {
+    estado: 'bloqueado',
+    codigo: 'cofre_bloqueado',
+    mensagem: 'O chaveiro do sistema está trancado. Desbloqueie para o Garra guardar e usar a credencial.',
+    acao: 'desbloquear_grafico',
+    acao_codigo: 'desbloquear_grafico',
+    coletar_valor: false,
+    alternativa: false,
+  };
+
+  test('chaveiro trancado oferece o diálogo do SO e relê o estado depois', async ({ page }) => {
+    await comAlvo(page, bloqueadoSo, {
+      resultado: 'desbloqueado',
+      vista: {
+        estado: 'configurado',
+        codigo: 'credencial_configurada',
+        mensagem: 'Credencial guardada no chaveiro do sistema e pronta para uso.',
+        acao: 'nenhuma',
+        acao_codigo: 'nenhuma',
+        coletar_valor: false,
+        alternativa: false,
+      },
+    });
+
+    const botao = page.getByTestId('btn-credenciais-desbloquear-so');
+    await expect(botao).toBeVisible();
+    await expect(page.getByTestId('credenciais-alternativa')).toBeHidden();
+
+    await botao.click();
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Credencial guardada');
+    await expect(botao).toBeHidden();
+    await expect(page.getByTestId('credenciais-so-status')).toBeHidden();
+    const invocacoes = await page.evaluate(
+      () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+    );
+    expect(invocacoes.some((i) => i.cmd === 'setup_credenciais_desbloquear_so')).toBe(true);
+  });
+
+  test('diálogo que não destranca não promete credencial guardada', async ({ page }) => {
+    await comAlvo(page, bloqueadoSo, {
+      resultado: 'nao_concluido',
+      vista: bloqueadoSo,
+    });
+
+    const botao = page.getByTestId('btn-credenciais-desbloquear-so');
+    await botao.click();
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Chaveiro trancado');
+    await expect(page.getByTestId('credenciais-so-status')).toBeVisible();
+    await expect(page.getByTestId('credenciais-so-status')).toContainText('não concluiu o desbloqueio');
+    await expect(botao).toBeVisible();
+  });
+
+  test('alternativa própria não mostra o botão do diálogo do SO', async ({ page }) => {
+    await comAlvo(
+      page,
+      {
+        estado: 'bloqueado',
+        codigo: 'cofre_bloqueado',
+        mensagem: 'O cofre próprio está bloqueado.',
+        acao: 'desbloquear_grafico',
+        acao_codigo: 'desbloquear_grafico',
+        coletar_valor: false,
+        alternativa: true,
+      },
+      { resultado: 'nao_solicitado', vista: bloqueadoSo },
+    );
+
+    await expect(page.getByTestId('credenciais-alternativa')).toBeVisible();
+    await expect(page.getByTestId('btn-credenciais-desbloquear-so')).toBeHidden();
   });
 });

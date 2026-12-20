@@ -24,6 +24,8 @@ use tauri_plugin_shell::ShellExt;
 
 use garraia_config::ConfigLoader;
 use garraia_desktop_core::cofre_servico;
+use garraia_desktop_core::credenciais;
+use garraia_desktop_core::credenciais_migracao_inicio::{ResultadoInicio, migrar_todos_no_inicio};
 use garraia_desktop_core::instalacao::Origem;
 use garraia_desktop_core::instalacao::aplicacao::Acao;
 use garraia_desktop_core::instalacao::artefato;
@@ -35,6 +37,7 @@ use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa
 use garraia_desktop_core::instalacao::canais_vista::{
     EstadoDaAssociacao, GuiaDaAssociacao, estado_da_associacao,
 };
+use garraia_desktop_core::instalacao::credenciais_desbloqueio;
 use garraia_desktop_core::instalacao::credenciais_vista;
 use garraia_desktop_core::instalacao::destino;
 use garraia_desktop_core::instalacao::diretorios_vista;
@@ -229,13 +232,57 @@ pub fn observacao_do_disco(
     escolhas: &Escolhas,
     dir: &Path,
     versao_gateway: Option<String>,
+    credencial: CredencialObservada,
 ) -> Observacao {
     Observacao {
         versao_programa: versao_gateway,
         destino_presente: escolhas.destino.programa.is_dir(),
         config_presente: escolhas.destino.dados.join("config.yml").is_file(),
         gateway_rodando: crate::gateway::algum_rodando(dir),
+        credencial_provedor: credencial.estado,
+        cofre_ilegivel: credencial.ilegivel,
+        id_boot: setup::identidade_do_boot(),
+        modo_inicio: setup::modo_de_inicio(),
     }
+}
+
+/// Resultado da leitura da credencial do provedor na casca (#2087, S04-p).
+///
+/// `estado` `None` quando nao ha o que observar (Cloud, modelo local, navegador
+/// oficial) ou quando a leitura foi recusada; `ilegivel` separa os dois casos,
+/// porque o core trata recusa como divergencia e ausencia como silencio.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CredencialObservada {
+    /// Estado do cofre, sem o valor.
+    pub estado: Option<credenciais::EstadoCredencial>,
+    /// O cofre recusou a leitura (indisponivel, sem permissao).
+    pub ilegivel: bool,
+}
+
+/// Estado da credencial do provedor escolhido, lido do cofre do alvo **sem o
+/// valor** (#2087).
+///
+/// Quem decide se há credencial a conferir é o core
+/// ([`setup::alvo_da_credencial_do_provedor`]): Cloud, local e navegador
+/// oficial não têm chave nesse alvo e ficam sem observação.
+fn credencial_do_provedor(escolhas: &Escolhas) -> CredencialObservada {
+    let Some(alvo) = setup::alvo_da_credencial_do_provedor(&escolhas.backend) else {
+        return CredencialObservada::default();
+    };
+    com_cofre_do_alvo(|alvo_cofre| {
+        match credenciais::observar(alvo_cofre.cofre(), &alvo, false) {
+            Ok(estado) => CredencialObservada {
+                estado: Some(estado),
+                ilegivel: false,
+            },
+            // Recusa do cofre nao e "nao observado": a tela precisa saber que
+            // a credencial existe mas nao pode ser lida agora.
+            Err(_) => CredencialObservada {
+                estado: None,
+                ilegivel: true,
+            },
+        }
+    })
 }
 
 /// Prepara a jornada de atualizacao: le escolhas e checkpoint, herda o que a
@@ -246,7 +293,12 @@ pub async fn preparar_atualizacao_em(dir: &Path) -> Result<PreparoAtualizacao, S
         .ok_or_else(|| "o Setup ainda nao tem escolhas gravadas".to_string())?;
     let checkpoint = checkpoint_ler_em(dir)?;
     let saude = crate::onboarding::gateway_saude().await;
-    let obs = observacao_do_disco(&escolhas, dir, saude.versao);
+    let obs = observacao_do_disco(
+        &escolhas,
+        dir,
+        saude.versao,
+        credencial_do_provedor(&escolhas),
+    );
     let preparo = setup::preparar_atualizacao(&escolhas, checkpoint, &obs)
         .map_err(|e| format!("preparar a atualizacao: {e}"))?;
     let novo = preparo.setup.checkpoint();
@@ -1036,14 +1088,26 @@ fn com_cofre_do_alvo<T>(f: impl FnOnce(&mut cofre_servico::CofreDoAlvo) -> T) ->
     f(alvo)
 }
 
+/// Executa o desbloqueio gráfico do chaveiro do SO (#2087, S04-y).
+///
+/// O cofre do alvo decide: no chaveiro do sistema pede o diálogo e relê o
+/// estado vivo; na alternativa própria nada é pedido (o desbloqueio é por
+/// senha) e a vista volta com `alternativa = true`. Nenhum segredo atravessa a
+/// IPC — a resposta é `{resultado, vista}`, como no core.
+#[tauri::command]
+pub fn setup_credenciais_desbloquear_so() -> credenciais_desbloqueio::Resposta {
+    com_cofre_do_alvo(|alvo| alvo.desbloquear_grafico(agora_segundos()))
+}
+
 /// Abre a alternativa criptografada própria com a senha digitada na tela
 /// (#2087, S04-j).
 ///
 /// A senha é **transitória**: entra por argumento, não é gravada, não volta na
 /// vista e é zerada da memória antes do retorno. Só a alternativa aceita senha;
 /// no chaveiro do SO o core responde `nao_se_aplica` sem alterar estado. Senha
-/// errada ou arquivo ilegível recusam com código estável, sem escrita e sem
-/// descartar um cofre já aberto neste processo.
+/// errada, arquivo ilegível ou diretório do cofre que não pode ser restrito ao
+/// dono recusam com código estável, sem escrita e sem descartar um cofre já
+/// aberto neste processo.
 #[tauri::command]
 pub fn setup_credenciais_desbloquear(senha: String) -> Result<credenciais_vista::Vista, String> {
     // `String` do IPC vira vetor zerável: `String::clear` não apaga os bytes,
@@ -1056,6 +1120,7 @@ pub fn setup_credenciais_desbloquear(senha: String) -> Result<credenciais_vista:
                 cofre_servico::DesbloqueioDaAlternativa::NaoSeAplica => "nao_se_aplica",
                 cofre_servico::DesbloqueioDaAlternativa::SenhaIncorreta => "senha_incorreta",
                 cofre_servico::DesbloqueioDaAlternativa::ArquivoIlegivel => "arquivo_ilegivel",
+                cofre_servico::DesbloqueioDaAlternativa::DiretorioInvalido => "diretorio_invalido",
             }
             .to_string()
         })?;
@@ -1067,6 +1132,58 @@ pub fn setup_credenciais_desbloquear(senha: String) -> Result<credenciais_vista:
     });
     bytes.fill(0);
     saida
+}
+
+/// Vista da migracao das chaves de provedor do `config.yml` legado (#2087,
+/// S04-n).
+///
+/// A tela so precisa saber o que aconteceu; nenhum nome de chave nem valor
+/// atravessa a IPC — `gravados`/`ja_presentes` listam provedores, nao segredos.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(tag = "estado", rename_all = "snake_case")]
+pub enum MigracaoLegado {
+    /// Nao havia chave de provedor no arquivo (ou o arquivo nao existe).
+    SemLegado,
+    /// As chaves estao no cofre e o arquivo foi reescrito e conferido.
+    Migrado {
+        gravados: Vec<String>,
+        ja_presentes: Vec<String>,
+    },
+}
+
+impl MigracaoLegado {
+    fn de(resultado: ResultadoInicio) -> Self {
+        match resultado {
+            ResultadoInicio::SemLegado => MigracaoLegado::SemLegado,
+            ResultadoInicio::Migrado(resumo) => MigracaoLegado::Migrado {
+                gravados: resumo.gravados,
+                ja_presentes: resumo.ja_presentes,
+            },
+        }
+    }
+}
+
+/// Migra, no inicio do Setup, as chaves de provedor do `config.yml` legado para
+/// o cofre do alvo (#2087, S04-n).
+///
+/// O arquivo lido e **o que o runtime le**: `dir_do_produto()` e o mesmo
+/// `ConfigLoader::default_config_dir()` do sidecar `garra start` (respeita
+/// `GARRAIA_CONFIG_DIR` e o legado `~/.garraia`). A tela nao manda caminho:
+/// migrar de outro arquivo deixaria a chave no lugar onde o gateway nao le e o
+/// usuario sem credencial.
+///
+/// Recusa nao toca no arquivo: cofre bloqueado, `api_key` ambigua ou formato
+/// fora da convencao abortam com a mensagem do core, sem segredo nela. Migrar
+/// de novo depois de desbloquear e seguro — a segunda passada ve as linhas ja
+/// removidas e devolve `SemLegado`.
+#[tauri::command]
+pub fn setup_credenciais_migrar_legado() -> Result<MigracaoLegado, String> {
+    let caminho = dir_do_produto().join("config.yml");
+    com_cofre_do_alvo(|alvo| {
+        migrar_todos_no_inicio(&caminho, alvo.cofre_mut())
+            .map(MigracaoLegado::de)
+            .map_err(|e| e.to_string())
+    })
 }
 
 /// Vista dos três diretórios do Setup (#2085, S02) — só leitura.
