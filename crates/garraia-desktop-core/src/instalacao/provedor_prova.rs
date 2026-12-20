@@ -77,11 +77,17 @@ pub(crate) fn redigir_credencial(mensagem: &str, chave: &str) -> String {
         return mensagem.to_owned();
     }
     let mut texto = mensagem.replace(chave, REDIGIDO);
-    if let Some(codificada) = percent_encoded(chave) {
-        // Codificadores reais divergem na caixa do par hexadecimal.
-        let minuscula = codificada.to_ascii_lowercase();
-        texto = texto.replace(&codificada, REDIGIDO);
-        texto = texto.replace(&minuscula, REDIGIDO);
+    if let Some(maiuscula) = percent_encoded(chave, HexCaixa::Maiuscula) {
+        // Codificadores reais divergem na caixa do par hexadecimal (`%2B` x
+        // `%2b`) sem mexer na caixa das letras da chave; a forma toda em
+        // minusculas cobre o transporte que ainda normaliza a URL inteira.
+        let hex_minusculo = percent_encoded(chave, HexCaixa::Minuscula);
+        let tudo_minusculo = maiuscula.to_ascii_lowercase();
+        texto = texto.replace(&maiuscula, REDIGIDO);
+        if let Some(forma) = hex_minusculo {
+            texto = texto.replace(&forma, REDIGIDO);
+        }
+        texto = texto.replace(&tudo_minusculo, REDIGIDO);
     }
     texto
 }
@@ -89,12 +95,20 @@ pub(crate) fn redigir_credencial(mensagem: &str, chave: &str) -> String {
 /// Texto que substitui a credencial.
 const REDIGIDO: &str = "[REDACTED]";
 
+/// Caixa do par hexadecimal do escape `%XX`.
+#[derive(Clone, Copy)]
+enum HexCaixa {
+    Maiuscula,
+    Minuscula,
+}
+
 /// Forma percent-encoded da chave como componente de query (RFC 3986):
-/// caracteres nao reservados ficam como estao, o resto vira `%XX` maiusculo.
+/// caracteres nao reservados ficam como estao, o resto vira `%XX` na caixa
+/// pedida.
 ///
 /// Devolve `None` quando a chave nao tem nenhum byte a escapar — codificar
 /// daria o mesmo texto e a segunda passada nao teria o que redigir.
-fn percent_encoded(chave: &str) -> Option<String> {
+fn percent_encoded(chave: &str, caixa: HexCaixa) -> Option<String> {
     let mut codificada = String::with_capacity(chave.len());
     let mut mudou = false;
     for byte in chave.bytes() {
@@ -104,7 +118,10 @@ fn percent_encoded(chave: &str) -> Option<String> {
             codificada.push(byte as char);
         } else {
             mudou = true;
-            codificada.push_str(&format!("%{byte:02X}"));
+            match caixa {
+                HexCaixa::Maiuscula => codificada.push_str(&format!("%{byte:02X}")),
+                HexCaixa::Minuscula => codificada.push_str(&format!("%{byte:02x}")),
+            }
         }
     }
     mudou.then_some(codificada)

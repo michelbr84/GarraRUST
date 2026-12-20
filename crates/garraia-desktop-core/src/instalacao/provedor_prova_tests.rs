@@ -501,6 +501,34 @@ fn percent_encoding_com_hex_minusculo_tambem_e_redigido() {
     );
 }
 
+/// Codificador real com hex minusculo muda so a caixa do escape (`%2b`), nao
+/// a das letras da chave (`Q7r2`, `Xk4`). Redigir pela chave inteira em
+/// minusculas nao casaria com essa forma.
+#[test]
+fn percent_encoding_hex_minusculo_preserva_caixa_da_chave_e_e_redigido() {
+    let chave = "chv-teste Q7r2+9Xk4/abc";
+    let transporte = TransporteFalso::com_erro("falha em ?key=chv-teste%20Q7r2%2b9Xk4%2fabc");
+    let mut validacao = Validacao::para(escolha(Provedor::OpenAi, "gpt-4.1-mini"));
+
+    let erro = executar_prova(
+        &escolha(Provedor::OpenAi, "gpt-4.1-mini"),
+        chave,
+        &transporte,
+        &mut validacao,
+    )
+    .expect_err("falha de rede nao prova nada");
+    let texto = erro.to_string();
+
+    assert!(
+        !texto.contains("Q7r2%2b9Xk4"),
+        "a credencial codificada (hex minusculo, letras originais) vazou: {texto}"
+    );
+    assert!(
+        texto.contains("[REDACTED]"),
+        "redacao precisa ser visivel: {texto}"
+    );
+}
+
 /// A codificacao so se aplica a chaves com bytes que precisam de escape: uma
 /// chave comum continua saindo igual, sem redacao acidental de outro texto.
 #[test]
