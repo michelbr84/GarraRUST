@@ -434,6 +434,120 @@ fn relatorio_de_falha_de_rede_nao_devolve_a_credencial() {
     );
 }
 
+/// Criterio da #2087: o cliente HTTP que monta a mensagem pode ter
+/// percent-encoded a credencial ao colocar a chave numa URL de diagnostico. A
+/// comparacao exata com a chave em maos nao reconhece essa forma; a variante
+/// codificada do **mesmo** valor tambem tem de sair redigida.
+#[test]
+fn erro_de_rede_com_credencial_percent_encoded_sai_redigido() {
+    // Credencial com espaco, `+` e `/`: os bytes que um cliente HTTP codifica.
+    let chave = "chv-teste Q7r2+9Xk4/abc";
+    let transporte = TransporteFalso::com_erro(
+        "timed out abrindo https://provedor.example/v1?key=chv-teste%20Q7r2%2B9Xk4%2Fabc",
+    );
+    let mut validacao = Validacao::para(escolha(Provedor::OpenAi, "gpt-4.1-mini"));
+
+    let erro = executar_prova(
+        &escolha(Provedor::OpenAi, "gpt-4.1-mini"),
+        chave,
+        &transporte,
+        &mut validacao,
+    )
+    .expect_err("falha de rede nao prova nada");
+    let texto = erro.to_string();
+
+    assert!(
+        !texto.contains("Q7r2%2B9Xk4"),
+        "a credencial codificada vazou no erro: {texto}"
+    );
+    assert!(
+        !texto.contains("chv-teste%20Q7r2"),
+        "a credencial codificada vazou no erro: {texto}"
+    );
+    assert!(
+        texto.contains("timed out"),
+        "o diagnostico nao pode ser perdido: {texto}"
+    );
+    assert!(
+        texto.contains("[REDACTED]"),
+        "redacao precisa ser visivel: {texto}"
+    );
+}
+
+/// Hexadecimal minusculo tambem aparece em codificadores reais; a redacao nao
+/// pode depender da caixa das duas letras do escape.
+#[test]
+fn percent_encoding_com_hex_minusculo_tambem_e_redigido() {
+    let chave = "chv-teste Q7r2+9Xk4/abc";
+    let transporte = TransporteFalso::com_erro("falha em ?key=chv-teste%20q7r2%2b9xk4%2fabc");
+    let mut validacao = Validacao::para(escolha(Provedor::OpenAi, "gpt-4.1-mini"));
+
+    let erro = executar_prova(
+        &escolha(Provedor::OpenAi, "gpt-4.1-mini"),
+        chave,
+        &transporte,
+        &mut validacao,
+    )
+    .expect_err("falha de rede nao prova nada");
+    let texto = erro.to_string();
+
+    assert!(
+        !texto.contains("q7r2%2b9xk4"),
+        "a credencial codificada (hex minusculo) vazou: {texto}"
+    );
+    assert!(
+        texto.contains("[REDACTED]"),
+        "redacao precisa ser visivel: {texto}"
+    );
+}
+
+/// Codificador real com hex minusculo muda so a caixa do escape (`%2b`), nao
+/// a das letras da chave (`Q7r2`, `Xk4`). Redigir pela chave inteira em
+/// minusculas nao casaria com essa forma.
+#[test]
+fn percent_encoding_hex_minusculo_preserva_caixa_da_chave_e_e_redigido() {
+    let chave = "chv-teste Q7r2+9Xk4/abc";
+    let transporte = TransporteFalso::com_erro("falha em ?key=chv-teste%20Q7r2%2b9Xk4%2fabc");
+    let mut validacao = Validacao::para(escolha(Provedor::OpenAi, "gpt-4.1-mini"));
+
+    let erro = executar_prova(
+        &escolha(Provedor::OpenAi, "gpt-4.1-mini"),
+        chave,
+        &transporte,
+        &mut validacao,
+    )
+    .expect_err("falha de rede nao prova nada");
+    let texto = erro.to_string();
+
+    assert!(
+        !texto.contains("Q7r2%2b9Xk4"),
+        "a credencial codificada (hex minusculo, letras originais) vazou: {texto}"
+    );
+    assert!(
+        texto.contains("[REDACTED]"),
+        "redacao precisa ser visivel: {texto}"
+    );
+}
+
+/// A codificacao so se aplica a chaves com bytes que precisam de escape: uma
+/// chave comum continua saindo igual, sem redacao acidental de outro texto.
+#[test]
+fn chave_sem_bytes_escapaveis_nao_muda_a_mensagem() {
+    let chave = "chv-teste-Q7r2-9Xk4";
+    let transporte = TransporteFalso::com_erro("conexao recusada em casa");
+    let mut validacao = Validacao::para(escolha(Provedor::OpenAi, "gpt-4.1-mini"));
+
+    let erro = executar_prova(
+        &escolha(Provedor::OpenAi, "gpt-4.1-mini"),
+        chave,
+        &transporte,
+        &mut validacao,
+    )
+    .expect_err("falha de rede nao prova nada");
+
+    assert_eq!(erro.to_string(), "falha de rede: conexao recusada em casa");
+}
+
 /// Chave curta (nao e credencial real) nao pode ser substituida em qualquer
 /// ocorrencia — trocar `a` por `[REDACTED]` destruiria a mensagem inteira.
 #[test]
