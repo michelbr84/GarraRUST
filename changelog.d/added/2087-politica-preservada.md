@@ -1,0 +1,1 @@
+- O Setup agora prova que migrar credencial de provedor para o cofre nao afrouxa a politica de permissoes do agente: `agent.approval`, a allowlist e o prompt do dono continuam byte a byte no `config.yml`, e so a linha do segredo sai do arquivo (#2087).
