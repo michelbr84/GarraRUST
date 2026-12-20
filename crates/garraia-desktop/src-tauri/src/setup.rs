@@ -33,6 +33,7 @@ use garraia_desktop_core::instalacao::canais;
 use garraia_desktop_core::instalacao::canais_pareamento;
 use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa};
 use garraia_desktop_core::instalacao::canais_vista::{EstadoDaAssociacao, estado_da_associacao};
+use garraia_desktop_core::instalacao::credenciais_desbloqueio;
 use garraia_desktop_core::instalacao::credenciais_vista;
 use garraia_desktop_core::instalacao::destino;
 use garraia_desktop_core::instalacao::diretorios_vista;
@@ -1079,6 +1080,17 @@ fn com_cofre_do_alvo<T>(f: impl FnOnce(&mut cofre_servico::CofreDoAlvo) -> T) ->
         cofre_servico::cofre_do_alvo(dir_do_produto().join("cofre-de-credenciais.bin"))
     });
     f(alvo)
+}
+
+/// Executa o desbloqueio gráfico do chaveiro do SO (#2087, S04-y).
+///
+/// O cofre do alvo decide: no chaveiro do sistema pede o diálogo e relê o
+/// estado vivo; na alternativa própria nada é pedido (o desbloqueio é por
+/// senha) e a vista volta com `alternativa = true`. Nenhum segredo atravessa a
+/// IPC — a resposta é `{resultado, vista}`, como no core.
+#[tauri::command]
+pub fn setup_credenciais_desbloquear_so() -> credenciais_desbloqueio::Resposta {
+    com_cofre_do_alvo(|alvo| alvo.desbloquear_grafico(agora_segundos()))
 }
 
 /// Abre a alternativa criptografada própria com a senha digitada na tela
