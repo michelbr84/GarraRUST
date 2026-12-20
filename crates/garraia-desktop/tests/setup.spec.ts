@@ -589,6 +589,24 @@ test.describe('#2091 — bot do Telegram verificado na tela', () => {
     expect(corpo).not.toContain(TOKEN);
   });
 
+  test('falha da verificacao tambem nao deixa o token no campo', async ({ page }) => {
+    await comTelegram(page, {
+      setup_canais_verificar_telegram: [
+        { __rejeitar: 'o token do bot não foi aceito pelo Telegram (401)' },
+      ],
+    });
+
+    await page.getByTestId('canais-telegram-token').fill(TOKEN);
+    await page.getByTestId('btn-canais-telegram-verificar').click();
+
+    await expect(page.getByTestId('canais-telegram-erro')).toBeVisible();
+    // Recusado, o token nao fica parado na tela: a proxima tentativa parte de
+    // um valor novo. Na verificacao aceita o campo permanece de proposito,
+    // porque o pareamento le o mesmo token logo abaixo.
+    await expect(page.getByTestId('canais-telegram-token')).toHaveValue('');
+    await expect(page.getByTestId('btn-canais-telegram-verificar')).toBeEnabled();
+  });
+
   test('token vazio pede o token e nao chama o core', async ({ page }) => {
     await comTelegram(page);
 
@@ -813,6 +831,27 @@ test.describe('#2087 — pareamento do Telegram na tela', () => {
     await invocarPareamento(page);
 
     await expect(page.getByTestId('canais-telegram-token')).toHaveValue('');
+    const corpo = await page.locator('body').innerText();
+    expect(corpo).not.toContain(TOKEN);
+  });
+
+  test('falha ao abrir a espera tambem tira o token do campo', async ({ page }) => {
+    await comPareamento(page, {
+      setup_canais_opcoes: [{ opcoes: [{ id: 'chat_local', inicial: true }] }],
+      setup_canais_telegram_parear: [
+        { __rejeitar: 'o token do bot não foi aceito pelo Telegram (401)' },
+      ],
+    });
+
+    await invocarPareamento(page);
+
+    await expect(page.getByTestId('canais-telegram-erro')).toBeVisible();
+    await expect(page.getByTestId('canais-telegram-erro')).toContainText('não foi aceito');
+    await expect(page.getByTestId('btn-canais-telegram-parear')).toBeEnabled();
+    // O token cumpriu o papel dele, mesmo recusado: nao fica na tela para a
+    // proxima tentativa reler um segredo que o Telegram acabou de recusar.
+    await expect(page.getByTestId('canais-telegram-token')).toHaveValue('');
+
     const corpo = await page.locator('body').innerText();
     expect(corpo).not.toContain(TOKEN);
   });

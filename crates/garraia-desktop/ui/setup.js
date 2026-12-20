@@ -922,6 +922,11 @@
       ultimoErroTelegram = { msg: erro && erro.message ? erro.message : String(erro) };
       pintarErroTelegram(ultimoErroTelegram);
       mostrar($('canais-telegram-erro'), true);
+      // Token recusado pelo Telegram sai do campo agora: a proxima tentativa
+      // parte de um valor novo, e um segredo que o servico recusou nao fica
+      // parado na tela. Na verificacao aceita o campo permanece, porque o
+      // pareamento logo abaixo le o mesmo token.
+      campo.value = '';
     } finally {
       botao.disabled = false;
     }
@@ -1055,8 +1060,6 @@
     try {
       const invoke = ponte();
       const guia = await invoke('setup_canais_telegram_parear', { token: token });
-      // O token cumpriu seu papel: sai do campo agora, nao no fim da sessao.
-      campo.value = '';
       ultimoGuiaPareamento = guia || null;
       pintarPareamento();
       if (guia && guia.estado === 'aguardando') {
@@ -1068,6 +1071,10 @@
       texto($('canais-telegram-erro'), t('erro_telegram_pareamento', { msg: mensagem(erro) }));
       mostrar($('canais-telegram-erro'), true);
     } finally {
+      // O token cumpriu seu papel em qualquer desfecho — espera aberta,
+      // recusa do Telegram ou excecao: sai do campo em todo caminho de saida,
+      // como a senha do cofre. A proxima tentativa parte de um valor novo.
+      campo.value = '';
       botao.disabled = false;
     }
   }
