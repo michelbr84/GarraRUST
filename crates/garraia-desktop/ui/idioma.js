@@ -317,6 +317,9 @@
     credenciais_senha_ajuda:
       'A senha abre o cofre só neste computador. Ela não é gravada nem enviada a lugar nenhum.',
     btn_credenciais_desbloquear: 'Desbloquear cofre',
+    btn_credenciais_desbloquear_so: 'Desbloquear no sistema',
+    cred_desbloqueio_so_nao_concluido:
+      'O sistema não concluiu o desbloqueio: o cofre segue trancado. Tente de novo ou abra o chaveiro do sistema.',
     erro_credenciais_desbloqueio: 'Não foi possível desbloquear o cofre: {msg}.',
     cred_senha_incorreta: 'Senha incorreta. O cofre continua trancado e intacto.',
     cred_senha_diretorio_invalido:
@@ -661,6 +664,9 @@
     credenciais_senha_ajuda:
       'The passphrase opens the vault on this computer only. It is never stored or sent anywhere.',
     btn_credenciais_desbloquear: 'Unlock vault',
+    btn_credenciais_desbloquear_so: 'Unlock in the system',
+    cred_desbloqueio_so_nao_concluido:
+      'The system did not complete the unlock: the vault is still locked. Try again or open the system keychain.',
     erro_credenciais_desbloqueio: 'Could not unlock the vault: {msg}.',
     cred_senha_incorreta: 'Wrong passphrase. The vault stays locked and intact.',
     cred_senha_diretorio_invalido:
@@ -1005,6 +1011,9 @@
     credenciais_senha_ajuda:
       'La contraseña abre el cofre solo en este equipo. No se guarda ni se envía a ningún lugar.',
     btn_credenciais_desbloquear: 'Desbloquear cofre',
+    btn_credenciais_desbloquear_so: 'Desbloquear en el sistema',
+    cred_desbloqueio_so_nao_concluido:
+      'El sistema no completó el desbloqueo: el cofre sigue cerrado. Inténtalo de nuevo o abre el llavero del sistema.',
     erro_credenciais_desbloqueio: 'No se pudo desbloquear el cofre: {msg}.',
     cred_senha_incorreta: 'Contraseña incorrecta. El cofre sigue bloqueado e intacto.',
     cred_senha_diretorio_invalido:
@@ -1349,6 +1358,9 @@
     credenciais_senha_ajuda:
       'La phrase secrète ouvre le coffre uniquement sur cet ordinateur. Elle n’est ni enregistrée ni envoyée.',
     btn_credenciais_desbloquear: 'Déverrouiller le coffre',
+    btn_credenciais_desbloquear_so: 'Déverrouiller dans le système',
+    cred_desbloqueio_so_nao_concluido:
+      'Le système n’a pas terminé le déverrouillage : le coffre reste verrouillé. Réessayez ou ouvrez le trousseau du système.',
     erro_credenciais_desbloqueio: 'Impossible de déverrouiller le coffre : {msg}.',
     cred_senha_incorreta: 'Phrase secrète incorrecte. Le coffre reste verrouillé et intact.',
     cred_senha_diretorio_invalido:

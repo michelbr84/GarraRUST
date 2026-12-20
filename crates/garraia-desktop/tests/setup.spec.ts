@@ -2928,3 +2928,98 @@ test.describe('#2085 — diretórios do programa, dados e modelos na tela', () =
     await expect(page.getByTestId('btn-dirs-salvar')).toContainText('Save directories');
   });
 });
+
+test.describe('#2087 S04-y — desbloqueio gráfico do chaveiro do SO na tela', () => {
+  async function comAlvo(
+    page: Page,
+    estadoInicial: unknown,
+    respostaDesbloqueio: unknown,
+  ) {
+    await instalarTauriFalso(page);
+    await page.addInitScript(
+      ([inicial, desbloqueio]) => {
+        (window as unknown as { __cfg: unknown }).__cfg = {
+          porComando: {
+            setup_credenciais_estado: [inicial],
+            setup_credenciais_desbloquear_so: [desbloqueio],
+          },
+        };
+      },
+      [estadoInicial, respostaDesbloqueio] as [unknown, unknown],
+    );
+    await page.goto(PAGE_URL);
+  }
+
+  const bloqueadoSo = {
+    estado: 'bloqueado',
+    codigo: 'cofre_bloqueado',
+    mensagem: 'O chaveiro do sistema está trancado. Desbloqueie para o Garra guardar e usar a credencial.',
+    acao: 'desbloquear_grafico',
+    acao_codigo: 'desbloquear_grafico',
+    coletar_valor: false,
+    alternativa: false,
+  };
+
+  test('chaveiro trancado oferece o diálogo do SO e relê o estado depois', async ({ page }) => {
+    await comAlvo(page, bloqueadoSo, {
+      resultado: 'desbloqueado',
+      vista: {
+        estado: 'configurado',
+        codigo: 'credencial_configurada',
+        mensagem: 'Credencial guardada no chaveiro do sistema e pronta para uso.',
+        acao: 'nenhuma',
+        acao_codigo: 'nenhuma',
+        coletar_valor: false,
+        alternativa: false,
+      },
+    });
+
+    const botao = page.getByTestId('btn-credenciais-desbloquear-so');
+    await expect(botao).toBeVisible();
+    await expect(page.getByTestId('credenciais-alternativa')).toBeHidden();
+
+    await botao.click();
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Credencial guardada');
+    await expect(botao).toBeHidden();
+    await expect(page.getByTestId('credenciais-so-status')).toBeHidden();
+    const invocacoes = await page.evaluate(
+      () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+    );
+    expect(invocacoes.some((i) => i.cmd === 'setup_credenciais_desbloquear_so')).toBe(true);
+  });
+
+  test('diálogo que não destranca não promete credencial guardada', async ({ page }) => {
+    await comAlvo(page, bloqueadoSo, {
+      resultado: 'nao_concluido',
+      vista: bloqueadoSo,
+    });
+
+    const botao = page.getByTestId('btn-credenciais-desbloquear-so');
+    await botao.click();
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Chaveiro trancado');
+    await expect(page.getByTestId('credenciais-so-status')).toBeVisible();
+    await expect(page.getByTestId('credenciais-so-status')).toContainText('não concluiu o desbloqueio');
+    await expect(botao).toBeVisible();
+  });
+
+  test('alternativa própria não mostra o botão do diálogo do SO', async ({ page }) => {
+    await comAlvo(
+      page,
+      {
+        estado: 'bloqueado',
+        codigo: 'cofre_bloqueado',
+        mensagem: 'O cofre próprio está bloqueado.',
+        acao: 'desbloquear_grafico',
+        acao_codigo: 'desbloquear_grafico',
+        coletar_valor: false,
+        alternativa: true,
+      },
+      { resultado: 'nao_solicitado', vista: bloqueadoSo },
+    );
+
+    await expect(page.getByTestId('credenciais-alternativa')).toBeVisible();
+    await expect(page.getByTestId('btn-credenciais-desbloquear-so')).toBeHidden();
+  });
+});

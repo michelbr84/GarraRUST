@@ -42,6 +42,19 @@ impl<T: Transporte> Desbloqueavel for CofreSecretService<T> {
     }
 }
 
+/// Adapta um cofre qualquer ao pedido de desbloqueio do SO (#2087, S04-y).
+///
+/// O cofre decide: o chaveiro do SO pede o dialogo; a alternativa propria e o
+/// cofre indisponivel recusam com `SemDesbloqueioGrafico` sem efeito. Assim o
+/// alvo nao precisa carregar um segundo objeto so para o pedido.
+pub struct PedidoDoCofre<'a>(pub &'a dyn Cofre);
+
+impl Desbloqueavel for PedidoDoCofre<'_> {
+    fn desbloquear(&self) -> Result<(), ErroCofre> {
+        self.0.desbloquear_grafico()
+    }
+}
+
 /// O que aconteceu com o pedido de desbloqueio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

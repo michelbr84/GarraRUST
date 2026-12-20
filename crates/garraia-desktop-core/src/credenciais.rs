@@ -155,6 +155,13 @@ pub enum ErroCofre {
     /// O backend recusou a operacao (I/O, serializacao, cota).
     #[error("o cofre recusou a operacao")]
     Recusado,
+    /// Este cofre nao tem dialogo de desbloqueio do SO (#2087, S04-y).
+    ///
+    /// Apenas o chaveiro do sistema oferece o pedido grafico; a alternativa
+    /// criptografada propria desbloqueia por senha e o cofre indisponivel nao
+    /// tem o que desbloquear. Nada foi alterado quando este erro aparece.
+    #[error("este cofre nao tem desbloqueio grafico")]
+    SemDesbloqueioGrafico,
 }
 
 /// Armazenamento protegido de credenciais. Implementado por um adaptador por
@@ -168,6 +175,16 @@ pub trait Cofre {
     fn gravar(&mut self, alvo: &Alvo, segredo: Segredo) -> Result<(), ErroCofre>;
     /// Remove o segredo do alvo.
     fn apagar(&mut self, alvo: &Alvo) -> Result<(), ErroCofre>;
+    /// Pede ao sistema operacional o desbloqueio da colecao padrao (#2087,
+    /// S04-y) — o dialogo grafico do chaveiro.
+    ///
+    /// Efeito do SO, nao operacao de dado: pode nao existir (alternativa
+    /// propria, cofre indisponivel) e pode nao surtir efeito mesmo respondendo
+    /// ok. O chamador precisa **reler** [`Cofre::estado`] para dizer
+    /// "desbloqueado". Nada e gravado por aqui.
+    fn desbloquear_grafico(&self) -> Result<(), ErroCofre> {
+        Err(ErroCofre::SemDesbloqueioGrafico)
+    }
 }
 
 /// Resultado de uma troca bem-sucedida.

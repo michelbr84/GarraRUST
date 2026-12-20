@@ -129,6 +129,7 @@ pub fn run() {
             // #2087 (S04): estado da credencial protegida — só leitura, sem segredo.
             setup::setup_credenciais_estado,
             setup::setup_credenciais_desbloquear,
+            setup::setup_credenciais_desbloquear_so,
             setup::setup_credenciais_migrar_legado,
             // #2085 (S02): vista dos três diretórios (fixação por origem), só leitura.
             setup::setup_diretorios_vista,
