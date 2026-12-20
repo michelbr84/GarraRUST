@@ -172,6 +172,30 @@ fn diretorio_gravavel_por_outros_e_restrito_antes_de_abrir_o_cofre() {
         .unwrap();
 }
 
+/// O diretorio apenas LEGIVEL por grupo/outros (0755, o que uma umask 022
+/// produz) tambem precisa ser apertado antes de abrir o cofre: group/other
+/// `r` deixa outro usuario local listar e copiar o arquivo cifrado para
+/// tentar a senha offline. Apertar so o bit de escrita deixava esse caso
+/// passar e o contrato de ACL restrita (#2087) caia em silencio.
+#[test]
+#[cfg(unix)]
+fn diretorio_legivel_por_outros_e_restrito_antes_de_abrir_o_cofre() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = dir.path().join("cofre.bin");
+    let mut cofre = CofreArquivo::novo(&path);
+    cofre
+        .desbloquear(SENHA)
+        .expect("diretorio legivel por outros pode ser restringido");
+
+    let modo = std::fs::metadata(dir.path()).unwrap().permissions().mode() & 0o777;
+    assert_eq!(
+        modo, 0o700,
+        "outro usuario local nao pode listar/copiar o arquivo do cofre"
+    );
+}
+
 #[test]
 fn caminho_de_cofre_dentro_de_arquivo_regular_e_recusado() {
     let dir = tempfile::tempdir().unwrap();

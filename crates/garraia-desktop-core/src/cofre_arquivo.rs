@@ -241,49 +241,47 @@ fn classificar(erro: CredentialError) -> ErroDesbloqueio {
 ///
 /// O arquivo `0600` não protege contra outro usuário local que possa escrever
 /// no diretório: ele renomeia o cofre e deixa outro no lugar para colher a
-/// senha. Diretório ausente é criado já restrito; diretório sem permissão de
-/// escrita para grupo/outros é aceito como está. Se a restrição não pegar
-/// (ou o caminho existente não for diretório), recusa — nunca abre com ACL
-/// larga em silêncio.
+/// senha. Diretório ausente fica como está (a criação do cofre falha em
+/// seguida, sem escrever); qualquer bit de grupo/outros — não só o de escrita,
+/// porque `r` já deixa listar e copiar o arquivo cifrado para ataque offline —
+/// é apertado para `0700` antes de abrir. Se a restrição não pegar, ou o
+/// caminho existente não for diretório, recusa: nunca abre com ACL larga em
+/// silêncio.
 fn restringir_diretorio(caminho: &Path) -> Result<(), ErroDesbloqueio> {
+    let Some(dir) = caminho.parent() else {
+        return Ok(());
+    };
+
+    let meta = match std::fs::metadata(dir) {
+        Ok(meta) => meta,
+        // Nada em disco: a criação do cofre decide (e falha) sem escrever.
+        Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(ErroDesbloqueio::DiretorioInvalido),
+    };
+
+    // Vale em qualquer plataforma: um arquivo comum no lugar do diretório
+    // nunca pode ser aceito como pasta do cofre.
+    if !meta.is_dir() {
+        return Err(ErroDesbloqueio::DiretorioInvalido);
+    }
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let Some(dir) = caminho.parent() else {
-            return Ok(());
-        };
-
-        let meta = match std::fs::metadata(dir) {
-            Ok(meta) => Some(meta),
-            Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => None,
-            Err(_) => return Err(ErroDesbloqueio::DiretorioInvalido),
-        };
-
-        if let Some(meta) = &meta {
-            if !meta.is_dir() {
-                return Err(ErroDesbloqueio::DiretorioInvalido);
-            }
-            if meta.permissions().mode() & 0o022 != 0 {
-                let mut permissoes = meta.permissions();
-                permissoes.set_mode(0o700);
-                std::fs::set_permissions(dir, permissoes)
-                    .map_err(|_| ErroDesbloqueio::DiretorioInvalido)?;
-            }
+        if meta.permissions().mode() & 0o077 != 0 {
+            let mut permissoes = meta.permissions();
+            permissoes.set_mode(0o700);
+            std::fs::set_permissions(dir, permissoes)
+                .map_err(|_| ErroDesbloqueio::DiretorioInvalido)?;
         }
 
-        if meta.is_some() {
-            let depois = std::fs::metadata(dir).map_err(|_| ErroDesbloqueio::DiretorioInvalido)?;
-            if depois.permissions().mode() & 0o077 != 0 {
-                return Err(ErroDesbloqueio::DiretorioInvalido);
-            }
+        let depois = std::fs::metadata(dir).map_err(|_| ErroDesbloqueio::DiretorioInvalido)?;
+        if depois.permissions().mode() & 0o077 != 0 {
+            return Err(ErroDesbloqueio::DiretorioInvalido);
         }
-        Ok(())
     }
-    #[cfg(not(unix))]
-    {
-        let _ = caminho;
-        Ok(())
-    }
+
+    Ok(())
 }
 
 /// Restringe o arquivo do cofre ao dono (`0600`) no Unix.
