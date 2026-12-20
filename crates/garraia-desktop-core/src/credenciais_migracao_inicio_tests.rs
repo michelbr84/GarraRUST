@@ -329,3 +329,45 @@ fn config_de_outra_instalacao_nao_migra_nem_reescreve() {
     assert_eq!(ler(&caminho), original, "arquivo byte a byte intacto");
     assert_eq!(cofre.escritas, 0, "nenhuma chave alheia entra no cofre");
 }
+
+/// `config.yml` legado com a politica de permissoes do agente em vigor: o
+/// Setup pode migrar credencial para o cofre, mas **nao** pode afrouxar (nem
+/// trocar) o que o dono configurou para o agente (#2087, criterio de
+/// permissoes). Tudo o que nao e a linha do `api_key` sobrevive byte a byte.
+const POLITICA: &str = "\
+# instalacao antiga
+agent:
+  approval: always
+  bash_allowlist:
+    - ls
+  system_prompt: \"instrucao do dono\"
+llm:
+  openrouter:
+    api_key: chave-openrouter-legada
+    model: qwen
+";
+
+#[test]
+fn migracao_preserva_byte_a_byte_a_politica_de_permissoes_do_agente() {
+    let dir = TempDir::novo("politica");
+    let caminho = escrever(&dir, POLITICA);
+    let mut cofre = CofreFalso::novo();
+
+    let resultado = migrar_todos_no_inicio(&caminho, &mut cofre, None).expect("migra");
+
+    assert!(
+        matches!(resultado, ResultadoInicio::Migrado(_)),
+        "{resultado:?}"
+    );
+    let texto = String::from_utf8(ler(&caminho)).expect("utf-8");
+    let esperado = POLITICA.replace("    api_key: chave-openrouter-legada\n", "");
+    assert_eq!(texto, esperado, "so a linha do segredo sai do arquivo");
+    assert!(
+        texto.contains("  approval: always"),
+        "a politica do dono continua 'always': {texto}"
+    );
+    assert!(
+        !texto.contains("never-confirm") && !texto.contains("yolo"),
+        "migrar credencial nao concede execucao irrestrita: {texto}"
+    );
+}
