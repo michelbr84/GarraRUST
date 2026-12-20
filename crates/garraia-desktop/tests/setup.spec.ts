@@ -2347,6 +2347,35 @@ test.describe('#2087 — credencial protegida na tela (S04)', () => {
     await expect(page.getByTestId('credenciais-senha')).toHaveValue('');
     await expect(page.getByTestId('btn-credenciais-desbloquear')).toBeEnabled();
   });
+
+  test('diretório do cofre não restrito recusa com motivo e segue trancado', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(
+      (vistaInicial) => {
+        (window as unknown as { __cfg: unknown }).__cfg = {
+          porComando: {
+            setup_credenciais_estado: [vistaInicial],
+            setup_credenciais_desbloquear: [{ __rejeitarCom: 'diretorio_invalido' }],
+          },
+          delayMs: 0,
+        };
+      },
+      VISTA_ALTERNATIVA_BLOQUEADA,
+    );
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('credenciais-senha').fill('senha-de-teste-123');
+    await page.getByTestId('btn-credenciais-desbloquear').click();
+
+    // Código desconhecido não pode virar "senha errada": o motivo real aparece.
+    await expect(page.getByTestId('credenciais-alternativa-erro')).toBeVisible();
+    await expect(page.getByTestId('credenciais-alternativa-erro')).toContainText('diretório');
+    await expect(page.getByTestId('credenciais-alternativa-erro')).not.toContainText(
+      'Senha incorreta',
+    );
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Chaveiro trancado');
+    await expect(page.getByTestId('btn-credenciais-desbloquear')).toBeEnabled();
+  });
 });
 
 test.describe('#2087 S04-n — migração do config.yml legado no início', () => {

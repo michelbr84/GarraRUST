@@ -474,6 +474,8 @@
         return t('cred_senha_arquivo_ilegivel');
       case 'nao_se_aplica':
         return t('cred_senha_nao_se_aplica');
+      case 'diretorio_invalido':
+        return t('cred_senha_diretorio_invalido');
       case 'senha_invalida':
         return t('cred_senha_invalida');
       default:
