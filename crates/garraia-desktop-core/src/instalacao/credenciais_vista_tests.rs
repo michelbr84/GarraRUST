@@ -5,7 +5,8 @@
 //! regra que impede a UI de coletar valor sem necessidade.
 
 use crate::credenciais::{AcaoRecuperacao, EstadoCofre, EstadoCredencial};
-use crate::instalacao::credenciais_vista::vista;
+use crate::instalacao::credenciais_vista::{vista, vista_com_modo};
+use crate::setup::ModoInicio;
 
 #[test]
 fn cofre_bloqueado_pede_desbloqueio_grafico_e_nao_coleta_valor() {
@@ -292,6 +293,83 @@ fn versao_desconhecida_tambem_e_ilegivel() {
         valor: Some(r#"{"v":99,"contrato":3,"conta":"a@b.test","instancia":"i","modelos":["m"],"expira_em":5}"#.to_string()),
     };
     assert_eq!(vista_da_sessao(&cofre, 1).codigo, "credencial_ilegivel");
+}
+
+// --- Servico do sistema x sessao do usuario (#2087, S04-af) ---
+
+#[test]
+fn cofre_trancado_no_servico_do_sistema_nao_oferece_dialogo_grafico() {
+    // O processo subiu como servico do sistema: nao ha sessao grafica para o
+    // dialogo do chaveiro. A tela encaminha a credencial para a sessao do
+    // usuario em vez de um botao que nao abre.
+    let v = vista_com_modo(
+        EstadoCofre::Bloqueado,
+        EstadoCredencial::Bloqueado,
+        Some(ModoInicio::ServicoSistema),
+    );
+    assert_eq!(v.codigo, "cofre_da_sessao_do_usuario");
+    assert_eq!(v.acao, AcaoRecuperacao::AbrirSessaoDoUsuario);
+    assert_eq!(v.acao_codigo, "abrir_sessao_do_usuario");
+    assert!(!v.coletar_valor, "servico do sistema nao coleta valor");
+    assert!(!v.mensagem.is_empty());
+}
+
+#[test]
+fn cofre_trancado_na_sessao_do_usuario_continua_pedindo_desbloqueio() {
+    let v = vista_com_modo(
+        EstadoCofre::Bloqueado,
+        EstadoCredencial::Bloqueado,
+        Some(ModoInicio::SessaoUsuario),
+    );
+    assert_eq!(v.codigo, "cofre_bloqueado");
+    assert_eq!(v.acao, AcaoRecuperacao::DesbloquearGrafico);
+}
+
+#[test]
+fn sem_modo_observado_a_vista_e_a_do_contrato() {
+    for estado in [
+        EstadoCofre::Disponivel,
+        EstadoCofre::Bloqueado,
+        EstadoCofre::Ausente,
+        EstadoCofre::SemPermissao,
+    ] {
+        for credencial in [
+            EstadoCredencial::Configurado,
+            EstadoCredencial::NaoConfigurado,
+            EstadoCredencial::Expirado,
+            EstadoCredencial::Bloqueado,
+            EstadoCredencial::Ausente,
+        ] {
+            assert_eq!(
+                vista_com_modo(estado, credencial, None),
+                vista(estado, credencial),
+                "estado {estado:?} credencial {credencial:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn modo_nao_muda_a_vista_com_o_cofre_utilizavel() {
+    for estado in [
+        EstadoCofre::Disponivel,
+        EstadoCofre::Ausente,
+        EstadoCofre::SemPermissao,
+    ] {
+        for credencial in [
+            EstadoCredencial::Configurado,
+            EstadoCredencial::NaoConfigurado,
+            EstadoCredencial::Expirado,
+        ] {
+            for modo in [ModoInicio::ServicoSistema, ModoInicio::SessaoUsuario] {
+                assert_eq!(
+                    vista_com_modo(estado, credencial, Some(modo)).codigo,
+                    vista(estado, credencial).codigo,
+                    "estado {estado:?} credencial {credencial:?} modo {modo:?}"
+                );
+            }
+        }
+    }
 }
 
 // --- S04-aa: a vista da sessao conhece a copia confirmada -------------------
