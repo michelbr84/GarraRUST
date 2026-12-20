@@ -64,6 +64,7 @@ impl AcaoRecuperacao {
             }
             AcaoRecuperacao::ReconfigurarPermissoes => "reconfigurar_permissoes",
             AcaoRecuperacao::Reautenticar => "reautenticar",
+            AcaoRecuperacao::RestaurarBackup => "restaurar_backup",
         }
     }
 }

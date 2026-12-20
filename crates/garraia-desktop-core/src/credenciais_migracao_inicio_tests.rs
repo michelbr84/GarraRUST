@@ -207,7 +207,19 @@ fn chave_ja_no_cofre_remove_a_linha_sem_reescrever() {
     };
     assert_eq!(resumo.gravados, Vec::<String>::new());
     assert_eq!(resumo.ja_presentes, vec!["openrouter".to_string()]);
-    assert_eq!(cofre.escritas, 0, "o valor ja estava no cofre");
+    // A credencial viva nao e reescrita; a unica escrita desta chamada e a
+    // copia de seguranca confirmada (#2087, S04-z).
+    assert_eq!(
+        cofre.valor("openrouter"),
+        Some("chave-openrouter-legada"),
+        "a credencial do cofre continua a mesma"
+    );
+    assert_eq!(
+        cofre.valor("backup::openrouter"),
+        Some("chave-openrouter-legada"),
+        "a copia de seguranca passa a existir"
+    );
+    assert_eq!(cofre.escritas, 1, "so a copia foi escrita");
     assert!(
         !String::from_utf8(ler(&caminho))
             .expect("utf-8")
@@ -302,4 +314,46 @@ fn config_fora_de_utf8_nao_e_reescrito() {
         "{erro:?}"
     );
     assert_eq!(ler(&caminho), bytes.to_vec());
+}
+
+/// (#2087, S04-z) A linha legada some do arquivo, mas a credencial migrada
+/// passa a ter copia confirmada no mesmo cofre: sem ela, uma troca
+/// interrompida depois do passo de inicio perderia a unica copia boa.
+#[test]
+fn cada_chave_migrada_deixa_copia_de_seguranca_confirmada() {
+    let dir = TempDir::novo("backup-migrado");
+    let caminho = escrever(&dir, CONFIG);
+    let mut cofre = CofreFalso::novo();
+
+    migrar_todos_no_inicio(&caminho, &mut cofre).expect("migra");
+
+    assert_eq!(
+        cofre.valor("backup::openrouter"),
+        Some("chave-openrouter-legada"),
+        "a copia mora no alvo derivado, no mesmo cofre"
+    );
+    assert_eq!(cofre.valor("backup::openai"), Some("chave-openai-legada"));
+    assert_eq!(
+        cofre.valor("backup::anthropic"),
+        None,
+        "sem chave legada, sem copia"
+    );
+}
+
+/// Recusa da copia interrompe o passo **antes** de o arquivo ser reescrito: a
+/// linha antiga continua sendo a unica fonte do segredo e nao pode sumir.
+#[test]
+fn recusa_da_copia_de_seguranca_deixa_o_arquivo_intacto() {
+    let dir = TempDir::novo("backup-recusado");
+    let caminho = escrever(&dir, CONFIG);
+    let mut cofre = CofreFalso::novo();
+    cofre.bloqueadas.push("backup::openai".to_string());
+
+    let erro = migrar_todos_no_inicio(&caminho, &mut cofre).unwrap_err();
+
+    assert!(
+        matches!(erro, ErroMigracaoArquivo::Backup { .. }),
+        "{erro:?}"
+    );
+    assert_eq!(ler(&caminho), CONFIG.as_bytes());
 }

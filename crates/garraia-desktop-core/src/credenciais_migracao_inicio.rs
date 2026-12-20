@@ -26,7 +26,8 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
-use crate::credenciais::Cofre;
+use crate::credenciais::{Alvo, CampoCredencial, Cofre};
+use crate::credenciais_backup::{RelatoBackup, criar_backup};
 use crate::credenciais_migracao::RelatoMigracao;
 use crate::credenciais_migracao::migrar_do_texto;
 use crate::credenciais_migracao::provedores_do_bloco_llm;
@@ -81,6 +82,26 @@ pub fn migrar_todos_no_inicio(
             continue;
         };
         texto = migrado;
+        // A linha legada vai sair do disco no fim desta chamada: antes disso a
+        // credencial precisa de copia confirmada no mesmo cofre, senao uma
+        // troca interrompida depois do inicio perderia a unica copia boa
+        // (#2087, S04-z).
+        let alvo = Alvo::new(provedor.clone(), CampoCredencial::ProvedorApi);
+        match criar_backup(cofre, &alvo) {
+            Ok(RelatoBackup::Copiado | RelatoBackup::JaGuardado) => {}
+            Ok(RelatoBackup::NadaAguardar) => {
+                return Err(ErroMigracaoArquivo::Backup {
+                    provedor,
+                    motivo: "a credencial nao esta no cofre depois da migracao".to_string(),
+                });
+            }
+            Err(falha) => {
+                return Err(ErroMigracaoArquivo::Backup {
+                    provedor,
+                    motivo: falha.to_string(),
+                });
+            }
+        }
         match relato {
             RelatoMigracao::Migrado => resumo.gravados.push(provedor),
             RelatoMigracao::JaPresente => resumo.ja_presentes.push(provedor),

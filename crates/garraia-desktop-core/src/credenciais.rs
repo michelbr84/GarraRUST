@@ -302,6 +302,10 @@ pub enum AcaoRecuperacao {
     ReconfigurarPermissoes,
     /// Refazer o login do provedor/canal (token vencido).
     Reautenticar,
+    /// Promover ao principal a copia confirmada que ja esta no cofre (#2087
+    /// S04-z). So aparece com credencial ausente e backup nao vazio; nunca
+    /// substitui credencial viva.
+    RestaurarBackup,
 }
 
 impl fmt::Display for AcaoRecuperacao {
@@ -313,6 +317,7 @@ impl fmt::Display for AcaoRecuperacao {
             AcaoRecuperacao::OferecerAlternativaCriptografada => "alternativa criptografada",
             AcaoRecuperacao::ReconfigurarPermissoes => "corrigir permissoes",
             AcaoRecuperacao::Reautenticar => "reautenticar",
+            AcaoRecuperacao::RestaurarBackup => "restaurar backup",
         })
     }
 }
