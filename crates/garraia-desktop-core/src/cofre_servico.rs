@@ -485,13 +485,30 @@ impl CofreDoAlvo {
 /// Chaveiro do SO disponivel -> [`CofreDoAlvo::Servico`]; sem backend ->
 /// [`CofreDoAlvo::Alternativa`] bloqueada no caminho dado (nada e criado antes
 /// do desbloqueio). Nao existe caminho para texto aberto.
+///
+/// O conector so prova que o **barramento** do SO abriu; nao prova que exista
+/// chaveiro na sessao. Quando o proprio cofre do servico observa
+/// [`EstadoCofre::Ausente`] — o mesmo estado em que a tela promete
+/// `oferecer_alternativa_criptografada` — fixar o alvo no servico deixaria
+/// essa promessa sem caminho: a alternativa nunca seria escolhida e a senha do
+/// cofre proprio responderia `nao_se_aplica` para sempre. Por isso a fabrica
+/// cai para a alternativa apenas nesse estado; trancado (o SO destranca) e sem
+/// permissao (a ACL se corrige) continuam no chaveiro do sistema.
 pub fn cofre_do_alvo_com(
     conector: impl FnOnce() -> Option<Box<dyn Transporte + Send>>,
     caminho_alternativa: impl Into<PathBuf>,
 ) -> CofreDoAlvo {
+    let caminho_alternativa = caminho_alternativa.into();
     match conector() {
-        Some(transporte) => CofreDoAlvo::Servico(Box::new(CofreSecretService::novo(transporte))),
-        None => CofreDoAlvo::Alternativa(CofreArquivo::novo(caminho_alternativa.into())),
+        Some(transporte) => {
+            let servico = CofreSecretService::novo(transporte);
+            if servico.estado() == EstadoCofre::Ausente {
+                CofreDoAlvo::Alternativa(CofreArquivo::novo(caminho_alternativa))
+            } else {
+                CofreDoAlvo::Servico(Box::new(servico))
+            }
+        }
+        None => CofreDoAlvo::Alternativa(CofreArquivo::novo(caminho_alternativa)),
     }
 }
 
