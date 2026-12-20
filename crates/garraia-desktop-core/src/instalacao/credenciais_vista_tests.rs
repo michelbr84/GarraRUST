@@ -272,6 +272,61 @@ fn alternativa_propria_e_marcada_para_a_tela_pedir_a_senha() {
 }
 
 #[test]
+fn alternativa_propria_nao_atribui_a_credencial_ao_chaveiro_do_sistema() {
+    // Com o cofre proprio (alternativa) aberto, o texto nao pode dizer que a
+    // credencial esta no chaveiro do sistema: quem le a tela procuraria o
+    // segredo no gerenciador do SO, onde ele nao esta.
+    let cofre = CofreFixo {
+        estado: EstadoCofre::Disponivel,
+        valor: Some(SESSAO_VALIDA.to_string()),
+    };
+    let v = vista_da_sessao_com(&cofre, true, 10);
+    assert_eq!(v.codigo, "credencial_configurada");
+    assert!(
+        !v.mensagem.contains("chaveiro do sistema"),
+        "cofre proprio nao pode se apresentar como chaveiro do SO: {}",
+        v.mensagem
+    );
+    assert!(
+        v.mensagem.contains("cofre criptografado"),
+        "a tela precisa dizer onde a credencial mora: {}",
+        v.mensagem
+    );
+
+    // O mesmo estado no chaveiro do SO mantem o texto atual.
+    let v = vista_da_sessao_com(&cofre, false, 10);
+    assert!(!v.alternativa);
+    assert!(
+        v.mensagem.contains("chaveiro do sistema"),
+        "chaveiro do SO continua nomeado como tal: {}",
+        v.mensagem
+    );
+}
+
+#[test]
+fn alternativa_propria_bloqueada_pede_a_senha_do_cofre_no_texto() {
+    let cofre = CofreFixo {
+        estado: EstadoCofre::Bloqueado,
+        valor: None,
+    };
+    let v = vista_da_sessao_com(&cofre, true, 10);
+    assert_eq!(v.codigo, "cofre_bloqueado");
+    assert_eq!(v.acao, AcaoRecuperacao::DesbloquearGrafico);
+    assert!(!v.mensagem.contains("chaveiro do sistema"));
+    assert!(
+        v.mensagem.contains("senha"),
+        "desbloqueio guiado do cofre proprio e por senha: {}",
+        v.mensagem
+    );
+
+    // Chaveiro do SO trancado continua pedindo o dialogo do sistema.
+    let v = vista_da_sessao_com(&cofre, false, 10);
+    assert_eq!(v.codigo, "cofre_bloqueado");
+    assert!(v.mensagem.contains("chaveiro do sistema"));
+    assert!(!v.mensagem.contains("senha do cofre"));
+}
+
+#[test]
 fn alternativa_aberta_com_credencial_configurada_nao_volta_a_pedir_senha() {
     let cofre = CofreFixo {
         estado: EstadoCofre::Disponivel,
