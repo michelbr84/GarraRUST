@@ -783,3 +783,85 @@ fn alternativa_nao_pede_dialogo_do_so() {
     assert!(resposta.vista.alternativa, "tela pede senha, nao dialogo");
     assert_eq!(resposta.vista.codigo, "cofre_bloqueado");
 }
+
+/// O conector só prova que o **barramento** abriu — não que exista chaveiro na
+/// sessão. Com a coleção `Ausente`, fixar o alvo no serviço deixa a promessa da
+/// tela (`oferecer_alternativa_criptografada`) sem caminho: a alternativa nunca
+/// seria escolhida e a senha sempre voltaria `nao_se_aplica`.
+#[test]
+fn fabrica_do_alvo_com_barramento_sem_chaveiro_entrega_alternativa() {
+    let dir = tempfile::tempdir().unwrap();
+    let caminho = dir.path().join("cofre.bin");
+    let mut alvo_cofre = cofre_do_alvo_com(
+        || Some(Box::new(Falso::com_estado(EstadoColecao::Ausente)) as Box<dyn Transporte + Send>),
+        caminho.clone(),
+    );
+
+    assert_eq!(
+        alvo_cofre.origem(),
+        OrigemCofre::AlternativaPropria,
+        "sem chaveiro na sessao o alvo e o cofre proprio"
+    );
+    assert_eq!(alvo_cofre.cofre().estado(), EstadoCofre::Bloqueado);
+    assert!(!caminho.exists(), "nada e criado antes do desbloqueio");
+
+    alvo_cofre
+        .desbloquear_com_senha("senha-do-cofre-93bd")
+        .expect("a senha abre o cofre proprio, nunca `nao_se_aplica`");
+    alvo_cofre
+        .cofre_mut()
+        .gravar(&alvo_api(), Segredo::novo("valor-proprio"))
+        .unwrap();
+    assert_eq!(
+        alvo_cofre
+            .cofre()
+            .ler(&alvo_api())
+            .unwrap()
+            .unwrap()
+            .expor(),
+        "valor-proprio"
+    );
+
+    let vista = alvo_cofre.desbloquear_grafico(0);
+    assert!(
+        vista.vista.alternativa,
+        "a tela pede senha do cofre proprio"
+    );
+}
+
+/// Cofre trancado é do SO: o desbloqueio é o diálogo gráfico, e trocar pela
+/// alternativa esconderia a credencial que já está no chaveiro.
+#[test]
+fn fabrica_do_alvo_nao_troca_chaveiro_trancado_pela_alternativa() {
+    let dir = tempfile::tempdir().unwrap();
+    let alvo_cofre = cofre_do_alvo_com(
+        || Some(Box::new(Falso::com_estado(EstadoColecao::Trancada)) as Box<dyn Transporte + Send>),
+        dir.path().join("cofre.bin"),
+    );
+
+    assert_eq!(alvo_cofre.origem(), OrigemCofre::Servico);
+    assert_eq!(alvo_cofre.cofre().estado(), EstadoCofre::Bloqueado);
+    assert_eq!(
+        alvo_cofre.desbloquear_grafico(0).resultado,
+        ResultadoDesbloqueio::Desbloqueado,
+        "o caminho continua sendo o dialogo do SO, nao a senha do cofre proprio"
+    );
+}
+
+/// Permissão negada também não vira alternativa: a recuperação é corrigir a
+/// ACL do chaveiro, não gravar a credencial num segundo lugar.
+#[test]
+fn fabrica_do_alvo_nao_troca_chaveiro_sem_permissao_pela_alternativa() {
+    let dir = tempfile::tempdir().unwrap();
+    let alvo_cofre = cofre_do_alvo_com(
+        || {
+            let mut falso = Falso::com_estado(EstadoColecao::Ausente);
+            falso.falha_estado = Some(Falha::SemPermissao);
+            Some(Box::new(falso) as Box<dyn Transporte + Send>)
+        },
+        dir.path().join("cofre.bin"),
+    );
+
+    assert_eq!(alvo_cofre.origem(), OrigemCofre::Servico);
+    assert_eq!(alvo_cofre.cofre().estado(), EstadoCofre::SemPermissao);
+}
