@@ -993,6 +993,11 @@
     if (tipo === 'cofre_ilegivel') {
       return t('div_cofre_ilegivel');
     }
+    if (tipo === 'reinicio_do_sistema') {
+      const modo =
+        d.modo_inicio === 'servico_sistema' ? t('div_reinicio_servico') : '';
+      return t('div_reinicio', { modo });
+    }
     return t('div_outro', { tipo: String(tipo) });
   }
 
