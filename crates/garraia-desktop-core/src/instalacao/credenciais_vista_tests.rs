@@ -475,3 +475,82 @@ fn cofre_trancado_nao_oferece_restauracao_com_a_copia_ao_lado() {
     assert_eq!(v.acao, AcaoRecuperacao::DesbloquearGrafico);
     assert!(!v.coletar_valor);
 }
+
+// --- S04-ai: a casca entrega o modo de inicio a vista recuperavel -----------
+
+use crate::instalacao::credenciais_vista::vista_da_sessao_recuperavel_com_modo;
+
+#[test]
+fn servico_do_sistema_trancado_encaminha_a_sessao_do_usuario_na_vista_da_casca() {
+    // Estado real que a casca atende: cofre do chaveiro trancado e processo
+    // subido como servico do sistema. A vista recuperavel nao pode oferecer o
+    // dialogo grafico que nao existe nessa sessao — e a copia de backup nao
+    // muda nada, porque sem leitura nao ha restauracao.
+    let cofre = CofrePorAlvo::novo(EstadoCofre::Bloqueado).com_backup(&alvo_da_sessao());
+    let v = vista_da_sessao_recuperavel_com_modo(
+        &cofre,
+        false,
+        &alvo_da_sessao(),
+        Some(ModoInicio::ServicoSistema),
+        10,
+    );
+    assert_eq!(v.codigo, "cofre_da_sessao_do_usuario");
+    assert_eq!(v.acao, AcaoRecuperacao::AbrirSessaoDoUsuario);
+    assert_eq!(v.acao_codigo, "abrir_sessao_do_usuario");
+    assert!(!v.coletar_valor);
+    assert!(!v.alternativa);
+}
+
+#[test]
+fn sessao_do_usuario_trancada_continua_pedindo_o_dialogo_do_chaveiro() {
+    let cofre = CofrePorAlvo::novo(EstadoCofre::Bloqueado);
+    let v = vista_da_sessao_recuperavel_com_modo(
+        &cofre,
+        false,
+        &alvo_da_sessao(),
+        Some(ModoInicio::SessaoUsuario),
+        10,
+    );
+    assert_eq!(v.codigo, "cofre_bloqueado");
+    assert_eq!(v.acao, AcaoRecuperacao::DesbloquearGrafico);
+}
+
+#[test]
+fn sem_modo_observado_a_vista_recuperavel_nao_inventa_o_servico() {
+    let cofre = CofrePorAlvo::novo(EstadoCofre::Bloqueado);
+    assert_eq!(
+        vista_da_sessao_recuperavel_com_modo(&cofre, false, &alvo_da_sessao(), None, 10),
+        vista_da_sessao_recuperavel(&cofre, false, &alvo_da_sessao(), 10)
+    );
+}
+
+#[test]
+fn alternativa_propria_trancada_nao_e_encaminhada_para_a_sessao_do_usuario() {
+    // A alternativa abre por senha, sem dialogo grafico: o modo de inicio nao
+    // muda o caminho de quem usa o cofre proprio.
+    let cofre = CofrePorAlvo::novo(EstadoCofre::Bloqueado);
+    let v = vista_da_sessao_recuperavel_com_modo(
+        &cofre,
+        true,
+        &alvo_da_sessao(),
+        Some(ModoInicio::ServicoSistema),
+        10,
+    );
+    assert_eq!(v.codigo, "cofre_bloqueado");
+    assert!(v.alternativa);
+}
+
+#[test]
+fn servico_do_sistema_nao_muda_a_vista_com_o_cofre_utilizavel() {
+    let cofre = CofrePorAlvo::novo(EstadoCofre::Disponivel).com_backup(&alvo_da_sessao());
+    let com_modo = vista_da_sessao_recuperavel_com_modo(
+        &cofre,
+        false,
+        &alvo_da_sessao(),
+        Some(ModoInicio::ServicoSistema),
+        10,
+    );
+    let sem_modo = vista_da_sessao_recuperavel(&cofre, false, &alvo_da_sessao(), 10);
+    assert_eq!(com_modo, sem_modo);
+    assert_eq!(com_modo.codigo, "credencial_restauravel");
+}
