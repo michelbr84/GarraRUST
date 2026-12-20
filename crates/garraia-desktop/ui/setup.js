@@ -468,6 +468,18 @@
     // quando o cofre está disponível e a cópia foi lida — o botão nunca aparece
     // como promessa vazia. O rótulo do estado já diz que a cópia existe.
     mostrar($('btn-credenciais-restaurar'), v.acao_codigo === 'restaurar_backup');
+    // Diálogo do chaveiro do SO (#2087, S04-y): o cofre do serviço trancado
+    // pede o prompt do sistema. A alternativa própria fica com o campo de
+    // senha, e um cofre ausente/sem permissão não tem diálogo a abrir.
+    const pedeGrafico =
+      v.alternativa !== true &&
+      codigo === 'cofre_bloqueado' &&
+      v.acao_codigo === 'desbloquear_grafico';
+    mostrar($('btn-credenciais-desbloquear-so'), pedeGrafico);
+    if (!pedeGrafico) {
+      texto($('credenciais-so-status'), '');
+      mostrar($('credenciais-so-status'), false);
+    }
   }
 
   // Código estável do core -> chave de texto. Erro desconhecido não vira
@@ -480,6 +492,8 @@
         return t('cred_senha_arquivo_ilegivel');
       case 'nao_se_aplica':
         return t('cred_senha_nao_se_aplica');
+      case 'diretorio_invalido':
+        return t('cred_senha_diretorio_invalido');
       case 'senha_invalida':
         return t('cred_senha_invalida');
       default:
@@ -541,6 +555,37 @@
       // tela deixa a nova tentativa (ou o desbloqueio) ao alcance do usuário.
       texto($('credenciais-erro'), t('erro_credenciais_restauracao', { msg: mensagem(erro) }));
       mostrar($('credenciais-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  // Pede ao SO o desbloqueio do chaveiro (#2087, S04-y). A tela não recebe
+  // segredo: o comando devolve `{resultado, vista}` e a repintura usa a vista
+  // relida do estado vivo. "Não concluído" é dito na tela — um diálogo
+  // cancelado pelo próprio SO não pode parecer falha de senha nem sucesso.
+  async function desbloquearNoSistema() {
+    const botao = $('btn-credenciais-desbloquear-so');
+    mostrar($('credenciais-erro'), false);
+    texto($('credenciais-erro'), '');
+    texto($('credenciais-so-status'), '');
+    mostrar($('credenciais-so-status'), false);
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const resposta = (await invoke('setup_credenciais_desbloquear_so')) || {};
+      ultimaCredencial = resposta.vista || {};
+      pintarCredenciais(ultimaCredencial);
+      if (resposta.resultado === 'nao_concluido') {
+        mostrar($('credenciais-so-status'), true);
+        texto($('credenciais-so-status'), t('cred_desbloqueio_so_nao_concluido'));
+      } else if (resposta.resultado === 'desbloqueado') {
+        // Cofre aberto: a migração do legado pode rodar agora, sem clique.
+        migrarLegado();
+      }
+    } catch (erro) {
+      mostrar($('credenciais-erro'), true);
+      texto($('credenciais-erro'), t('erro_credenciais_desbloqueio', { msg: mensagem(erro) }));
     } finally {
       botao.disabled = false;
     }
@@ -1016,6 +1061,11 @@
     }
     if (tipo === 'cofre_ilegivel') {
       return t('div_cofre_ilegivel');
+    }
+    if (tipo === 'reinicio_do_sistema') {
+      const modo =
+        d.modo_inicio === 'servico_sistema' ? t('div_reinicio_servico') : '';
+      return t('div_reinicio', { modo });
     }
     return t('div_outro', { tipo: String(tipo) });
   }
@@ -2085,6 +2135,7 @@
     $('btn-credenciais-migrar').addEventListener('click', migrarLegado);
     $('btn-credenciais-desbloquear').addEventListener('click', desbloquearCredenciais);
     $('btn-credenciais-restaurar').addEventListener('click', restaurarCredenciais);
+    $('btn-credenciais-desbloquear-so').addEventListener('click', desbloquearNoSistema);
     // Enter no campo de senha é o gesto natural: mesma rotina do botão.
     $('credenciais-senha').addEventListener('keydown', function (evento) {
       if (evento.key === 'Enter') {

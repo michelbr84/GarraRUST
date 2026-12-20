@@ -584,6 +584,16 @@
       Desbloquear cofre
     </button>
 
+    <!-- Diálogo do chaveiro do SO (#2087, S04-y): só no cofre do serviço
+         trancado. Abre o prompt do sistema; a tela não recebe segredo de
+         volta, só a vista relida depois. -->
+    <button class="btn-primario hidden" id="btn-credenciais-desbloquear-so"
+            data-testid="btn-credenciais-desbloquear-so" data-i18n="btn_credenciais_desbloquear_so">
+      Desbloquear no sistema
+    </button>
+    <p class="detalhe hidden" id="credenciais-so-status" data-testid="credenciais-so-status"
+       role="status"></p>
+
     <button class="btn-primario" id="btn-credenciais-atualizar" data-testid="btn-credenciais-atualizar" data-i18n="btn_credenciais_ler">
       Ler estado da credencial
     </button>
