@@ -2725,6 +2725,23 @@ test.describe('#2087 S04-n — migração do config.yml legado no início', () =
     await expect(page.getByTestId('credenciais-migracao-valor')).toContainText('provider key');
     await expect(page.getByTestId('btn-credenciais-migrar')).toHaveText('Import again');
   });
+
+  // #2087, S04-ad: o config.yml da pasta pode ser de OUTRA instalação (gateway
+  // de fora, #1824). A tela diz isso e NÃO afirma importação — o core recusou
+  // sem tocar no arquivo do outro Garra.
+  test('config de outra instalação aparece como recusa, não como importação', async ({ page }) => {
+    await comMigracao(page, [{ estado: 'config_alheia', versao: '0.5.1' }]);
+
+    await expect(page.getByTestId('credenciais-migracao')).toBeVisible();
+    await expect(page.getByTestId('credenciais-migracao-valor')).toContainText('outra instalação');
+    await expect(page.getByTestId('credenciais-migracao-valor')).toContainText('0.5.1');
+    await expect(page.getByTestId('credenciais-migracao-valor')).not.toContainText('importada');
+    await expect(page.getByTestId('credenciais-migracao-chaves')).toBeHidden();
+    await expect(page.getByTestId('credenciais-migracao-detalhe')).toBeHidden();
+    await expect(page.getByTestId('btn-credenciais-migrar')).toBeHidden();
+    const secao = await page.getByTestId('credenciais-migracao').innerText();
+    expect(secao).not.toContain('sk-');
+  });
 });
 
 // ---------------------------------------------------------------------------

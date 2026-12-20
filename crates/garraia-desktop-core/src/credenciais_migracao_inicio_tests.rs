@@ -161,7 +161,7 @@ fn migra_todas_as_chaves_e_grava_uma_vez_so() {
     let caminho = escrever(&dir, CONFIG);
     let mut cofre = CofreFalso::novo();
 
-    let resultado = migrar_todos_no_inicio(&caminho, &mut cofre).expect("migra");
+    let resultado = migrar_todos_no_inicio(&caminho, &mut cofre, None).expect("migra");
 
     let ResultadoInicio::Migrado(resumo) = resultado else {
         panic!("havia duas chaves para migrar: {resultado:?}");
@@ -200,7 +200,7 @@ fn chave_ja_no_cofre_remove_a_linha_sem_reescrever() {
         "chave-openrouter-legada".to_string(),
     );
 
-    let resultado = migrar_todos_no_inicio(&caminho, &mut cofre).expect("migra");
+    let resultado = migrar_todos_no_inicio(&caminho, &mut cofre, None).expect("migra");
 
     let ResultadoInicio::Migrado(resumo) = resultado else {
         panic!("havia legado: {resultado:?}");
@@ -225,7 +225,7 @@ fn segunda_chave_bloqueada_aborta_sem_tocar_no_arquivo() {
     // cofre.
     cofre.bloqueadas.push("openai".to_string());
 
-    let erro = migrar_todos_no_inicio(&caminho, &mut cofre).unwrap_err();
+    let erro = migrar_todos_no_inicio(&caminho, &mut cofre, None).unwrap_err();
 
     assert!(
         matches!(
@@ -248,7 +248,7 @@ fn cofre_bloqueado_no_inicio_nao_escreve_nada() {
     let mut cofre = CofreFalso::novo();
     cofre.estado = EstadoCofre::Bloqueado;
 
-    let erro = migrar_todos_no_inicio(&caminho, &mut cofre).unwrap_err();
+    let erro = migrar_todos_no_inicio(&caminho, &mut cofre, None).unwrap_err();
 
     assert!(matches!(erro, ErroMigracaoArquivo::Migracao(_)), "{erro:?}");
     assert_eq!(ler(&caminho), CONFIG.as_bytes());
@@ -260,13 +260,13 @@ fn sem_arquivo_ou_sem_chave_nada_e_escrito() {
     let dir = TempDir::novo("sem-legado");
     let mut cofre = CofreFalso::novo();
     assert_eq!(
-        migrar_todos_no_inicio(&dir.caminho(), &mut cofre).expect("ausente nao e falha"),
+        migrar_todos_no_inicio(&dir.caminho(), &mut cofre, None).expect("ausente nao e falha"),
         ResultadoInicio::SemLegado
     );
 
     let caminho = escrever(&dir, "llm:\n  openrouter:\n    model: qwen\n");
     assert_eq!(
-        migrar_todos_no_inicio(&caminho, &mut cofre).expect("sem chave nao e falha"),
+        migrar_todos_no_inicio(&caminho, &mut cofre, None).expect("sem chave nao e falha"),
         ResultadoInicio::SemLegado
     );
     assert_eq!(ler(&caminho), b"llm:\n  openrouter:\n    model: qwen\n");
@@ -281,7 +281,7 @@ fn chave_ambigua_aborta_antes_de_qualquer_escrita() {
     let caminho = escrever(&dir, config);
     let mut cofre = CofreFalso::novo();
 
-    let erro = migrar_todos_no_inicio(&caminho, &mut cofre).unwrap_err();
+    let erro = migrar_todos_no_inicio(&caminho, &mut cofre, None).unwrap_err();
 
     assert!(matches!(erro, ErroMigracaoArquivo::Migracao(_)), "{erro:?}");
     assert_eq!(ler(&caminho), config.as_bytes());
@@ -295,11 +295,37 @@ fn config_fora_de_utf8_nao_e_reescrito() {
     fs::write(&caminho, bytes).expect("escreve");
     let mut cofre = CofreFalso::novo();
 
-    let erro = migrar_todos_no_inicio(&caminho, &mut cofre).unwrap_err();
+    let erro = migrar_todos_no_inicio(&caminho, &mut cofre, None).unwrap_err();
 
     assert!(
         matches!(erro, ErroMigracaoArquivo::Leitura { .. }),
         "{erro:?}"
     );
     assert_eq!(ler(&caminho), bytes.to_vec());
+}
+
+/// `config.yml` na pasta padrao pode ser de OUTRA instalacao: com um gateway
+/// de fora de pe, o arquivo e DELE (#1824, `config_alheia`). Migrar as chaves
+/// dele para o cofre deste app e apagar as linhas do disco quebraria a outra
+/// instalacao — o criterio da #2087 diz "nunca migrar silenciosamente dados de
+/// outra instalacao". A recusa nao le, nao grava e nao reescreve nada.
+#[test]
+fn config_de_outra_instalacao_nao_migra_nem_reescreve() {
+    let dir = TempDir::novo("config-alheia");
+    let caminho = escrever(&dir, CONFIG);
+    let original = ler(&caminho);
+    let mut cofre = CofreFalso::novo();
+
+    let resultado = migrar_todos_no_inicio(&caminho, &mut cofre, Some("0.5.1"))
+        .expect("recusa por config alheia nao e erro de arquivo");
+
+    assert_eq!(
+        resultado,
+        ResultadoInicio::ConfigAlheia {
+            versao: "0.5.1".to_string()
+        },
+        "o config.yml de um gateway de fora e DELE: nada migra"
+    );
+    assert_eq!(ler(&caminho), original, "arquivo byte a byte intacto");
+    assert_eq!(cofre.escritas, 0, "nenhuma chave alheia entra no cofre");
 }

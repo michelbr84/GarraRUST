@@ -358,6 +358,8 @@
     cred_migracao_rotulo: 'Configuração anterior',
     cred_migracao_importadas: '{n} chave(s) de provedor importada(s) do config.yml anterior',
     cred_migracao_ja_presentes: 'Já estavam no cofre: {nomes}',
+    cred_migracao_config_alheia:
+      'O config.yml desta pasta pertence a outra instalação do Garra ({versao}); nada foi importado nem alterado.',
     btn_credenciais_migrar: 'Importar de novo',
     erro_credenciais_migracao:
       'Não foi possível importar a configuração anterior: {msg}. Se o cofre está ' +
@@ -732,6 +734,8 @@
     cred_migracao_rotulo: 'Previous configuration',
     cred_migracao_importadas: '{n} provider key(s) imported from the previous config.yml',
     cred_migracao_ja_presentes: 'Already in the vault: {nomes}',
+    cred_migracao_config_alheia:
+      'The config.yml in this folder belongs to another Garra installation ({versao}); nothing was imported or changed.',
     btn_credenciais_migrar: 'Import again',
     erro_credenciais_migracao:
       'Could not import the previous configuration: {msg}. If the vault is locked, ' +
@@ -1106,6 +1110,8 @@
     cred_migracao_rotulo: 'Configuración anterior',
     cred_migracao_importadas: '{n} clave(s) de proveedor importada(s) del config.yml anterior',
     cred_migracao_ja_presentes: 'Ya estaban en el cofre: {nomes}',
+    cred_migracao_config_alheia:
+      'El config.yml de esta carpeta pertenece a otra instalación de Garra ({versao}); no se importó ni se cambió nada.',
     btn_credenciais_migrar: 'Importar de nuevo',
     erro_credenciais_migracao:
       'No se pudo importar la configuración anterior: {msg}. Si el cofre está ' +
@@ -1484,6 +1490,8 @@
     cred_migracao_rotulo: 'Configuration précédente',
     cred_migracao_importadas: '{n} clé(s) de fournisseur importée(s) du config.yml précédent',
     cred_migracao_ja_presentes: 'Déjà dans le coffre : {nomes}',
+    cred_migracao_config_alheia:
+      "Le config.yml de ce dossier appartient à une autre installation de Garra ({versao}) ; rien n'a été importé ni modifié.",
     btn_credenciais_migrar: 'Importer à nouveau',
     erro_credenciais_migracao:
       'Impossible d’importer la configuration précédente : {msg}. Si le coffre est ' +
