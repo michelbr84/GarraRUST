@@ -398,6 +398,14 @@ pub struct Observacao {
     /// restauracao propria, ou cofre ainda nao consultado): ausencia de
     /// observacao nao e evidencia de perda.
     pub credencial_provedor: Option<crate::credenciais::EstadoCredencial>,
+    /// O cofre recusou a leitura nesta execucao (indisponivel, sem permissao,
+    /// backend fora do alcance deste processo/sessao) (#2087, S04-p).
+    ///
+    /// Nao e prova de perda: o valor pode continuar la, ilegivel para esta
+    /// execucao. Existe porque [`Self::credencial_provedor`] `None` sozinho
+    /// significa "nao observado" — tratar a recusa como ausencia de observacao
+    /// faria o checkpoint dizer "pronto" com a conversa impossivel.
+    pub cofre_ilegivel: bool,
 }
 
 /// Diferenca entre o que o checkpoint afirma e o que existe agora.
@@ -431,6 +439,12 @@ pub enum Divergencia {
     /// la —, entao a evidencia continua valendo; a divergencia existe para a
     /// tela oferecer o desbloqueio guiado em vez de recadastrar a chave.
     CredencialBloqueada,
+    /// O cofre recusou a leitura (indisponivel ou sem permissao) e por isso o
+    /// estado da credencial nao pode ser conferido (#2087, S04-p). Nao reabre
+    /// a evidencia: recusa nao prova perda, e recadastrar a chave destruiria
+    /// um valor que talvez esteja intacto. A tela encaminha para o fluxo de
+    /// permissao/desbloqueio e o checkpoint deixa de ser lido como "pronto".
+    CofreIlegivel,
 }
 
 /// Por que a heranca da instalacao anterior foi recusada (#2085, S02).
@@ -591,19 +605,25 @@ impl Setup {
         // Cofre trancado nao prova perda: o valor continua la e o desbloqueio
         // guiado resolve, entao a evidencia fica e so a divergencia e relatada.
         if self.estado(Etapa::Inteligencia) != EstadoEtapa::NaoIniciado {
-            match obs.credencial_provedor {
-                Some(EstadoCredencial::Bloqueado) => {
+            match (obs.credencial_provedor, obs.cofre_ilegivel) {
+                (Some(EstadoCredencial::Bloqueado), _) => {
                     divergencias.push(Divergencia::CredencialBloqueada);
                 }
-                Some(
-                    estado @ (EstadoCredencial::Ausente
-                    | EstadoCredencial::NaoConfigurado
-                    | EstadoCredencial::Expirado),
+                (
+                    Some(
+                        estado @ (EstadoCredencial::Ausente
+                        | EstadoCredencial::NaoConfigurado
+                        | EstadoCredencial::Expirado),
+                    ),
+                    _,
                 ) => {
                     divergencias.push(Divergencia::CredencialPerdida { estado });
                     self.reabrir(Etapa::Inteligencia);
                 }
-                Some(EstadoCredencial::Configurado) | None => {}
+                // Recusa de leitura nao e ausencia de observacao: sem este
+                // braco o preparo ficaria em silencio e a tela diria "pronto".
+                (None, true) => divergencias.push(Divergencia::CofreIlegivel),
+                (Some(EstadoCredencial::Configurado), _) | (None, false) => {}
             }
         }
         divergencias

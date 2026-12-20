@@ -227,15 +227,29 @@ pub fn observacao_do_disco(
     escolhas: &Escolhas,
     dir: &Path,
     versao_gateway: Option<String>,
-    credencial_provedor: Option<credenciais::EstadoCredencial>,
+    credencial: CredencialObservada,
 ) -> Observacao {
     Observacao {
         versao_programa: versao_gateway,
         destino_presente: escolhas.destino.programa.is_dir(),
         config_presente: escolhas.destino.dados.join("config.yml").is_file(),
         gateway_rodando: crate::gateway::algum_rodando(dir),
-        credencial_provedor,
+        credencial_provedor: credencial.estado,
+        cofre_ilegivel: credencial.ilegivel,
     }
+}
+
+/// Resultado da leitura da credencial do provedor na casca (#2087, S04-p).
+///
+/// `estado` `None` quando nao ha o que observar (Cloud, modelo local, navegador
+/// oficial) ou quando a leitura foi recusada; `ilegivel` separa os dois casos,
+/// porque o core trata recusa como divergencia e ausencia como silencio.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CredencialObservada {
+    /// Estado do cofre, sem o valor.
+    pub estado: Option<credenciais::EstadoCredencial>,
+    /// O cofre recusou a leitura (indisponivel, sem permissao).
+    pub ilegivel: bool,
 }
 
 /// Estado da credencial do provedor escolhido, lido do cofre do alvo **sem o
@@ -243,11 +257,25 @@ pub fn observacao_do_disco(
 ///
 /// Quem decide se há credencial a conferir é o core
 /// ([`setup::alvo_da_credencial_do_provedor`]): Cloud, local e navegador
-/// oficial não têm chave nesse alvo e ficam `None`. `None` também quando a
-/// leitura do cofre falha: ausência de observação não é evidência de perda.
-fn credencial_do_provedor(escolhas: &Escolhas) -> Option<credenciais::EstadoCredencial> {
-    let alvo = setup::alvo_da_credencial_do_provedor(&escolhas.backend)?;
-    com_cofre_do_alvo(|alvo_cofre| credenciais::observar(alvo_cofre.cofre(), &alvo, false).ok())
+/// oficial não têm chave nesse alvo e ficam sem observação.
+fn credencial_do_provedor(escolhas: &Escolhas) -> CredencialObservada {
+    let Some(alvo) = setup::alvo_da_credencial_do_provedor(&escolhas.backend) else {
+        return CredencialObservada::default();
+    };
+    com_cofre_do_alvo(|alvo_cofre| {
+        match credenciais::observar(alvo_cofre.cofre(), &alvo, false) {
+            Ok(estado) => CredencialObservada {
+                estado: Some(estado),
+                ilegivel: false,
+            },
+            // Recusa do cofre nao e "nao observado": a tela precisa saber que
+            // a credencial existe mas nao pode ser lida agora.
+            Err(_) => CredencialObservada {
+                estado: None,
+                ilegivel: true,
+            },
+        }
+    })
 }
 
 /// Prepara a jornada de atualizacao: le escolhas e checkpoint, herda o que a
