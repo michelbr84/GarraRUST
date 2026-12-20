@@ -16,6 +16,10 @@
 //!
 //! - arquivo ausente ou nenhuma chave legada: [`ResultadoInicio::SemLegado`],
 //!   nada escrito;
+//! - `config.yml` de OUTRA instalacao (gateway de fora rodando na mesma pasta,
+//!   #1824): [`ResultadoInicio::ConfigAlheia`], sem ler chave, sem gravar no
+//!   cofre e sem reescrever o arquivo — migrar o arquivo dele quebraria a
+//!   instalacao dele (#2087, S04-ad);
 //! - qualquer recusa (ambiguidade, formato, cofre bloqueado, gravacao) aborta
 //!   sem tocar no arquivo: ele continua byte a byte o original;
 //! - sucesso so depois da conferencia do arquivo relido.
@@ -50,13 +54,27 @@ pub enum ResultadoInicio {
     SemLegado,
     /// As chaves estao no cofre e o `config.yml` foi reescrito e conferido.
     Migrado(ResumoInicio),
+    /// O `config.yml` da pasta e de OUTRA instalacao (gateway de fora, #1824).
+    /// Nada foi lido, gravado ou reescrito: o arquivo e do outro Garra.
+    ConfigAlheia { versao: String },
 }
 
 /// Migra todas as chaves de provedor do `config.yml` legado numa so passada.
+///
+/// `externo` e a versao do gateway de OUTRA instalacao que ja roda nesta pasta
+/// (`gateway::externo_efetivo` na casca; `config_alheia::externo_efetivo` no
+/// core). Com ela presente, o arquivo e de outra instalacao e a passada
+/// recusa antes de ler chave nenhuma.
 pub fn migrar_todos_no_inicio(
     caminho: &Path,
     cofre: &mut dyn Cofre,
+    externo: Option<&str>,
 ) -> Result<ResultadoInicio, ErroMigracaoArquivo> {
+    if let Some(versao) = externo {
+        return Ok(ResultadoInicio::ConfigAlheia {
+            versao: versao.to_string(),
+        });
+    }
     let bytes = match fs::read(caminho) {
         Ok(bytes) => bytes,
         Err(erro) if erro.kind() == ErrorKind::NotFound => return Ok(ResultadoInicio::SemLegado),

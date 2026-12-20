@@ -627,6 +627,9 @@ pub enum ErroAssociacao {
     /// Códigos errados demais: é preciso gerar outro código.
     #[error("tentativas de associacao esgotadas")]
     Esgotado,
+    /// A pessoa encerrou a espera antes do `/start`; terminal como os demais.
+    #[error("pareamento cancelado")]
+    Cancelado,
 }
 
 /// Associação verificada do dono a um bot já validado pelo `getMe`.

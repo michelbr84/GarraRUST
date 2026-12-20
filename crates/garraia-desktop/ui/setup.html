@@ -414,6 +414,30 @@
       </div>
     </div>
 
+    <button class="btn-primario" id="btn-canais-telegram-parear"
+            data-testid="btn-canais-telegram-parear" data-i18n="btn_telegram_parear">
+      Parear no Telegram
+    </button>
+
+    <button class="btn-primario hidden" id="btn-canais-telegram-cancelar"
+            data-testid="btn-canais-telegram-cancelar" data-i18n="btn_telegram_cancelar">
+      Cancelar pareamento
+    </button>
+
+    <div class="cards hidden" id="canais-telegram-pareamento"
+         data-testid="canais-telegram-pareamento">
+      <div class="card">
+        <span class="rotulo" data-i18n="telegram_pareamento_titulo">Pareamento do bot</span>
+        <a class="telegram-link" id="canais-telegram-link" data-testid="canais-telegram-link"
+           href="#" target="_blank" rel="noreferrer"></a>
+        <span class="detalhe" id="canais-telegram-prazo" data-testid="canais-telegram-prazo"></span>
+        <span class="detalhe" id="canais-telegram-pareamento-estado"
+              data-testid="canais-telegram-pareamento-estado" aria-live="polite"></span>
+        <div class="erro hidden" id="canais-telegram-pareamento-erro"
+             data-testid="canais-telegram-pareamento-erro" role="alert"></div>
+      </div>
+    </div>
+
     <h2 data-i18n="wa_titulo">WhatsApp</h2>
     <p data-i18n="wa_intro">
       O WhatsApp pareia por um QR que aparece aqui dentro — nada de instalar
