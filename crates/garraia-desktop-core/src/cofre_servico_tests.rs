@@ -825,7 +825,7 @@ fn fabrica_do_alvo_com_barramento_sem_chaveiro_entrega_alternativa() {
         "valor-proprio"
     );
 
-    let vista = alvo_cofre.desbloquear_grafico(0);
+    let vista = alvo_cofre.desbloquear_grafico(&crate::instalacao::nuvem_persistencia::alvo(), 0);
     assert!(
         vista.vista.alternativa,
         "a tela pede senha do cofre proprio"
@@ -845,7 +845,9 @@ fn fabrica_do_alvo_nao_troca_chaveiro_trancado_pela_alternativa() {
     assert_eq!(alvo_cofre.origem(), OrigemCofre::Servico);
     assert_eq!(alvo_cofre.cofre().estado(), EstadoCofre::Bloqueado);
     assert_eq!(
-        alvo_cofre.desbloquear_grafico(0).resultado,
+        alvo_cofre
+            .desbloquear_grafico(&crate::instalacao::nuvem_persistencia::alvo(), 0)
+            .resultado,
         ResultadoDesbloqueio::Desbloqueado,
         "o caminho continua sendo o dialogo do SO, nao a senha do cofre proprio"
     );
