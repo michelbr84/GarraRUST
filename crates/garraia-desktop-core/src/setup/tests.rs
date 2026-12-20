@@ -1743,6 +1743,18 @@ fn modo_de_inicio_sai_da_fatia_de_cgroup_sem_adivinhar() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn minuto_do_boot_arredonda_e_nao_estoura_com_relogio_ajustado() {
+    // 2h05m de uptime -> instante do boot em minutos inteiros.
+    assert_eq!(minuto_do_boot(10_000.0, 2_500.0), 125);
+    // Meio minuto arredonda para cima: dois boots do mesmo minuto nao podem
+    // colidir por truncamento.
+    assert_eq!(minuto_do_boot(1_000.0, 969.0), 1);
+    // Uptime maior que o relogio (ajuste de NTP) vira 0, nunca underflow.
+    assert_eq!(minuto_do_boot(5.0, 9_999.0), 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn identidade_do_boot_e_estavel_e_nao_carrega_segredo() {
     // Duas leituras na mesma execucao descrevem o mesmo boot; o valor e um
     // rotulo curto, nunca caminho ou segredo.

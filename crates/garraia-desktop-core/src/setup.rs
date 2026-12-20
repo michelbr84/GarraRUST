@@ -571,6 +571,11 @@ pub fn modo_de_inicio() -> Option<ModoInicio> {
 
 /// Instante do boot arredondado ao minuto, a partir de `agora - uptime` em
 /// segundos. Negativo (relogio ajustado) vira 0 em vez de estourar.
+///
+/// So o caminho Linux (`/proc/uptime`) usa esta conta; sem o gate o
+/// compilador de Windows/macOS a via como codigo morto e o CI (`-D warnings`)
+/// recusava a crate.
+#[cfg(target_os = "linux")]
 fn minuto_do_boot(agora: f64, uptime: f64) -> u64 {
     let segundos = (agora - uptime).max(0.0);
     (segundos / 60.0).round() as u64
