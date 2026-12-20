@@ -740,7 +740,8 @@ fn alvo_do_servico_pede_o_dialogo_do_so_e_reavalia() {
         "nao-usado.bin",
     );
 
-    let resposta = alvo_cofre.desbloquear_grafico(0);
+    let resposta =
+        alvo_cofre.desbloquear_grafico(&crate::instalacao::nuvem_persistencia::alvo(), 0);
 
     assert_eq!(
         resposta.resultado,
@@ -764,7 +765,8 @@ fn alvo_do_servico_que_nao_destranca_nao_promete_acesso() {
         "nao-usado.bin",
     );
 
-    let resposta = alvo_cofre.desbloquear_grafico(0);
+    let resposta =
+        alvo_cofre.desbloquear_grafico(&crate::instalacao::nuvem_persistencia::alvo(), 0);
 
     assert_eq!(resposta.resultado, ResultadoDesbloqueio::NaoConcluido);
     assert_eq!(resposta.vista.codigo, "cofre_bloqueado");
@@ -777,7 +779,8 @@ fn alternativa_nao_pede_dialogo_do_so() {
     let dir = tempfile::tempdir().unwrap();
     let alvo_cofre = cofre_do_alvo_com(|| None, dir.path().join("cofre.bin"));
 
-    let resposta = alvo_cofre.desbloquear_grafico(0);
+    let resposta =
+        alvo_cofre.desbloquear_grafico(&crate::instalacao::nuvem_persistencia::alvo(), 0);
 
     assert_eq!(resposta.resultado, ResultadoDesbloqueio::NaoSolicitado);
     assert!(resposta.vista.alternativa, "tela pede senha, nao dialogo");

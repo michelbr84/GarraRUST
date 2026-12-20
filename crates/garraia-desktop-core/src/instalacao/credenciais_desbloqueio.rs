@@ -22,8 +22,8 @@
 use serde::Serialize;
 
 use crate::cofre_servico::{CofreSecretService, Transporte};
-use crate::credenciais::{Cofre, ErroCofre, EstadoCofre};
-use crate::instalacao::credenciais_vista::{Vista, vista_da_sessao};
+use crate::credenciais::{Alvo, Cofre, ErroCofre, EstadoCofre};
+use crate::instalacao::credenciais_vista::{Vista, vista_da_sessao_recuperavel};
 
 /// Pedido de desbloqueio grafico ao SO.
 ///
@@ -81,15 +81,21 @@ pub struct Resposta {
 ///
 /// `agora` e o instante da consulta (mesma unidade da sessao persistida); o
 /// cofre decide primeiro, como em [`vista_da_sessao`].
+///
+/// A vista pos-tentativa usa a variante que **conhece a copia confirmada**
+/// (#2087, S04-aj): depois de destrancar, uma sessao ausente com backup no
+/// mesmo cofre continua oferecendo `restaurar_backup`, e nao "configure de
+/// novo" — a regra nao pode depender de a tela ser reaberta.
 pub fn desbloquear_e_reavaliar(
     cofre: &dyn Cofre,
     pedido: &dyn Desbloqueavel,
+    alvo: &Alvo,
     agora: u64,
 ) -> Resposta {
     if cofre.estado() != EstadoCofre::Bloqueado {
         return Resposta {
             resultado: ResultadoDesbloqueio::NaoSolicitado,
-            vista: vista_da_sessao(cofre, agora),
+            vista: vista_da_sessao_recuperavel(cofre, false, alvo, agora),
         };
     }
 
@@ -106,6 +112,6 @@ pub fn desbloquear_e_reavaliar(
 
     Resposta {
         resultado,
-        vista: vista_da_sessao(cofre, agora),
+        vista: vista_da_sessao_recuperavel(cofre, false, alvo, agora),
     }
 }
