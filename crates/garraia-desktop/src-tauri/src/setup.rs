@@ -30,9 +30,13 @@ use garraia_desktop_core::instalacao::Origem;
 use garraia_desktop_core::instalacao::aplicacao::Acao;
 use garraia_desktop_core::instalacao::artefato;
 use garraia_desktop_core::instalacao::canais;
+use garraia_desktop_core::instalacao::canais_associacao::Persistencia;
+use garraia_desktop_core::instalacao::canais_associacao_sessao::{self, SessaoDePareamento};
 use garraia_desktop_core::instalacao::canais_pareamento;
 use garraia_desktop_core::instalacao::canais_vista::{self, Picker, ResumoDaEtapa};
-use garraia_desktop_core::instalacao::canais_vista::{EstadoDaAssociacao, estado_da_associacao};
+use garraia_desktop_core::instalacao::canais_vista::{
+    EstadoDaAssociacao, GuiaDaAssociacao, estado_da_associacao,
+};
 use garraia_desktop_core::instalacao::credenciais_desbloqueio;
 use garraia_desktop_core::instalacao::credenciais_vista;
 use garraia_desktop_core::instalacao::destino;
@@ -1431,6 +1435,119 @@ pub fn setup_canais_associacao_estado() -> EstadoDaAssociacao {
 /// Versão testável sem subir o Tauri: recebe o diretório em vez de resolvê-lo.
 pub fn associacao_estado_em(dir: &Path) -> EstadoDaAssociacao {
     estado_da_associacao(dir)
+}
+
+// ── Pareamento do Telegram na casca (#2087, S04-u) ─────────────────────────
+
+/// Sessão de pareamento em andamento neste processo.
+///
+/// Token e código ficam **só aqui**, em memória: nenhum dos dois é gravado em
+/// disco nem volta para a webview (a vista leva o link, que é para abrir, não
+/// para logar). Reiniciar o Setup exige parear de novo — mesma regra do
+/// registro de convites do teste de conversa.
+static PAREAMENTO: std::sync::Mutex<Option<SessaoDePareamento>> = std::sync::Mutex::new(None);
+
+fn com_pareamento<T>(f: impl FnOnce(&mut Option<SessaoDePareamento>) -> T) -> T {
+    let mut guard = PAREAMENTO.lock().unwrap_or_else(|e| e.into_inner());
+    f(&mut guard)
+}
+
+/// O que a tela recebe depois de um pulso: a vista do contrato mais os códigos
+/// estáveis que decidem o aviso.
+#[derive(Debug, serde::Serialize)]
+pub struct PulsoDaPareamento {
+    pub guia: GuiaDaAssociacao,
+    /// `"nao_aplicavel" | "gravada" | "falhou"`.
+    pub persistencia: &'static str,
+    /// `"rede" | "status" | "formato" | "recusado"` quando o lote não veio.
+    pub falha_de_leitura: Option<&'static str>,
+    /// O código morreu (prazo/tentativas) ou já tem dono: a tela para o pulso.
+    pub terminada: bool,
+}
+
+/// Valida o token pelo `getMe`, abre a espera por um código novo e devolve o
+/// guia (link com o código, prazo e tentativas). Só o guia é entregue.
+fn subir_pareamento(token: &str) -> Result<GuiaDaAssociacao, String> {
+    let bot = canais::verificar_bot(token, &TelegramHttp).map_err(|e| e.to_string())?;
+    // A entropia é da casca; o contrato valida formato e prazo.
+    let codigo = Uuid::new_v4().simple().to_string();
+    let agora = agora_segundos();
+    let sessao = SessaoDePareamento::iniciar(token, bot, &codigo, agora)
+        .map_err(|_| "nao foi possivel preparar o pareamento".to_owned())?;
+    let guia = sessao.guia(agora);
+    com_pareamento(|atual| *atual = Some(sessao));
+    Ok(guia)
+}
+
+/// Uma passada de `getUpdates` na sessão corrente.
+///
+/// Sem sessão é erro de uso da tela, não rede. Código já morto não consulta o
+/// Telegram: devolve a vista terminal para a tela parar o intervalo.
+fn um_pulso() -> Result<PulsoDaPareamento, String> {
+    let dir = dir_do_produto();
+    com_pareamento(|atual| {
+        let sessao = atual
+            .as_mut()
+            .ok_or_else(|| "nao ha pareamento do Telegram em andamento".to_owned())?;
+        let agora = agora_segundos();
+        if sessao.terminada(agora) {
+            // Codigo morto nao precisa mais do token: libera nesta passada,
+            // mesmo que nenhum pulso anterior tenha visto o fim.
+            sessao.encerrar();
+            return Ok(PulsoDaPareamento {
+                guia: sessao.guia(agora),
+                persistencia: canais_associacao_sessao::codigo_de_persistencia(
+                    &Persistencia::NaoAplicavel,
+                ),
+                falha_de_leitura: None,
+                terminada: true,
+            });
+        }
+        let passo = sessao.pulsar(&TelegramHttp, &dir, agora);
+        Ok(PulsoDaPareamento {
+            guia: passo.guia,
+            persistencia: canais_associacao_sessao::codigo_de_persistencia(&passo.persistencia),
+            falha_de_leitura: passo.falha_de_leitura,
+            terminada: sessao.terminada(agora),
+        })
+    })
+}
+
+#[tauri::command]
+pub async fn setup_canais_telegram_parear(token: String) -> Result<GuiaDaAssociacao, String> {
+    let tarefa = tauri::async_runtime::spawn_blocking(move || subir_pareamento(&token));
+    tarefa
+        .await
+        .map_err(|_| "o pareamento do Telegram foi interrompido".to_owned())?
+}
+
+#[tauri::command]
+pub async fn setup_canais_telegram_pulsar() -> Result<PulsoDaPareamento, String> {
+    let tarefa = tauri::async_runtime::spawn_blocking(um_pulso);
+    tarefa
+        .await
+        .map_err(|_| "a consulta do pareamento foi interrompida".to_owned())?
+}
+
+/// Cancela a espera a pedido da pessoa: encerra a sessao, libera o token do
+/// bot e devolve a vista terminal (`motivo = "cancelado"`). Sem sessao e erro
+/// de uso da tela, como o pulso.
+fn cancelar_pareamento() -> Result<GuiaDaAssociacao, String> {
+    com_pareamento(|atual| {
+        let sessao = atual
+            .as_mut()
+            .ok_or_else(|| "nao ha pareamento do Telegram em andamento".to_owned())?;
+        sessao.cancelar();
+        Ok(sessao.guia(agora_segundos()))
+    })
+}
+
+#[tauri::command]
+pub async fn setup_canais_telegram_cancelar() -> Result<GuiaDaAssociacao, String> {
+    let tarefa = tauri::async_runtime::spawn_blocking(cancelar_pareamento);
+    tarefa
+        .await
+        .map_err(|_| "o cancelamento do pareamento foi interrompido".to_owned())?
 }
 
 // ── Teste de conversa (#2092, S09) ──────────────────────────────────────────

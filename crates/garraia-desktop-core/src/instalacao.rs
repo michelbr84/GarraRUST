@@ -501,6 +501,10 @@ mod backup_tests;
 #[cfg(test)]
 mod callback_tests;
 #[cfg(test)]
+mod canais_associacao_sessao_tests;
+#[cfg(test)]
+mod canais_associacao_tests;
+#[cfg(test)]
 mod canais_prova_tests;
 #[cfg(test)]
 mod canais_pulso_tests;
@@ -605,6 +609,8 @@ pub mod atualizacao_backup;
 pub mod backup;
 pub mod callback;
 pub mod canais;
+pub mod canais_associacao;
+pub mod canais_associacao_sessao;
 pub mod canais_pareamento;
 #[cfg(test)]
 mod canais_pareamento_tests;

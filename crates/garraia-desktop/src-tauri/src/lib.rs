@@ -156,6 +156,11 @@ pub fn run() {
             setup::setup_canais_verificar_telegram,
             // #2091 (S28): estado da associacao persistida ao abrir a etapa.
             setup::setup_canais_associacao_estado,
+            // #2087 (S04-u): pareamento do Telegram com pulso proprio.
+            setup::setup_canais_telegram_parear,
+            setup::setup_canais_telegram_pulsar,
+            // #2087 (S04-w): cancelamento da espera do pareamento na tela.
+            setup::setup_canais_telegram_cancelar,
             // #2092 (S09): convite/validacao do teste de conversa real.
             setup::setup_conversa_convidar,
             setup::setup_conversa_validar,

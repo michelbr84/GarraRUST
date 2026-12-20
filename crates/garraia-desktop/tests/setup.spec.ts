@@ -604,6 +604,244 @@ test.describe('#2091 — bot do Telegram verificado na tela', () => {
   });
 });
 
+// ---- Pareamento do Telegram (#2087, S04-v) --------------------------------
+// A tela conduz a sessao que a casca abriu (`setup_canais_telegram_parear` /
+// `setup_canais_telegram_pulsar`). Regras travadas aqui:
+//   1. link, prazo e tentativas vem do core — a tela nao inventa codigo nem
+//      prazo, e o token digitado nunca volta para o texto da pagina;
+//   2. o pulso e ritmo da tela e PARA quando o contrato diz `terminada`:
+//      intervalo vazando chamaria o Telegram para sempre;
+//   3. `associado` so com `persistencia == "gravada"`; gravacao que falhou e
+//      erro acionavel, nunca sucesso;
+//   4. falha de leitura tem mensagem por codigo e NAO encerra o intervalo — o
+//      cursor nao andou, entao a proxima passada ainda pode associar.
+test.describe('#2087 — pareamento do Telegram na tela', () => {
+  const TOKEN = ['208700000', 'AAFakePairToken_naoEhReal'].join(':');
+  const AGORA = Date.parse('2026-12-19T18:00:00Z') / 1000;
+  const LINK = 'https://t.me/GarraTeste_bot?start=abc123';
+
+  function guiaAguardando(over: Record<string, unknown> = {}) {
+    return {
+      estado: 'aguardando',
+      link: LINK,
+      expira_em: AGORA + 600,
+      tentativas_restantes: 3,
+      ...over,
+    };
+  }
+
+  function pulso(over: Record<string, unknown> = {}) {
+    return {
+      guia: guiaAguardando(),
+      persistencia: 'nao_aplicavel',
+      falha_de_leitura: null,
+      terminada: false,
+      ...over,
+    };
+  }
+
+  async function comPareamento(page: Page, respostas: Record<string, unknown[]>) {
+    await instalarTauriFalso(page);
+    await page.addInitScript((cfg: unknown) => {
+      (window as unknown as { __cfg: unknown }).__cfg = cfg;
+    }, { porComando: respostas });
+    // Relogio fixo: o prazo exibido e `expira_em - agora`, e o intervalo do
+    // pulso anda por `runFor` em vez de esperar 3 s de verdade.
+    await page.clock.install({ time: new Date('2026-12-19T18:00:00Z') });
+    await page.goto(PAGE_URL);
+    await page.clock.runFor(1);
+  }
+
+  async function invocarPareamento(page: Page) {
+    await page.getByTestId('canais-telegram-token').fill(TOKEN);
+    await page.getByTestId('btn-canais-telegram-parear').click();
+    await page.clock.runFor(1);
+  }
+
+  function invokesDe(page: Page, cmd: string) {
+    return page.evaluate(
+      (alvo: string) =>
+        (
+          window as unknown as { __invokes: Array<{ cmd: string; args: { token?: string } }> }
+        ).__invokes.filter((i) => i.cmd === alvo),
+      cmd,
+    );
+  }
+
+  test('parear envia o token e mostra o link, o prazo e as tentativas do core', async ({
+    page,
+  }) => {
+    await comPareamento(page, {
+      setup_canais_opcoes: [{ opcoes: [{ id: 'chat_local', inicial: true }] }],
+      setup_canais_telegram_parear: [guiaAguardando()],
+    });
+
+    await invocarPareamento(page);
+
+    await expect(page.getByTestId('canais-telegram-pareamento')).toBeVisible();
+    await expect(page.getByTestId('canais-telegram-link')).toHaveAttribute('href', LINK);
+    await expect(page.getByTestId('canais-telegram-link')).toContainText('Abrir conversa do bot');
+    await expect(page.getByTestId('canais-telegram-prazo')).toContainText('10 min');
+    await expect(page.getByTestId('canais-telegram-prazo')).toContainText('3 tentativa');
+    await expect(page.getByTestId('canais-telegram-pareamento-estado')).toContainText('Aguardando');
+    await expect(page.getByTestId('btn-canais-telegram-parear')).toBeEnabled();
+
+    const chamadas = await invokesDe(page, 'setup_canais_telegram_parear');
+    expect(chamadas).toHaveLength(1);
+    expect(chamadas[0].args.token).toBe(TOKEN);
+
+    const corpo = await page.locator('body').innerText();
+    expect(corpo).not.toContain(TOKEN);
+    expect(corpo).not.toContain('AAFakePairToken');
+  });
+
+  test('pulso que associa mostra sucesso e encerra o intervalo', async ({ page }) => {
+    await comPareamento(page, {
+      setup_canais_opcoes: [{ opcoes: [{ id: 'chat_local', inicial: true }] }],
+      setup_canais_telegram_parear: [guiaAguardando()],
+      setup_canais_telegram_pulsar: [
+        pulso(),
+        pulso({ guia: { estado: 'associado' }, persistencia: 'gravada', terminada: true }),
+      ],
+    });
+
+    await invocarPareamento(page);
+    await page.clock.runFor(3000);
+    await expect(page.getByTestId('canais-telegram-pareamento-estado')).toContainText('Aguardando');
+
+    await page.clock.runFor(3000);
+    await expect(page.getByTestId('canais-telegram-pareamento-estado')).toContainText(
+      'associação gravada',
+    );
+    await expect(page.getByTestId('canais-telegram-link')).toBeHidden();
+
+    const pulsos = await invokesDe(page, 'setup_canais_telegram_pulsar');
+    expect(pulsos).toHaveLength(2);
+
+    // Intervalo encerrado: mais tempo nao dispara nova consulta.
+    await page.clock.runFor(9000);
+    expect(await invokesDe(page, 'setup_canais_telegram_pulsar')).toHaveLength(2);
+  });
+
+  test('falha de leitura aparece pelo codigo e o intervalo continua', async ({ page }) => {
+    await comPareamento(page, {
+      setup_canais_opcoes: [{ opcoes: [{ id: 'chat_local', inicial: true }] }],
+      setup_canais_telegram_parear: [guiaAguardando()],
+      setup_canais_telegram_pulsar: [
+        pulso({ falha_de_leitura: 'rede' }),
+        pulso({ guia: { estado: 'associado' }, persistencia: 'gravada', terminada: true }),
+      ],
+    });
+
+    await invocarPareamento(page);
+    await page.clock.runFor(3000);
+
+    await expect(page.getByTestId('canais-telegram-pareamento-erro')).toBeVisible();
+    await expect(page.getByTestId('canais-telegram-pareamento-erro')).toContainText('rede');
+    await expect(page.getByTestId('canais-telegram-pareamento-estado')).toContainText('Aguardando');
+
+    await page.clock.runFor(3000);
+    await expect(page.getByTestId('canais-telegram-pareamento-estado')).toContainText(
+      'associação gravada',
+    );
+    expect(await invokesDe(page, 'setup_canais_telegram_pulsar')).toHaveLength(2);
+  });
+
+  test('persistencia que falhou nunca aparece como associacao', async ({ page }) => {
+    await comPareamento(page, {
+      setup_canais_opcoes: [{ opcoes: [{ id: 'chat_local', inicial: true }] }],
+      setup_canais_telegram_parear: [guiaAguardando()],
+      setup_canais_telegram_pulsar: [
+        pulso({ guia: { estado: 'associado' }, persistencia: 'falhou', terminada: true }),
+      ],
+    });
+
+    await invocarPareamento(page);
+    await page.clock.runFor(3000);
+
+    await expect(page.getByTestId('canais-telegram-pareamento-erro')).toBeVisible();
+    await expect(page.getByTestId('canais-telegram-pareamento-erro')).toContainText(
+      'não foi possível gravar',
+    );
+    const corpo = await page.locator('body').innerText();
+    expect(corpo).not.toContain('associação gravada');
+    expect(corpo).not.toContain('AAFakePairToken');
+  });
+
+  test('codigo encerrado explica o motivo e nao deixa link para tras', async ({ page }) => {
+    await comPareamento(page, {
+      setup_canais_opcoes: [{ opcoes: [{ id: 'chat_local', inicial: true }] }],
+      setup_canais_telegram_parear: [guiaAguardando()],
+      setup_canais_telegram_pulsar: [
+        pulso({
+          guia: { estado: 'encerrada', motivo: 'expirado' },
+          persistencia: 'nao_aplicavel',
+          terminada: true,
+        }),
+      ],
+    });
+
+    await invocarPareamento(page);
+    await page.clock.runFor(3000);
+
+    await expect(page.getByTestId('canais-telegram-pareamento-estado')).toContainText('expirou');
+    await expect(page.getByTestId('canais-telegram-link')).toBeHidden();
+    await page.clock.runFor(9000);
+    expect(await invokesDe(page, 'setup_canais_telegram_pulsar')).toHaveLength(1);
+  });
+
+  test('token vazio pede o token e nao abre pareamento', async ({ page }) => {
+    await comPareamento(page, {
+      setup_canais_opcoes: [{ opcoes: [{ id: 'chat_local', inicial: true }] }],
+    });
+
+    await page.getByTestId('btn-canais-telegram-parear').click();
+    await page.clock.runFor(1);
+
+    await expect(page.getByTestId('canais-telegram-erro')).toBeVisible();
+    await expect(page.getByTestId('canais-telegram-erro')).toContainText('Informe o token');
+    await expect(page.getByTestId('canais-telegram-pareamento')).toBeHidden();
+    expect(await invokesDe(page, 'setup_canais_telegram_parear')).toHaveLength(0);
+  });
+
+  test('token digitado sai do campo depois de abrir a espera', async ({ page }) => {
+    await comPareamento(page, {
+      setup_canais_opcoes: [{ opcoes: [{ id: 'chat_local', inicial: true }] }],
+      setup_canais_telegram_parear: [guiaAguardando()],
+    });
+
+    await invocarPareamento(page);
+
+    await expect(page.getByTestId('canais-telegram-token')).toHaveValue('');
+    const corpo = await page.locator('body').innerText();
+    expect(corpo).not.toContain(TOKEN);
+  });
+
+  test('cancelar encerra a espera, para o pulso e explica o motivo', async ({ page }) => {
+    await comPareamento(page, {
+      setup_canais_opcoes: [{ opcoes: [{ id: 'chat_local', inicial: true }] }],
+      setup_canais_telegram_parear: [guiaAguardando()],
+      setup_canais_telegram_cancelar: [{ estado: 'encerrada', motivo: 'cancelado' }],
+    });
+
+    await invocarPareamento(page);
+    await expect(page.getByTestId('btn-canais-telegram-cancelar')).toBeVisible();
+
+    await page.getByTestId('btn-canais-telegram-cancelar').click();
+    await page.clock.runFor(1);
+
+    expect(await invokesDe(page, 'setup_canais_telegram_cancelar')).toHaveLength(1);
+    await expect(page.getByTestId('canais-telegram-pareamento-estado')).toContainText('cancelado');
+    await expect(page.getByTestId('canais-telegram-link')).toBeHidden();
+    await expect(page.getByTestId('btn-canais-telegram-cancelar')).toBeHidden();
+    await expect(page.getByTestId('canais-telegram-token')).toHaveValue('');
+
+    // Espera encerrada: mais tempo nao dispara consulta ao Telegram.
+    await page.clock.runFor(9000);
+    expect(await invokesDe(page, 'setup_canais_telegram_pulsar')).toHaveLength(0);
+  });
+});
+
 test.describe('#2090 — conexão Cloud na tela', () => {
   async function comVista(page: Page, vista: unknown, delayMs = 0) {
     await instalarTauriFalso(page);
