@@ -373,6 +373,34 @@ pub struct CheckpointSetup {
     /// Versao do programa com que as evidencias de [`Etapa::Preparacao`] foram
     /// coletadas. `None` enquanto nada foi registrado.
     pub versao_programa: Option<String>,
+    /// Identidade do boot do SO em que este checkpoint foi gravado (#2087,
+    /// S04-q). `None` em checkpoints anteriores a este campo ou quando a
+    /// leitura nao estava disponivel — ausencia nao e prova de reinicio.
+    #[serde(default)]
+    pub id_boot: Option<String>,
+    /// Como o processo foi iniciado nesta gravacao: servico do sistema ou
+    /// sessao do usuario (#2087, S04-q). `None` quando nao observado.
+    ///
+    /// Importa porque o cofre do usuario costuma chegar trancado para um
+    /// servico do sistema: a tela precisa encaminhar o desbloqueio em vez de
+    /// recadastrar a chave.
+    #[serde(default)]
+    pub modo_inicio: Option<ModoInicio>,
+}
+
+/// Como o processo do Garra foi iniciado no SO (#2087, S04-q).
+///
+/// Nao e configuracao de inicializacao escolhida pelo usuario: e o fato de
+/// quem subiu este processo — um servico do sistema (sem a sessao grafica do
+/// usuario, onde o chaveiro pode estar trancado) ou a sessao do usuario.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModoInicio {
+    /// Servico do sistema (systemd em `system.slice`, launchd daemon, sessao
+    /// 0 no Windows).
+    ServicoSistema,
+    /// Sessao do usuario (processo iniciado na area de trabalho).
+    SessaoUsuario,
 }
 
 /// O que a casca realmente encontrou no disco e no processo, para reconciliar
@@ -406,6 +434,12 @@ pub struct Observacao {
     /// significa "nao observado" — tratar a recusa como ausencia de observacao
     /// faria o checkpoint dizer "pronto" com a conversa impossivel.
     pub cofre_ilegivel: bool,
+    /// Identidade do boot do SO nesta execucao (#2087, S04-q); `None` quando
+    /// a leitura nao esta disponivel.
+    pub id_boot: Option<String>,
+    /// Como este processo foi iniciado (#2087, S04-q); `None` quando nao
+    /// observado.
+    pub modo_inicio: Option<ModoInicio>,
 }
 
 /// Diferenca entre o que o checkpoint afirma e o que existe agora.
@@ -445,6 +479,15 @@ pub enum Divergencia {
     /// um valor que talvez esteja intacto. A tela encaminha para o fluxo de
     /// permissao/desbloqueio e o checkpoint deixa de ser lido como "pronto".
     CofreIlegivel,
+    /// O SO foi reiniciado desde o checkpoint: a identidade de boot observada
+    /// difere da gravada (#2087, S04-q). Nao reabre etapa alguma — reiniciar o
+    /// computador nao invalida o que foi validado. Existe para a tela explicar
+    /// que a sessao e nova e, no modo servico do sistema, encaminhar o
+    /// desbloqueio do cofre em vez de recadastrar a chave.
+    ReinicioDoSistema {
+        /// Como o Garra foi iniciado nesta execucao, quando observado.
+        modo_inicio: Option<ModoInicio>,
+    },
 }
 
 /// Por que a heranca da instalacao anterior foi recusada (#2085, S02).
@@ -508,6 +551,150 @@ pub fn alvo_da_credencial_do_provedor(backend: &Backend) -> Option<crate::creden
     Some(Alvo::new(nome, CampoCredencial::ProvedorApi))
 }
 
+/// Identidade do boot do SO, para distinguir reinicio do computador de
+/// reinicio do app (#2087, S04-q).
+///
+/// O valor e um rotulo opaco e curto — nunca caminho, usuario ou segredo —
+/// derivado do instante do boot arredondado ao minuto. Arredondar absorve a
+/// variacao da leitura de uptime entre execucoes; o custo e dois boots dentro
+/// do mesmo minuto nao serem distinguidos. Preferimos perder um reinicio a
+/// inventar um que nao houve.
+pub fn identidade_do_boot() -> Option<String> {
+    do_so::id_boot()
+}
+
+/// Como este processo foi iniciado: servico do sistema ou sessao do usuario
+/// (#2087, S04-q). `None` quando o SO nao permite afirmar.
+pub fn modo_de_inicio() -> Option<ModoInicio> {
+    do_so::modo_inicio()
+}
+
+/// Instante do boot arredondado ao minuto, a partir de `agora - uptime` em
+/// segundos. Negativo (relogio ajustado) vira 0 em vez de estourar.
+///
+/// So o caminho Linux (`/proc/uptime`) usa esta conta; sem o gate o
+/// compilador de Windows/macOS a via como codigo morto e o CI (`-D warnings`)
+/// recusava a crate.
+#[cfg(target_os = "linux")]
+fn minuto_do_boot(agora: f64, uptime: f64) -> u64 {
+    let segundos = (agora - uptime).max(0.0);
+    (segundos / 60.0).round() as u64
+}
+
+/// Fatia de cgroup do systemd (Linux) que diz quem subiu o processo.
+///
+/// Servico do sistema roda em `system.slice`; sessao do usuario, em
+/// `user.slice`. Qualquer outra forma e `None`: nao adivinhar.
+pub fn modo_de_inicio_de_cgroup(cgroup: &str) -> Option<ModoInicio> {
+    if cgroup.contains("/system.slice/") || cgroup.ends_with("/system.slice") {
+        Some(ModoInicio::ServicoSistema)
+    } else if cgroup.contains("/user.slice/") || cgroup.ends_with("/user.slice") {
+        Some(ModoInicio::SessaoUsuario)
+    } else {
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod do_so {
+    use super::{ModoInicio, minuto_do_boot, modo_de_inicio_de_cgroup};
+
+    pub(super) fn id_boot() -> Option<String> {
+        let texto = std::fs::read_to_string("/proc/uptime").ok()?;
+        let uptime: f64 = texto.split_whitespace().next()?.parse().ok()?;
+        let agora = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs_f64();
+        Some(format!("unixboot:{}", minuto_do_boot(agora, uptime)))
+    }
+
+    pub(super) fn modo_inicio() -> Option<ModoInicio> {
+        let cgroup = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+        modo_de_inicio_de_cgroup(&cgroup)
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod do_so {
+    use super::ModoInicio;
+    use std::process::Command;
+
+    pub(super) fn id_boot() -> Option<String> {
+        let saida = Command::new("sysctl")
+            .args(["-n", "kern.boottime"])
+            .output()
+            .ok()?;
+        let texto = String::from_utf8(saida.stdout).ok()?;
+        // Formato: `{ sec = 1766000000, usec = 123456 } ...`
+        let depois = texto.split("sec = ").nth(1)?;
+        let segundos: u64 = depois
+            .split(|c: char| !c.is_ascii_digit())
+            .next()?
+            .parse()
+            .ok()?;
+        Some(format!("macboot:{}", segundos / 60))
+    }
+
+    pub(super) fn modo_inicio() -> Option<ModoInicio> {
+        let saida = Command::new("launchctl").arg("managername").output().ok()?;
+        match String::from_utf8(saida.stdout).ok()?.trim() {
+            // `Aqua` e a sessao grafica do usuario; `System` e o dominio de
+            // daemons (sem chaveiro do usuario).
+            "Aqua" => Some(ModoInicio::SessaoUsuario),
+            "System" => Some(ModoInicio::ServicoSistema),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod do_so {
+    use super::ModoInicio;
+    use std::process::Command;
+
+    pub(super) fn id_boot() -> Option<String> {
+        let saida = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('yyyyMMddHHmm')",
+            ])
+            .output()
+            .ok()?;
+        let texto = String::from_utf8(saida.stdout).ok()?;
+        let texto = texto.trim();
+        if texto.is_empty() || !texto.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        Some(format!("winboot:{texto}"))
+    }
+
+    pub(super) fn modo_inicio() -> Option<ModoInicio> {
+        // Sessao 0 e isolada dos servicos interativos: `SESSIONNAME=Services`
+        // marca o processo de servico. Outro valor e sessao de usuario.
+        match std::env::var("SESSIONNAME").ok().as_deref() {
+            Some("Services") => Some(ModoInicio::ServicoSistema),
+            Some(_) => Some(ModoInicio::SessaoUsuario),
+            None => None,
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+mod do_so {
+    use super::ModoInicio;
+
+    pub(super) fn id_boot() -> Option<String> {
+        None
+    }
+
+    pub(super) fn modo_inicio() -> Option<ModoInicio> {
+        None
+    }
+}
+
 /// A maquina de estados do Setup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Setup {
@@ -515,6 +702,8 @@ pub struct Setup {
     etapas: BTreeMap<Etapa, EstadoEtapa>,
     concluido: bool,
     versao_programa: Option<String>,
+    id_boot: Option<String>,
+    modo_inicio: Option<ModoInicio>,
 }
 
 impl Setup {
@@ -528,6 +717,8 @@ impl Setup {
                 .collect(),
             concluido: false,
             versao_programa: None,
+            id_boot: None,
+            modo_inicio: None,
         }
     }
 
@@ -571,9 +762,25 @@ impl Setup {
         }
     }
 
+    /// Registra como esta execucao comecou (#2087, S04-q) sem reabrir etapa
+    /// alguma nem derrubar o aceite: reiniciar o app ou o computador nao
+    /// invalida o que foi validado.
+    ///
+    /// Observacao sem identidade nao apaga a que ja foi registrada — leitura
+    /// indisponivel nao e prova de que o boot mudou.
+    pub fn registrar_inicio(&mut self, id_boot: Option<String>, modo_inicio: Option<ModoInicio>) {
+        if let Some(id) = id_boot {
+            self.id_boot = Some(id);
+        }
+        if modo_inicio.is_some() {
+            self.modo_inicio = modo_inicio;
+        }
+    }
+
     /// Confere o checkpoint contra o que existe agora e reabre so as etapas
     /// cuja evidencia nao vale mais. Devolve as divergencias encontradas, em
-    /// ordem fixa (versao, destino, configuracao, processo, credencial).
+    /// ordem fixa (versao, destino, configuracao, processo, reinicio do SO,
+    /// credencial).
     ///
     /// Divergencia so e relatada quando ha evidencia a perder: instalacao
     /// nova (tudo nao iniciado) com destino ausente e o esperado.
@@ -600,6 +807,16 @@ impl Setup {
         }
         if obs.gateway_rodando {
             divergencias.push(Divergencia::ProcessoEmExecucao);
+        }
+        // Reinicio do SO: so ha afirmacao quando os dois lados tem identidade.
+        // Checkpoint anterior ao campo ou leitura indisponivel ficam em
+        // silencio — nunca inventar reinicio a partir de ausencia.
+        if let (Some(gravado), Some(agora)) = (self.id_boot.as_deref(), obs.id_boot.as_deref())
+            && gravado != agora
+        {
+            divergencias.push(Divergencia::ReinicioDoSistema {
+                modo_inicio: obs.modo_inicio,
+            });
         }
         // A credencial do provedor so e conferida quando ha evidencia a perder.
         // Cofre trancado nao prova perda: o valor continua la e o desbloqueio
@@ -928,6 +1145,8 @@ impl Setup {
             etapas: self.etapas.clone(),
             concluido: self.concluido,
             versao_programa: self.versao_programa.clone(),
+            id_boot: self.id_boot.clone(),
+            modo_inicio: self.modo_inicio,
         }
     }
 
@@ -973,6 +1192,8 @@ impl Setup {
         }
         setup.concluido = cp.concluido && setup.estado_global() == EstadoGlobal::Pronto;
         setup.versao_programa = cp.versao_programa;
+        setup.id_boot = cp.id_boot;
+        setup.modo_inicio = cp.modo_inicio;
         Ok(setup)
     }
 
@@ -1086,6 +1307,9 @@ pub fn preparar_atualizacao(
     if let Some(versao) = obs.versao_programa.as_deref() {
         setup.registrar_versao(versao);
     }
+    // A identidade desta execucao vai para o checkpoint depois da
+    // reconciliacao: comparar antes e o que torna o reinicio detectavel.
+    setup.registrar_inicio(obs.id_boot.clone(), obs.modo_inicio);
     Ok(PreparoAtualizacao {
         setup,
         herdadas,

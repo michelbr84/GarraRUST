@@ -486,6 +486,8 @@
         return t('cred_senha_arquivo_ilegivel');
       case 'nao_se_aplica':
         return t('cred_senha_nao_se_aplica');
+      case 'diretorio_invalido':
+        return t('cred_senha_diretorio_invalido');
       case 'senha_invalida':
         return t('cred_senha_invalida');
       default:
@@ -1033,6 +1035,11 @@
     }
     if (tipo === 'cofre_ilegivel') {
       return t('div_cofre_ilegivel');
+    }
+    if (tipo === 'reinicio_do_sistema') {
+      const modo =
+        d.modo_inicio === 'servico_sistema' ? t('div_reinicio_servico') : '';
+      return t('div_reinicio', { modo });
     }
     return t('div_outro', { tipo: String(tipo) });
   }

@@ -112,6 +112,8 @@
     div_credencial_perdida: 'A credencial do provedor não está mais no cofre (estado: {estado}). Configure de novo.',
     div_credencial_bloqueada: 'O cofre está trancado: desbloqueie para usar a credencial guardada de novo.',
     div_cofre_ilegivel: 'O cofre recusou a leitura da credencial: verifique as permissões do chaveiro e tente de novo.',
+    div_reinicio: 'O computador foi reiniciado desde a última etapa.{modo} A credencial continua no cofre; se estiver trancado, desbloqueie para usá-la.',
+    div_reinicio_servico: ' O Garra subiu como serviço do sistema: o cofre do usuário pode chegar trancado.',
     div_outro: 'Mudança não reconhecida: {tipo}',
 
     dl_titulo: 'Baixar e instalar',
@@ -320,6 +322,8 @@
       'O sistema não concluiu o desbloqueio: o cofre segue trancado. Tente de novo ou abra o chaveiro do sistema.',
     erro_credenciais_desbloqueio: 'Não foi possível desbloquear o cofre: {msg}.',
     cred_senha_incorreta: 'Senha incorreta. O cofre continua trancado e intacto.',
+    cred_senha_diretorio_invalido:
+      'O diretório do cofre não pôde ser restrito ao dono. Nada foi alterado.',
     cred_senha_arquivo_ilegivel: 'O arquivo do cofre não pôde ser lido. Nada foi alterado.',
     cred_senha_nao_se_aplica: 'Este sistema usa o chaveiro do SO; a senha do cofre próprio não se aplica.',
     cred_senha_invalida: 'A senha precisa ser texto.',
@@ -455,6 +459,8 @@
     div_credencial_perdida: 'The provider credential is no longer in the vault (state: {estado}). Configure it again.',
     div_credencial_bloqueada: 'The vault is locked: unlock it to use the stored credential again.',
     div_cofre_ilegivel: 'The vault refused to read the credential: check the keyring permissions and try again.',
+    div_reinicio: 'The computer has restarted since the last step.{modo} The credential is still in the vault; if it is locked, unlock it to keep going.',
+    div_reinicio_servico: ' Garra started as a system service: the user vault may come up locked.',
     div_outro: 'Unrecognized change: {tipo}',
 
     dl_titulo: 'Download and install',
@@ -663,6 +669,8 @@
       'The system did not complete the unlock: the vault is still locked. Try again or open the system keychain.',
     erro_credenciais_desbloqueio: 'Could not unlock the vault: {msg}.',
     cred_senha_incorreta: 'Wrong passphrase. The vault stays locked and intact.',
+    cred_senha_diretorio_invalido:
+      'The vault directory could not be restricted to its owner. Nothing was changed.',
     cred_senha_arquivo_ilegivel: 'The vault file could not be read. Nothing was changed.',
     cred_senha_nao_se_aplica: 'This system uses the OS keyring; the own-vault passphrase does not apply.',
     cred_senha_invalida: 'The passphrase must be text.',
@@ -798,6 +806,8 @@
     div_credencial_perdida: 'La credencial del proveedor ya no está en el cofre (estado: {estado}). Configúrala de nuevo.',
     div_credencial_bloqueada: 'El cofre está bloqueado: desbloquéalo para usar la credencial guardada.',
     div_cofre_ilegivel: 'El cofre rechazó la lectura de la credencial: revisa los permisos del llavero e inténtalo de nuevo.',
+    div_reinicio: 'El equipo se reinició desde el último paso.{modo} La credencial sigue en el cofre; si está bloqueado, desbloquéalo para continuar.',
+    div_reinicio_servico: ' Garra arrancó como servicio del sistema: el cofre del usuario puede llegar bloqueado.',
     div_outro: 'Cambio no reconocido: {tipo}',
 
     dl_titulo: 'Descargar e instalar',
@@ -1006,6 +1016,8 @@
       'El sistema no completó el desbloqueo: el cofre sigue cerrado. Inténtalo de nuevo o abre el llavero del sistema.',
     erro_credenciais_desbloqueio: 'No se pudo desbloquear el cofre: {msg}.',
     cred_senha_incorreta: 'Contraseña incorrecta. El cofre sigue bloqueado e intacto.',
+    cred_senha_diretorio_invalido:
+      'No se pudo restringir al dueño el directorio del cofre. No se cambió nada.',
     cred_senha_arquivo_ilegivel: 'No se pudo leer el archivo del cofre. No se cambió nada.',
     cred_senha_nao_se_aplica: 'Este sistema usa el llavero del SO; la contraseña del cofre propio no aplica.',
     cred_senha_invalida: 'La contraseña debe ser texto.',
@@ -1141,6 +1153,8 @@
     div_credencial_perdida: 'La clé du fournisseur n’est plus dans le coffre (état : {estado}). Reconfigurez-la.',
     div_credencial_bloqueada: 'Le coffre est verrouillé : déverrouillez-le pour réutiliser la clé enregistrée.',
     div_cofre_ilegivel: 'Le coffre a refusé la lecture de la clé : vérifiez les permissions du trousseau et réessayez.',
+    div_reinicio: 'L’ordinateur a redémarré depuis la dernière étape.{modo} La clé est toujours dans le coffre ; s’il est verrouillé, déverrouillez-le pour continuer.',
+    div_reinicio_servico: ' Garra a démarré comme service système : le coffre de l’utilisateur peut arriver verrouillé.',
     div_outro: 'Changement non reconnu : {tipo}',
 
     dl_titulo: 'Télécharger et installer',
@@ -1349,6 +1363,8 @@
       'Le système n’a pas terminé le déverrouillage : le coffre reste verrouillé. Réessayez ou ouvrez le trousseau du système.',
     erro_credenciais_desbloqueio: 'Impossible de déverrouiller le coffre : {msg}.',
     cred_senha_incorreta: 'Phrase secrète incorrecte. Le coffre reste verrouillé et intact.',
+    cred_senha_diretorio_invalido:
+      'Le dossier du coffre n’a pas pu être réservé à son propriétaire. Rien n’a été modifié.',
     cred_senha_arquivo_ilegivel: 'Le fichier du coffre n’a pas pu être lu. Rien n’a été modifié.',
     cred_senha_nao_se_aplica: 'Ce système utilise le trousseau du système ; la phrase du coffre propre ne s’applique pas.',
     cred_senha_invalida: 'La phrase secrète doit être du texte.',

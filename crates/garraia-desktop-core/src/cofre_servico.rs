@@ -388,6 +388,9 @@ pub enum DesbloqueioDaAlternativa {
     SenhaIncorreta,
     /// O arquivo existe mas nao e um cofre legivel; nada foi escrito.
     ArquivoIlegivel,
+    /// O diretorio do cofre nao pode ser restrito ao dono; abrir ali
+    /// permitiria que outro usuario local trocasse o arquivo.
+    DiretorioInvalido,
 }
 
 /// Cofre escolhido para o alvo, com a origem explícita.
@@ -448,6 +451,9 @@ impl CofreDoAlvo {
                 cofre.desbloquear(senha).map_err(|erro| match erro {
                     ErroDesbloqueio::SenhaIncorreta => DesbloqueioDaAlternativa::SenhaIncorreta,
                     ErroDesbloqueio::ArquivoIlegivel => DesbloqueioDaAlternativa::ArquivoIlegivel,
+                    ErroDesbloqueio::DiretorioInvalido => {
+                        DesbloqueioDaAlternativa::DiretorioInvalido
+                    }
                 })
             }
         }

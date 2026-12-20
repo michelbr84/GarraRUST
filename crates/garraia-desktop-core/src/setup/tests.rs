@@ -336,7 +336,9 @@ fn checkpoint_so_tem_campos_conhecidos_e_recusa_extra() {
         [
             "concluido",
             "etapas",
+            "id_boot",
             "intencao",
+            "modo_inicio",
             "versao",
             "versao_programa"
         ]
@@ -554,6 +556,8 @@ fn obs_igual() -> Observacao {
         gateway_rodando: false,
         credencial_provedor: None,
         cofre_ilegivel: false,
+        id_boot: None,
+        modo_inicio: None,
     }
 }
 
@@ -687,6 +691,8 @@ fn reconciliar_relata_na_ordem_versao_destino_config_processo() {
         gateway_rodando: true,
         credencial_provedor: None,
         cofre_ilegivel: false,
+        id_boot: None,
+        modo_inicio: None,
     };
     let d = s.reconciliar(&obs);
     // Destino ausente ja cobre config ausente: nao repetir a mesma causa.
@@ -943,6 +949,8 @@ fn obs_instalada() -> Observacao {
         gateway_rodando: false,
         credencial_provedor: None,
         cofre_ilegivel: false,
+        id_boot: None,
+        modo_inicio: None,
     }
 }
 
@@ -1587,4 +1595,176 @@ fn documento_gravado_nasce_legivel_so_pelo_dono() {
         .mode();
     assert_eq!(modo & 0o777, 0o600, "modo {modo:o}");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+// --- Reinicio do SO: identidade de boot x reinicio do app (#2087, S04-q) ---
+
+/// Checkpoint como fica no disco depois de uma execucao concluida, com a
+/// identidade do boot em que foi gravado.
+fn checkpoint_em_boot(id_boot: Option<&str>, modo: Option<ModoInicio>) -> CheckpointSetup {
+    let mut s = concluida();
+    s.registrar_inicio(id_boot.map(str::to_string), modo);
+    s.checkpoint()
+}
+
+#[test]
+fn reinicio_do_so_relata_sem_reabrir_nem_derrubar_o_aceite() {
+    // Reiniciar o computador nao invalida o que foi validado: o cofre e o
+    // destinos continuam la. A divergencia existe para a tela explicar que a
+    // sessao e nova — e, no modo servico do sistema, que o cofre do usuario
+    // pode chegar trancado — em vez de tratar tudo como reinicio do app.
+    let mut s = Setup::retomar(checkpoint_em_boot(
+        Some("unixboot:100"),
+        Some(ModoInicio::SessaoUsuario),
+    ))
+    .unwrap();
+    let antes = s.clone();
+    let mut obs = obs_igual();
+    obs.id_boot = Some("unixboot:200".to_string());
+    obs.modo_inicio = Some(ModoInicio::ServicoSistema);
+    obs.credencial_provedor = Some(EstadoCredencial::Configurado);
+    assert_eq!(
+        s.reconciliar(&obs),
+        vec![Divergencia::ReinicioDoSistema {
+            modo_inicio: Some(ModoInicio::ServicoSistema),
+        }]
+    );
+    assert_eq!(s, antes, "reinicio do SO nao reabre etapa alguma");
+    assert!(s.concluido(), "o aceite anterior continua valendo");
+}
+
+#[test]
+fn boot_igual_nao_e_reinicio_do_so() {
+    // Reinicio do app no mesmo boot: a identidade bate, nada e relatado.
+    let mut s = Setup::retomar(checkpoint_em_boot(Some("unixboot:100"), None)).unwrap();
+    let antes = s.clone();
+    let mut obs = obs_igual();
+    obs.id_boot = Some("unixboot:100".to_string());
+    obs.modo_inicio = Some(ModoInicio::SessaoUsuario);
+    assert!(s.reconciliar(&obs).is_empty());
+    assert_eq!(s, antes);
+}
+
+#[test]
+fn reinicio_sem_prova_nao_e_relatado() {
+    // Sem identidade nos dois lados nao ha prova de reinicio: checkpoint
+    // antigo (campo ausente) ou leitura indisponivel nao viram afirmacao.
+    for (gravado, agora) in [
+        (None, Some("unixboot:200")),
+        (Some("unixboot:100"), None),
+        (None, None),
+    ] {
+        let mut s = Setup::retomar(checkpoint_em_boot(gravado, None)).unwrap();
+        let antes = s.clone();
+        let mut obs = obs_igual();
+        obs.id_boot = agora.map(str::to_string);
+        assert!(
+            s.reconciliar(&obs).is_empty(),
+            "gravado={gravado:?} agora={agora:?}"
+        );
+        assert_eq!(s, antes);
+    }
+}
+
+#[test]
+fn retomada_preserva_identidade_de_boot_e_modo_no_checkpoint() {
+    let cp = checkpoint_em_boot(Some("unixboot:100"), Some(ModoInicio::ServicoSistema));
+    let s = Setup::retomar(cp.clone()).unwrap();
+    assert_eq!(s.checkpoint(), cp);
+    // Checkpoint anterior a S04-q (sem os campos) continua legivel e retoma
+    // sem inventar identidade.
+    let json = serde_json::to_value(cp).unwrap();
+    let mut antigo = json;
+    antigo.as_object_mut().unwrap().remove("id_boot");
+    antigo.as_object_mut().unwrap().remove("modo_inicio");
+    let lido: CheckpointSetup = serde_json::from_value(antigo).unwrap();
+    assert!(lido.id_boot.is_none());
+    assert!(lido.modo_inicio.is_none());
+    assert_eq!(
+        Setup::retomar(lido).unwrap().estado_global(),
+        EstadoGlobal::Pronto
+    );
+}
+
+#[test]
+fn registrar_inicio_nao_mexe_nas_etapas_nem_no_aceite() {
+    let mut s = concluida();
+    let antes = s.checkpoint();
+    s.registrar_inicio(
+        Some("unixboot:100".to_string()),
+        Some(ModoInicio::SessaoUsuario),
+    );
+    let depois = s.checkpoint();
+    // Etapas e aceite intactos: so a identidade de inicio muda.
+    assert_eq!(depois.etapas, antes.etapas);
+    assert_eq!(depois.concluido, antes.concluido);
+    assert_eq!(s.estado_global(), EstadoGlobal::Pronto);
+    assert_eq!(depois.id_boot.as_deref(), Some("unixboot:100"));
+    // Observacao sem identidade nao apaga a que ja foi registrada: leitura
+    // indisponivel nao e prova de que o boot mudou.
+    s.registrar_inicio(None, None);
+    assert_eq!(s.checkpoint().id_boot.as_deref(), Some("unixboot:100"));
+    assert_eq!(s.checkpoint().modo_inicio, Some(ModoInicio::SessaoUsuario));
+}
+
+#[test]
+fn preparar_atualizacao_grava_o_boot_observado_no_checkpoint() {
+    // O proximo preparo tem de carregar a identidade desta execucao; sem
+    // isso o reinicio do SO nunca seria detectavel.
+    let escolhas = escolhas_de_instalacao(Intencao::Atualizar);
+    let obs = Observacao {
+        id_boot: Some("unixboot:300".to_string()),
+        modo_inicio: Some(ModoInicio::SessaoUsuario),
+        credencial_provedor: Some(EstadoCredencial::Configurado),
+        ..obs_igual()
+    };
+    let preparo =
+        preparar_atualizacao(&escolhas, Some(checkpoint_da_instalacao_anterior()), &obs).unwrap();
+    let cp = preparo.setup.checkpoint();
+    assert_eq!(cp.id_boot.as_deref(), Some("unixboot:300"));
+    assert_eq!(cp.modo_inicio, Some(ModoInicio::SessaoUsuario));
+}
+
+#[test]
+fn modo_de_inicio_sai_da_fatia_de_cgroup_sem_adivinhar() {
+    // Servico do sistema (systemd) roda em system.slice; sessao do usuario
+    // em user.slice. Forma desconhecida vira None — nunca um palpite.
+    assert_eq!(
+        modo_de_inicio_de_cgroup("0::/system.slice/garraia.service"),
+        Some(ModoInicio::ServicoSistema)
+    );
+    assert_eq!(
+        modo_de_inicio_de_cgroup("0::/user.slice/user-1000.slice/session-2.scope"),
+        Some(ModoInicio::SessaoUsuario)
+    );
+    assert_eq!(modo_de_inicio_de_cgroup("0::/"), None);
+    assert_eq!(modo_de_inicio_de_cgroup(""), None);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn minuto_do_boot_arredonda_e_nao_estoura_com_relogio_ajustado() {
+    // 2h05m de uptime -> instante do boot em minutos inteiros.
+    assert_eq!(minuto_do_boot(10_000.0, 2_500.0), 125);
+    // Meio minuto arredonda para cima: dois boots do mesmo minuto nao podem
+    // colidir por truncamento.
+    assert_eq!(minuto_do_boot(1_000.0, 969.0), 1);
+    // Uptime maior que o relogio (ajuste de NTP) vira 0, nunca underflow.
+    assert_eq!(minuto_do_boot(5.0, 9_999.0), 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn identidade_do_boot_e_estavel_e_nao_carrega_segredo() {
+    // Duas leituras na mesma execucao descrevem o mesmo boot; o valor e um
+    // rotulo curto, nunca caminho ou segredo.
+    let a = identidade_do_boot().expect("Linux expõe /proc/uptime");
+    let b = identidade_do_boot().expect("Linux expõe /proc/uptime");
+    assert_eq!(a, b);
+    assert!(a.starts_with("unixboot:"), "{a}");
+    assert!(a.len() <= 32, "{a}");
+    assert!(
+        a["unixboot:".len()..].chars().all(|c| c.is_ascii_digit()),
+        "{a}"
+    );
 }
