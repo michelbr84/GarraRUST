@@ -57,6 +57,15 @@ pub enum ErroMigracaoArquivo {
         /// Caminho do `config.yml`.
         caminho: PathBuf,
     },
+    /// A copia de seguranca da credencial recusou: o arquivo legado continua
+    /// intacto, porque a linha antiga ainda e a unica copia confiavel.
+    #[error("copia de seguranca recusada para '{provedor}': {motivo}")]
+    Backup {
+        /// Provedor cuja copia falhou.
+        provedor: String,
+        /// Motivo legivel, sem o valor.
+        motivo: String,
+    },
 }
 
 /// Le `caminho`, migra `llm.<provedor>.api_key` para `cofre` e grava o texto

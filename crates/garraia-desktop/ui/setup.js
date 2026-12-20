@@ -441,6 +441,8 @@
         return t('cred_credencial_nao_configurada');
       case 'credencial_ilegivel':
         return t('cred_credencial_ilegivel');
+      case 'credencial_restauravel':
+        return t('cred_credencial_restauravel');
       default:
         return t('cred_desconhecido');
     }
@@ -477,6 +479,10 @@
     const pedeSenha = v.alternativa === true && codigo === 'cofre_bloqueado';
     mostrar($('credenciais-alternativa'), pedeSenha);
     mostrar($('btn-credenciais-desbloquear'), pedeSenha);
+    // Cópia confirmada (#2087, S04-ab): o core só devolve `restaurar_backup`
+    // quando o cofre está disponível e a cópia foi lida — o botão nunca aparece
+    // como promessa vazia. O rótulo do estado já diz que a cópia existe.
+    mostrar($('btn-credenciais-restaurar'), v.acao_codigo === 'restaurar_backup');
     // Diálogo do chaveiro do SO (#2087, S04-y): o cofre do serviço trancado
     // pede o prompt do sistema. A alternativa própria fica com o campo de
     // senha, e um cofre ausente/sem permissão não tem diálogo a abrir.
@@ -545,6 +551,26 @@
       // sucesso e exceção. Reabrir a tela nunca mostra a senha anterior.
       campo.value = '';
       campo.disabled = false;
+      botao.disabled = false;
+    }
+  }
+
+  async function restaurarCredenciais() {
+    const botao = $('btn-credenciais-restaurar');
+    mostrar($('credenciais-erro'), false);
+    texto($('credenciais-erro'), '');
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const vista = await invoke('setup_credenciais_restaurar');
+      ultimaCredencial = vista || {};
+      pintarCredenciais(ultimaCredencial);
+    } catch (erro) {
+      // O core recusa sem prometer estado: manter a vista atual e o botão na
+      // tela deixa a nova tentativa (ou o desbloqueio) ao alcance do usuário.
+      texto($('credenciais-erro'), t('erro_credenciais_restauracao', { msg: mensagem(erro) }));
+      mostrar($('credenciais-erro'), true);
+    } finally {
       botao.disabled = false;
     }
   }
@@ -2323,6 +2349,7 @@
     $('btn-credenciais-atualizar').addEventListener('click', lerCredenciais);
     $('btn-credenciais-migrar').addEventListener('click', migrarLegado);
     $('btn-credenciais-desbloquear').addEventListener('click', desbloquearCredenciais);
+    $('btn-credenciais-restaurar').addEventListener('click', restaurarCredenciais);
     $('btn-credenciais-desbloquear-so').addEventListener('click', desbloquearNoSistema);
     // Enter no campo de senha é o gesto natural: mesma rotina do botão.
     $('credenciais-senha').addEventListener('keydown', function (evento) {
