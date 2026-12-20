@@ -46,6 +46,13 @@ pub const ACAO_DESBLOQUEAR_COFRE: &str = "desbloquear_cofre";
 /// mas reabrir o app ainda a restauraria do cofre. A tela não pode dizer que o
 /// logout persistiu.
 pub const CODIGO_LOGOUT_NAO_PERSISTIDO: &str = "logout_nao_persistido";
+/// Código da conexão que concluiu mas **não** ficou no cofre (#2090, S105).
+///
+/// A conexão vale nesta sessão — o serviço provou a sessão — mas reabrir o
+/// aplicativo não a encontra. Distinto de `conectada` porque a tela precisa
+/// dizer que o reinício perde a conexão, e distinto de `desconectado` porque
+/// a sessão está viva agora.
+pub const CODIGO_CONECTADA_NAO_PERSISTIDA: &str = "conectada_nao_persistida";
 
 impl Vista {
     /// Converte estado + erro opcional na vista da tela.
@@ -173,6 +180,23 @@ impl Vista {
     /// nunca é conectado, mesmo que o serviço tenha autorizado algo.
     pub fn conectada(&self) -> bool {
         self.estado == Estado::Conectada && self.codigo == "conectada"
+    }
+
+    /// Vista da conexão que concluiu mas não ficou no cofre (#2090, S105).
+    ///
+    /// O estado é [`Estado::Conectada`] — a sessão vale agora. O código diz o
+    /// resto: reabrir o aplicativo não a encontra, e o usuário precisa liberar
+    /// o cofre para que o vínculo sobreviva.
+    pub fn conectada_nao_persistida(estado_cofre: &str) -> Self {
+        Self {
+            estado: Estado::Conectada,
+            codigo: CODIGO_CONECTADA_NAO_PERSISTIDA,
+            mensagem: format!(
+                "O Garra Cloud está conectado neste aplicativo, mas a sessão não pôde ser guardada no cofre (cofre {estado_cofre}). Se o aplicativo for fechado agora, a conexão precisará ser refeita. Libere o cofre e conecte de novo para que o vínculo sobreviva ao reinício."
+            ),
+            acao: Some(ACAO_DESBLOQUEAR_COFRE),
+            contrato_cliente: CONTRATO,
+        }
     }
 
     /// Vista do logout que encerrou a memória mas não apagou a cópia persistida

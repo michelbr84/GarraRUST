@@ -525,6 +525,79 @@ fn logout_com_cofre_bloqueado_limpa_memoria_e_avisa() {
     assert!(!sessao.vista().conectada());
 }
 
+/// Conclusão do vínculo em **um** gesto: prova a sessão e grava no cofre
+/// (#2090, S105).
+///
+/// Antes desta função, a casca só tinha `vincular` (que nunca conecta) e
+/// `gravar_no_cofre` (que não tinha chamador de produção): a conta ficava
+/// `AguardandoConta` para sempre e nada era persistido, então reiniciar o app
+/// perdia o vínculo mesmo com o serviço tendo autorizado.
+#[test]
+fn concluir_e_gravar_persiste_a_sessao_provada() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    let mut sessao = aguardando_conta();
+
+    let vista = sessao.concluir_e_gravar(MODELO, INSTANCIA, &mut cofre);
+
+    assert!(vista.conectada(), "veio {vista:?}");
+    assert_eq!(vista.codigo, "conectada", "persistiu: nada a avisar");
+    assert_eq!(
+        ler(&cofre, AGORA + 10).expect("ler"),
+        EstadoSessao::Ativa(sessao_esperada()),
+        "o cofre tem a sessao provada, pronta para o proximo boot"
+    );
+}
+
+#[test]
+fn concluir_com_modelo_ou_instancia_divergente_nao_conecta_nem_grava() {
+    for (modelo, instancia) in [("outro-modelo", INSTANCIA), (MODELO, "outra-instancia")] {
+        let mut cofre = CofreEmMemoria::disponivel();
+        let mut sessao = aguardando_conta();
+
+        let vista = sessao.concluir_e_gravar(modelo, instancia, &mut cofre);
+
+        assert_eq!(
+            vista.estado,
+            Estado::AguardandoConta,
+            "prova de outra instancia/modelo nao conclui o vinculo"
+        );
+        assert!(
+            cofre.bruto().is_none(),
+            "nada e gravado sem a prova do vinculo"
+        );
+    }
+}
+
+#[test]
+fn concluir_com_cofre_indisponivel_mantem_conexao_e_avisa_que_nao_persistiu() {
+    let mut cofre = CofreEmMemoria::com(EstadoCofre::Bloqueado);
+    let mut sessao = aguardando_conta();
+
+    let vista = sessao.concluir_e_gravar(MODELO, INSTANCIA, &mut cofre);
+
+    // A prova veio do servico: negar a conexao por causa do cofre tiraria do
+    // usuario uma sessao valida. O que nao pode e a tela dizer que sobrevive
+    // ao reinicio.
+    assert_eq!(vista.estado, Estado::Conectada);
+    assert_eq!(
+        sessao.vista().estado,
+        Estado::Conectada,
+        "a memoria segue conectada"
+    );
+    assert_eq!(
+        vista.codigo, "conectada_nao_persistida",
+        "a tela precisa saber que o reinicio perde a conexao"
+    );
+    assert_eq!(vista.acao, Some("desbloquear_cofre"));
+    // Cofre bloqueado não é legível: a prova de que nada foi gravado é o
+    // armazenamento cru do dublê estar vazio, não uma releitura (que falharia
+    // por estado, não por conteúdo).
+    assert!(
+        cofre.bruto().is_none(),
+        "cofre bloqueado nao recebeu a sessao"
+    );
+}
+
 #[test]
 fn logout_e_idempotente() {
     let mut cofre = CofreEmMemoria::disponivel();

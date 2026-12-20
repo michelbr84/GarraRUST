@@ -466,6 +466,46 @@ impl Sessao {
             .map_err(|_| ErroSessao::Recusada("sessao nao renovavel"))
     }
 
+    /// Conclui o vínculo num gesto só: prova a sessão e grava no cofre
+    /// (#2090, S105).
+    ///
+    /// A casca só tinha `vincular` (que nunca conecta) e `gravar_no_cofre`
+    /// (sem chamador de produção): com isso a conta ficava `AguardandoConta`
+    /// para sempre e nada era persistido, então reiniciar o aplicativo perdia
+    /// o vínculo mesmo com o serviço tendo autorizado. Provar sem gravar é o
+    /// mesmo defeito por outro caminho, por isso os dois passos moram aqui,
+    /// juntos e testados.
+    ///
+    /// Cofre indisponível **não** desfaz a conexão: a prova veio do serviço, e
+    /// negá-la por causa do chaveiro tiraria do usuário uma sessão válida. O
+    /// que a vista não pode fazer é dizer que a sessão sobrevive ao reinício —
+    /// ela sai com `conectada_nao_persistida` e a ação de resolver o cofre.
+    /// Na próxima abertura, a restauração continua mandando: sem cópia no
+    /// cofre, a tela volta a "desconectado".
+    pub fn concluir_e_gravar(
+        &mut self,
+        modelo: &str,
+        instancia: &str,
+        cofre: &mut dyn Cofre,
+    ) -> Vista {
+        let vista = self.testar_sessao(modelo, instancia);
+        if vista.estado != Estado::Conectada {
+            return vista;
+        }
+        match self.gravar_no_cofre(cofre) {
+            Ok(()) => vista,
+            Err(erro) => {
+                // Mesmo padrão do logout: o que a mensagem cita é o estado do
+                // cofre, nunca o valor guardado.
+                let estado = match &erro {
+                    ErroSessao::Cofre(ErroCofre::Indisponivel { estado }) => *estado,
+                    _ => cofre.estado(),
+                };
+                Vista::conectada_nao_persistida(&estado.to_string())
+            }
+        }
+    }
+
     /// Logout: encerra a conexão em memória e apaga a sessão do cofre.
     ///
     /// A memória é limpa mesmo quando o cofre recusa a remoção; o erro sobe

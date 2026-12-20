@@ -1288,6 +1288,19 @@ pub fn setup_nuvem_confirmar() -> Result<Vista, Vista> {
     com_sessao(|sessao| sessao.confirmar_pendente())
 }
 
+/// Conclui o vínculo Cloud: prova a sessão e grava no cofre (#2090, S105).
+///
+/// A casca entrega o cofre do alvo e a prova de sessão (modelo/instância que o
+/// serviço respondeu); quem decide que só sessão provada persiste é o core
+/// (`Sessao::concluir_e_gravar`). Sem esta conclusão, a conta ficava
+/// `AguardandoConta` para sempre e reabrir o aplicativo perdia o vínculo.
+#[tauri::command]
+pub fn setup_nuvem_concluir(modelo: String, instancia: String) -> Vista {
+    com_cofre_do_alvo(|alvo| {
+        com_sessao(|sessao| sessao.concluir_e_gravar(&modelo, &instancia, alvo.cofre_mut()))
+    })
+}
+
 #[tauri::command]
 pub fn setup_nuvem_cancelar() -> Vista {
     com_sessao(|sessao| sessao.cancelar())
