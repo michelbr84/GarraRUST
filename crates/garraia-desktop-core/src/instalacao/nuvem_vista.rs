@@ -37,6 +37,10 @@ pub const ACAO_ATUALIZAR: &str = "atualizar_aplicativo";
 pub const ACAO_DESCONECTAR: &str = "desconectar";
 /// Ação exibida quando é a mesma conta em outra instância.
 pub const ACAO_CONFIRMAR_OUTRA_INSTANCIA: &str = "confirmar_outra_instancia";
+/// Ação exibida quando o login já voltou e falta provar a sessão para concluir
+/// o vínculo (#2090, S106). Sem esta ação a tela não tinha gesto nenhum em
+/// `AguardandoConta` e o vínculo parava ali para sempre.
+pub const ACAO_CONCLUIR_CONEXAO: &str = "concluir_conexao";
 /// Ação exibida quando o logout encerrou a memória mas a cópia persistida
 /// continua no cofre e o usuário precisa resolver o cofre (#2087, S04-l).
 pub const ACAO_DESBLOQUEAR_COFRE: &str = "desbloquear_cofre";
@@ -131,7 +135,7 @@ impl Vista {
                 Estado::AguardandoConta => (
                     "aguardando_conta",
                     "Login recebido. Falta confirmar a conta, a instância e o modelo autorizados.".to_string(),
-                    None,
+                    Some(ACAO_CONCLUIR_CONEXAO),
                 ),
                 Estado::Conectada => (
                     "conectada",

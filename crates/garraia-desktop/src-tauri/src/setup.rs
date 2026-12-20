@@ -1288,17 +1288,17 @@ pub fn setup_nuvem_confirmar() -> Result<Vista, Vista> {
     com_sessao(|sessao| sessao.confirmar_pendente())
 }
 
-/// Conclui o vínculo Cloud: prova a sessão e grava no cofre (#2090, S105).
+/// Conclui o vínculo Cloud: prova a sessão e grava no cofre (#2090, S105/S106).
 ///
-/// A casca entrega o cofre do alvo e a prova de sessão (modelo/instância que o
-/// serviço respondeu); quem decide que só sessão provada persiste é o core
-/// (`Sessao::concluir_e_gravar`). Sem esta conclusão, a conta ficava
+/// A casca entrega só o cofre do alvo; a identidade a provar (instância e
+/// modelo) sai da autorização que o serviço devolveu — não de parâmetros da
+/// webview, que não tem esse dado e não pode escolher o que "prova" a sessão.
+/// Quem decide que só sessão provada persiste é o core
+/// (`Sessao::concluir_da_autorizacao`). Sem esta conclusão, a conta ficava
 /// `AguardandoConta` para sempre e reabrir o aplicativo perdia o vínculo.
 #[tauri::command]
-pub fn setup_nuvem_concluir(modelo: String, instancia: String) -> Vista {
-    com_cofre_do_alvo(|alvo| {
-        com_sessao(|sessao| sessao.concluir_e_gravar(&modelo, &instancia, alvo.cofre_mut()))
-    })
+pub fn setup_nuvem_concluir() -> Vista {
+    com_cofre_do_alvo(|alvo| com_sessao(|sessao| sessao.concluir_da_autorizacao(alvo.cofre_mut())))
 }
 
 #[tauri::command]

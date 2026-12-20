@@ -506,6 +506,31 @@ impl Sessao {
         }
     }
 
+    /// Conclui o vínculo usando a identidade que **o serviço** autorizou
+    /// (#2090, S106).
+    ///
+    /// [`Self::concluir_e_gravar`] exige modelo e instância de quem chama. A
+    /// casca não tem esses dados: eles vêm no retorno do navegador, não de um
+    /// formulário da webview. Pedi-los à tela deixaria a tela escolher o que
+    /// "prova" a sessão — e o dado correto não está lá. Aqui instância e
+    /// modelo saem da própria autorização vinculada; sem autorização (ou sem
+    /// modelo autorizado) nada é provado nem gravado.
+    pub fn concluir_da_autorizacao(&mut self, cofre: &mut dyn Cofre) -> Vista {
+        let identidade = {
+            let Some(conexao) = self.atual.as_ref() else {
+                return Vista::de(Estado::Desconectado, None);
+            };
+            let Some(autorizacao) = conexao.autorizacao() else {
+                return Vista::de(conexao.estado(), None);
+            };
+            let Some(modelo) = autorizacao.modelos.first() else {
+                return Vista::de(conexao.estado(), None);
+            };
+            (modelo.clone(), autorizacao.instancia.clone())
+        };
+        self.concluir_e_gravar(&identidade.0, &identidade.1, cofre)
+    }
+
     /// Logout: encerra a conexão em memória e apaga a sessão do cofre.
     ///
     /// A memória é limpa mesmo quando o cofre recusa a remoção; o erro sobe

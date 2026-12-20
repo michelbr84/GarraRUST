@@ -2,7 +2,7 @@
 
 use super::nuvem::{Autorizacao, CONTRATO, ErroNuvem, Estado};
 use super::nuvem_sessao::Sessao;
-use super::nuvem_vista::{ACAO_ATUALIZAR, Vista};
+use super::nuvem_vista::{ACAO_ATUALIZAR, ACAO_CONCLUIR_CONEXAO, Vista};
 
 const BASE: &str = "https://garra.cloud";
 const STATE: &str = "estado-de-teste";
@@ -67,6 +67,21 @@ fn indisponivel_e_incompativel_nao_se_confundem() {
         indisponivel.acao, incompativel.acao,
         "tentar de novo nao resolve contrato velho"
     );
+}
+
+#[test]
+fn aguardando_conta_oferece_acao_de_concluir() {
+    // O login devolve `AguardandoConta`; sem ação, a tela não teria gesto
+    // nenhum para provar a sessão e o vínculo ficaria parado nesse estado
+    // para sempre (#2090, S106).
+    let vista = Vista::de(Estado::AguardandoConta, None);
+    assert_eq!(vista.codigo, "aguardando_conta");
+    assert_eq!(
+        vista.acao,
+        Some(ACAO_CONCLUIR_CONEXAO),
+        "a tela precisa saber qual gesto conclui o vínculo"
+    );
+    assert!(!vista.conectada(), "aguardando conta nao e conectada");
 }
 
 #[test]

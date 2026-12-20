@@ -598,6 +598,43 @@ fn concluir_com_cofre_indisponivel_mantem_conexao_e_avisa_que_nao_persistiu() {
     );
 }
 
+/// Conclusão a partir da autorização que o serviço devolveu (#2090, S106).
+///
+/// A casca não tem a identidade autorizada: ela chega no retorno do navegador,
+/// não num formulário. Um comando que exige `modelo`/`instancia` digitados
+/// pede à webview exatamente o dado que ela não possui — ou pior, deixa a
+/// tela escolher o que "provar". Este gesto lê instância e modelos da própria
+/// autorização vinculada: a prova só pode ser sobre o que o serviço autorizou.
+#[test]
+fn concluir_da_autorizacao_usa_o_que_o_servico_autorizou() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    let mut sessao = aguardando_conta();
+
+    let vista = sessao.concluir_da_autorizacao(&mut cofre);
+
+    assert!(vista.conectada(), "veio {vista:?}");
+    assert_eq!(vista.codigo, "conectada", "persistiu: nada a avisar");
+    assert_eq!(
+        ler(&cofre, AGORA + 10).expect("ler"),
+        EstadoSessao::Ativa(sessao_esperada()),
+        "o cofre tem exatamente a instancia/modelos autorizados"
+    );
+}
+
+#[test]
+fn concluir_da_autorizacao_sem_conexao_nao_conecta_nem_grava() {
+    let mut cofre = CofreEmMemoria::disponivel();
+    let mut sessao = Sessao::nova();
+
+    let vista = sessao.concluir_da_autorizacao(&mut cofre);
+
+    assert_eq!(vista.estado, Estado::Desconectado, "veio {vista:?}");
+    assert!(
+        cofre.bruto().is_none(),
+        "sem autorizacao nao ha o que provar nem gravar"
+    );
+}
+
 #[test]
 fn logout_e_idempotente() {
     let mut cofre = CofreEmMemoria::disponivel();
