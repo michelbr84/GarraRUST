@@ -9,6 +9,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use crate::credenciais::*;
+use crate::setup::ModoInicio;
 
 struct Memoria {
     mapa: BTreeMap<String, String>,
@@ -373,4 +374,94 @@ fn cofre_disponivel_com_credencial_nao_pede_nada() {
         acao_para(EstadoCofre::Disponivel, EstadoCredencial::NaoConfigurado),
         AcaoRecuperacao::Configurar
     );
+}
+
+// --- Modo de inicio: servico do sistema x sessao do usuario (#2087, S04-af) ---
+
+#[test]
+fn servico_do_sistema_nao_pede_dialogo_grafico_no_cofre_trancado() {
+    // Um servico do sistema nao tem a sessao grafica do usuario: o dialogo do
+    // chaveiro nao abre. A acao encaminha o cofre da sessao do usuario em vez
+    // de oferecer um botao que nunca funciona.
+    for credencial in [
+        EstadoCredencial::Bloqueado,
+        EstadoCredencial::Configurado,
+        EstadoCredencial::NaoConfigurado,
+        EstadoCredencial::Expirado,
+        EstadoCredencial::Ausente,
+    ] {
+        assert_eq!(
+            acao_para_modo(
+                EstadoCofre::Bloqueado,
+                credencial,
+                Some(ModoInicio::ServicoSistema),
+            ),
+            AcaoRecuperacao::AbrirSessaoDoUsuario,
+            "credencial {credencial:?}"
+        );
+    }
+}
+
+#[test]
+fn sessao_do_usuario_mantem_o_desbloqueio_grafico() {
+    assert_eq!(
+        acao_para_modo(
+            EstadoCofre::Bloqueado,
+            EstadoCredencial::Bloqueado,
+            Some(ModoInicio::SessaoUsuario),
+        ),
+        AcaoRecuperacao::DesbloquearGrafico
+    );
+}
+
+#[test]
+fn modo_desconhecido_mantem_a_acao_do_contrato() {
+    // Sem prova de servico do sistema nao se inventa um modo: a acao continua a
+    // do contrato, e o desbloqueio que falhar continua falhando fechado (nunca
+    // cai para texto aberto).
+    for estado in [
+        EstadoCofre::Disponivel,
+        EstadoCofre::Bloqueado,
+        EstadoCofre::Ausente,
+        EstadoCofre::SemPermissao,
+    ] {
+        for credencial in [
+            EstadoCredencial::Configurado,
+            EstadoCredencial::NaoConfigurado,
+            EstadoCredencial::Expirado,
+            EstadoCredencial::Bloqueado,
+            EstadoCredencial::Ausente,
+        ] {
+            assert_eq!(
+                acao_para_modo(estado, credencial, None),
+                acao_para(estado, credencial),
+                "estado {estado:?} credencial {credencial:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn modo_de_inicio_nao_muda_acao_com_o_cofre_utilizavel() {
+    // O modo so decide o caminho do desbloqueio: cofre disponivel, ausente ou
+    // sem permissao respondem o mesmo nos dois modos.
+    for estado in [
+        EstadoCofre::Disponivel,
+        EstadoCofre::Ausente,
+        EstadoCofre::SemPermissao,
+    ] {
+        for credencial in [
+            EstadoCredencial::Configurado,
+            EstadoCredencial::NaoConfigurado,
+            EstadoCredencial::Expirado,
+        ] {
+            for modo in [ModoInicio::ServicoSistema, ModoInicio::SessaoUsuario] {
+                assert_eq!(
+                    acao_para_modo(estado, credencial, Some(modo)),
+                    acao_para(estado, credencial),
+                    "estado {estado:?} credencial {credencial:?} modo {modo:?}"
+                );
+            }
+        }
+    }
 }

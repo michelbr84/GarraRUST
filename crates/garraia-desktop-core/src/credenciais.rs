@@ -319,6 +319,15 @@ pub enum AcaoRecuperacao {
     ReconfigurarPermissoes,
     /// Refazer o login do provedor/canal (token vencido).
     Reautenticar,
+    /// Abrir o Garra na sessao do usuario para desbloquear o chaveiro (#2087
+    /// S04-af).
+    ///
+    /// O cofre da credencial pertence a sessao do usuario. Quando este processo
+    /// subiu como servico do sistema nao existe sessao grafica onde o dialogo
+    /// do chaveiro apareca: oferecer `desbloquear grafico` seria um botao que
+    /// nunca abre. A tela encaminha a credencial para a sessao do usuario em
+    /// vez de recadastrar a chave.
+    AbrirSessaoDoUsuario,
 }
 
 impl fmt::Display for AcaoRecuperacao {
@@ -330,6 +339,7 @@ impl fmt::Display for AcaoRecuperacao {
             AcaoRecuperacao::OferecerAlternativaCriptografada => "alternativa criptografada",
             AcaoRecuperacao::ReconfigurarPermissoes => "corrigir permissoes",
             AcaoRecuperacao::Reautenticar => "reautenticar",
+            AcaoRecuperacao::AbrirSessaoDoUsuario => "abrir a sessao do usuario",
         })
     }
 }
@@ -372,4 +382,27 @@ pub fn acao_para(estado_cofre: EstadoCofre, credencial: EstadoCredencial) -> Aca
             | EstadoCredencial::Ausente => AcaoRecuperacao::Configurar,
         },
     }
+}
+
+/// Decide a acao como [`acao_para`], mas levando em conta **quem subiu este
+/// processo** (#2087, S04-af).
+///
+/// A distincao so importa no cofre trancado: na sessao do usuario o dialogo do
+/// chaveiro abre ([`AcaoRecuperacao::DesbloquearGrafico`]); num servico do
+/// sistema nao ha sessao grafica para ele, e a acao passa a ser
+/// [`AcaoRecuperacao::AbrirSessaoDoUsuario`]. Nos demais estados do cofre o
+/// modo nao muda nada — disponivel, ausente e sem permissao respondem o mesmo,
+/// e `None` (modo nao observado) mantem exatamente a acao do contrato: sem
+/// prova de servico do sistema nao se inventa um.
+pub fn acao_para_modo(
+    estado_cofre: EstadoCofre,
+    credencial: EstadoCredencial,
+    modo_inicio: Option<crate::setup::ModoInicio>,
+) -> AcaoRecuperacao {
+    if estado_cofre == EstadoCofre::Bloqueado
+        && modo_inicio == Some(crate::setup::ModoInicio::ServicoSistema)
+    {
+        return AcaoRecuperacao::AbrirSessaoDoUsuario;
+    }
+    acao_para(estado_cofre, credencial)
 }

@@ -64,8 +64,39 @@ impl AcaoRecuperacao {
             }
             AcaoRecuperacao::ReconfigurarPermissoes => "reconfigurar_permissoes",
             AcaoRecuperacao::Reautenticar => "reautenticar",
+            AcaoRecuperacao::AbrirSessaoDoUsuario => "abrir_sessao_do_usuario",
         }
     }
+}
+
+/// Monta a vista da etapa de credenciais considerando **como o processo foi
+/// iniciado** (#2087, S04-af).
+///
+/// Com o cofre trancado e o processo subido como servico do sistema nao ha
+/// sessao grafica onde o dialogo do chaveiro apareca: a tela encaminha a
+/// credencial para a sessao do usuario em vez de oferecer um botao que nunca
+/// abre. Em qualquer outro caso — inclusive modo nao observado — a vista e
+/// exatamente a de [`vista`], para nao inventar um modo que o SO nao afirmou.
+pub fn vista_com_modo(
+    estado_cofre: EstadoCofre,
+    credencial: EstadoCredencial,
+    modo_inicio: Option<crate::setup::ModoInicio>,
+) -> Vista {
+    if estado_cofre == EstadoCofre::Bloqueado
+        && modo_inicio == Some(crate::setup::ModoInicio::ServicoSistema)
+    {
+        let acao = AcaoRecuperacao::AbrirSessaoDoUsuario;
+        return Vista {
+            estado: EstadoCredencial::Bloqueado,
+            codigo: "cofre_da_sessao_do_usuario",
+            mensagem: "O chaveiro desta credencial pertence à sessão do usuário. O Garra está rodando como serviço do sistema e não abre o diálogo do chaveiro: abra o Garra na sessão do usuário para desbloqueá-lo.".to_string(),
+            acao,
+            acao_codigo: acao.codigo(),
+            coletar_valor: false,
+            alternativa: false,
+        };
+    }
+    vista(estado_cofre, credencial)
 }
 
 /// Monta a vista da etapa de credenciais.
