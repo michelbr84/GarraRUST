@@ -364,8 +364,23 @@
   function pintarMigracao(resultado) {
     const r = resultado || {};
     ultimaMigracao = r;
+    // `config_alheia` (#2087, S04-ad): o config.yml da pasta e de OUTRA
+    // instalacao. Nada foi importado e o arquivo dele esta intacto — dizer isso
+    // e o oposto de um aviso de falha, e a tela nao pode prometer importacao.
+    const alheia = r.estado === 'config_alheia';
     const migrado = r.estado === 'migrado';
-    mostrar($('credenciais-migracao'), migrado);
+    mostrar($('credenciais-migracao'), migrado || alheia);
+    if (alheia) {
+      texto(
+        $('credenciais-migracao-valor'),
+        t('cred_migracao_config_alheia', { versao: String(r.versao || '') }),
+      );
+      $('credenciais-migracao-chaves').textContent = '';
+      mostrar($('credenciais-migracao-chaves'), false);
+      mostrar($('credenciais-migracao-detalhe'), false);
+      texto($('credenciais-migracao-detalhe'), '');
+      return;
+    }
     if (!migrado) return;
     const gravados = Array.isArray(r.gravados) ? r.gravados : [];
     texto($('credenciais-migracao-valor'), t('cred_migracao_importadas', { n: gravados.length }));

@@ -1149,6 +1149,9 @@ pub enum MigracaoLegado {
         gravados: Vec<String>,
         ja_presentes: Vec<String>,
     },
+    /// O `config.yml` da pasta e de OUTRA instalacao: nada foi migrado e o
+    /// arquivo dele continua intacto (#2087, S04-ad).
+    ConfigAlheia { versao: String },
 }
 
 impl MigracaoLegado {
@@ -1159,6 +1162,7 @@ impl MigracaoLegado {
                 gravados: resumo.gravados,
                 ja_presentes: resumo.ja_presentes,
             },
+            ResultadoInicio::ConfigAlheia { versao } => MigracaoLegado::ConfigAlheia { versao },
         }
     }
 }
@@ -1178,9 +1182,15 @@ impl MigracaoLegado {
 /// removidas e devolve `SemLegado`.
 #[tauri::command]
 pub fn setup_credenciais_migrar_legado() -> Result<MigracaoLegado, String> {
-    let caminho = dir_do_produto().join("config.yml");
+    let dir = dir_do_produto();
+    let caminho = dir.join("config.yml");
+    // O `config.yml` da pasta padrao pode ser de OUTRA instalacao: um gateway
+    // de fora de pe (#1824) le e grava esse mesmo arquivo. Migrar as chaves
+    // dele para o cofre deste app apagaria a credencial do outro Garra — a
+    // passada recusa antes de tocar em qualquer coisa (#2087, S04-ad).
+    let externo = crate::gateway::externo_efetivo(&dir);
     com_cofre_do_alvo(|alvo| {
-        migrar_todos_no_inicio(&caminho, alvo.cofre_mut())
+        migrar_todos_no_inicio(&caminho, alvo.cofre_mut(), externo.as_deref())
             .map(MigracaoLegado::de)
             .map_err(|e| e.to_string())
     })
