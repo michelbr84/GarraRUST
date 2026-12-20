@@ -60,20 +60,54 @@ pub enum ErroProva {
 /// todo `a` da mensagem por `[REDACTED]`.
 const MIN_CHAVE_REDIGIVEL: usize = 4;
 
-/// Troca a credencial **exata** por `[REDACTED]` no texto que sai do core.
+/// Troca a credencial por `[REDACTED]` no texto que sai do core.
 ///
 /// O `TransporteHttp` e da casca: o cliente HTTP monta o `String` de erro, e
 /// um diagnostico de cliente pode ecoar a URL com a credencial. O padrao
 /// canonico do repo (`garraia_security::redact_secrets`) reconhece formatos
 /// conhecidos; credencial sem formato (`chv-...`, base64 de provedor novo)
 /// escaparia dele. Aqui a comparacao e com o valor que o core tem em maos, o
-/// que cobre qualquer formato — ao custo de nao reconhecer variacoes
-/// (percent-encoding, truncamento) que o transporte tenha criado.
+/// que cobre qualquer formato, **e** com a forma percent-encoded do mesmo
+/// valor — um cliente que monta a URL de diagnostico codifica espaco, `+`,
+/// `/` e afins antes de ecoar o endereco. Variacao truncada pelo transporte
+/// continua fora do alcance (nao ha como reconhecer um prefixo sem redigir
+/// texto legitimo).
 pub(crate) fn redigir_credencial(mensagem: &str, chave: &str) -> String {
-    if chave.len() < MIN_CHAVE_REDIGIVEL || !mensagem.contains(chave) {
+    if chave.len() < MIN_CHAVE_REDIGIVEL {
         return mensagem.to_owned();
     }
-    mensagem.replace(chave, "[REDACTED]")
+    let mut texto = mensagem.replace(chave, REDIGIDO);
+    if let Some(codificada) = percent_encoded(chave) {
+        // Codificadores reais divergem na caixa do par hexadecimal.
+        let minuscula = codificada.to_ascii_lowercase();
+        texto = texto.replace(&codificada, REDIGIDO);
+        texto = texto.replace(&minuscula, REDIGIDO);
+    }
+    texto
+}
+
+/// Texto que substitui a credencial.
+const REDIGIDO: &str = "[REDACTED]";
+
+/// Forma percent-encoded da chave como componente de query (RFC 3986):
+/// caracteres nao reservados ficam como estao, o resto vira `%XX` maiusculo.
+///
+/// Devolve `None` quando a chave nao tem nenhum byte a escapar — codificar
+/// daria o mesmo texto e a segunda passada nao teria o que redigir.
+fn percent_encoded(chave: &str) -> Option<String> {
+    let mut codificada = String::with_capacity(chave.len());
+    let mut mudou = false;
+    for byte in chave.bytes() {
+        let nao_reservado =
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~');
+        if nao_reservado {
+            codificada.push(byte as char);
+        } else {
+            mudou = true;
+            codificada.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    mudou.then_some(codificada)
 }
 
 /// Executa a prova completa do modelo escolhido e, **só no sucesso**, avança a
