@@ -20,14 +20,13 @@
 #     instant ×1 (GAR-627 / health/202605150000),
 #     rustls-pemfile ×1 (health/20260517 axum-server 0.8),
 #     glib RUSTSEC-2024-0429 ×1 (health/20260523 — advisory-not-detected:
-#     cargo deny advisory DB no longer matches glib 0.18.5; retained in
-#     audit.toml. Drop from BOTH files when upstream fix lands).
+#     cargo deny advisory DB no longer matches glib 0.18.5). REMOVIDO tambem do
+#     audit.toml em 2026-12-21 (lock em glib 0.22.11, corrigido em >= 0.20.0).
 #     rand RUSTSEC-2026-0097 ×1 FULLY CLOSED 2026-06-05 (health run 82 /
 #     GAR-789 plan 0262) — rand 0.7.3 gone from Cargo.lock; removed from
 #     audit.toml. deny.toml already clean since 2026-05-23.**
-#   * The 13 unmaintained-only IDs (3 directly named: derivative,
-#     proc-macro-error, proc-macro-error2
-#     + 10× gtk-rs; the 5× unic-* left Cargo.lock 2026-10-30) are intentionally NOT
+#   * Unmaintained-only IDs (os 10× gtk-rs e proc-macro-error sairam em 2026-12-21;
+#     derivative e 5× unic-* antes) are intentionally NOT
 #     mirrored in `audit.toml`. `cargo audit` auto-classifies them as
 #     "allowed warnings" and does NOT require explicit ignore.
 #     Mirroring them here in `deny.toml` is required because `cargo
@@ -70,7 +69,8 @@ ignore = [
     # NOTE: RUSTSEC-2025-0057 (fxhash unmaintained) CLOSED 2026-04-27.
     # Resolution: wasmtime 28.0.1 → 44.0.0 (GAR-454) removed fxhash from
     # Cargo.lock. advisory-not-detected in cargo deny. Removed from deny.toml.
-    "RUSTSEC-2024-0370", # proc-macro-error (transitive, no maintained alt)
+    # NOTE: RUSTSEC-2024-0370 (proc-macro-error) REMOVIDO 2026-12-21: a crate saiu do
+    # Cargo.lock e o ignore virava advisory-not-detected.
     # RUSTSEC-2026-0173: proc-macro-error2 v2.0.1 unmaintained. Author confirmed no
     # longer maintained (GnomedDev/proc-macro-error-2#17). No safe upgrade — both
     # the original (RUSTSEC-2024-0370) and this fork are now abandoned.
@@ -114,24 +114,11 @@ ignore = [
     # advisory-not-detected (cargo deny DB no longer matches rand 0.7.3).
     # Removed from audit.toml 2026-06-05 (health run 82 / GAR-789 plan 0262)
     # — rand 0.7.3 gone from Cargo.lock (phf_generator switched to fastrand).
-    # GAR-513 glib portion remains in audit.toml. Owner: GAR-513, expiry 2026-07-31.
+    # GAR-513 glib portion: removida do audit.toml em 2026-12-21 (glib 0.22.11).
 
-    # --- gtk-rs unmaintained — desktop-only (10 IDs, expires 2026-12-31, renovado 2026-10-30 / #1667) ---
-    # Pulled via tauri-runtime-wry → wry 0.54 → gtk 0.18 → atk/gdk/gtk3-macros
-    # → garraia-desktop. CI excludes garraia-desktop (`--exclude garraia-desktop`)
-    # so runtime risk on Linux server deploys is zero, but `cargo deny` walks
-    # the full lockfile. Upstream gtk-rs GTK3 bindings discontinued; GTK4
-    # migration is a Tauri-side decision. Owner: epic GAR-430.
-    "RUSTSEC-2024-0411", # gdkwayland-sys
-    "RUSTSEC-2024-0412", # gdk
-    "RUSTSEC-2024-0413", # atk
-    "RUSTSEC-2024-0414", # gdkx11-sys
-    "RUSTSEC-2024-0415", # gtk
-    "RUSTSEC-2024-0416", # atk-sys
-    "RUSTSEC-2024-0417", # gdkx11
-    "RUSTSEC-2024-0418", # gdk-sys
-    "RUSTSEC-2024-0419", # gtk3-macros
-    "RUSTSEC-2024-0420", # gtk-sys
+    # NOTE: gtk-rs GTK3 (RUSTSEC-2024-0411 a -0420, 10 IDs) REMOVIDO 2026-12-21: o
+    # RustSec retirou os dez advisories (`withdrawn = "2026-08-14"`), entao os
+    # ignores viravam advisory-not-detected.
 
     # NOTE: unic-* (RUSTSEC-2025-0075/0080/0081/0098/0100) REMOVED 2026-10-30 (#1667):
     # as cinco crates unic-* sairam do Cargo.lock e os ignores viravam

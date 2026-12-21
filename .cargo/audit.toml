@@ -44,7 +44,7 @@
 #     wasmtime-wasi ×1 (GAR-685 / health run 14, PR #472 — lockfile 44.0.2).**
 #   * audit.toml-ONLY residuals (cargo audit matches; cargo deny does NOT —
 #     removed from deny.toml 2026-05-23 to eliminate advisory-not-detected
-#     noise): RUSTSEC-2024-0429 (glib / GAR-513).
+#     noise): nenhum desde 2026-12-21 (RUSTSEC-2024-0429 / glib REMOVIDO).
 #     Closed history: RUSTSEC-2026-0097 (rand 0.7.3) removed from audit.toml
 #     2026-06-05 (health run 82 / GAR-789 plan 0262) — rand 0.7.3 no longer in
 #     Cargo.lock; phf_generator 0.13 switched from rand to fastrand.
@@ -53,7 +53,7 @@
 #     contrary to the prior assumption that they were "auto-classified as allowed
 #     warnings." Six IDs (5 unic-* + proc-macro-error2) already in `deny.toml`
 #     with owners GAR-430/GAR-817 (expiry 2026-07-31) are now mirrored here.
-#   * Remaining unmaintained IDs in `deny.toml` (gtk-rs family, etc.) are NOT
+#   * Remaining unmaintained IDs in `deny.toml` (when any) are NOT
 #     mirrored here because they are not in Cargo.lock for server builds (only
 #     garraia-desktop pulls them, which is excluded from CI). Do not mass-mirror.
 #   * ttf-parser RUSTSEC-2026-0192 ×1 CLOSED 2026-08-29 (deny.toml-only, nunca
@@ -100,29 +100,9 @@ ignore = [
     # per the SYNC NOTE invariant above.
     # Removed: RUSTSEC-2026-0049, RUSTSEC-2026-0098, RUSTSEC-2026-0099, RUSTSEC-2026-0104.
 
-    # =========================================================================
-    # GAR-513 carve-out — unsound warnings (glib only, rand closed)
-    # =========================================================================
-    # GAR-437 (Q7 RUSTSEC triage) was marked Done 2026-04-27. Originally
-    # 3 crates (glib, lru, rand); lru closed 2026-05-12 by GAR-593; rand
-    # closed 2026-06-05 below (GAR-789, plan 0262). 1 crate remains.
-    # Without this ignore, the nightly `cargo audit --no-fetch --deny
-    # unsound` workflow (cargo-audit.yml) fails. Expires: 2026-07-31.
-    #
-    # DIVERGENCE NOTE (2026-05-23 health run 19 / GAR-513): cargo deny shows
-    # advisory-not-detected for glib — its advisory DB no longer matches
-    # glib 0.18.5 version criteria. cargo audit DOES still match it as
-    # `unsound`. Therefore this ID remains here in audit.toml but was
-    # REMOVED from deny.toml 2026-05-23 (where it caused advisory-not-detected
-    # noise). Intentional audit.toml-only residual. Tracked by GAR-513.
-    # Expires: 2026-07-31.
-    #
-    # glib 0.18.5 — `VariantStrIter` unsound Iterator impls. Pulled via
-    # Tauri surface (garraia-desktop), excluded from CI builds. Zero
-    # runtime risk in server deployments. Fix path: gtk-rs GTK4 migration
-    # (Tauri-side decision). Tracked by: GAR-513. Expires: 2026-12-31 (renovado
-    # 2026-10-30, #1667).
-    "RUSTSEC-2024-0429",
+    # NOTE: RUSTSEC-2024-0429 (glib 0.18.5 VariantStrIter unsound, GAR-513) REMOVIDO
+    # 2026-12-21: o Cargo.lock traz glib 0.22.11 e o advisory esta corrigido em
+    # >= 0.20.0. O deny.toml ja nao tinha essa entrada desde 2026-05-23.
 
     # NOTE: RUSTSEC-2026-0253 (lru 0.16.4 — unsound pop() panic safety) CLOSED
     # 2026-09-12 (GAR-896 / issue #812, hoje issue #162 do tracker interno).
