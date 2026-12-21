@@ -1,6 +1,6 @@
 //! O que a tela mostra quando o contrato do serviço não é o nosso (#2090).
 
-use super::nuvem::{Autorizacao, CONTRATO, ErroNuvem, Estado};
+use super::nuvem::{Autorizacao, CONTRATO, ErroNuvem, Estado, VALIDADE_SEGUNDOS};
 use super::nuvem_sessao::Sessao;
 use super::nuvem_vista::{ACAO_ATUALIZAR, ACAO_CONCLUIR_CONEXAO, Vista};
 
@@ -225,6 +225,50 @@ fn cancelar_nao_deixa_conectada() {
     assert_eq!(vista.estado, Estado::Cancelada);
     assert!(!vista.conectada());
     assert_eq!(vista.acao, Some("recomecar"));
+}
+
+#[test]
+fn sessao_conectada_diz_ate_quando_vale_e_renovar_mostra_o_prazo_novo() {
+    // A tela nao tinha como saber se a sessao estava perto de vencer: a vista
+    // nao carregava prazo nenhum e o usuario so descobria o vencimento quando
+    // tudo ja tinha expirado (#2090, S108).
+    let mut sessao = sessao_com_retorno();
+    sessao.vincular(autorizacao(CONTRATO)).expect("vincula");
+    let vista = sessao.testar_sessao("modelo-a", "inst-1");
+
+    assert_eq!(vista.estado, Estado::Conectada);
+    assert_eq!(
+        vista.expira_em,
+        Some(1_000 + VALIDADE_SEGUNDOS),
+        "prazo do pedido iniciado em 1000"
+    );
+
+    let renovada = sessao.renovar(1_100).expect("renova");
+    assert_eq!(renovada.estado, Estado::Conectada);
+    assert_eq!(
+        renovada.expira_em,
+        Some(1_100 + VALIDADE_SEGUNDOS),
+        "renovar devolve o prazo novo na propria vista"
+    );
+}
+
+#[test]
+fn vista_sem_sessao_viva_nao_promete_prazo() {
+    // Prazo so existe para sessao viva: desconectado, expirado e "aguardando
+    // conta" nao tem validade a mostrar, e a tela nao pode inventar uma.
+    assert_eq!(Vista::de(Estado::Desconectado, None).expira_em, None);
+    assert_eq!(
+        Vista::de(Estado::Expirada, None).expira_em,
+        None,
+        "expirada nao tem prazo futuro"
+    );
+
+    let sessao = sessao_com_retorno();
+    assert_eq!(
+        sessao.vista().expira_em,
+        None,
+        "aguardando conta ainda nao e sessao provada"
+    );
 }
 
 #[test]

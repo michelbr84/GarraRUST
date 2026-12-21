@@ -408,7 +408,7 @@ impl Sessao {
             return Err(Vista::de(Estado::Desconectado, None));
         };
         match conexao.renovar(agora) {
-            Ok(()) => Ok(Vista::de(conexao.estado(), None)),
+            Ok(()) => Ok(Vista::de_conexao(conexao)),
             Err(e) => Err(self.erro_de(&e)),
         }
     }
