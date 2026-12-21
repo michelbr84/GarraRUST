@@ -809,7 +809,7 @@ jobs:
           exit 0
 
   smoke-linux:
-    name: Smoke Linux (.deb + AppImage, caminho com espaco, sem Node global)
+    name: Smoke Linux (.deb + .rpm + AppImage, caminho com espaco, sem Node global)
     needs: build-linux-bundles
     runs-on: ubuntu-22.04
     timeout-minutes: 30
@@ -819,20 +819,39 @@ jobs:
       run:
         shell: bash
     steps:
+      # O passo do .rpm chama scripts/ci/extract-rpm-payload.sh: sem checkout o
+      # script nao existe no runner (exit 127 antes de provar o pacote).
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Download Linux bundles
         uses: actions/download-artifact@v8
         with:
           name: garraia-desktop-linux-pr
           path: bundles
 
+      # rpm2cpio (pacote `rpm`) + cpio extraem o .rpm sem rpmbuild nem root.
+      # O `rpm -qlp` do build-linux-bundles so lista o manifesto; aqui o layout
+      # extraido e realmente executado, como o .deb e o AppImage.
+      - name: Ferramentas de extracao do .rpm (rpm2cpio + cpio)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q rpm cpio
+          command -v rpm2cpio || { echo "::error ::rpm2cpio ausente apos instalar o pacote rpm"; exit 1; }
+          command -v cpio || { echo "::error ::cpio ausente apos instalar o pacote cpio"; exit 1; }
+
       - name: Extrai .deb e AppImage em caminho com espaco + self-test sem Node global
         run: |
           set -euo pipefail
           deb="bundles/garraia-desktop-linux-x86_64.deb"
           appimage="bundles/garraia-desktop-linux-x86_64.AppImage"
+          rpmfile="bundles/garraia-desktop-linux-x86_64.rpm"
           [ -s "$deb" ] || { echo "::error ::.deb ausente"; exit 1; }
           [ -s "$appimage" ] || { echo "::error ::AppImage ausente"; exit 1; }
+          [ -s "$rpmfile" ] || { echo "::error ::.rpm ausente"; exit 1; }
           echo "TAMANHO .deb (depois): $(stat -c%s "$deb") bytes"
+          echo "TAMANHO .rpm (depois): $(stat -c%s "$rpmfile") bytes"
           echo "TAMANHO AppImage (depois): $(stat -c%s "$appimage") bytes"
 
           # Prova a asserção do self-test com jq (preinstalado nos runners), sem
@@ -887,7 +906,26 @@ jobs:
           [ -x "$anode" ] || { echo "::error ::node privado ausente no AppImage ($anode)"; exit 1; }
           echo "LAYOUT AppImage OK"
           assert_selftest "$asidecar"
-          echo "SMOKE LINUX OK (.deb + AppImage): origin=privado, self_test=ok, caminho com espaco"
+
+          # --- .rpm: extraido sem instalar e sem root ---
+          # `rpm2cpio | cpio` cru NAO serve: o rpm 4.17 do ubuntu-22.04 escreve o
+          # payload inteiro e sai 1 (cabecalho sem ARCHIVESIZE), e com pipefail o
+          # smoke reprovava por um exit code que nao descreve o resultado. O
+          # script versionado grava o payload, exige TRAILER!!! e cpio rc 0.
+          rpmroot="/tmp/gi smoke/rpm-root"
+          mkdir -p "$rpmroot"
+          rpmabs="$(cd "$(dirname "$rpmfile")" && pwd)/$(basename "$rpmfile")"
+          scripts/ci/extract-rpm-payload.sh "$rpmabs" "$rpmroot"
+          rpm_sidecar="$rpmroot/usr/bin/garraia"
+          rpm_node="$rpmroot/usr/lib/garraia-desktop/node/bin/node"
+          [ -x "$rpm_sidecar" ] || { echo "::error ::sidecar do .rpm ausente/no-exec em $rpm_sidecar (layout rpm diferente do deb)"; exit 1; }
+          [ -x "$rpm_node" ] || { echo "::error ::node privado ausente no .rpm (layout nao bate com o contrato)"; exit 1; }
+          [ -d "$rpmroot/usr/lib/garraia-desktop/bridge-whatsapp/node_modules" ] || { echo "::error ::bridge-whatsapp/node_modules ausente no .rpm"; exit 1; }
+          [ -f "$rpmroot/usr/lib/garraia-desktop/THIRD_PARTY_NOTICES.txt" ] || { echo "::error ::THIRD_PARTY_NOTICES.txt ausente no .rpm"; exit 1; }
+          echo "LAYOUT .rpm OK (node em ../lib/garraia-desktop relativo ao sidecar /usr/bin/garraia)"
+          assert_selftest "$rpm_sidecar"
+
+          echo "SMOKE LINUX OK (.deb + .rpm + AppImage): origin=privado, self_test=ok, caminho com espaco"
 
   # #1818: o mesmo smoke real do release, sobre o AppImage do desktop da PR —
   # abre o app sob Xvfb (nao so extrai), espera o sidecar, a ponte com o Node
