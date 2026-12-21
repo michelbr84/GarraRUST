@@ -32,8 +32,8 @@ confere os nomes de job/artefato citados aqui contra os workflows reais.
 | Windows | x86_64 | `.msi` (WiX, `pt-BR`) + `.exe` NSIS | publicado, instalação/upgrade testados | `desktop.yml` `Build MSI + NSIS (windows-latest)`; `Update/Uninstall Windows (MSI v0.4.9 -> 0.4.10)` |
 | Linux | x86_64 | `.deb` + `.AppImage` | publicado, smoke real | `Build Linux .deb + .rpm + AppImage (ubuntu-22.04)`; `Smoke Linux`, `Smoke real do AppImage do desktop` |
 | Linux | x86_64 | `.rpm` | **instalado via `dnf` em Fedora 41 limpo (container); execução gráfica em máquina rpm real pendente (S11/#2094)** | `Build Linux .deb + .rpm + AppImage (ubuntu-22.04)` gera o `.rpm` e confere o conteúdo (`rpm -qlp`); `Smoke Linux` extrai o payload (`scripts/ci/extract-rpm-payload.sh`) e roda `garraia whatsapp self-test` a partir da árvore extraída; instalação real: `.rpm` do head `ed8570b9` em `fedora:41` limpo, `dnf install` rc 0 com o `Requires` (`libgtk-3`, `libwebkit2gtk-4.1`, `libayatana-appindicator3`) resolvido, 1889 arquivos, `ldd /usr/bin/garraia-desktop` sem `not found` e `whatsapp self-test` ok; falta abrir a janela numa máquina rpm real |
-| macOS | aarch64 (Apple Silicon) | `garraia-desktop-macos-aarch64.dmg` | publicado, smoke real | `Build macOS .dmg (macos-latest)`; `Smoke macOS` |
-| macOS | x86_64 (Intel) | `.dmg` | **pendente (S12/#2095)** | não há job Intel; ver limite de runner abaixo |
+| macOS | aarch64 (Apple Silicon) | `garraia-desktop-macos-aarch64.dmg` | publicado, smoke real (a `v0.5.4` subiu o nome cru do bundler `garraia-desktop_0.5.4_aarch64.dmg`; nome estável a partir do próximo corte) | `Build macOS .dmg (macos-latest)`; `Smoke macOS` |
+| macOS | x86_64 (Intel) | `garraia-desktop-macos-x86_64.dmg` | smoke real no CI; instalação/upgrade em máquina Intel física pendente (S12/#2095) | `Build macOS Intel .dmg (macos-15-intel)` (`build-macos-intel-bundles`) gera `garraia-desktop-macos-x86_64.dmg` (82.398.943 bytes no head `316b0edd`), `Smoke macOS Intel` (`smoke-macos-intel`) monta o DMG em runner Intel, copia o `.app` para caminho **com espaço**, exige sidecar + `node` privado + `bridge-whatsapp/node_modules` e roda `whatsapp self-test --json` sem Node global (self_test=ok, node_origin=privado, node v24.22.1) |
 | Windows | aarch64 | `.msi`/NSIS | **fora da promessa** | issue #2084: só entra quando houver artefato e teste próprio |
 | Linux | aarch64 | `.deb`/`.AppImage`/`.rpm` | **fora da promessa** | idem |
 
@@ -87,8 +87,10 @@ então esta seção declara a regra e o comando, não uma tela verificada (S11/#
   perde configuração.
 - **DMG**: `.app` sem `Installer`; instalação é copiar para `/Applications`. Sem notarização, o Gatekeeper
   pede confirmação manual — assinatura/notarização é decisão do dono e não faz parte da matriz.
-- **Runner macOS**: `macos-latest` é arm64; um DMG Intel exige cross-compile ou runner Intel dedicado
-  (S12 decide; hoje não existe).
+- **Runner macOS**: `macos-latest` é arm64 (build/smoke Apple Silicon). O DMG Intel sai de
+  `macos-15-intel` (`build-macos-intel-bundles`/`smoke-macos-intel`) — `macos-13`, o runner Intel
+  anterior, foi aposentado pelo GitHub. O build Intel leva ~78–86 min; o teto de 120 min do job é
+  margem para variação de runner, não para falha de código.
 - **ARM64 desktop** (Windows e Linux): anunciado nos binários CLI, **não** no Desktop. A promessa do Setup
   segue o artefato, nunca a arquitetura do binário de CLI.
 

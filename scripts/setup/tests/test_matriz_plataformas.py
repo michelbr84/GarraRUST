@@ -71,5 +71,61 @@ class AncoraDoSmokeLinux(unittest.TestCase):
         self.assertIn(".rpm", linha[0], "a linha do Linux omite o .rpm verificado")
 
 
+class LinhaMacosIntelDeclaraOsJobsReais(unittest.TestCase):
+    """#2095 (S12): a linha Intel da matriz não pode negar o job que existe.
+
+    O `desktop.yml` produz o DMG Intel em `build-macos-intel-bundles`
+    (`macos-15-intel`) e o smoke `smoke-macos-intel` roda o `.app` desse DMG.
+    A matriz seguia dizendo "não há job Intel" e marcando o alvo como pendente,
+    enquanto o gate passava porque só conferia âncoras de outras linhas.
+    """
+
+    def _linhas(self) -> list[str]:
+        return [
+            l
+            for l in DOC.read_text(encoding="utf-8").splitlines()
+            if l.strip().startswith("| macOS |") and "Intel" in l and "dmg" in l
+        ]
+
+    def test_linha_intel_cita_os_jobs_do_workflow(self):
+        desktop = (REPO_ROOT / ".github" / "workflows" / "desktop.yml").read_text(
+            encoding="utf-8"
+        )
+        for chave in ("\n  build-macos-intel-bundles:", "\n  smoke-macos-intel:"):
+            self.assertIn(chave, desktop, f"o workflow perdeu o job {chave.strip()}")
+        linhas = self._linhas()
+        self.assertTrue(linhas, "a matriz perdeu a linha do DMG Intel")
+        linha = linhas[0]
+        # Token exato entre crases: "smoke-macos-intelx" ou "build-macos-intel-bundles2"
+        # nao podem passar por substring.
+        self.assertIn(
+            "(`build-macos-intel-bundles`)",
+            linha,
+            "a linha Intel não cita o job que produz o DMG",
+        )
+        self.assertIn(
+            "(`smoke-macos-intel`)",
+            linha,
+            "a linha Intel não cita o smoke que executa o .app",
+        )
+
+    def test_linha_intel_nao_nega_o_job(self):
+        for linha in self._linhas():
+            self.assertNotIn(
+                "não há job Intel",
+                linha,
+                "a matriz nega um job Intel que existe no desktop.yml",
+            )
+
+    def test_limite_de_runner_nao_nega_o_runner_intel(self):
+        doc = DOC.read_text(encoding="utf-8")
+        self.assertNotIn(
+            "(S12 decide; hoje não existe)",
+            doc,
+            "o limite de runner ainda afirma que o runner Intel não existe",
+        )
+        self.assertIn("macos-15-intel", doc, "a matriz não cita o runner Intel real")
+
+
 if __name__ == "__main__":
     unittest.main()
