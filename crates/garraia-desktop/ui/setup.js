@@ -306,6 +306,11 @@
       $('btn-nuvem-conectar'),
       v.acao === 'conectar' || v.acao === 'recomecar' || v.acao === 'tentar_de_novo',
     );
+    // A recusa `outra_instancia_exige_confirmacao` pede um gesto explícito: o
+    // core guardou a autorização recusada, e este botão confirma exatamente
+    // ela (`setup_nuvem_confirmar`). Sem o gesto, o aviso não tem como ser
+    // atendido e o usuário fica preso.
+    mostrar($('btn-nuvem-confirmar-instancia'), v.acao === 'confirmar_outra_instancia');
     // "Concluir conexão" só aparece no estado em que o login já voltou e falta
     // provar a sessão (#2090, S106): é o gesto que o core pede com
     // `acao: concluir_conexao`. Sem ele a conta ficava `AguardandoConta` para
@@ -765,6 +770,34 @@
       }
       const msg = recusa ? erro.mensagem || erro.codigo : mensagem(erro);
       texto($('nuvem-erro'), t('erro_nuvem_conectar', { msg }));
+      mostrar($('nuvem-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  // Confirma a troca para outra instância da mesma conta (#2090, S109). O core
+  // guardou a autorização que recusou; este gesto confirma exatamente o que a
+  // tela já mostrou — não reenvia conta/instância, e sem recusa pendente o
+  // próprio core devolve a vista atual como recusa.
+  async function confirmarTrocaDeInstancia() {
+    const botao = $('btn-nuvem-confirmar-instancia');
+    mostrar($('nuvem-erro'), false);
+    texto($('nuvem-erro'), '');
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const vista = await invoke('setup_nuvem_confirmar');
+      ultimaNuvem = vista || {};
+      pintarNuvem(ultimaNuvem);
+    } catch (erro) {
+      const recusa = erro && typeof erro === 'object' && typeof erro.codigo === 'string';
+      if (recusa) {
+        ultimaNuvem = erro;
+        pintarNuvem(ultimaNuvem);
+      }
+      const msg = recusa ? erro.mensagem || erro.codigo : mensagem(erro);
+      texto($('nuvem-erro'), t('erro_nuvem_confirmar', { msg }));
       mostrar($('nuvem-erro'), true);
     } finally {
       botao.disabled = false;
@@ -2453,6 +2486,7 @@
     $('btn-nuvem-concluir').addEventListener('click', concluirNuvem);
     $('btn-nuvem-renovar').addEventListener('click', renovarNuvem);
     $('btn-nuvem-desconectar').addEventListener('click', desconectarNuvem);
+    $('btn-nuvem-confirmar-instancia').addEventListener('click', confirmarTrocaDeInstancia);
     $('btn-credenciais-atualizar').addEventListener('click', lerCredenciais);
     $('btn-credenciais-migrar').addEventListener('click', migrarLegado);
     $('btn-credenciais-desbloquear').addEventListener('click', desbloquearCredenciais);
