@@ -38,6 +38,8 @@ use garraia_desktop_core::instalacao::canais_vista::{
     EstadoDaAssociacao, GuiaDaAssociacao, estado_da_associacao,
 };
 use garraia_desktop_core::instalacao::credenciais_desbloqueio;
+use garraia_desktop_core::instalacao::credenciais_gravacao;
+use garraia_desktop_core::instalacao::credenciais_provedor;
 use garraia_desktop_core::instalacao::credenciais_vista;
 use garraia_desktop_core::instalacao::destino;
 use garraia_desktop_core::instalacao::diretorios_vista;
@@ -1066,6 +1068,84 @@ pub fn setup_credenciais_estado() -> credenciais_vista::Vista {
             agora_segundos(),
         )
     })
+}
+
+/// Grava a chave de API que acabou de passar na prova do provedor (#2087,
+/// S04-an).
+///
+/// A prova recebe a chave num `Zeroizing` e a descarta de propósito; sem esta
+/// porta, teste verde e chave sumida — o app seguia sem credencial e o
+/// reinício pedia a chave de novo. O alvo é o mesmo que a saúde lê
+/// ([`setup::alvo_da_credencial_do_provedor`]), então gravar aqui é o que faz
+/// a próxima verificação enxergar a credencial.
+///
+/// Nenhum segredo volta: a resposta é o relato e o estado relido sem valor.
+#[tauri::command]
+pub fn setup_provedor_credencial_gravar(
+    provedor: provedor_online::Provedor,
+    autenticacao: provedor_online::Metodo,
+    chave: String,
+) -> Result<CredencialDoProvedorGravada, String> {
+    let valor = garraia_desktop_core::provedor::Zeroizing::new(chave);
+    com_cofre_do_alvo(|alvo_cofre| {
+        let relato = credenciais_provedor::gravar_chave_do_provedor(
+            alvo_cofre.cofre_mut(),
+            provedor,
+            autenticacao,
+            valor.as_str(),
+        )
+        .map_err(codigo_falha_gravacao_provedor)?;
+        // Releitura só informativa: o relato já prova a escrita. Falha ao
+        // observar não pode virar erro depois de gravado.
+        let estado = credenciais_provedor::alvo_do_provedor(provedor, autenticacao)
+            .and_then(|alvo| credenciais::observar(alvo_cofre.cofre(), &alvo, false).ok());
+        Ok(CredencialDoProvedorGravada {
+            relato: codigo_relato_gravacao(relato),
+            estado,
+        })
+    })
+}
+
+/// Resposta da gravação da chave do provedor: relato estável + estado relido.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct CredencialDoProvedorGravada {
+    /// `gravado` | `substituido` | `ja_gravada` — nunca o valor.
+    pub relato: &'static str,
+    /// Estado relido do cofre; `None` quando a leitura falhou (não é falha da
+    /// escrita).
+    pub estado: Option<credenciais::EstadoCredencial>,
+}
+
+fn codigo_relato_gravacao(relato: credenciais_gravacao::RelatoGravacao) -> &'static str {
+    match relato {
+        credenciais_gravacao::RelatoGravacao::Gravado => "gravado",
+        credenciais_gravacao::RelatoGravacao::Substituido => "substituido",
+        credenciais_gravacao::RelatoGravacao::JaGravada => "ja_gravada",
+    }
+}
+
+/// Código estável da recusa, para a tela escolher o texto sem receber detalhe
+/// técnico que não pode traduzir.
+fn codigo_falha_gravacao_provedor(falha: credenciais_provedor::FalhaChaveProvedor) -> String {
+    use credenciais_provedor::FalhaChaveProvedor as Falha;
+    match falha {
+        Falha::SemAlvo => "sem_alvo".to_owned(),
+        Falha::Gravacao(credenciais_gravacao::FalhaGravacao::Recusada(motivo)) => {
+            format!("valor_{motivo}")
+        }
+        Falha::Gravacao(credenciais_gravacao::FalhaGravacao::Cofre(_)) => {
+            "cofre_indisponivel".to_owned()
+        }
+        Falha::Gravacao(credenciais_gravacao::FalhaGravacao::Backup) => {
+            "copia_nao_confirmada".to_owned()
+        }
+        Falha::Gravacao(credenciais_gravacao::FalhaGravacao::Verificacao) => {
+            "nao_confirmada".to_owned()
+        }
+        Falha::Gravacao(credenciais_gravacao::FalhaGravacao::EstadoIncerto) => {
+            "estado_incerto".to_owned()
+        }
+    }
 }
 
 /// Cofre do alvo, um por processo (#2087, S04-j).

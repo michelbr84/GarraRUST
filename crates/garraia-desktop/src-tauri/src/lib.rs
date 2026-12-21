@@ -128,9 +128,13 @@ pub fn run() {
             setup::setup_nuvem_estado,
             // #2087 (S04): estado da credencial protegida — só leitura, sem segredo.
             setup::setup_credenciais_estado,
+            setup::setup_credenciais_restaurar,
             setup::setup_credenciais_desbloquear,
             setup::setup_credenciais_desbloquear_so,
             setup::setup_credenciais_migrar_legado,
+            // #2087 (S04-an): a chave que passou na prova do provedor fica no
+            // cofre — sem isso o teste verde não deixava credencial nenhuma.
+            setup::setup_provedor_credencial_gravar,
             // #2085 (S02): vista dos três diretórios (fixação por origem), só leitura.
             setup::setup_diretorios_vista,
             setup::setup_nuvem_iniciar,

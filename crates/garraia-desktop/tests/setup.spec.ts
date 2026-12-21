@@ -1932,6 +1932,106 @@ test('resposta incompleta nao aparece como sucesso; motivo fica visivel', async 
   await expect(page.getByTestId('provedor-etapas')).toContainText('✗ Resposta completa');
 });
 
+test('teste verde guarda a chave no cofre e limpa o campo', async ({ page }) => {
+  await instalarTauriFalso(page);
+  await page.addInitScript((catalogo) => {
+    (window as unknown as { __cfg: unknown }).__cfg = {
+      porComando: {
+        setup_provedor_opcoes: [catalogo],
+        setup_provedor_testar: [
+          { proved: true, credencial: true, acesso: true, inferencia: true, conteudo: 'OK', motivo: null },
+        ],
+        setup_provedor_credencial_gravar: [{ relato: 'gravado', estado: 'configurada' }],
+      },
+    };
+  }, CATALOGO);
+  await page.goto(PAGE_URL);
+
+  await page.getByTestId('provedor-servico').selectOption('openai');
+  await page.getByTestId('provedor-modelo').fill('modelo-de-teste');
+  await page.getByTestId('provedor-chave').fill('chave-de-teste');
+  await page.getByTestId('btn-provedor-testar').click();
+
+  // A prova aprovada nao pode terminar com a chave descartada: a casca recebe
+  // exatamente o valor transitorio, e a tela diz que ele foi guardado sem
+  // repeti-lo.
+  await expect(page.getByTestId('provedor-credencial')).toHaveText(
+    'Chave guardada no chaveiro do sistema. O app continua conectado depois de reiniciar.',
+  );
+  await expect(page.getByTestId('provedor-credencial')).toHaveAttribute('data-relato', 'gravado');
+  await expect(page.getByTestId('provedor-chave')).toHaveValue('');
+
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> }).__invokes,
+  );
+  const gravacao = invokes.filter((i) => i.cmd === 'setup_provedor_credencial_gravar');
+  expect(gravacao).toHaveLength(1);
+  expect(gravacao[0].args).toEqual({
+    provedor: 'openai',
+    autenticacao: 'chave_api',
+    chave: 'chave-de-teste',
+  });
+  // O valor transitorio saiu do campo e nao reaparece em lugar nenhum da tela.
+  await expect(page.getByText('chave-de-teste')).toHaveCount(0);
+});
+
+test('teste reprovado nao guarda chave nenhuma', async ({ page }) => {
+  await instalarTauriFalso(page);
+  await page.addInitScript((catalogo) => {
+    (window as unknown as { __cfg: unknown }).__cfg = {
+      porComando: {
+        setup_provedor_opcoes: [catalogo],
+        setup_provedor_testar: [
+          { proved: false, credencial: false, acesso: false, inferencia: false, conteudo: null, motivo: 'cota' },
+        ],
+      },
+    };
+  }, CATALOGO);
+  await page.goto(PAGE_URL);
+
+  await page.getByTestId('provedor-servico').selectOption('openai');
+  await page.getByTestId('provedor-modelo').fill('modelo-de-teste');
+  await page.getByTestId('provedor-chave').fill('chave-de-teste');
+  await page.getByTestId('btn-provedor-testar').click();
+
+  await expect(page.getByTestId('provedor-veredito')).toHaveText('O modelo não respondeu');
+  await expect(page.getByTestId('provedor-credencial')).toBeHidden();
+  const invokes = await page.evaluate(
+    () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+  );
+  expect(invokes.filter((i) => i.cmd === 'setup_provedor_credencial_gravar')).toHaveLength(0);
+});
+
+test('prova verde com gravacao recusada diz que a chave nao ficou', async ({ page }) => {
+  await instalarTauriFalso(page);
+  await page.addInitScript((catalogo) => {
+    (window as unknown as { __cfg: unknown }).__cfg = {
+      porComando: {
+        setup_provedor_opcoes: [catalogo],
+        setup_provedor_testar: [
+          { proved: true, credencial: true, acesso: true, inferencia: true, conteudo: 'OK', motivo: null },
+        ],
+        setup_provedor_credencial_gravar: [{ __rejeitar: 'cofre_indisponivel' }],
+      },
+    };
+  }, CATALOGO);
+  await page.goto(PAGE_URL);
+
+  await page.getByTestId('provedor-servico').selectOption('openai');
+  await page.getByTestId('provedor-modelo').fill('modelo-de-teste');
+  await page.getByTestId('provedor-chave').fill('chave-de-teste');
+  await page.getByTestId('btn-provedor-testar').click();
+
+  // Teste aprovado e credencial nao guardada sao fatos diferentes; a tela
+  // precisa dizer o segundo sem apagar o primeiro.
+  await expect(page.getByTestId('provedor-veredito')).toHaveText('Modelo respondeu');
+  await expect(page.getByTestId('provedor-credencial')).toContainText(
+    'A chave passou no teste, mas não foi guardada',
+  );
+  await expect(page.getByTestId('provedor-credencial')).toContainText('cofre_indisponivel');
+  await expect(page.getByTestId('provedor-credencial')).not.toHaveAttribute('data-relato', /.+/);
+});
+
 test('modelo vazio recusa antes de chamar a casca', async ({ page }) => {
   await instalarTauriFalso(page);
   await page.addInitScript((catalogo) => {
