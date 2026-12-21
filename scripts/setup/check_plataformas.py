@@ -54,7 +54,9 @@ def main() -> int:
         ("job desktop windows", "Build MSI + NSIS (windows-latest)", desktop, True),
         ("job desktop upgrade windows", "Update/Uninstall Windows", desktop, True),
         ("job desktop linux", "Build Linux .deb + .rpm + AppImage (ubuntu-22.04)", desktop, True),
-        ("job desktop linux smoke", "Smoke Linux (.deb + AppImage", desktop, True),
+        # Chave do job no workflow, nao o nome de exibicao: renomear o job para
+        # citar o `.rpm` (S11) nao pode quebrar a matriz.
+        ("job desktop linux smoke", "\n  smoke-linux:", desktop, True),
         ("job desktop appimage real", "Smoke real do AppImage do desktop", desktop, True),
         ("job desktop macos dmg", "Build macOS .dmg (macos-latest)", desktop, True),
         ("job desktop macos smoke", "Smoke macOS", desktop, True),

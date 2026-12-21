@@ -282,6 +282,13 @@ jobs:
       - name: Matriz bate com os workflows e o instalador
         run: python3 scripts/setup/check_plataformas.py
 
+      # #2094 S11: o gate apontava para o NOME DE EXIBICAO do job de smoke do
+      # Linux; renomear o job para citar o `.rpm` quebrou a matriz. Aqui os
+      # testes do proprio gate rodam no CI (ancora pela chave do job + guarda de
+      # denominador com doc vazio), nao so no checkout de quem lembrou.
+      - name: Testes do gate da matriz de plataformas
+        run: python3 scripts/setup/tests/test_matriz_plataformas.py
+
       # #2087: em `5e12838c` o desktop so reprovou no compile porque a UI
       # chamava um comando ausente do `invoke_handler`. O compile exige
       # webkit2gtk/libsoup e nao roda em todo ambiente; este gate le
