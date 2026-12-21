@@ -740,7 +740,8 @@ fn alvo_do_servico_pede_o_dialogo_do_so_e_reavalia() {
         "nao-usado.bin",
     );
 
-    let resposta = alvo_cofre.desbloquear_grafico(0);
+    let resposta =
+        alvo_cofre.desbloquear_grafico(&crate::instalacao::nuvem_persistencia::alvo(), 0);
 
     assert_eq!(
         resposta.resultado,
@@ -764,7 +765,8 @@ fn alvo_do_servico_que_nao_destranca_nao_promete_acesso() {
         "nao-usado.bin",
     );
 
-    let resposta = alvo_cofre.desbloquear_grafico(0);
+    let resposta =
+        alvo_cofre.desbloquear_grafico(&crate::instalacao::nuvem_persistencia::alvo(), 0);
 
     assert_eq!(resposta.resultado, ResultadoDesbloqueio::NaoConcluido);
     assert_eq!(resposta.vista.codigo, "cofre_bloqueado");
@@ -777,7 +779,8 @@ fn alternativa_nao_pede_dialogo_do_so() {
     let dir = tempfile::tempdir().unwrap();
     let alvo_cofre = cofre_do_alvo_com(|| None, dir.path().join("cofre.bin"));
 
-    let resposta = alvo_cofre.desbloquear_grafico(0);
+    let resposta =
+        alvo_cofre.desbloquear_grafico(&crate::instalacao::nuvem_persistencia::alvo(), 0);
 
     assert_eq!(resposta.resultado, ResultadoDesbloqueio::NaoSolicitado);
     assert!(resposta.vista.alternativa, "tela pede senha, nao dialogo");
@@ -822,7 +825,7 @@ fn fabrica_do_alvo_com_barramento_sem_chaveiro_entrega_alternativa() {
         "valor-proprio"
     );
 
-    let vista = alvo_cofre.desbloquear_grafico(0);
+    let vista = alvo_cofre.desbloquear_grafico(&crate::instalacao::nuvem_persistencia::alvo(), 0);
     assert!(
         vista.vista.alternativa,
         "a tela pede senha do cofre proprio"
@@ -842,7 +845,9 @@ fn fabrica_do_alvo_nao_troca_chaveiro_trancado_pela_alternativa() {
     assert_eq!(alvo_cofre.origem(), OrigemCofre::Servico);
     assert_eq!(alvo_cofre.cofre().estado(), EstadoCofre::Bloqueado);
     assert_eq!(
-        alvo_cofre.desbloquear_grafico(0).resultado,
+        alvo_cofre
+            .desbloquear_grafico(&crate::instalacao::nuvem_persistencia::alvo(), 0)
+            .resultado,
         ResultadoDesbloqueio::Desbloqueado,
         "o caminho continua sendo o dialogo do SO, nao a senha do cofre proprio"
     );

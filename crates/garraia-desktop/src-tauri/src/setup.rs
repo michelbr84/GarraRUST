@@ -1131,7 +1131,10 @@ fn com_cofre_do_alvo<T>(f: impl FnOnce(&mut cofre_servico::CofreDoAlvo) -> T) ->
 /// IPC — a resposta é `{resultado, vista}`, como no core.
 #[tauri::command]
 pub fn setup_credenciais_desbloquear_so() -> credenciais_desbloqueio::Resposta {
-    com_cofre_do_alvo(|alvo| alvo.desbloquear_grafico(agora_segundos()))
+    com_cofre_do_alvo(|alvo| {
+        let destino = nuvem_persistencia::alvo();
+        alvo.desbloquear_grafico(&destino, agora_segundos())
+    })
 }
 
 /// Abre a alternativa criptografada própria com a senha digitada na tela
@@ -1159,9 +1162,10 @@ pub fn setup_credenciais_desbloquear(senha: String) -> Result<credenciais_vista:
             }
             .to_string()
         })?;
-        Ok(credenciais_vista::vista_da_sessao_com(
+        Ok(credenciais_vista::vista_da_sessao_recuperavel(
             alvo.cofre(),
             alvo.origem() == cofre_servico::OrigemCofre::AlternativaPropria,
+            &nuvem_persistencia::alvo(),
             agora_segundos(),
         ))
     });
