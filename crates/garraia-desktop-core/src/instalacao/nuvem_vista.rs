@@ -64,6 +64,12 @@ pub struct Vista {
     /// `Result<Vista, Vista>` e um campo inline grande faz o clippy recusar
     /// todo retorno (`result_large_err`).
     pub confirmacao: Option<Box<Confirmacao>>,
+    /// Instante (epoch em segundos) em que a sessão conectada vence (#2090,
+    /// S108). Só sessão provada tem prazo: `None` em qualquer outro estado, e
+    /// a tela não inventa validade que o core não deu. A renovação devolve a
+    /// vista com o prazo novo — antes disso a tela não tinha como avisar que a
+    /// conexão estava perto de vencer, só descobria quando já tinha expirado.
+    pub expira_em: Option<u64>,
 }
 
 /// Ação exibida quando o serviço fala outro contrato.
@@ -213,11 +219,12 @@ impl Vista {
             acao,
             contrato_cliente: CONTRATO,
             confirmacao: None,
+            expira_em: None,
         }
     }
 
     /// Vista do estado atual da conexão, já com o que há a confirmar (#2090,
-    /// S107).
+    /// S107) e, quando a sessão vale, até quando ela vale (#2090, S108).
     ///
     /// `AguardandoConta` com autorização vinculada é exatamente o momento em que
     /// o usuário precisa ver conta, instância e modelo antes de concluir. Em
@@ -225,6 +232,9 @@ impl Vista {
     pub fn de_conexao(conexao: &Conexao) -> Self {
         let mut vista = Self::de(conexao.estado(), None);
         vista.confirmacao = vista.confirmacao_da_conexao(conexao);
+        if vista.estado == Estado::Conectada {
+            vista.expira_em = Some(conexao.expira_em());
+        }
         vista
     }
 
@@ -263,6 +273,7 @@ impl Vista {
             acao: Some(ACAO_DESBLOQUEAR_COFRE),
             contrato_cliente: CONTRATO,
             confirmacao: None,
+            expira_em: None,
         }
     }
 
@@ -282,6 +293,7 @@ impl Vista {
             acao: Some(ACAO_DESBLOQUEAR_COFRE),
             contrato_cliente: CONTRATO,
             confirmacao: None,
+            expira_em: None,
         }
     }
 }
