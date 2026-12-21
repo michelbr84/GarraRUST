@@ -658,6 +658,156 @@ jobs:
           # codigo. Todos os caminhos de falha usam `throw` antes daqui.
           exit 0
 
+  # A #2093 promete ".exe NSIS E .msi". O MSI ja era instalado limpo em
+  # `smoke-windows` e atualizado em `update-windows`; o NSIS so era construido
+  # e conferido como arquivo nao vazio. Um NSIS que nao instala, nao traz o
+  # sidecar/node ou deixa lixo ao desinstalar passava por todos os checks.
+  # Este job instala o -setup.exe em silencio numa maquina limpa, confere a
+  # versao registrada contra a do proprio pacote, roda o self-test com o node
+  # privado e desinstala preservando o dado do usuario.
+  smoke-windows-nsis:
+    name: Smoke Windows NSIS (.exe instala limpo, self-test, desinstala)
+    needs: build-installer
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Download Windows bundles
+        uses: actions/download-artifact@v8
+        with:
+          name: garraia-desktop-windows-pr
+          path: bundles
+
+      # Orcamento: os tetos internos (instalar 480 s + self-test 180 s +
+      # desinstalar 480 s, com ate 120 s de espera do auto-relancamento do
+      # uninstaller) cabem no teto do passo (20 min), que cabe no do job (25).
+      # O teto proprio despeja log quando algo pendura; sem ele quem cancela e
+      # o job e o log do instalador nunca aparece.
+      - name: Instala o .exe NSIS (/S), confere versao/layout/self-test e desinstala
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Fase($nome) { Write-Host "[$((Get-Date).ToUniversalTime().ToString('HH:mm:ss'))Z] FASE: $nome" }
+
+          $setup = (Resolve-Path "bundles/garraia-desktop-windows-x86_64-setup.exe").Path
+          Write-Host "TAMANHO setup.exe: $((Get-Item $setup).Length) bytes"
+
+          # Marcador de dado do usuario: tem de sobreviver a desinstalacao.
+          $userData = Join-Path $env:USERPROFILE ".garraia\whatsapp"
+          New-Item -ItemType Directory -Force -Path $userData | Out-Null
+          Set-Content -Path (Join-Path $userData "smoke-marker.txt") -Value "sobrevive ao uninstall NSIS"
+
+          # Executa com TETO de tempo. O parametro NAO pode se chamar $args
+          # (variavel automatica do PowerShell).
+          function Invoke-Bounded($file, $procArgs, $timeoutSec) {
+            $p = Start-Process -FilePath $file -ArgumentList $procArgs -PassThru -NoNewWindow
+            if (-not $p.WaitForExit($timeoutSec * 1000)) {
+              try { $p.Kill($true) } catch {}
+              throw "TIMEOUT ($timeoutSec s) em: $file $($procArgs -join ' ')"
+            }
+            return $p.ExitCode
+          }
+
+          Fase "instalar NSIS (/S, teto 480 s)"
+          $rc = Invoke-Bounded $setup @('/S') 480
+          if ($rc -ne 0) { throw "setup.exe /S falhou (exit $rc)" }
+
+          # O installMode do NSIS pode ser por usuario (LOCALAPPDATA) ou por
+          # maquina (Program Files); por isso a instalacao e encontrada pelo
+          # registro de desinstalacao, nao por um caminho fixo.
+          function EntradasDesinstalacao($raiz) {
+            if (-not $raiz) { return @() }
+            return @(Get-ItemProperty "$raiz\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+              Where-Object { $_.DisplayName -like '*garra*' })
+          }
+          $entradas = @(EntradasDesinstalacao 'HKCU:') + @(EntradasDesinstalacao 'HKLM:')
+          if (-not $entradas) {
+            Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+              Where-Object { $_.DisplayName } |
+              ForEach-Object { Write-Host "registro HKLM: $($_.DisplayName)" }
+            throw "o NSIS nao registrou entrada de desinstalacao"
+          }
+          $entrada = $entradas[0]
+          Write-Host "registro: $($entrada.DisplayName) DisplayVersion=$($entrada.DisplayVersion) UninstallString=$($entrada.UninstallString)"
+
+          # A versao registrada tem de ser a do proprio pacote (sem literal no
+          # YAML, que envelhece a cada bump).
+          function TresCampos([string]$v) { $p = $v.Trim() -split '\.'; return ($p[0..([Math]::Min(2, $p.Length - 1))] -join '.') }
+          $versaoRegistrada = "$($entrada.DisplayVersion)"
+          $versaoPacote = "$((Get-Item $setup).VersionInfo.ProductVersion)"
+          if (-not $versaoRegistrada.Trim()) { throw "DisplayVersion vazio na entrada do NSIS" }
+          if ((TresCampos $versaoRegistrada) -ne (TresCampos $versaoPacote)) {
+            throw "versao registrada '$versaoRegistrada' != versao do pacote '$versaoPacote'"
+          }
+          Write-Host "VERSAO OK: registrada $versaoRegistrada == pacote $versaoPacote"
+
+          $dir = $null
+          if ($entrada.InstallLocation -and (Test-Path $entrada.InstallLocation)) { $dir = $entrada.InstallLocation }
+          if (-not $dir -and $entrada.UninstallString) {
+            $un = ($entrada.UninstallString -replace '"', '').Trim()
+            if ($un) { $dir = Split-Path -Parent $un }
+          }
+          if (-not $dir -or -not (Test-Path $dir)) {
+            # Fallback limitado: so filhos diretos de LOCALAPPDATA/Program Files.
+            $candidatos = @()
+            foreach ($raiz in @($env:LOCALAPPDATA, $env:ProgramFiles)) {
+              if ($raiz -and (Test-Path $raiz)) {
+                $candidatos += Get-ChildItem $raiz -Directory -ErrorAction SilentlyContinue |
+                  Where-Object { $_.Name -like '*garra*' } | ForEach-Object { $_.FullName }
+              }
+            }
+            if ($candidatos.Count -gt 0) { $dir = $candidatos[0] }
+            Write-Host "diretorio por fallback: $dir (candidatos: $($candidatos -join ', '))"
+          }
+          if (-not $dir -or -not (Test-Path $dir)) { throw "diretorio de instalacao do NSIS nao encontrado" }
+
+          Fase "localizar o sidecar instalado"
+          $exe = Get-ChildItem $dir -Recurse -Filter garraia.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { Get-ChildItem $dir -Recurse -ErrorAction SilentlyContinue | Select-Object -First 40 | ForEach-Object { Write-Host $_.FullName }; throw "sidecar garraia.exe ausente apos instalar o NSIS em $dir" }
+          $dirExe = $exe.DirectoryName
+          Write-Host "sidecar instalado: $($exe.FullName)"
+          if (-not (Test-Path "$dirExe\node\node.exe")) { throw "node\node.exe nao e irmao do sidecar ($dirExe) no pacote NSIS" }
+          if (-not (Test-Path "$dirExe\bridge-whatsapp\node_modules")) { throw "bridge-whatsapp\node_modules ausente no pacote NSIS" }
+          if (-not (Test-Path "$dirExe\THIRD_PARTY_NOTICES.txt")) { throw "THIRD_PARTY_NOTICES.txt ausente no pacote NSIS" }
+          Write-Host "LAYOUT OK: node.exe + bridge-whatsapp irmaos do sidecar garraia.exe"
+
+          # Ambiente sem Node global, como no smoke do MSI.
+          $clean = ($env:PATH -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'node.exe')) }) -join ';'
+          $env:PATH = $clean
+          $env:GARRAIA_NODE_BIN = ""
+
+          Fase "whatsapp self-test (teto 180 s)"
+          $outFile = "selftest-nsis.json"
+          $sp = Start-Process -FilePath $exe.FullName -ArgumentList @('whatsapp', 'self-test', '--json') -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError "selftest-nsis.err"
+          if (-not $sp.WaitForExit(180000)) { try { $sp.Kill($true) } catch {}; throw "TIMEOUT no self-test do NSIS" }
+          if ($sp.ExitCode -ne 0) { if (Test-Path "selftest-nsis.err") { Get-Content "selftest-nsis.err" }; throw "self-test saiu com codigo $($sp.ExitCode)" }
+          $json = Get-Content $outFile -Raw
+          Write-Host "self-test: $json"
+          $o = ($json -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1) | ConvertFrom-Json
+          if ($o.self_test -ne "ok") { throw "self_test != ok ($($o.self_test)) no pacote NSIS" }
+          if ($o.node_origin -ne "privado") { throw "node_origin != privado ($($o.node_origin)) no pacote NSIS" }
+          Write-Host "SELF-TEST OK: origin=privado, node $($o.node_version)"
+
+          Fase "desinstalar (uninstall.exe /S, teto 480 s)"
+          $desinstalador = Join-Path $dirExe "uninstall.exe"
+          if (-not (Test-Path $desinstalador)) { throw "uninstall.exe ausente em $dirExe" }
+          $rc = Invoke-Bounded $desinstalador @('/S') 480
+          if ($rc -ne 0) { throw "uninstall.exe /S falhou (exit $rc)" }
+          # O uninstaller do NSIS costuma se relancar de %TEMP% para se
+          # autodeletar: espera o exe sumir (ate 120 s) antes de julgar.
+          for ($i = 0; $i -lt 60 -and (Test-Path "$dirExe\garraia.exe"); $i++) { Start-Sleep -Seconds 2 }
+          if (Test-Path "$dirExe\garraia.exe") { throw "garraia.exe ainda presente apos desinstalar (NSIS)" }
+          if (Test-Path "$dirExe\node\node.exe") { throw "node\node.exe ainda presente apos desinstalar (NSIS)" }
+          if (Test-Path "$dirExe\bridge-whatsapp") { throw "bridge-whatsapp ainda presente apos desinstalar (NSIS)" }
+          if (-not (Test-Path (Join-Path $userData "smoke-marker.txt"))) { throw "dado do usuario (~/.garraia/whatsapp) foi removido pela desinstalacao NSIS" }
+          $restantes = @(EntradasDesinstalacao 'HKCU:') + @(EntradasDesinstalacao 'HKLM:')
+          if ($restantes.Count -gt 0) { throw "o NSIS deixou entrada de desinstalacao orfa: $($restantes[0].DisplayName)" }
+          Write-Host "UNINSTALL OK: node/ e bridge-whatsapp/ removidos, ~/.garraia/whatsapp preservado"
+          Write-Host "SMOKE WINDOWS NSIS OK: instalar limpo + versao + self-test(privado) + desinstalar"
+          exit 0
+
   smoke-linux:
     name: Smoke Linux (.deb + AppImage, caminho com espaco, sem Node global)
     needs: build-linux-bundles

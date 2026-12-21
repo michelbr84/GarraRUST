@@ -1,0 +1,181 @@
+"""O `.exe` NSIS do Windows tem de ser INSTALADO e desinstalado no CI (#2093, S10).
+
+A #2093 promete instalar em máquina limpa com `.exe` NSIS **e** `.msi`. O que
+existia ate aqui:
+
+- `build-installer.ps1` exige que o bundler produza o `-setup.exe` e o job de PR
+  confere que o arquivo nao esta vazio;
+- `smoke-windows` instala, roda `garraia whatsapp self-test` e desinstala — mas
+  **so o MSI**;
+- `update-windows` faz upgrade 0.4.9 -> 0.4.10 e desinstalacao — tambem **so o MSI**.
+
+Ou seja: um NSIS quebrado (nao instala, instala sem o sidecar/node, nao registra
+versao ou deixa lixo ao desinstalar) passava por todos os checks e so apareceria
+no usuario. Estes testes leem o workflow que o CI executa e reprovam se o job
+NSIS sumir ou perder uma das assercoes de aceite.
+
+O teste NAO executa Windows: a prova de execucao real e o proprio job rodando
+no runner windows-latest do PR. Aqui se trava a regressao estrutural.
+"""
+
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DESKTOP_WF = REPO_ROOT / ".github" / "workflows" / "desktop.yml"
+JOB = "smoke-windows-nsis"
+
+
+def _job(name: str = JOB) -> dict:
+    dados = yaml.safe_load(DESKTOP_WF.read_text(encoding="utf-8"))
+    jobs = (dados.get("jobs") or {})
+    if name not in jobs:
+        raise AssertionError(f"desktop.yml nao tem o job {name!r}")
+    return jobs[name]
+
+
+def _steps(name: str = JOB) -> list[dict]:
+    return list(_job(name).get("steps") or [])
+
+
+def _step_containing(needle: str, name: str = JOB) -> dict:
+    for passo in _steps(name):
+        corpo = str(passo.get("run") or "")
+        if needle in corpo:
+            return passo
+    raise AssertionError(f"nenhum passo do job {name!r} contem {needle!r}")
+
+
+class JobNsisExiste(unittest.TestCase):
+    def test_job_existe_e_depende_do_build(self) -> None:
+        job = _job()
+        needs = job.get("needs")
+        if isinstance(needs, str):
+            needs = [needs]
+        self.assertIn(
+            "build-installer",
+            needs or [],
+            "o job NSIS precisa reutilizar o artefato do build-installer",
+        )
+
+    def test_roda_em_windows_com_teto(self) -> None:
+        job = _job()
+        self.assertEqual(job.get("runs-on"), "windows-latest")
+        teto = job.get("timeout-minutes")
+        self.assertIsInstance(teto, int, "job NSIS sem timeout-minutes")
+        self.assertLessEqual(teto, 45, "job NSIS com teto folgado demais para um smoke")
+
+    def test_baixa_o_artefato_do_build(self) -> None:
+        corpo = DESKTOP_WF.read_text(encoding="utf-8")
+        self.assertIn("garraia-desktop-windows-pr", corpo)
+        passos = [s for s in _steps() if str(s.get("uses") or "").startswith("actions/download-artifact")]
+        self.assertTrue(passos, "o job NSIS nao baixa o artefato garraia-desktop-windows-pr")
+        with_ = passos[0].get("with") or {}
+        self.assertEqual(with_.get("name"), "garraia-desktop-windows-pr")
+
+
+class InstalaEDesinstalaOExe(unittest.TestCase):
+    def test_instala_o_setup_exe_em_silencio(self) -> None:
+        passo = _step_containing("garraia-desktop-windows-x86_64-setup.exe")
+        corpo = str(passo.get("run") or "")
+        # A flag tem de estar na INVOCACAO do setup.exe. Um `/S` solto no corpo
+        # (o do uninstall.exe, por exemplo) nao prova que a instalacao e
+        # silenciosa — sem isso o setup abre UI e trava o runner.
+        self.assertRegex(
+            corpo,
+            r"Invoke-Bounded\s+\$setup\s+@\('/S'\)",
+            "o job nao instala o .exe NSIS em modo silencioso (/S) na invocacao do setup",
+        )
+
+    def test_acha_a_instalacao_pelo_registro(self) -> None:
+        corpo = str(_step_containing("garraia-desktop-windows-x86_64-setup.exe").get("run") or "")
+        self.assertIn(
+            "Uninstall",
+            corpo,
+            "sem ler o registro de desinstalacao o job depende de um caminho fixo "
+            "que muda com o installMode do NSIS",
+        )
+        self.assertRegex(
+            corpo,
+            r"HKCU:|HKLM:",
+            "o registro de desinstalacao tem de ser procurado em HKCU e HKLM",
+        )
+
+    def test_confere_versao_registrada_contra_o_pacote(self) -> None:
+        corpo = str(_step_containing("garraia-desktop-windows-x86_64-setup.exe").get("run") or "")
+        self.assertIn(
+            "DisplayVersion",
+            corpo,
+            "o job nao confere a versao que o instalador registrou",
+        )
+        self.assertIn(
+            "VersionInfo",
+            corpo,
+            "a versao registrada tem de ser comparada com a do proprio setup.exe, "
+            "nao com um literal que envelhece",
+        )
+        # A comparacao tem de ser uma condicao que usa os dois valores; um
+        # `if ($false)` ou uma versao hardcoded deixa o check sem efeito.
+        self.assertRegex(
+            corpo,
+            r"if\s*\(\(TresCampos\s+\$versaoRegistrada\)\s*-ne\s*\(TresCampos\s+\$versaoPacote\)\)",
+            "o job nao compara de fato a versao registrada com a do pacote",
+        )
+
+    def test_roda_self_test_do_pacote_instalado(self) -> None:
+        corpo = str(_step_containing("garraia-desktop-windows-x86_64-setup.exe").get("run") or "")
+        self.assertIn("whatsapp', 'self-test", corpo.replace('"', "'"))
+        self.assertIn("node_origin", corpo)
+        self.assertIn("privado", corpo)
+        self.assertIn(
+            "node\\node.exe",
+            corpo,
+            "o self-test tem de provar que o node privado veio no pacote NSIS",
+        )
+
+    def test_desinstala_com_o_uninstaller_e_preserva_dado_do_usuario(self) -> None:
+        corpo = str(_step_containing("garraia-desktop-windows-x86_64-setup.exe").get("run") or "")
+        self.assertIn("uninstall.exe", corpo, "o job nao executa o uninstall.exe do NSIS")
+        self.assertRegex(
+            corpo,
+            r"\$desinstalador\s*=\s*Join-Path\s+\$dirExe\s+[\"']uninstall\.exe[\"']",
+            "o desinstalador invocado nao e o uninstall.exe do proprio diretorio instalado",
+        )
+        self.assertIn(
+            "smoke-marker.txt",
+            corpo,
+            "o job nao prova que o dado do usuario sobrevive a desinstalacao",
+        )
+        self.assertRegex(
+            corpo,
+            r"Test-Path\s+\(Join-Path\s+\$userData\s+[\"']smoke-marker\.txt[\"']\)",
+            "o smoke NSIS nao verifica o marcador depois de desinstalar",
+        )
+
+    def test_tem_teto_proprio_por_passo(self) -> None:
+        executores = [
+            s
+            for s in _steps()
+            if str(s.get("run") or "").strip()
+            and not str(s.get("uses") or "").startswith("actions/")
+        ]
+        self.assertEqual(len(executores), 1, "o job NSIS deveria ter um unico passo de execucao")
+        teto_passo = int(executores[0].get("timeout-minutes") or 0)
+        self.assertGreater(teto_passo, 0, "o passo NSIS nao tem teto proprio")
+        teto_job = int(_job().get("timeout-minutes") or 0)
+        soma = sum(int(s.get("timeout-minutes") or 0) for s in _steps())
+        self.assertLess(
+            soma,
+            teto_job,
+            "a soma dos tetos dos passos tem de caber no teto do job, "
+            "senao um travamento morre sem log",
+        )
+        self.assertLess(teto_passo, teto_job)
+
+
+if __name__ == "__main__":
+    unittest.main()
