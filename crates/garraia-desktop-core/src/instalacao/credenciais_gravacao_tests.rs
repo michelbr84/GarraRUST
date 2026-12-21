@@ -190,3 +190,20 @@ fn gravar_com_cofre_bloqueado_recusa_sem_escrita() {
     assert!(matches!(falha, FalhaGravacao::Cofre(_)));
     assert_eq!(cofre.escritas, 0);
 }
+
+#[test]
+fn gravar_sobre_credencial_em_branco_troca_sem_exigir_copia() {
+    // Um principal so com espacos nao e credencial: `criar_backup` recusa
+    // guarda-lo (`ValorVazio`). Isso nao pode virar "copia nao confirmada" e
+    // travar a tela para sempre — nao ha nada a recuperar, a troca segue.
+    let alvo = alvo();
+    let mut cofre = CofreFalso::com(&[(&alvo, "   ")]);
+    let relato = gravar(&mut cofre, &alvo, "nova").unwrap();
+    assert_eq!(relato, RelatoGravacao::Substituido);
+    assert_eq!(cofre.valor(&alvo), Some("nova"));
+    assert_eq!(
+        cofre.valor(&alvo_backup(&alvo)),
+        None,
+        "valor em branco nao vira copia de retorno"
+    );
+}

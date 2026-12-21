@@ -104,6 +104,9 @@ pub fn gravar(
             Ok(RelatoBackup::NadaAguardar) => {}
             // Divergente: backup anterior preservado; nao ha o que refazer.
             Err(FalhaBackup::Divergente) => {}
+            // Principal so com espacos nao e credencial: nao ha o que
+            // recuperar, e recusar aqui travaria a tela para sempre.
+            Err(FalhaBackup::ValorVazio) => {}
             Err(_) => return Err(FalhaGravacao::Backup),
         }
     }
