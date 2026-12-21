@@ -282,6 +282,17 @@ jobs:
       - name: Matriz bate com os workflows e o instalador
         run: python3 scripts/setup/check_plataformas.py
 
+      # #2087: em `5e12838c` o desktop so reprovou no compile porque a UI
+      # chamava um comando ausente do `invoke_handler`. O compile exige
+      # webkit2gtk/libsoup e nao roda em todo ambiente; este gate le
+      # `ui/*.js` e `src-tauri/src/lib.rs` como texto e reprova em segundos,
+      # com coleta vazia = falha (nunca verde por nao ter olhado nada).
+      - name: Testes do contrato UI-IPC
+        run: python3 scripts/setup/tests/test_ipc_contract.py
+
+      - name: Contrato UI-IPC (invoke da UI existe no invoke_handler)
+        run: python3 scripts/setup/check_ipc_contract.py
+
   # #1830: o dogfood Linux e gate de release, e o script saia 0 com passo
   # FALHOU (o contador ficava num subshell do `tee`). Aqui o script REAL roda
   # num cenario que tem de falhar — Ollama numa porta fechada, entao o P0 cai e
