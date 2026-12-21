@@ -298,7 +298,17 @@
     // oferecer antes disso seria um botao que nao tem o que encerrar.
     // A recusa por outra conta (#2090, S26) tambem tem sessao montada: o
     // botao e a saida que o core pede (`acao: desconectar`).
-    mostrar($('btn-nuvem-desconectar'), codigo === 'conectada' || v.acao === 'desconectar');
+    // `logout_nao_persistido` (#2090, S110): a memoria ja esta limpa mas a
+    // copia do cofre segue la e a propria mensagem pede "saia de novo" depois
+    // de resolver o cofre. O core (`Sessao::logout`) e idempotente, entao o
+    // botao repete o logout e apaga a copia quando o cofre abrir; escondido,
+    // o pedido da mensagem nao tem como ser atendido.
+    mostrar(
+      $('btn-nuvem-desconectar'),
+      codigo === 'conectada' ||
+        codigo === 'logout_nao_persistido' ||
+        v.acao === 'desconectar',
+    );
     // "Conectar ao Garra Cloud" aparece quando o core pede a abertura do login
     // (desconectado/expirado/cancelado/recusado com "recomecar"). Incompatível
     // pede atualizar o aplicativo, não reconectar: tentar de novo não resolve.

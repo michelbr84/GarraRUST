@@ -1010,6 +1010,13 @@ test.describe('#2090 — conexão Cloud na tela', () => {
               acao: 'desbloquear_cofre',
               contrato_cliente: 1,
             },
+            {
+              estado: 'desconectado',
+              codigo: 'desconectado',
+              mensagem: 'Sem conexão com o Garra Cloud.',
+              acao: 'conectar',
+              contrato_cliente: 1,
+            },
           ],
         },
       };
@@ -1024,6 +1031,18 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     await expect(page.getByTestId('nuvem-mensagem')).toContainText('cópia guardada no cofre');
     // Nao oferecer reconectar por cima de uma sessao que ainda existe no cofre.
     await expect(page.getByTestId('btn-nuvem-conectar')).toBeHidden();
+    // A mensagem pede "resolva o cofre e saia de novo": sem o botao de sair,
+    // o proprio pedido fica impossivel de atender e a copia do cofre fica la.
+    await expect(page.getByTestId('btn-nuvem-desconectar')).toBeVisible();
+    await expect(page.getByTestId('btn-nuvem-desconectar')).toBeEnabled();
+
+    await page.getByTestId('btn-nuvem-desconectar').click();
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Sem conexão');
+    const invokes: Array<{ cmd: string }> = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> }).__invokes,
+    );
+    expect(invokes.filter((i) => i.cmd === 'setup_nuvem_desconectar')).toHaveLength(2);
   });
 
   test('conta diferente nomeia o estado e oferece desconectar para trocar de conta', async ({ page }) => {
