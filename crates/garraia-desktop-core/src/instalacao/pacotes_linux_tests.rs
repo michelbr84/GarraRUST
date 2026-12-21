@@ -7,8 +7,9 @@
 //! criar um segundo gateway disputando a mesma porta e a mesma configuração).
 
 use super::pacotes_linux::{
-    Alvo, Classe, Conflito, Dependencia, Formato, Integracao, arquitetura_anunciada, conflitos,
-    dependencias, integracao, pacote_grafico, proprietario, requer_remocao_previa,
+    Alvo, Classe, Conflito, Dependencia, Formato, Gerenciador, Integracao, Preparo,
+    arquitetura_anunciada, conflitos, dependencias, integracao, pacote_grafico, preparo,
+    proprietario, requer_remocao_previa,
 };
 
 fn todos() -> [Alvo; 3] {
@@ -197,4 +198,153 @@ fn lista_de_alvos_cobre_os_tres_formatos_exigidos() {
     // Um teste falha se alguém remover um formato da lista sem remover a
     // exigência da issue.
     assert_eq!(Alvo::TODOS, todos());
+}
+
+// --- Bootstrap de dependências nativas (S11/#2094) ---
+//
+// Declarar a dependência não basta: a issue exige que a UI resolva o bootstrap
+// ANTES de a interface dela abrir. A decisão é pura (lista de presentes entra
+// como dado); quem lê o sistema é a casca. Nenhum comando é executado aqui —
+// o texto é para o usuário rodar, e a UI nunca roda `sudo` sozinha.
+
+#[test]
+fn preparo_completo_quando_obrigatorias_presentes_e_opcional_so_avisa() {
+    let preparo = preparo(
+        Alvo::Deb,
+        &["libwebkit2gtk-4.1-0", "libgtk-3-0"],
+        Gerenciador::Apt,
+    );
+    match preparo {
+        Preparo::Completo { opcionais_faltando } => {
+            assert_eq!(opcionais_faltando, vec!["libayatana-appindicator3-1"]);
+        }
+        outro => panic!("esperava Completo, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn falta_de_obrigatoria_bloqueia_e_devolve_comando_do_gerenciador_deb() {
+    let preparo = preparo(Alvo::Deb, &[], Gerenciador::Apt);
+    match preparo {
+        Preparo::Bloqueado {
+            faltando,
+            comando,
+            alternativa,
+        } => {
+            assert_eq!(faltando, vec!["libwebkit2gtk-4.1-0", "libgtk-3-0"]);
+            assert!(
+                comando.starts_with("sudo apt-get install -y "),
+                "comando do deb deve ser apt-get: {comando}"
+            );
+            assert!(comando.contains("libwebkit2gtk-4.1-0"), "{comando}");
+            assert!(comando.contains("libgtk-3-0"), "{comando}");
+            // Opcional não entra no comando: instalar o que degrada não é pré-requisito.
+            assert!(!comando.contains("libayatana"), "{comando}");
+            // Sem alternativa genérica: no deb não há como rodar sem o webview.
+            assert_eq!(alternativa, None);
+        }
+        outro => panic!("esperava Bloqueado, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn rpm_usa_dnf_e_nomes_do_mundo_rpm_sem_vazar_apt() {
+    let preparo = preparo(Alvo::Rpm, &[], Gerenciador::Dnf);
+    match preparo {
+        Preparo::Bloqueado { comando, .. } => {
+            assert!(
+                comando.starts_with("sudo dnf install -y "),
+                "rpm usa dnf, nao apt: {comando}"
+            );
+            assert!(comando.contains("webkit2gtk4.1"), "{comando}");
+            assert!(comando.contains("gtk3"), "{comando}");
+            assert!(
+                !comando.contains("apt"),
+                "comando do rpm nao pode citar apt: {comando}"
+            );
+        }
+        outro => panic!("esperava Bloqueado, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn appimage_sem_fuse_bloqueia_mas_oferece_extracao_sem_fuse() {
+    // Sem FUSE o AppImage não monta. A alternativa real do runtime é extrair e
+    // rodar do diretório — a UI não pode prometer "dois cliques" nem exigir
+    // que o usuário instale FUSE para ver o assistente.
+    let preparo = preparo(
+        Alvo::AppImage,
+        &["libwebkit2gtk-4.1-0"],
+        Gerenciador::Desconhecido,
+    );
+    match preparo {
+        Preparo::Bloqueado {
+            faltando,
+            comando,
+            alternativa,
+        } => {
+            assert_eq!(faltando, vec!["fuse"]);
+            // Sem FUSE ainda dá para abrir: o runtime extrai e roda. Nada de sudo.
+            assert!(
+                comando.contains("APPIMAGE_EXTRACT_AND_RUN=1"),
+                "comando tem de rodar por extracao: {comando}"
+            );
+            assert!(!comando.contains("sudo"), "{comando}");
+            assert_eq!(alternativa, Some("--appimage-extract-and-run"));
+        }
+        outro => panic!("esperava Bloqueado, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn appimage_com_fuse_e_webkit_esta_pronto_mesmo_sem_xdg_utils() {
+    let preparo = preparo(
+        Alvo::AppImage,
+        &["fuse", "libwebkit2gtk-4.1-0"],
+        Gerenciador::Desconhecido,
+    );
+    match preparo {
+        Preparo::Completo { opcionais_faltando } => {
+            assert_eq!(opcionais_faltando, vec!["xdg-utils"]);
+        }
+        outro => panic!("esperava Completo, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn presenca_e_comparada_sem_caixa_e_sem_espaco_sobrando() {
+    let preparo = preparo(
+        Alvo::Deb,
+        &["  LibWebKit2GTK-4.1-0 ", "LIBGTK-3-0"],
+        Gerenciador::Apt,
+    );
+    assert!(
+        matches!(preparo, Preparo::Completo { .. }),
+        "caixa/espaco nao podem esconder dependencia presente: {preparo:?}"
+    );
+}
+
+#[test]
+fn nome_parecido_nao_conta_como_dependencia_presente() {
+    // `libgtk-3-dev`/`libwebkit2gtk-4.0` são pacotes diferentes; casar por
+    // prefixo liberaria a UI sem o runtime que ela precisa.
+    let preparo = preparo(
+        Alvo::Deb,
+        &[
+            // GTK presente: a decisão fica só com o webkit, e o teste passa a
+            // medir O QUE falta, não apenas que algo falta.
+            "libgtk-3-0",
+            "libwebkit2gtk-4.0-dev",
+            // Nome declarado + sufixo: um casamento por prefixo liberaria a
+            // abertura aqui, e é exatamente este caso que o mutante explora.
+            "libwebkit2gtk-4.1-0+extra",
+        ],
+        Gerenciador::Apt,
+    );
+    match preparo {
+        Preparo::Bloqueado { faltando, .. } => {
+            assert_eq!(faltando, vec!["libwebkit2gtk-4.1-0"]);
+        }
+        outro => panic!("nome parecido liberou a abertura: {outro:?}"),
+    }
 }

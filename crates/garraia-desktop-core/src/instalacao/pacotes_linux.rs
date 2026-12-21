@@ -249,3 +249,98 @@ pub fn arquitetura_anunciada(arch: &str) -> bool {
         "x86_64" | "amd64" | "x64"
     )
 }
+
+/// Gerenciador de pacotes da máquina, lido pela casca (ex.: `/etc/os-release`).
+///
+/// O módulo não adivinha a distro: um `.deb` instalado à mão num Fedora não
+/// transforma o `apt` em gerenciador do sistema. `Desconhecido` é o estado
+/// honesto quando a leitura falhou — e nesse caso sobra só a alternativa que
+/// não depende de gerenciador.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gerenciador {
+    Apt,
+    Dnf,
+    Desconhecido,
+}
+
+/// Veredito do preparo de dependências nativas, ANTES de a interface abrir.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Preparo {
+    /// Nenhuma obrigatória falta; opcionais ausentes só degradam recurso.
+    Completo {
+        opcionais_faltando: Vec<&'static str>,
+    },
+    /// Falta obrigatória: a UI não abre e mostra ao usuário o que resolver.
+    /// `comando` é texto para o usuário rodar — a UI nunca executa `sudo`.
+    Bloqueado {
+        faltando: Vec<&'static str>,
+        comando: String,
+        alternativa: Option<&'static str>,
+    },
+}
+
+/// Compara nome de pacote ignorando caixa e espaço em volta.
+///
+/// O casamento é exato depois da normalização: `libgtk-3-dev` não é
+/// `libgtk-3-0`, e liberar a abertura por prefixo deixaria o usuário com uma
+/// janela que não abre.
+fn presente(nome: &str, presentes: &[&str]) -> bool {
+    let alvo = nome.trim().to_ascii_lowercase();
+    presentes
+        .iter()
+        .any(|p| p.trim().to_ascii_lowercase() == alvo)
+}
+
+/// Monta o preparo: o que falta, o comando do gerenciador e a alternativa.
+///
+/// A ordem do relatório é a ordem da declaração em [`dependencias`], para o
+/// texto não mudar entre duas leituras do mesmo sistema.
+pub fn preparo(alvo: Alvo, presentes: &[&str], gerenciador: Gerenciador) -> Preparo {
+    let deps = dependencias(alvo);
+    let mut faltando = Vec::new();
+    let mut opcionais_faltando = Vec::new();
+    for dep in &deps {
+        if presente(dep.nome, presentes) {
+            continue;
+        }
+        if dep.ausente_bloqueia() {
+            faltando.push(dep.nome);
+        } else {
+            opcionais_faltando.push(dep.nome);
+        }
+    }
+
+    if faltando.is_empty() {
+        return Preparo::Completo { opcionais_faltando };
+    }
+
+    // AppImage sem FUSE não precisa de gerenciador: o runtime extrai o bundle
+    // e roda. É a alternativa que mantém a promessa "abrir o assistente"
+    // sem exigir `sudo` em distro que o usuário talvez nem tenha.
+    let sem_fuse = alvo == Alvo::AppImage && faltando.contains(&"fuse");
+    let sem_webkit = faltando
+        .iter()
+        .any(|n| n.to_ascii_lowercase().contains("webkit"));
+    if sem_fuse && !sem_webkit {
+        return Preparo::Bloqueado {
+            faltando,
+            comando: "APPIMAGE_EXTRACT_AND_RUN=1 ./garraia-desktop-x86_64.AppImage".to_string(),
+            alternativa: Some("--appimage-extract-and-run"),
+        };
+    }
+
+    let lista = faltando.join(" ");
+    let comando = match gerenciador {
+        Gerenciador::Apt => format!("sudo apt-get install -y {lista}"),
+        Gerenciador::Dnf => format!("sudo dnf install -y {lista}"),
+        Gerenciador::Desconhecido => format!(
+            "instale {lista} com o gerenciador da sua distribuicao \
+             (Debian/Ubuntu: apt-get; Fedora/RHEL: dnf)"
+        ),
+    };
+    Preparo::Bloqueado {
+        faltando,
+        comando,
+        alternativa: None,
+    }
+}
