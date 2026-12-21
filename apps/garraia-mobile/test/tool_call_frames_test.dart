@@ -79,6 +79,22 @@ void main() {
       expect(malformed.callId, isNull);
     });
 
+    test('an empty call_id is no id', () {
+      final started =
+          ChatEvent.tryParse(
+                '{"type":"tool_started","name":"bash","call_id":""}',
+              )
+              as ChatToolStarted;
+      expect(started.callId, isNull);
+      final finished =
+          ChatEvent.tryParse(
+                '{"type":"tool_finished","name":"bash","success":true,'
+                '"call_id":""}',
+              )
+              as ChatToolFinished;
+      expect(finished.callId, isNull);
+    });
+
     test('only a cancelled call has no observed result', () {
       for (final outcome in ToolOutcome.values) {
         expect(

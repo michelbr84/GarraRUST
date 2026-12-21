@@ -47,7 +47,7 @@ sealed class ChatEvent {
             : ChatToolStarted(
                 name: name,
                 detail: _string(decoded['detail']),
-                callId: _string(decoded['call_id']),
+                callId: _callId(decoded['call_id']),
               );
 
       case 'tool_finished':
@@ -58,7 +58,7 @@ sealed class ChatEvent {
                 name: name,
                 success: decoded['success'] == true,
                 summary: _string(decoded['summary']),
-                callId: _string(decoded['call_id']),
+                callId: _callId(decoded['call_id']),
                 outcome: ToolOutcome.fromWire(_string(decoded['outcome'])),
               );
 
@@ -87,6 +87,14 @@ sealed class ChatEvent {
   /// `null` unless the value really is a string. A frame carrying a number
   /// where a string belongs is a malformed frame, not a cast to force.
   static String? _string(Object? value) => value is String ? value : null;
+
+  /// The gateway sends `"call_id": ""` when the provider gave no id, and its
+  /// API reference says to pair such calls by frame order. An empty id is
+  /// therefore no id: `null`, so it never pairs with anything.
+  static String? _callId(Object? value) {
+    final id = _string(value);
+    return id == null || id.isEmpty ? null : id;
+  }
 }
 
 /// A chunk of assistant text. Chunks concatenate in arrival order.
