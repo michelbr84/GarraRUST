@@ -200,6 +200,26 @@ class PortaoSetupTest(unittest.TestCase):
         rel = avaliar(m, latest_estavel="0.6.0-rc1")
         self.assertIn("CANAL_INCOMPATIVEL", codigos(rel))
 
+    def test_rc_com_canal_estavel_contaminado_bloqueia(self):
+        """Publicar RC nao pode deixar o latest.json estavel apontando para a RC.
+
+        O gate so comparava o latest estavel quando `canal == "stable"`; num
+        corte RC o valor do canal estavel era ignorado, entao um latest.json
+        ja contaminado com `0.6.0-rc1` passava e o updater dos usuarios estaveis
+        apontava para uma pre-release.
+        """
+        m = manifesto_valido()
+        m["versao"] = "0.6.0-rc1"
+        rel = avaliar(m, canal="rc", latest_estavel="0.6.0-rc1")
+        self.assertIn("CANAL_INCOMPATIVEL", codigos(rel))
+
+    def test_rc_com_canal_estavel_intacto_nao_bloqueia(self):
+        """A guarda nova nao pode reprovar um corte RC com o canal estavel intacto."""
+        m = manifesto_valido()
+        m["versao"] = "0.6.0-rc1"
+        rel = avaliar(m, canal="rc", latest_estavel="0.5.4")
+        self.assertEqual(rel.falhas, [])
+
     def test_contrato_renomeado_nao_escapa(self):
         m = manifesto_valido()
         m["contrato"] = "garra-setup/v0.6.0-custom"

@@ -99,7 +99,10 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
 - **Evidência não envelhece em silêncio**: se o hash de um pacote citado pela
   evidência não é mais o atual, a evidência é invalidada (`EVIDENCIA_ANTIGA`).
 - **Canal coerente**: versão pré-release ou `latest.json` estável divergente
-  não passam como `stable` (`CANAL_INCOMPATIVEL`).
+  não passam como `stable` (`CANAL_INCOMPATIVEL`). Num corte `rc` o
+  `latest.json` **estável** também é conferido: se ele já aponta para uma
+  pré-release, o gate reprova em vez de deixar o updater dos usuários estáveis
+  na RC.
 - **Promessa coberta**: idioma/modalidade/canal anunciado sem evidência de
   cobertura reprova (`PROMESSA_NAO_COBERTA`).
 - **Versão legível e a mesma do manifesto**: `--versao` aceita a tag como o
