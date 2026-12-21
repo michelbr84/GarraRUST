@@ -1052,6 +1052,93 @@ test.describe('#2090 — conexão Cloud na tela', () => {
 
     await expect(page.getByTestId('nuvem-valor')).toHaveText('Conta em outra instância');
     await expect(page.getByTestId('btn-nuvem-desconectar')).toBeHidden();
+    // A recusa pede uma confirmação explícita: se a tela não desenha o gesto,
+    // o usuário fica preso num aviso que não tem como atender.
+    await expect(page.getByTestId('btn-nuvem-confirmar-instancia')).toBeVisible();
+  });
+
+  test('confirmar outra instância chama o comando uma vez e desenha a conexão aceita', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'conectada',
+              codigo: 'outra_instancia_exige_confirmacao',
+              mensagem:
+                'Esta conta já está conectada em outra instância. Confirme para trocar de instância.',
+              acao: 'confirmar_outra_instancia',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_confirmar: [
+            {
+              estado: 'conectada',
+              codigo: 'conectada',
+              mensagem: 'Conectado ao Garra Cloud na conta e na instância autorizadas.',
+              acao: null,
+              contrato_cliente: 1,
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    const confirmar = page.getByTestId('btn-nuvem-confirmar-instancia');
+    await expect(confirmar).toBeVisible();
+    await expect(confirmar).toHaveText('Confirmar troca de instância');
+    await confirmar.click();
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Conectado');
+    await expect(confirmar).toBeHidden();
+    await expect(page.getByTestId('btn-nuvem-desconectar')).toBeVisible();
+    const invokes = await page.evaluate(
+      () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+    );
+    expect(invokes.filter((i) => i.cmd === 'setup_nuvem_confirmar')).toHaveLength(1);
+  });
+
+  test('confirmação sem recusa pendente mostra a recusa do core e mantém o gesto utilizável', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'conectada',
+              codigo: 'outra_instancia_exige_confirmacao',
+              mensagem:
+                'Esta conta já está conectada em outra instância. Confirme para trocar de instância.',
+              acao: 'confirmar_outra_instancia',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_confirmar: [
+            {
+              __rejeitarCom: {
+                estado: 'conectada',
+                codigo: 'conectada',
+                mensagem: 'Conectado ao Garra Cloud na conta e na instância autorizadas.',
+                acao: null,
+                contrato_cliente: 1,
+              },
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    const confirmar = page.getByTestId('btn-nuvem-confirmar-instancia');
+    await confirmar.click();
+
+    await expect(page.getByTestId('nuvem-erro')).toBeVisible();
+    await expect(page.getByTestId('nuvem-erro')).toContainText('Não foi possível confirmar');
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Conectado');
+    await expect(confirmar).toBeHidden();
+    await expect(confirmar).toBeEnabled();
   });
 
   test('falha do comando mostra erro e mantém o botão utilizável', async ({ page }) => {
