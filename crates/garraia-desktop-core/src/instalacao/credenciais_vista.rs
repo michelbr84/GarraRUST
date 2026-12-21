@@ -335,3 +335,31 @@ Restaure do backup em vez de digitar o segredo de novo."
     v.acao_codigo = v.acao.codigo();
     v
 }
+
+/// Igual a [`vista_da_sessao_recuperavel`], mas conhecendo **como o processo foi
+/// iniciado** (#2087, S04-ai).
+///
+/// A casca é quem observa o modo (`setup::modo_de_inicio`) e o entrega aqui: sem
+/// isso, `vista_com_modo` existia no core e nunca chegava à tela, e o cofre do
+/// chaveiro trancado num serviço do sistema continuava oferecendo um diálogo
+/// gráfico que não existe naquela sessão.
+///
+/// A troca vale só para o caminho gráfico do chaveiro do sistema: a alternativa
+/// criptografada abre por senha (sem diálogo) e a cópia confirmada só é lida com
+/// o cofre disponível — nenhum dos dois muda por causa do modo.
+pub fn vista_da_sessao_recuperavel_com_modo(
+    cofre: &dyn Cofre,
+    alternativa: bool,
+    alvo: &crate::credenciais::Alvo,
+    modo_inicio: Option<crate::setup::ModoInicio>,
+    agora: u64,
+) -> Vista {
+    let v = vista_da_sessao_recuperavel(cofre, alternativa, alvo, agora);
+    if v.acao == AcaoRecuperacao::DesbloquearGrafico
+        && !v.alternativa
+        && modo_inicio == Some(crate::setup::ModoInicio::ServicoSistema)
+    {
+        return vista_com_modo(cofre.estado(), EstadoCredencial::Bloqueado, modo_inicio);
+    }
+    v
+}

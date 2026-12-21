@@ -1063,13 +1063,18 @@ pub fn setup_nuvem_estado() -> Vista {
 /// A variante que conhece o backup (S04-aa/S04-ab) é a mesma regra da tela e da
 /// restauração: credencial ausente **com** cópia confirmada aparece como
 /// `restaurar_backup`, nunca como "configure de novo" sem alternativa.
+///
+/// O modo de início (S04-ai) vem de `setup::modo_de_inicio`: com o processo
+/// rodando como serviço do sistema e o chaveiro trancado, a vista encaminha para
+/// a sessão do usuário em vez de oferecer um diálogo gráfico que não existe ali.
 #[tauri::command]
 pub fn setup_credenciais_estado() -> credenciais_vista::Vista {
     com_cofre_do_alvo(|alvo| {
-        credenciais_vista::vista_da_sessao_recuperavel(
+        credenciais_vista::vista_da_sessao_recuperavel_com_modo(
             alvo.cofre(),
             alvo.origem() == cofre_servico::OrigemCofre::AlternativaPropria,
             &nuvem_persistencia::alvo(),
+            setup::modo_de_inicio(),
             agora_segundos(),
         )
     })
@@ -1088,10 +1093,11 @@ pub fn setup_credenciais_restaurar() -> Result<credenciais_vista::Vista, String>
         let destino = nuvem_persistencia::alvo();
         credenciais_recuperacao::recuperar(alvo.cofre_mut(), &destino)
             .map_err(|e| e.to_string())?;
-        Ok(credenciais_vista::vista_da_sessao_recuperavel(
+        Ok(credenciais_vista::vista_da_sessao_recuperavel_com_modo(
             alvo.cofre(),
             alvo.origem() == cofre_servico::OrigemCofre::AlternativaPropria,
             &destino,
+            setup::modo_de_inicio(),
             agora_segundos(),
         ))
     })
