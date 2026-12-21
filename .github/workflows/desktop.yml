@@ -752,11 +752,15 @@ jobs:
           echo "LAYOUT AppImage OK"
           assert_selftest "$asidecar"
 
-          # --- .rpm: extraido com rpm2cpio|cpio (sem instalar, sem root) ---
+          # --- .rpm: extraido sem instalar e sem root ---
+          # `rpm2cpio | cpio` cru NAO serve: o rpm 4.17 do ubuntu-22.04 escreve o
+          # payload inteiro e sai 1 (cabecalho sem ARCHIVESIZE), e com pipefail o
+          # smoke reprovava por um exit code que nao descreve o resultado. O
+          # script versionado grava o payload, exige TRAILER!!! e cpio rc 0.
           rpmroot="/tmp/gi smoke/rpm-root"
           mkdir -p "$rpmroot"
           rpmabs="$(cd "$(dirname "$rpmfile")" && pwd)/$(basename "$rpmfile")"
-          ( cd "$rpmroot" && rpm2cpio "$rpmabs" | cpio -idm --quiet )
+          scripts/ci/extract-rpm-payload.sh "$rpmabs" "$rpmroot"
           rpm_sidecar="$rpmroot/usr/bin/garraia"
           rpm_node="$rpmroot/usr/lib/garraia-desktop/node/bin/node"
           [ -x "$rpm_sidecar" ] || { echo "::error ::sidecar do .rpm ausente/no-exec em $rpm_sidecar (layout rpm diferente do deb)"; exit 1; }
