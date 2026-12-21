@@ -1602,7 +1602,7 @@ jobs:
         # latest.json e attestation) como artifacts, sem tag, Release ou
         # mudanca do canal estavel. O portao do Setup roda antes nos dois.
         if: ${{ github.event_name == 'push' || inputs.publish }}
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           # Sem tag_name explícito, o softprops usa github.ref — que num
           # workflow_dispatch a partir de main seria "main", criando release
