@@ -22,6 +22,7 @@
 use serde::Serialize;
 
 use crate::credenciais::{AcaoRecuperacao, Cofre, EstadoCofre, EstadoCredencial};
+use crate::credenciais_recuperacao;
 use crate::instalacao::nuvem_persistencia::{self as persistencia, ErroSessao, EstadoSessao};
 
 /// O que a tela de credenciais desenha.
@@ -64,8 +65,40 @@ impl AcaoRecuperacao {
             }
             AcaoRecuperacao::ReconfigurarPermissoes => "reconfigurar_permissoes",
             AcaoRecuperacao::Reautenticar => "reautenticar",
+            AcaoRecuperacao::AbrirSessaoDoUsuario => "abrir_sessao_do_usuario",
+            AcaoRecuperacao::RestaurarBackup => "restaurar_backup",
         }
     }
+}
+
+/// Monta a vista da etapa de credenciais considerando **como o processo foi
+/// iniciado** (#2087, S04-af).
+///
+/// Com o cofre trancado e o processo subido como servico do sistema nao ha
+/// sessao grafica onde o dialogo do chaveiro apareca: a tela encaminha a
+/// credencial para a sessao do usuario em vez de oferecer um botao que nunca
+/// abre. Em qualquer outro caso — inclusive modo nao observado — a vista e
+/// exatamente a de [`vista`], para nao inventar um modo que o SO nao afirmou.
+pub fn vista_com_modo(
+    estado_cofre: EstadoCofre,
+    credencial: EstadoCredencial,
+    modo_inicio: Option<crate::setup::ModoInicio>,
+) -> Vista {
+    if estado_cofre == EstadoCofre::Bloqueado
+        && modo_inicio == Some(crate::setup::ModoInicio::ServicoSistema)
+    {
+        let acao = AcaoRecuperacao::AbrirSessaoDoUsuario;
+        return Vista {
+            estado: EstadoCredencial::Bloqueado,
+            codigo: "cofre_da_sessao_do_usuario",
+            mensagem: "O chaveiro desta credencial pertence à sessão do usuário. O Garra está rodando como serviço do sistema e não abre o diálogo do chaveiro: abra o Garra na sessão do usuário para desbloqueá-lo.".to_string(),
+            acao,
+            acao_codigo: acao.codigo(),
+            coletar_valor: false,
+            alternativa: false,
+        };
+    }
+    vista(estado_cofre, credencial)
 }
 
 /// Monta a vista da etapa de credenciais.
@@ -73,25 +106,55 @@ impl AcaoRecuperacao {
 /// O estado do cofre decide primeiro: sem cofre utilizavel nao ha leitura e a
 /// credencial guardada nao pode ser apresentada como configurada.
 pub fn vista(estado_cofre: EstadoCofre, credencial: EstadoCredencial) -> Vista {
+    montar(estado_cofre, credencial, false)
+}
+
+/// Texto de apoio da tela, escolhido pela origem do cofre.
+///
+/// O chaveiro do sistema e o cofre criptografado proprio sao lugares
+/// diferentes: com a alternativa ativa, dizer "chaveiro do sistema" manda o
+/// usuario procurar o segredo num gerenciador do SO onde ele nao esta (#2087,
+/// S04-ag). A acao, o estado e o codigo nao mudam por causa do texto.
+fn texto(alternativa: bool, chaveiro: &'static str, propria: &'static str) -> String {
+    if alternativa {
+        propria.to_string()
+    } else {
+        chaveiro.to_string()
+    }
+}
+
+fn montar(estado_cofre: EstadoCofre, credencial: EstadoCredencial, alternativa: bool) -> Vista {
     let (estado, codigo, mensagem, acao, coletar_valor) = match estado_cofre {
         EstadoCofre::Bloqueado => (
             EstadoCredencial::Bloqueado,
             "cofre_bloqueado",
-            "O chaveiro do sistema está trancado. Desbloqueie para o Garra guardar e usar a credencial.",
+            texto(
+                alternativa,
+                "O chaveiro do sistema está trancado. Desbloqueie para o Garra guardar e usar a credencial.",
+                "O cofre criptografado do Garra está trancado. Informe a senha do cofre para desbloqueá-lo.",
+            ),
             AcaoRecuperacao::DesbloquearGrafico,
             false,
         ),
         EstadoCofre::Ausente => (
             EstadoCredencial::Ausente,
             "cofre_ausente",
-            "Este sistema não oferece um chaveiro de credenciais. O Garra usa um cofre criptografado próprio, com desbloqueio guiado — nunca texto aberto.",
+            texto(
+                alternativa,
+                "Este sistema não oferece um chaveiro de credenciais. O Garra usa um cofre criptografado próprio, com desbloqueio guiado — nunca texto aberto.",
+                "Este sistema não oferece um chaveiro de credenciais. O Garra usa um cofre criptografado próprio, com desbloqueio guiado — nunca texto aberto.",
+            ),
             AcaoRecuperacao::OferecerAlternativaCriptografada,
             false,
         ),
         EstadoCofre::SemPermissao => (
             EstadoCredencial::Bloqueado,
             "cofre_sem_permissao",
-            "O Garra não tem permissão para o chaveiro deste usuário. Corrija as permissões para continuar.",
+            texto(
+                alternativa,
+                "O Garra não tem permissão para o chaveiro deste usuário. Corrija as permissões para continuar.",
+                "O Garra não tem permissão para o cofre criptografado deste usuário. Corrija as permissões para continuar.",
+            ),
             AcaoRecuperacao::ReconfigurarPermissoes,
             false,
         ),
@@ -99,21 +162,33 @@ pub fn vista(estado_cofre: EstadoCofre, credencial: EstadoCredencial) -> Vista {
             EstadoCredencial::Configurado => (
                 EstadoCredencial::Configurado,
                 "credencial_configurada",
-                "Credencial guardada no chaveiro do sistema e pronta para uso.",
+                texto(
+                    alternativa,
+                    "Credencial guardada no chaveiro do sistema e pronta para uso.",
+                    "Credencial guardada no cofre criptografado do Garra e pronta para uso.",
+                ),
                 AcaoRecuperacao::Nenhuma,
                 false,
             ),
             EstadoCredencial::Expirado => (
                 EstadoCredencial::Expirado,
                 "credencial_expirada",
-                "A credencial guardada venceu. Entre de novo para gerar outra.",
+                texto(
+                    alternativa,
+                    "A credencial guardada venceu. Entre de novo para gerar outra.",
+                    "A credencial guardada no cofre criptografado do Garra venceu. Entre de novo para gerar outra.",
+                ),
                 AcaoRecuperacao::Reautenticar,
                 true,
             ),
             EstadoCredencial::NaoConfigurado => (
                 EstadoCredencial::NaoConfigurado,
                 "credencial_nao_configurada",
-                "Ainda não há credencial guardada. Informe a credencial para o Garra guardá-la no chaveiro.",
+                texto(
+                    alternativa,
+                    "Ainda não há credencial guardada. Informe a credencial para o Garra guardá-la no chaveiro.",
+                    "Ainda não há credencial guardada no cofre criptografado do Garra. Informe a credencial para guardá-la.",
+                ),
                 AcaoRecuperacao::Configurar,
                 true,
             ),
@@ -123,14 +198,22 @@ pub fn vista(estado_cofre: EstadoCofre, credencial: EstadoCredencial) -> Vista {
             EstadoCredencial::Bloqueado => (
                 EstadoCredencial::Bloqueado,
                 "cofre_bloqueado",
-                "O chaveiro do sistema está trancado. Desbloqueie para o Garra guardar e usar a credencial.",
+                texto(
+                    alternativa,
+                    "O chaveiro do sistema está trancado. Desbloqueie para o Garra guardar e usar a credencial.",
+                    "O cofre criptografado do Garra não está aberto nesta sessão. Informe a senha do cofre para desbloqueá-lo.",
+                ),
                 AcaoRecuperacao::DesbloquearGrafico,
                 false,
             ),
             EstadoCredencial::Ausente => (
                 EstadoCredencial::Ausente,
                 "cofre_ausente",
-                "Este sistema não oferece um chaveiro de credenciais nesta sessão. O Garra usa um cofre criptografado próprio, com desbloqueio guiado — nunca texto aberto.",
+                texto(
+                    alternativa,
+                    "Este sistema não oferece um chaveiro de credenciais nesta sessão. O Garra usa um cofre criptografado próprio, com desbloqueio guiado — nunca texto aberto.",
+                    "Este sistema não oferece um chaveiro de credenciais nesta sessão. O Garra usa um cofre criptografado próprio, com desbloqueio guiado — nunca texto aberto.",
+                ),
                 AcaoRecuperacao::OferecerAlternativaCriptografada,
                 false,
             ),
@@ -140,11 +223,11 @@ pub fn vista(estado_cofre: EstadoCofre, credencial: EstadoCredencial) -> Vista {
     Vista {
         estado,
         codigo,
-        mensagem: mensagem.to_string(),
+        mensagem,
         acao,
         acao_codigo: acao.codigo(),
         coletar_valor,
-        alternativa: false,
+        alternativa,
     }
 }
 
@@ -186,23 +269,97 @@ pub fn vista_da_sessao(cofre: &dyn Cofre, agora: u64) -> Vista {
 /// marca vale para qualquer estado — um cofre proprio ja aberto continua sendo
 /// a alternativa, e a tela nao deve esconder de onde vem a credencial.
 pub fn vista_da_sessao_com(cofre: &dyn Cofre, alternativa: bool, agora: u64) -> Vista {
-    let mut v = estado_da_sessao(cofre, agora);
-    v.alternativa = alternativa;
+    estado_da_sessao(cofre, alternativa, agora)
+}
+
+/// Estado/codigo/acao da sessao; `alternativa` escolhe so o texto da origem.
+fn estado_da_sessao(cofre: &dyn Cofre, alternativa: bool, agora: u64) -> Vista {
+    let estado_cofre = cofre.estado();
+    if estado_cofre != EstadoCofre::Disponivel {
+        return montar(estado_cofre, EstadoCredencial::Bloqueado, alternativa);
+    }
+    match persistencia::ler(cofre, agora) {
+        Ok(EstadoSessao::SemSessao) => {
+            montar(estado_cofre, EstadoCredencial::NaoConfigurado, alternativa)
+        }
+        Ok(EstadoSessao::Ativa(_)) => {
+            montar(estado_cofre, EstadoCredencial::Configurado, alternativa)
+        }
+        Ok(EstadoSessao::Expirada(_)) => {
+            montar(estado_cofre, EstadoCredencial::Expirado, alternativa)
+        }
+        // O cofre mudou de estado entre as duas leituras: vale o estado vivo.
+        Err(ErroSessao::Cofre(_)) => {
+            montar(cofre.estado(), EstadoCredencial::Bloqueado, alternativa)
+        }
+        Err(_) => {
+            let mut v = vista_ilegivel();
+            v.alternativa = alternativa;
+            v
+        }
+    }
+}
+
+/// Vista da sessao que conhece a **copia confirmada** do alvo (#2087, S04-aa).
+///
+/// Igual a [`vista_da_sessao_com`], exceto quando a acao seria `configurar`
+/// (sessao ausente com o cofre disponivel) **e** existe copia confirmada do
+/// mesmo alvo: a tela passa a oferecer `restaurar_backup` antes de pedir o
+/// segredo de novo. A regra da decisao continua sendo a de
+/// [`crate::credenciais_recuperacao::acao_com_backup`] — aqui so se traduz o
+/// resultado para a vista, sem reimplementar o criterio.
+///
+/// Cofre trancado/ausente/sem permissao nao le backup nenhum: sem leitura nao
+/// ha prova de copia, e a acao segue sendo a de sempre (desbloquear, oferecer a
+/// alternativa, corrigir permissoes).
+pub fn vista_da_sessao_recuperavel(
+    cofre: &dyn Cofre,
+    alternativa: bool,
+    alvo: &crate::credenciais::Alvo,
+    agora: u64,
+) -> Vista {
+    let mut v = vista_da_sessao_com(cofre, alternativa, agora);
+    if v.acao != AcaoRecuperacao::Configurar {
+        return v;
+    }
+    if credenciais_recuperacao::acao_com_backup(cofre, alvo, EstadoCredencial::NaoConfigurado)
+        != AcaoRecuperacao::RestaurarBackup
+    {
+        return v;
+    }
+    v.codigo = "credencial_restauravel";
+    v.mensagem = "A credencial sumiu, mas há uma cópia confirmada no chaveiro. \
+Restaure do backup em vez de digitar o segredo de novo."
+        .to_string();
+    v.acao = AcaoRecuperacao::RestaurarBackup;
+    v.acao_codigo = v.acao.codigo();
     v
 }
 
-/// Estado/codigo/acao da sessao, sem a origem do cofre.
-fn estado_da_sessao(cofre: &dyn Cofre, agora: u64) -> Vista {
-    let estado_cofre = cofre.estado();
-    if estado_cofre != EstadoCofre::Disponivel {
-        return vista(estado_cofre, EstadoCredencial::Bloqueado);
+/// Igual a [`vista_da_sessao_recuperavel`], mas conhecendo **como o processo foi
+/// iniciado** (#2087, S04-ai).
+///
+/// A casca é quem observa o modo (`setup::modo_de_inicio`) e o entrega aqui: sem
+/// isso, `vista_com_modo` existia no core e nunca chegava à tela, e o cofre do
+/// chaveiro trancado num serviço do sistema continuava oferecendo um diálogo
+/// gráfico que não existe naquela sessão.
+///
+/// A troca vale só para o caminho gráfico do chaveiro do sistema: a alternativa
+/// criptografada abre por senha (sem diálogo) e a cópia confirmada só é lida com
+/// o cofre disponível — nenhum dos dois muda por causa do modo.
+pub fn vista_da_sessao_recuperavel_com_modo(
+    cofre: &dyn Cofre,
+    alternativa: bool,
+    alvo: &crate::credenciais::Alvo,
+    modo_inicio: Option<crate::setup::ModoInicio>,
+    agora: u64,
+) -> Vista {
+    let v = vista_da_sessao_recuperavel(cofre, alternativa, alvo, agora);
+    if v.acao == AcaoRecuperacao::DesbloquearGrafico
+        && !v.alternativa
+        && modo_inicio == Some(crate::setup::ModoInicio::ServicoSistema)
+    {
+        return vista_com_modo(cofre.estado(), EstadoCredencial::Bloqueado, modo_inicio);
     }
-    match persistencia::ler(cofre, agora) {
-        Ok(EstadoSessao::SemSessao) => vista(estado_cofre, EstadoCredencial::NaoConfigurado),
-        Ok(EstadoSessao::Ativa(_)) => vista(estado_cofre, EstadoCredencial::Configurado),
-        Ok(EstadoSessao::Expirada(_)) => vista(estado_cofre, EstadoCredencial::Expirado),
-        // O cofre mudou de estado entre as duas leituras: vale o estado vivo.
-        Err(ErroSessao::Cofre(_)) => vista(cofre.estado(), EstadoCredencial::Bloqueado),
-        Err(_) => vista_ilegivel(),
-    }
+    v
 }

@@ -1,0 +1,3 @@
+- O Garra Setup mostrava "Esta conta já está conectada em outra instância. Confirme para trocar de instância" sem nenhum botão para confirmar: o core guardava a autorização recusada (`setup_nuvem_confirmar`) e a tela não tinha o gesto.
+
+  A etapa Garra Cloud agora desenha **Confirmar troca de instância** quando — e só quando — a vista traz `acao: confirmar_outra_instancia`, chama `setup_nuvem_confirmar` uma vez e redesenha a vista que o core devolver. Recusa sem confirmação pendente mostra o motivo e mantém o gesto utilizável; o botão some quando a ação deixa de existir. Textos em PT-BR, EN, ES e FR.

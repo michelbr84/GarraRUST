@@ -141,6 +141,10 @@ pub fn run() {
             setup::setup_nuvem_retorno,
             setup::setup_nuvem_vincular,
             setup::setup_nuvem_confirmar,
+            // #2090 (S105): conclusão do vínculo — prova a sessão e persiste no cofre.
+            setup::setup_nuvem_concluir,
+            // #2090 (S108): renovação do prazo, com o novo prazo regravado no cofre.
+            setup::setup_nuvem_renovar,
             setup::setup_nuvem_cancelar,
             setup::setup_nuvem_desconectar,
             setup::setup_nuvem_login,

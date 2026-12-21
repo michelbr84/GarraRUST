@@ -589,6 +589,24 @@ test.describe('#2091 — bot do Telegram verificado na tela', () => {
     expect(corpo).not.toContain(TOKEN);
   });
 
+  test('falha da verificacao tambem nao deixa o token no campo', async ({ page }) => {
+    await comTelegram(page, {
+      setup_canais_verificar_telegram: [
+        { __rejeitar: 'o token do bot não foi aceito pelo Telegram (401)' },
+      ],
+    });
+
+    await page.getByTestId('canais-telegram-token').fill(TOKEN);
+    await page.getByTestId('btn-canais-telegram-verificar').click();
+
+    await expect(page.getByTestId('canais-telegram-erro')).toBeVisible();
+    // Recusado, o token nao fica parado na tela: a proxima tentativa parte de
+    // um valor novo. Na verificacao aceita o campo permanece de proposito,
+    // porque o pareamento le o mesmo token logo abaixo.
+    await expect(page.getByTestId('canais-telegram-token')).toHaveValue('');
+    await expect(page.getByTestId('btn-canais-telegram-verificar')).toBeEnabled();
+  });
+
   test('token vazio pede o token e nao chama o core', async ({ page }) => {
     await comTelegram(page);
 
@@ -817,6 +835,27 @@ test.describe('#2087 — pareamento do Telegram na tela', () => {
     expect(corpo).not.toContain(TOKEN);
   });
 
+  test('falha ao abrir a espera tambem tira o token do campo', async ({ page }) => {
+    await comPareamento(page, {
+      setup_canais_opcoes: [{ opcoes: [{ id: 'chat_local', inicial: true }] }],
+      setup_canais_telegram_parear: [
+        { __rejeitar: 'o token do bot não foi aceito pelo Telegram (401)' },
+      ],
+    });
+
+    await invocarPareamento(page);
+
+    await expect(page.getByTestId('canais-telegram-erro')).toBeVisible();
+    await expect(page.getByTestId('canais-telegram-erro')).toContainText('não foi aceito');
+    await expect(page.getByTestId('btn-canais-telegram-parear')).toBeEnabled();
+    // O token cumpriu o papel dele, mesmo recusado: nao fica na tela para a
+    // proxima tentativa reler um segredo que o Telegram acabou de recusar.
+    await expect(page.getByTestId('canais-telegram-token')).toHaveValue('');
+
+    const corpo = await page.locator('body').innerText();
+    expect(corpo).not.toContain(TOKEN);
+  });
+
   test('cancelar encerra a espera, para o pulso e explica o motivo', async ({ page }) => {
     await comPareamento(page, {
       setup_canais_opcoes: [{ opcoes: [{ id: 'chat_local', inicial: true }] }],
@@ -908,6 +947,77 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     await expect(page.getByTestId('btn-nuvem-desconectar')).toBeHidden();
   });
 
+  test('sessao conectada mostra ate quando vale e renova pelo gesto', async ({ page }) => {
+    // Sem prazo na vista (#2090, S108) a tela nao avisava que a sessao estava
+    // perto de vencer: o usuario so descobria quando tudo ja tinha expirado.
+    const agora = Math.floor(Date.now() / 1000);
+    await instalarTauriFalso(page);
+    await page.addInitScript(
+      (t) => {
+        (window as unknown as { __cfg: unknown }).__cfg = {
+          porComando: {
+            setup_nuvem_estado: [
+              {
+                estado: 'conectada',
+                codigo: 'conectada',
+                mensagem: 'Conta e modelo autorizados.',
+                acao: null,
+                contrato_cliente: 1,
+                confirmacao: null,
+                expira_em: t + 600,
+              },
+            ],
+            setup_nuvem_renovar: [
+              {
+                estado: 'conectada',
+                codigo: 'conectada',
+                mensagem: 'Conta e modelo autorizados.',
+                acao: null,
+                contrato_cliente: 1,
+                confirmacao: null,
+                expira_em: t + 1200,
+              },
+            ],
+          },
+        };
+      },
+      agora,
+    );
+    await page.goto(PAGE_URL);
+
+    await expect(page.getByTestId('nuvem-prazo')).toBeVisible();
+    await expect(page.getByTestId('nuvem-prazo')).toContainText('10 min');
+    await expect(page.getByTestId('btn-nuvem-renovar')).toBeVisible();
+
+    await page.getByTestId('btn-nuvem-renovar').click();
+
+    await expect(page.getByTestId('nuvem-prazo')).toContainText('20 min');
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Conectado');
+    const renovacoes = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes.filter(
+          (i) => i.cmd === 'setup_nuvem_renovar',
+        ).length,
+    );
+    expect(renovacoes).toBe(1);
+  });
+
+  test('vista sem prazo nao inventa validade nem oferece renovar', async ({ page }) => {
+    // Payload sem `expira_em` (sessao nao conectada, ou core antigo): a tela
+    // nao pode desenhar validade que o core nao deu.
+    await comVista(page, {
+      estado: 'conectada',
+      codigo: 'conectada',
+      mensagem: 'Conta e modelo autorizados.',
+      acao: null,
+      contrato_cliente: 1,
+    });
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Conectado');
+    await expect(page.getByTestId('nuvem-prazo')).toBeHidden();
+    await expect(page.getByTestId('btn-nuvem-renovar')).toBeHidden();
+  });
+
   test('conectado oferece desconectar e o clique devolve a tela a sem conexão', async ({ page }) => {
     await instalarTauriFalso(page);
     await page.addInitScript(() => {
@@ -971,6 +1081,13 @@ test.describe('#2090 — conexão Cloud na tela', () => {
               acao: 'desbloquear_cofre',
               contrato_cliente: 1,
             },
+            {
+              estado: 'desconectado',
+              codigo: 'desconectado',
+              mensagem: 'Sem conexão com o Garra Cloud.',
+              acao: 'conectar',
+              contrato_cliente: 1,
+            },
           ],
         },
       };
@@ -985,6 +1102,18 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     await expect(page.getByTestId('nuvem-mensagem')).toContainText('cópia guardada no cofre');
     // Nao oferecer reconectar por cima de uma sessao que ainda existe no cofre.
     await expect(page.getByTestId('btn-nuvem-conectar')).toBeHidden();
+    // A mensagem pede "resolva o cofre e saia de novo": sem o botao de sair,
+    // o proprio pedido fica impossivel de atender e a copia do cofre fica la.
+    await expect(page.getByTestId('btn-nuvem-desconectar')).toBeVisible();
+    await expect(page.getByTestId('btn-nuvem-desconectar')).toBeEnabled();
+
+    await page.getByTestId('btn-nuvem-desconectar').click();
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Sem conexão');
+    const invokes: Array<{ cmd: string }> = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> }).__invokes,
+    );
+    expect(invokes.filter((i) => i.cmd === 'setup_nuvem_desconectar')).toHaveLength(2);
   });
 
   test('conta diferente nomeia o estado e oferece desconectar para trocar de conta', async ({ page }) => {
@@ -1013,6 +1142,93 @@ test.describe('#2090 — conexão Cloud na tela', () => {
 
     await expect(page.getByTestId('nuvem-valor')).toHaveText('Conta em outra instância');
     await expect(page.getByTestId('btn-nuvem-desconectar')).toBeHidden();
+    // A recusa pede uma confirmação explícita: se a tela não desenha o gesto,
+    // o usuário fica preso num aviso que não tem como atender.
+    await expect(page.getByTestId('btn-nuvem-confirmar-instancia')).toBeVisible();
+  });
+
+  test('confirmar outra instância chama o comando uma vez e desenha a conexão aceita', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'conectada',
+              codigo: 'outra_instancia_exige_confirmacao',
+              mensagem:
+                'Esta conta já está conectada em outra instância. Confirme para trocar de instância.',
+              acao: 'confirmar_outra_instancia',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_confirmar: [
+            {
+              estado: 'conectada',
+              codigo: 'conectada',
+              mensagem: 'Conectado ao Garra Cloud na conta e na instância autorizadas.',
+              acao: null,
+              contrato_cliente: 1,
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    const confirmar = page.getByTestId('btn-nuvem-confirmar-instancia');
+    await expect(confirmar).toBeVisible();
+    await expect(confirmar).toHaveText('Confirmar troca de instância');
+    await confirmar.click();
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Conectado');
+    await expect(confirmar).toBeHidden();
+    await expect(page.getByTestId('btn-nuvem-desconectar')).toBeVisible();
+    const invokes = await page.evaluate(
+      () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+    );
+    expect(invokes.filter((i) => i.cmd === 'setup_nuvem_confirmar')).toHaveLength(1);
+  });
+
+  test('confirmação sem recusa pendente mostra a recusa do core e mantém o gesto utilizável', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'conectada',
+              codigo: 'outra_instancia_exige_confirmacao',
+              mensagem:
+                'Esta conta já está conectada em outra instância. Confirme para trocar de instância.',
+              acao: 'confirmar_outra_instancia',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_confirmar: [
+            {
+              __rejeitarCom: {
+                estado: 'conectada',
+                codigo: 'conectada',
+                mensagem: 'Conectado ao Garra Cloud na conta e na instância autorizadas.',
+                acao: null,
+                contrato_cliente: 1,
+              },
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    const confirmar = page.getByTestId('btn-nuvem-confirmar-instancia');
+    await confirmar.click();
+
+    await expect(page.getByTestId('nuvem-erro')).toBeVisible();
+    await expect(page.getByTestId('nuvem-erro')).toContainText('Não foi possível confirmar');
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Conectado');
+    await expect(confirmar).toBeHidden();
+    await expect(confirmar).toBeEnabled();
   });
 
   test('falha do comando mostra erro e mantém o botão utilizável', async ({ page }) => {
@@ -1049,7 +1265,7 @@ test.describe('#2090 — conexão Cloud na tela', () => {
               codigo: 'aguardando_conta',
               mensagem:
                 'Login recebido. Falta confirmar a conta, a instância e o modelo autorizados.',
-              acao: null,
+              acao: 'concluir_conexao',
               contrato_cliente: 1,
             },
           ],
@@ -1079,6 +1295,147 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     expect(String(args.state)).toMatch(/^[0-9a-f]{32}$/);
     expect(String(args.verifier)).toMatch(/^[0-9a-f]{64}$/);
     expect(args.state).not.toBe(args.verifier);
+  });
+
+  test('aguardando conta oferece concluir e o clique prova a sessão sem mandar identidade', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'desconectado',
+              codigo: 'desconectado',
+              mensagem: 'Sem conexão com o Garra Cloud.',
+              acao: 'conectar',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_login: [
+            {
+              estado: 'aguardando_conta',
+              codigo: 'aguardando_conta',
+              mensagem:
+                'Login recebido. Falta confirmar a conta, a instância e o modelo autorizados.',
+              acao: 'concluir_conexao',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_concluir: [
+            {
+              estado: 'conectada',
+              codigo: 'conectada',
+              mensagem: 'Conectado ao Garra Cloud na conta e na instância autorizadas.',
+              acao: null,
+              contrato_cliente: 1,
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('btn-nuvem-conectar').click();
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Aguardando confirmação da conta');
+    // O login sozinho não conecta: falta o gesto de concluir (#2090, S106).
+    await expect(page.getByTestId('btn-nuvem-concluir')).toBeVisible();
+    await expect(page.getByTestId('btn-nuvem-concluir')).toHaveText('Concluir conexão');
+
+    await page.getByTestId('btn-nuvem-concluir').click();
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Conectado');
+    await expect(page.getByTestId('btn-nuvem-concluir')).toBeHidden();
+
+    const invokes = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string; args: Record<string, unknown> }> })
+          .__invokes,
+    );
+    const conclusoes = invokes.filter((i: { cmd: string }) => i.cmd === 'setup_nuvem_concluir');
+    expect(conclusoes).toHaveLength(1);
+    // A identidade a provar vem da autorização do serviço, não da webview:
+    // mandar modelo/instância daqui deixaria a tela escolher o que "prova".
+    expect(conclusoes[0].args).toBeUndefined();
+  });
+
+  test('aguardando conta mostra a conta, a instância e o modelo que serão confirmados', async ({ page }) => {
+    // O texto da etapa manda confirmar conta, instância e modelo. Antes desta
+    // fatia (#2090, S107) a tela não mostrava nenhum dos três: confirmar às
+    // cegas. A vista traz a autorização do serviço; a tela só desenha.
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'desconectado',
+              codigo: 'desconectado',
+              mensagem: 'Sem conexão com o Garra Cloud.',
+              acao: 'conectar',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_login: [
+            {
+              estado: 'aguardando_conta',
+              codigo: 'aguardando_conta',
+              mensagem:
+                'Login recebido. Falta confirmar a conta, a instância e o modelo autorizados.',
+              acao: 'concluir_conexao',
+              contrato_cliente: 1,
+              confirmacao: {
+                conta: 'conta@example.com',
+                instancia: 'inst-1',
+                modelos: ['modelo-a', 'modelo-b'],
+              },
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('btn-nuvem-conectar').click();
+    const bloco = page.getByTestId('nuvem-confirmacao');
+    await expect(bloco).toBeVisible();
+    await expect(bloco).toContainText('conta@example.com');
+    await expect(bloco).toContainText('inst-1');
+    await expect(bloco).toContainText('modelo-a, modelo-b');
+  });
+
+  test('aguardando conta sem autorização não inventa conta na tela', async ({ page }) => {
+    // Sem `confirmacao` (serviço ainda não autorizou), o bloco fica oculto:
+    // a tela não preenche conta/instância por conta própria.
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'desconectado',
+              codigo: 'desconectado',
+              mensagem: 'Sem conexão com o Garra Cloud.',
+              acao: 'conectar',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_login: [
+            {
+              estado: 'aguardando_conta',
+              codigo: 'aguardando_conta',
+              mensagem:
+                'Login recebido. Falta confirmar a conta, a instância e o modelo autorizados.',
+              acao: 'concluir_conexao',
+              contrato_cliente: 1,
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('btn-nuvem-conectar').click();
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Aguardando confirmação da conta');
+    await expect(page.getByTestId('nuvem-confirmacao')).toBeHidden();
   });
 
   test('conectado e contrato incompatível não oferecem conectar', async ({ page }) => {
@@ -2279,6 +2636,55 @@ test('fim do processo depois de concluir nao desfaz o conectado', async ({ page 
   await expect(page.getByTestId('canais-wa-status')).toHaveText('WhatsApp conectado');
 });
 
+/** Modulos com marcadores pretos: a `matriz()` de teste e toda '0' e deixa o
+ * canvas branco mesmo quando o QR foi desenhado — inutil para provar pixel. */
+function matrizComMarcas(tentativa: number) {
+  return {
+    tentativa,
+    max: 4,
+    largura: 21,
+    modulos: Array.from({ length: 21 }, (_, y) =>
+      Array.from({ length: 21 }, (_, x) => (x === y || x === y + 1 ? '1' : '0')).join(''),
+    ),
+  };
+}
+
+/** Pixels nao brancos do canvas do QR: o material transitorio desenhado. */
+async function pixelsDoQr(page: Page) {
+  return page.evaluate(() => {
+    const canvas = document.getElementById('canais-wa-qr') as HTMLCanvasElement;
+    const ctx = canvas.getContext('2d')!;
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    let escuros = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      // Fundo e branco opaco; qualquer pixel escuro e modulo desenhado.
+      if (data[i + 3] !== 0 && data[i] < 128) escuros += 1;
+    }
+    return escuros;
+  });
+}
+
+test('QR que saiu da tela nao deixa a matriz desenhada no canvas', async ({ page }) => {
+  await comPicker(page, {
+    setup_canais_whatsapp_estado: [vistaWa({ qr: matrizComMarcas(1) })],
+  });
+  await expect(page.getByTestId('canais-wa-qr')).toBeVisible();
+  expect(await pixelsDoQr(page)).toBeGreaterThan(0);
+
+  // O pareamento conclui: a vista deixa de trazer QR e o canvas some da tela.
+  await page.evaluate((v) => {
+    (window as unknown as { __emit: (n: string, p: unknown) => void }).__emit(
+      'setup://wa-estado',
+      v,
+    );
+  }, vistaWa({ fase: 'concluido', ativo: false, qr: null, estado: 'conectado' }));
+
+  await expect(page.getByTestId('canais-wa-qr')).toBeHidden();
+  await expect(page.getByTestId('canais-wa-status')).toHaveText('WhatsApp conectado');
+  // Material transitorio usado: nao pode ficar legivel no DOM depois do uso.
+  expect(await pixelsDoQr(page)).toBe(0);
+});
+
 test('cancelar um novo pareamento nao apaga o vinculo que ja existia', async ({ page }) => {
   // `Vinculo::cancelar` preserva o vinculo concluido: `estado` segue
   // `conectado` mesmo com a fase de volta a `conectando`.
@@ -3284,6 +3690,97 @@ test.describe('#2085 — diretórios do programa, dados e modelos na tela', () =
   });
 });
 
+test.describe('#2087 S04-ab — restaurar a credencial a partir da cópia confirmada', () => {
+  const VISTA_RESTAURAVEL = {
+    estado: 'nao_configurado',
+    codigo: 'credencial_restauravel',
+    mensagem: 'A credencial sumiu, mas há uma cópia confirmada no chaveiro.',
+    acao: 'restaurar_backup',
+    acao_codigo: 'restaurar_backup',
+    coletar_valor: true,
+    alternativa: false,
+  };
+
+  function comRestauracao(page: Page, porComando: Record<string, unknown[]>) {
+    return page.addInitScript((cfg) => {
+      (window as unknown as { __cfg: unknown }).__cfg = { porComando: cfg, delayMs: 0 };
+    }, porComando);
+  }
+
+  test('a cópia confirmada vira botão e a restauração repinta a vista', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await comRestauracao(page, {
+      setup_credenciais_estado: [VISTA_RESTAURAVEL],
+      setup_credenciais_restaurar: [
+        {
+          estado: 'configurado',
+          codigo: 'credencial_configurada',
+          mensagem: 'Credencial guardada no chaveiro do sistema e pronta para uso.',
+          acao: 'nenhuma',
+          acao_codigo: 'nenhuma',
+          coletar_valor: false,
+          alternativa: false,
+        },
+      ],
+    });
+    await page.goto(PAGE_URL);
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Cópia confirmada');
+    await expect(page.getByTestId('btn-credenciais-restaurar')).toBeVisible();
+    await expect(page.getByTestId('btn-credenciais-restaurar')).toHaveText('Restaurar do backup');
+
+    await page.getByTestId('btn-credenciais-restaurar').click();
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Credencial guardada');
+    await expect(page.getByTestId('btn-credenciais-restaurar')).toBeHidden();
+    await expect(page.getByTestId('credenciais-erro')).toBeHidden();
+
+    const chamadas = await page.evaluate(
+      () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+    );
+    expect(chamadas.filter((c) => c.cmd === 'setup_credenciais_restaurar')).toHaveLength(1);
+  });
+
+  test('restauração recusada mostra o motivo e mantém o botão para nova tentativa', async ({
+    page,
+  }) => {
+    await instalarTauriFalso(page);
+    await comRestauracao(page, {
+      setup_credenciais_estado: [VISTA_RESTAURAVEL],
+      setup_credenciais_restaurar: [{ __rejeitarCom: 'backup_ilegivel' }],
+    });
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('btn-credenciais-restaurar').click();
+
+    await expect(page.getByTestId('credenciais-erro')).toBeVisible();
+    await expect(page.getByTestId('credenciais-erro')).toContainText('backup_ilegivel');
+    await expect(page.getByTestId('btn-credenciais-restaurar')).toBeVisible();
+    await expect(page.getByTestId('btn-credenciais-restaurar')).toBeEnabled();
+  });
+
+  test('sem cópia confirmada não há botão de restauração', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await comRestauracao(page, {
+      setup_credenciais_estado: [
+        {
+          estado: 'nao_configurado',
+          codigo: 'credencial_nao_configurada',
+          mensagem: 'Ainda não há credencial guardada.',
+          acao: 'configurar',
+          acao_codigo: 'configurar',
+          coletar_valor: true,
+          alternativa: false,
+        },
+      ],
+    });
+    await page.goto(PAGE_URL);
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Sem credencial');
+    await expect(page.getByTestId('btn-credenciais-restaurar')).toBeHidden();
+  });
+});
+
 test.describe('#2087 S04-y — desbloqueio gráfico do chaveiro do SO na tela', () => {
   async function comAlvo(
     page: Page,
@@ -3376,5 +3873,32 @@ test.describe('#2087 S04-y — desbloqueio gráfico do chaveiro do SO na tela', 
 
     await expect(page.getByTestId('credenciais-alternativa')).toBeVisible();
     await expect(page.getByTestId('btn-credenciais-desbloquear-so')).toBeHidden();
+  });
+
+  test('cofre do serviço do sistema encaminha a sessão do usuário na tela', async ({ page }) => {
+    // Vista que o core entrega quando o processo é serviço do sistema e o
+    // chaveiro está trancado (#2087, S04-ai). A tela não pode dizer "Estado
+    // desconhecido" nem oferecer um diálogo gráfico que não existe ali.
+    await comAlvo(
+      page,
+      {
+        estado: 'bloqueado',
+        codigo: 'cofre_da_sessao_do_usuario',
+        mensagem:
+          'O chaveiro desta credencial pertence à sessão do usuário. O Garra está rodando como serviço do sistema e não abre o diálogo do chaveiro: abra o Garra na sessão do usuário para desbloqueá-lo.',
+        acao: 'abrir_sessao_do_usuario',
+        acao_codigo: 'abrir_sessao_do_usuario',
+        coletar_valor: false,
+        alternativa: false,
+      },
+      { resultado: 'nao_solicitado', vista: bloqueadoSo },
+    );
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Sessão do usuário');
+    await expect(page.getByTestId('credenciais-valor')).not.toHaveText('Estado desconhecido');
+    await expect(page.getByTestId('credenciais-mensagem')).toContainText('sessão do usuário');
+    await expect(page.getByTestId('btn-credenciais-desbloquear-so')).toBeHidden();
+    await expect(page.getByTestId('credenciais-alternativa')).toBeHidden();
+    await expect(page.getByTestId('btn-credenciais-restaurar')).toBeHidden();
   });
 });

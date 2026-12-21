@@ -26,6 +26,7 @@ use garraia_config::ConfigLoader;
 use garraia_desktop_core::cofre_servico;
 use garraia_desktop_core::credenciais;
 use garraia_desktop_core::credenciais_migracao_inicio::{ResultadoInicio, migrar_todos_no_inicio};
+use garraia_desktop_core::credenciais_recuperacao;
 use garraia_desktop_core::instalacao::Origem;
 use garraia_desktop_core::instalacao::aplicacao::Acao;
 use garraia_desktop_core::instalacao::artefato;
@@ -53,6 +54,7 @@ use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
 };
 use garraia_desktop_core::instalacao::nuvem::{self, Autorizacao};
+use garraia_desktop_core::instalacao::nuvem_persistencia;
 use garraia_desktop_core::instalacao::nuvem_restauracao::RestauracaoDoBoot;
 use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
@@ -1057,14 +1059,24 @@ pub fn setup_nuvem_estado() -> Vista {
 /// Estado da credencial protegida do Setup (#2087, S04) — só leitura.
 ///
 /// A casca entrega o cofre do sistema e o instante; quem escolhe estado, código
-/// e ação é o core (`credenciais_vista::vista_da_sessao`). Nenhum segredo
-/// atravessa a IPC: a vista não tem campo para o valor.
+/// e ação é o core (`credenciais_vista::vista_da_sessao_recuperavel`). Nenhum
+/// segredo atravessa a IPC: a vista não tem campo para o valor.
+///
+/// A variante que conhece o backup (S04-aa/S04-ab) é a mesma regra da tela e da
+/// restauração: credencial ausente **com** cópia confirmada aparece como
+/// `restaurar_backup`, nunca como "configure de novo" sem alternativa.
+///
+/// O modo de início (S04-ai) vem de `setup::modo_de_inicio`: com o processo
+/// rodando como serviço do sistema e o chaveiro trancado, a vista encaminha para
+/// a sessão do usuário em vez de oferecer um diálogo gráfico que não existe ali.
 #[tauri::command]
 pub fn setup_credenciais_estado() -> credenciais_vista::Vista {
     com_cofre_do_alvo(|alvo| {
-        credenciais_vista::vista_da_sessao_com(
+        credenciais_vista::vista_da_sessao_recuperavel_com_modo(
             alvo.cofre(),
             alvo.origem() == cofre_servico::OrigemCofre::AlternativaPropria,
+            &nuvem_persistencia::alvo(),
+            setup::modo_de_inicio(),
             agora_segundos(),
         )
     })
@@ -1148,6 +1160,29 @@ fn codigo_falha_gravacao_provedor(falha: credenciais_provedor::FalhaChaveProvedo
     }
 }
 
+/// Promove a cópia confirmada da credencial Cloud ao alvo principal (#2087,
+/// S04-ab).
+///
+/// O caminho único é `credenciais_recuperacao::recuperar`: ele recusa cofre
+/// indisponível, nunca passa por cima de credencial viva e confirma por
+/// releitura. A casca só entrega o cofre do alvo; o resultado volta como a
+/// **vista repintada**, sem segredo e sem relato técnico para a tela.
+#[tauri::command]
+pub fn setup_credenciais_restaurar() -> Result<credenciais_vista::Vista, String> {
+    com_cofre_do_alvo(|alvo| {
+        let destino = nuvem_persistencia::alvo();
+        credenciais_recuperacao::recuperar(alvo.cofre_mut(), &destino)
+            .map_err(|e| e.to_string())?;
+        Ok(credenciais_vista::vista_da_sessao_recuperavel_com_modo(
+            alvo.cofre(),
+            alvo.origem() == cofre_servico::OrigemCofre::AlternativaPropria,
+            &destino,
+            setup::modo_de_inicio(),
+            agora_segundos(),
+        ))
+    })
+}
+
 /// Cofre do alvo, um por processo (#2087, S04-j).
 ///
 /// A fábrica (`cofre_servico::cofre_do_alvo`) escolhe entre o chaveiro do SO e
@@ -1176,7 +1211,10 @@ fn com_cofre_do_alvo<T>(f: impl FnOnce(&mut cofre_servico::CofreDoAlvo) -> T) ->
 /// IPC — a resposta é `{resultado, vista}`, como no core.
 #[tauri::command]
 pub fn setup_credenciais_desbloquear_so() -> credenciais_desbloqueio::Resposta {
-    com_cofre_do_alvo(|alvo| alvo.desbloquear_grafico(agora_segundos()))
+    com_cofre_do_alvo(|alvo| {
+        let destino = nuvem_persistencia::alvo();
+        alvo.desbloquear_grafico(&destino, agora_segundos())
+    })
 }
 
 /// Abre a alternativa criptografada própria com a senha digitada na tela
@@ -1204,9 +1242,10 @@ pub fn setup_credenciais_desbloquear(senha: String) -> Result<credenciais_vista:
             }
             .to_string()
         })?;
-        Ok(credenciais_vista::vista_da_sessao_com(
+        Ok(credenciais_vista::vista_da_sessao_recuperavel(
             alvo.cofre(),
             alvo.origem() == cofre_servico::OrigemCofre::AlternativaPropria,
+            &nuvem_persistencia::alvo(),
             agora_segundos(),
         ))
     });
@@ -1337,6 +1376,41 @@ pub fn setup_nuvem_vincular(
 #[tauri::command]
 pub fn setup_nuvem_confirmar() -> Result<Vista, Vista> {
     com_sessao(|sessao| sessao.confirmar_pendente())
+}
+
+/// Conclui o vínculo Cloud: prova a sessão e grava no cofre (#2090, S105/S106).
+///
+/// A casca entrega só o cofre do alvo; a identidade a provar (instância e
+/// modelo) sai da autorização que o serviço devolveu — não de parâmetros da
+/// webview, que não tem esse dado e não pode escolher o que "prova" a sessão.
+/// Quem decide que só sessão provada persiste é o core
+/// (`Sessao::concluir_da_autorizacao`). Sem esta conclusão, a conta ficava
+/// `AguardandoConta` para sempre e reabrir o aplicativo perdia o vínculo.
+#[tauri::command]
+pub fn setup_nuvem_concluir() -> Vista {
+    com_cofre_do_alvo(|alvo| com_sessao(|sessao| sessao.concluir_da_autorizacao(alvo.cofre_mut())))
+}
+
+/// Renova a sessão Cloud e regrava o prazo no cofre (#2090, S108).
+///
+/// A tela mostra o prazo que a vista carrega e oferece o gesto; quem decide se
+/// pode renovar é o core (`Sessao::renovar_no_cofre`): só sessão conectada e
+/// persistível renova, e cofre indisponível recusa **antes** de estender
+/// qualquer coisa. A recusa volta como código estável — a tela relê o estado
+/// real em vez de anunciar uma sessão estendida que não foi gravada.
+#[tauri::command]
+pub fn setup_nuvem_renovar() -> Result<Vista, String> {
+    com_cofre_do_alvo(|alvo| {
+        com_sessao(
+            |sessao| match sessao.renovar_no_cofre(agora_segundos(), alvo.cofre_mut()) {
+                Ok(vista) => Ok(vista),
+                Err(nuvem_persistencia::ErroSessao::Cofre(_)) => {
+                    Err("cofre_indisponivel".to_string())
+                }
+                Err(_) => Err("sessao_nao_renovavel".to_string()),
+            },
+        )
+    })
 }
 
 #[tauri::command]

@@ -298,7 +298,17 @@
     // oferecer antes disso seria um botao que nao tem o que encerrar.
     // A recusa por outra conta (#2090, S26) tambem tem sessao montada: o
     // botao e a saida que o core pede (`acao: desconectar`).
-    mostrar($('btn-nuvem-desconectar'), codigo === 'conectada' || v.acao === 'desconectar');
+    // `logout_nao_persistido` (#2090, S110): a memoria ja esta limpa mas a
+    // copia do cofre segue la e a propria mensagem pede "saia de novo" depois
+    // de resolver o cofre. O core (`Sessao::logout`) e idempotente, entao o
+    // botao repete o logout e apaga a copia quando o cofre abrir; escondido,
+    // o pedido da mensagem nao tem como ser atendido.
+    mostrar(
+      $('btn-nuvem-desconectar'),
+      codigo === 'conectada' ||
+        codigo === 'logout_nao_persistido' ||
+        v.acao === 'desconectar',
+    );
     // "Conectar ao Garra Cloud" aparece quando o core pede a abertura do login
     // (desconectado/expirado/cancelado/recusado com "recomecar"). Incompatível
     // pede atualizar o aplicativo, não reconectar: tentar de novo não resolve.
@@ -306,6 +316,106 @@
       $('btn-nuvem-conectar'),
       v.acao === 'conectar' || v.acao === 'recomecar' || v.acao === 'tentar_de_novo',
     );
+    // A recusa `outra_instancia_exige_confirmacao` pede um gesto explícito: o
+    // core guardou a autorização recusada, e este botão confirma exatamente
+    // ela (`setup_nuvem_confirmar`). Sem o gesto, o aviso não tem como ser
+    // atendido e o usuário fica preso.
+    mostrar($('btn-nuvem-confirmar-instancia'), v.acao === 'confirmar_outra_instancia');
+    // "Concluir conexão" só aparece no estado em que o login já voltou e falta
+    // provar a sessão (#2090, S106): é o gesto que o core pede com
+    // `acao: concluir_conexao`. Sem ele a conta ficava `AguardandoConta` para
+    // sempre — a tela não tinha como pedir a conclusão.
+    mostrar($('btn-nuvem-concluir'), v.acao === 'concluir_conexao');
+    // O que sera confirmado (#2090, S107): o core manda a conta, a instancia e
+    // os modelos que o servico autorizou. Sem isso a etapa pedia para
+    // confirmar o que o usuario nao via. Sem dado, o bloco fica oculto — a
+    // tela nao inventa conta.
+    const confirmacao = v.confirmacao;
+    const temConfirmacao =
+      !!confirmacao && typeof confirmacao.conta === 'string' && confirmacao.conta !== '';
+    mostrar($('nuvem-confirmacao'), temConfirmacao);
+    texto(
+      $('nuvem-confirmacao'),
+      temConfirmacao
+        ? t('nuvem_confirmacao', {
+            conta: confirmacao.conta,
+            instancia: confirmacao.instancia,
+            modelos: (confirmacao.modelos || []).join(', '),
+          })
+        : '',
+    );
+    // Ate quando a sessao vale (#2090, S108): o core manda o instante de
+    // vencimento so quando ha sessao provada. Sem esse campo a tela nao
+    // inventa validade nem oferece renovar o que nao existe; com ele, o
+    // usuario ve o prazo e renova pelo gesto antes de vencer — antes disso a
+    // expiracao so aparecia quando ja tinha acontecido.
+    const minutos = minutosDeNuvem(v);
+    const temPrazo = minutos !== null && minutos > 0;
+    mostrar($('nuvem-prazo'), temPrazo);
+    texto($('nuvem-prazo'), temPrazo ? t('nuvem_prazo', { minutos }) : '');
+    mostrar($('btn-nuvem-renovar'), temPrazo);
+  }
+
+  // Minutos ate o vencimento da sessao conectada, ou `null` quando nao ha
+  // prazo informado. Mesma conta do pareamento do Telegram: arredonda para
+  // cima para nunca anunciar menos tempo do que o core deu.
+  function minutosDeNuvem(v) {
+    if (!v || v.estado !== 'conectada' || typeof v.expira_em !== 'number') return null;
+    const falta = v.expira_em - Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(falta)) return null;
+    return falta > 0 ? Math.ceil(falta / 60) : 0;
+  }
+
+  // Renova a sessao Cloud e regrava o prazo no cofre (#2090, S108). O core so
+  // renova sessao conectada e persistivel; a recusa volta como codigo e a tela
+  // rele o estado real em vez de fingir que estendeu.
+  async function renovarNuvem() {
+    const invoke = ponte();
+    const botao = $('btn-nuvem-renovar');
+    mostrar($('nuvem-erro'), false);
+    texto($('nuvem-erro'), '');
+    botao.disabled = true;
+    try {
+      const vista = await invoke('setup_nuvem_renovar');
+      pintarNuvem(vista);
+    } catch (erro) {
+      texto($('nuvem-erro'), t('nuvem_renovar_falhou', { msg: mensagem(erro) }));
+      mostrar($('nuvem-erro'), true);
+      try {
+        pintarNuvem(await invoke('setup_nuvem_estado'));
+      } catch (_) {
+        // Sem estado, o erro acima ja diz o que aconteceu.
+      }
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  // Conclui o vínculo Cloud (#2090, S105/S106): o core prova a sessão com a
+  // identidade que o serviço autorizou e grava no cofre. A tela não manda
+  // modelo nem instância — ela não os tem; só desenha o que voltar.
+  async function concluirNuvem() {
+    const botao = $('btn-nuvem-concluir');
+    mostrar($('nuvem-erro'), false);
+    texto($('nuvem-erro'), '');
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const vista = await invoke('setup_nuvem_concluir');
+      ultimaNuvem = vista || {};
+      pintarNuvem(ultimaNuvem);
+    } catch (erro) {
+      const recusa = erro && typeof erro === 'object' && typeof erro.codigo === 'string';
+      if (recusa) {
+        ultimaNuvem = erro;
+        pintarNuvem(ultimaNuvem);
+      }
+      const msg = recusa ? erro.mensagem || erro.codigo : mensagem(erro);
+      texto($('nuvem-erro'), t('erro_nuvem_conectar', { msg }));
+      mostrar($('nuvem-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
   }
 
   async function lerNuvem() {
@@ -441,6 +551,10 @@
         return t('cred_credencial_nao_configurada');
       case 'credencial_ilegivel':
         return t('cred_credencial_ilegivel');
+      case 'credencial_restauravel':
+        return t('cred_credencial_restauravel');
+      case 'cofre_da_sessao_do_usuario':
+        return t('cred_cofre_sessao_usuario');
       default:
         return t('cred_desconhecido');
     }
@@ -466,6 +580,7 @@
       'estado-ausente',
       codigo === 'cofre_bloqueado' ||
         codigo === 'cofre_ausente' ||
+        codigo === 'cofre_da_sessao_do_usuario' ||
         codigo === 'credencial_nao_configurada',
     );
     // Esta fatia só lê o estado. `coletar_valor` é a promessa do core de que há
@@ -477,6 +592,10 @@
     const pedeSenha = v.alternativa === true && codigo === 'cofre_bloqueado';
     mostrar($('credenciais-alternativa'), pedeSenha);
     mostrar($('btn-credenciais-desbloquear'), pedeSenha);
+    // Cópia confirmada (#2087, S04-ab): o core só devolve `restaurar_backup`
+    // quando o cofre está disponível e a cópia foi lida — o botão nunca aparece
+    // como promessa vazia. O rótulo do estado já diz que a cópia existe.
+    mostrar($('btn-credenciais-restaurar'), v.acao_codigo === 'restaurar_backup');
     // Diálogo do chaveiro do SO (#2087, S04-y): o cofre do serviço trancado
     // pede o prompt do sistema. A alternativa própria fica com o campo de
     // senha, e um cofre ausente/sem permissão não tem diálogo a abrir.
@@ -545,6 +664,26 @@
       // sucesso e exceção. Reabrir a tela nunca mostra a senha anterior.
       campo.value = '';
       campo.disabled = false;
+      botao.disabled = false;
+    }
+  }
+
+  async function restaurarCredenciais() {
+    const botao = $('btn-credenciais-restaurar');
+    mostrar($('credenciais-erro'), false);
+    texto($('credenciais-erro'), '');
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const vista = await invoke('setup_credenciais_restaurar');
+      ultimaCredencial = vista || {};
+      pintarCredenciais(ultimaCredencial);
+    } catch (erro) {
+      // O core recusa sem prometer estado: manter a vista atual e o botão na
+      // tela deixa a nova tentativa (ou o desbloqueio) ao alcance do usuário.
+      texto($('credenciais-erro'), t('erro_credenciais_restauracao', { msg: mensagem(erro) }));
+      mostrar($('credenciais-erro'), true);
+    } finally {
       botao.disabled = false;
     }
   }
@@ -641,6 +780,34 @@
       }
       const msg = recusa ? erro.mensagem || erro.codigo : mensagem(erro);
       texto($('nuvem-erro'), t('erro_nuvem_conectar', { msg }));
+      mostrar($('nuvem-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  // Confirma a troca para outra instância da mesma conta (#2090, S109). O core
+  // guardou a autorização que recusou; este gesto confirma exatamente o que a
+  // tela já mostrou — não reenvia conta/instância, e sem recusa pendente o
+  // próprio core devolve a vista atual como recusa.
+  async function confirmarTrocaDeInstancia() {
+    const botao = $('btn-nuvem-confirmar-instancia');
+    mostrar($('nuvem-erro'), false);
+    texto($('nuvem-erro'), '');
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const vista = await invoke('setup_nuvem_confirmar');
+      ultimaNuvem = vista || {};
+      pintarNuvem(ultimaNuvem);
+    } catch (erro) {
+      const recusa = erro && typeof erro === 'object' && typeof erro.codigo === 'string';
+      if (recusa) {
+        ultimaNuvem = erro;
+        pintarNuvem(ultimaNuvem);
+      }
+      const msg = recusa ? erro.mensagem || erro.codigo : mensagem(erro);
+      texto($('nuvem-erro'), t('erro_nuvem_confirmar', { msg }));
       mostrar($('nuvem-erro'), true);
     } finally {
       botao.disabled = false;
@@ -896,6 +1063,11 @@
       ultimoErroTelegram = { msg: erro && erro.message ? erro.message : String(erro) };
       pintarErroTelegram(ultimoErroTelegram);
       mostrar($('canais-telegram-erro'), true);
+      // Token recusado pelo Telegram sai do campo agora: a proxima tentativa
+      // parte de um valor novo, e um segredo que o servico recusou nao fica
+      // parado na tela. Na verificacao aceita o campo permanece, porque o
+      // pareamento logo abaixo le o mesmo token.
+      campo.value = '';
     } finally {
       botao.disabled = false;
     }
@@ -1029,8 +1201,6 @@
     try {
       const invoke = ponte();
       const guia = await invoke('setup_canais_telegram_parear', { token: token });
-      // O token cumpriu seu papel: sai do campo agora, nao no fim da sessao.
-      campo.value = '';
       ultimoGuiaPareamento = guia || null;
       pintarPareamento();
       if (guia && guia.estado === 'aguardando') {
@@ -1042,6 +1212,10 @@
       texto($('canais-telegram-erro'), t('erro_telegram_pareamento', { msg: mensagem(erro) }));
       mostrar($('canais-telegram-erro'), true);
     } finally {
+      // O token cumpriu seu papel em qualquer desfecho — espera aberta,
+      // recusa do Telegram ou excecao: sai do campo em todo caminho de saida,
+      // como a senha do cofre. A proxima tentativa parte de um valor novo.
+      campo.value = '';
       botao.disabled = false;
     }
   }
@@ -2154,6 +2328,16 @@
     }
   }
 
+  // O canvas guarda bitmap depois de escondido: esconder o elemento nao apaga
+  // o QR que ja foi desenhado. Material transitorio que saiu da tela sai do
+  // canvas tambem — nao fica legivel no DOM depois do uso/cancelamento.
+  function limparMatrizWa() {
+    const canvas = $('canais-wa-qr');
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+
   function pintarErroWa() {
     const caixa = $('canais-wa-erro');
     if (!ultimoErroWa) {
@@ -2182,6 +2366,7 @@
     if (!vista) {
       mostrar(caixa, false);
       mostrar(qr, false);
+      limparMatrizWa();
       mostrar(cancelar, false);
       iniciar.textContent = t('btn_wa_iniciar');
       pintarErroWa();
@@ -2199,6 +2384,7 @@
     }
     mostrar(qr, Boolean(vista.qr));
     if (vista.qr) desenharMatrizWa(vista.qr);
+    else limparMatrizWa();
 
     const falha = vista.fase === 'falhou';
     // `estado` e o campo autoritativo do canal: um vinculo ja concluido
@@ -2354,10 +2540,14 @@
     $('btn-canais-telegram-cancelar').addEventListener('click', cancelarPareamento);
     $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);
     $('btn-nuvem-conectar').addEventListener('click', conectarNuvem);
+    $('btn-nuvem-concluir').addEventListener('click', concluirNuvem);
+    $('btn-nuvem-renovar').addEventListener('click', renovarNuvem);
     $('btn-nuvem-desconectar').addEventListener('click', desconectarNuvem);
+    $('btn-nuvem-confirmar-instancia').addEventListener('click', confirmarTrocaDeInstancia);
     $('btn-credenciais-atualizar').addEventListener('click', lerCredenciais);
     $('btn-credenciais-migrar').addEventListener('click', migrarLegado);
     $('btn-credenciais-desbloquear').addEventListener('click', desbloquearCredenciais);
+    $('btn-credenciais-restaurar').addEventListener('click', restaurarCredenciais);
     $('btn-credenciais-desbloquear-so').addEventListener('click', desbloquearNoSistema);
     // Enter no campo de senha é o gesto natural: mesma rotina do botão.
     $('credenciais-senha').addEventListener('keydown', function (evento) {
