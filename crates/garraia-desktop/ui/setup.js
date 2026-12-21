@@ -443,6 +443,8 @@
         return t('cred_credencial_ilegivel');
       case 'credencial_restauravel':
         return t('cred_credencial_restauravel');
+      case 'cofre_da_sessao_do_usuario':
+        return t('cred_cofre_sessao_usuario');
       default:
         return t('cred_desconhecido');
     }
@@ -468,6 +470,7 @@
       'estado-ausente',
       codigo === 'cofre_bloqueado' ||
         codigo === 'cofre_ausente' ||
+        codigo === 'cofre_da_sessao_do_usuario' ||
         codigo === 'credencial_nao_configurada',
     );
     // Esta fatia só lê o estado. `coletar_valor` é a promessa do core de que há
