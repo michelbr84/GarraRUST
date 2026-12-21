@@ -2171,7 +2171,7 @@ jobs:
     needs: [fmt, systemd-unit-verify, agent-frontmatter-lint, whatsapp-bridge, ledger-anchors, changelog,
             matriz-setup, dogfood-reprova-falha, installer-shellcheck, installer-powershell, clippy, cargo-deny,
             dependency-review, gitleaks, test, unit-tests, orphan-processes, auth-integration, coverage, build,
-            msrv, android, gateway-integration, e2e, playwright, security]
+            msrv, android, gateway-integration, e2e, playwright, security, cofre-real]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
