@@ -2205,6 +2205,16 @@
     }
   }
 
+  // O canvas guarda bitmap depois de escondido: esconder o elemento nao apaga
+  // o QR que ja foi desenhado. Material transitorio que saiu da tela sai do
+  // canvas tambem — nao fica legivel no DOM depois do uso/cancelamento.
+  function limparMatrizWa() {
+    const canvas = $('canais-wa-qr');
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+
   function pintarErroWa() {
     const caixa = $('canais-wa-erro');
     if (!ultimoErroWa) {
@@ -2233,6 +2243,7 @@
     if (!vista) {
       mostrar(caixa, false);
       mostrar(qr, false);
+      limparMatrizWa();
       mostrar(cancelar, false);
       iniciar.textContent = t('btn_wa_iniciar');
       pintarErroWa();
@@ -2250,6 +2261,7 @@
     }
     mostrar(qr, Boolean(vista.qr));
     if (vista.qr) desenharMatrizWa(vista.qr);
+    else limparMatrizWa();
 
     const falha = vista.fase === 'falhou';
     // `estado` e o campo autoritativo do canal: um vinculo ja concluido
