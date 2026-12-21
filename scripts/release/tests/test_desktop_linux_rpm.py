@@ -124,6 +124,20 @@ class SmokeLinuxExecutaRpm(unittest.TestCase):
             "o self-test do .rpm nao roda a partir do sidecar extraido do proprio .rpm",
         )
 
+    def test_script_versionado_so_roda_depois_do_checkout(self):
+        # O job comeca so com o artefato baixado: sem `actions/checkout`, o
+        # `scripts/ci/extract-rpm-payload.sh` nao existe no runner e o smoke
+        # morre com exit 127 antes de provar o .rpm.
+        checkout_visto = False
+        for passo in self.passos:
+            if str(passo.get("uses") or "").startswith("actions/checkout@"):
+                checkout_visto = True
+            if re.search(r"(?m)(^|\s)scripts/", str(passo.get("run") or "")):
+                self.assertTrue(
+                    checkout_visto,
+                    f"passo {passo.get('name')!r} chama scripts/ sem checkout antes",
+                )
+
     def test_smoke_instala_rpm2cpio(self):
         instalacoes = [
             str(s.get("run") or "")

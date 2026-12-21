@@ -669,6 +669,11 @@ jobs:
       run:
         shell: bash
     steps:
+      # O passo do .rpm chama scripts/ci/extract-rpm-payload.sh: sem checkout o
+      # script nao existe no runner (exit 127 antes de provar o pacote).
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Download Linux bundles
         uses: actions/download-artifact@v8
         with:
