@@ -37,7 +37,37 @@ confere os nomes de job/artefato citados aqui contra os workflows reais.
 | Windows | aarch64 | `.msi`/NSIS | **fora da promessa** | issue #2084: só entra quando houver artefato e teste próprio |
 | Linux | aarch64 | `.deb`/`.AppImage`/`.rpm` | **fora da promessa** | idem |
 
+## Dependências nativas por formato
+
+O que precisa existir no sistema **antes** de a janela do assistente abrir. A tabela vem de
+`crates/garraia-desktop-core/src/instalacao/pacotes_linux.rs` (`dependencias`), e a decisão do
+que bloqueia fica no mesmo módulo (`preparo`), coberta por testes em qualquer host.
+
+| Formato | Obrigatória (sem ela a janela não abre) | Opcional (degrada recurso) |
+| --- | --- | --- |
+| `.deb` | `libwebkit2gtk-4.1-0`, `libgtk-3-0` | `libayatana-appindicator3-1` (ícone na bandeja) |
+| `.rpm` | `webkit2gtk4.1`, `gtk3` | `libappindicator-gtk3` (ícone na bandeja) |
+| `.AppImage` | `fuse`, `libwebkit2gtk-4.1-0` | `xdg-utils` (abrir o navegador no login Cloud) |
+
+Regras da decisão (`preparo`), todas com teste:
+
+- Nome de pacote é comparado **exato** depois de normalizar caixa e espaço — `libgtk-3-dev` ou
+  `libwebkit2gtk-4.1-0+extra` **não** contam como o runtime instalado.
+- A ordem do relatório é a ordem da declaração, então duas leituras do mesmo sistema produzem o
+  mesmo texto.
+- Falta de obrigatória **bloqueia** a abertura e devolve um comando para o usuário rodar; a UI
+  exibe o texto e **nunca executa `sudo`** (critério S02/#2085 mantém a elevação fora da UI).
+- O gerenciador é dado de entrada (`Gerenciador`), lido da distro pela casca: `.deb` com `apt-get`,
+  `.rpm` com `dnf`. Gerenciador desconhecido devolve texto neutro em vez de assumir uma distro.
+- `.AppImage` sem FUSE não exige `sudo`: a alternativa `--appimage-extract-and-run`
+  (`APPIMAGE_EXTRACT_AND_RUN=1`) abre o assistente sem montar o bundle. FUSE só bloqueia quando
+  não há essa saída — e a UI precisa dizer as duas coisas.
+
+Ainda **não** existe a ligação com a casca do Desktop: nenhum comando IPC expõe `preparo` à tela,
+então esta seção declara a regra e o comando, não uma tela verificada (S11/#2094 segue aberta).
+
 ## Pisos de sistema (versão mínima)
+
 
 | Plataforma | Piso | Origem |
 | --- | --- | --- |
