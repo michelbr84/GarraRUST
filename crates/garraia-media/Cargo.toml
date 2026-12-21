@@ -59,7 +59,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 base64 = "0.23"
 
 # Iterator utilities
-itertools = "0.15"
+itertools = "0.16"
 
 [dev-dependencies]
 tempfile = "3"
