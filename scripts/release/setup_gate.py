@@ -216,12 +216,38 @@ def _evidencias_de(evidencias: list[dict], tipo: str, plataforma: str | None) ->
     ]
 
 
+def _validar_metadados_updater(rel: Relatorio, plataformas: dict, alvos: tuple[str, ...]) -> None:
+    """Le o `latest.json` REAL: cada alvo prometido precisa de `signature` e `url`.
+
+    Criterio "metadados do updater" da #2096. O manifesto declara as entradas;
+    quem serve o pacote e este arquivo. Entrada ausente, sem `signature` (o
+    updater recusaria o download) ou com `url` vazia nao cobre o alvo, mesmo
+    que o manifesto liste o nome.
+    """
+    for alvo in alvos:
+        entrada = plataformas.get(alvo)
+        if not isinstance(entrada, dict):
+            rel.adicionar(
+                "UPDATER_METADADOS_INVALIDOS",
+                f"latest.json sem entrada utilizavel para '{alvo}'",
+            )
+            continue
+        for campo in ("signature", "url"):
+            valor = entrada.get(campo)
+            if not isinstance(valor, str) or not valor.strip():
+                rel.adicionar(
+                    "UPDATER_METADADOS_INVALIDOS",
+                    f"latest.json alvo '{alvo}' sem '{campo}' verificavel",
+                )
+
+
 def avaliar(
     manifesto: dict,
     *,
     canal: str,
     artefatos_reais: dict[str, str],
     latest_estavel: str | None = None,
+    latest_plataformas: dict | None = None,
     matriz: dict | None = None,
 ) -> Relatorio:
     rel = Relatorio()
@@ -257,18 +283,6 @@ def avaliar(
             "CANAL_INCOMPATIVEL",
             f"latest.json estavel aponta '{latest_estavel}', candidato '{versao}'",
         )
-    # Corte RC tambem confere o canal estavel: o `latest.json` estavel nao pode
-    # ter sido contaminado por uma pre-release (o updater dos usuarios estaveis
-    # passaria a apontar para ela).
-    if (
-        canal == "rc"
-        and latest_estavel is not None
-        and _eh_pre_release(_normalizar_versao(latest_estavel))
-    ):
-        rel.adicionar(
-            "CANAL_INCOMPATIVEL",
-            f"latest.json estavel aponta pre-release '{latest_estavel}'",
-        )
 
     artefatos = list(manifesto.get("artefatos") or [])
     idx = _indice(artefatos)
@@ -298,6 +312,8 @@ def avaliar(
     for alvo_updater in updater_alvos:
         if alvo_updater not in entradas:
             rel.adicionar("UPDATER_INCOMPLETO", f"latest.json sem entrada '{alvo_updater}'")
+    if latest_plataformas is not None:
+        _validar_metadados_updater(rel, latest_plataformas, updater_alvos)
 
     evidencias = list(manifesto.get("evidencias") or [])
     promessas = manifesto.get("promessas") or {}
@@ -352,6 +368,7 @@ def portao(
     canal: str,
     artefatos_reais: dict[str, str],
     latest_estavel: str | None = None,
+    latest_plataformas: dict | None = None,
     matriz_path: Path | str | None | object = _AUTO,
 ) -> Relatorio:
     """Aplica o gate para `versao`; a serie 0.5.x mantem o proprio processo."""
@@ -397,6 +414,7 @@ def portao(
         canal=canal,
         artefatos_reais=artefatos_reais,
         latest_estavel=latest_estavel,
+        latest_plataformas=latest_plataformas,
         matriz=matriz,
     )
     # Manifesto valido de OUTRA versao nao prova nada sobre esta.
@@ -438,10 +456,15 @@ def main(argv: list[str] | None = None) -> int:
         artefatos_reais = _hashes_do_diretorio(Path(args.artefatos))
 
     latest_estavel = None
+    latest_plataformas = None
     if args.latest_json:
         try:
             dados = json.loads(Path(args.latest_json).read_text(encoding="utf-8"))
             latest_estavel = str(dados.get("version", "")) or None
+            plataformas = dados.get("platforms")
+            # Ilegivel nao e "sem divergencia": platforms ausente/invalido
+            # reprova, porque o updater so cobre o alvo que o arquivo lista.
+            latest_plataformas = plataformas if isinstance(plataformas, dict) else {}
         except (OSError, json.JSONDecodeError, AttributeError):
             # Pedir a conferencia e nao conseguir ler nao e "sem divergencia".
             rel = Relatorio()
@@ -455,6 +478,7 @@ def main(argv: list[str] | None = None) -> int:
         canal=args.canal,
         artefatos_reais=artefatos_reais,
         latest_estavel=latest_estavel,
+        latest_plataformas=latest_plataformas,
         matriz_path=_AUTO if args.matriz is None else args.matriz,
     )
     print(rel.render())

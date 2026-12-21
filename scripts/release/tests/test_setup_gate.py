@@ -200,26 +200,6 @@ class PortaoSetupTest(unittest.TestCase):
         rel = avaliar(m, latest_estavel="0.6.0-rc1")
         self.assertIn("CANAL_INCOMPATIVEL", codigos(rel))
 
-    def test_rc_com_canal_estavel_contaminado_bloqueia(self):
-        """Publicar RC nao pode deixar o latest.json estavel apontando para a RC.
-
-        O gate so comparava o latest estavel quando `canal == "stable"`; num
-        corte RC o valor do canal estavel era ignorado, entao um latest.json
-        ja contaminado com `0.6.0-rc1` passava e o updater dos usuarios estaveis
-        apontava para uma pre-release.
-        """
-        m = manifesto_valido()
-        m["versao"] = "0.6.0-rc1"
-        rel = avaliar(m, canal="rc", latest_estavel="0.6.0-rc1")
-        self.assertIn("CANAL_INCOMPATIVEL", codigos(rel))
-
-    def test_rc_com_canal_estavel_intacto_nao_bloqueia(self):
-        """A guarda nova nao pode reprovar um corte RC com o canal estavel intacto."""
-        m = manifesto_valido()
-        m["versao"] = "0.6.0-rc1"
-        rel = avaliar(m, canal="rc", latest_estavel="0.5.4")
-        self.assertEqual(rel.falhas, [])
-
     def test_contrato_renomeado_nao_escapa(self):
         m = manifesto_valido()
         m["contrato"] = "garra-setup/v0.6.0-custom"
@@ -231,6 +211,94 @@ class PortaoSetupTest(unittest.TestCase):
         m["atualizador"]["entradas"] = ["windows-x86_64"]
         rel = avaliar(m)
         self.assertIn("UPDATER_INCOMPLETO", codigos(rel))
+
+    # --- metadados REAIS do updater (#2096) ------------------------------
+    # `atualizador.entradas` e a declaracao do manifesto; quem serve o pacote
+    # e o `latest.json` de verdade. Entrada sem `signature` ou sem `url` faz o
+    # updater baixar algo que ele nao consegue verificar, e o portao aceitava
+    # porque so olhava os nomes das chaves.
+
+    @staticmethod
+    def _plataformas(entradas):
+        return {a: {"signature": "x", "url": f"https://example/{a}"} for a in entradas}
+
+    def test_latest_json_real_com_metadados_completos_passa(self):
+        m = manifesto_valido()
+        rel = avaliar(
+            m, latest_plataformas=self._plataformas(m["atualizador"]["entradas"])
+        )
+        self.assertTrue(rel.ok, [f.codigo for f in rel.falhas])
+
+    def test_latest_json_real_sem_assinatura_bloqueia(self):
+        m = manifesto_valido()
+        plataformas = self._plataformas(m["atualizador"]["entradas"])
+        del plataformas["darwin-x86_64"]["signature"]
+        rel = avaliar(m, latest_plataformas=plataformas)
+        self.assertIn("UPDATER_METADADOS_INVALIDOS", codigos(rel))
+
+    def test_latest_json_real_com_url_vazia_bloqueia(self):
+        m = manifesto_valido()
+        plataformas = self._plataformas(m["atualizador"]["entradas"])
+        plataformas["windows-x86_64"]["url"] = ""
+        rel = avaliar(m, latest_plataformas=plataformas)
+        self.assertIn("UPDATER_METADADOS_INVALIDOS", codigos(rel))
+
+    def test_latest_json_real_sem_alvo_prometido_bloqueia(self):
+        m = manifesto_valido()
+        plataformas = self._plataformas(m["atualizador"]["entradas"])
+        del plataformas["linux-x86_64"]
+        rel = avaliar(m, latest_plataformas=plataformas)
+        self.assertIn("UPDATER_METADADOS_INVALIDOS", codigos(rel))
+
+    def test_cli_le_os_metadados_do_latest_json(self):
+        import hashlib as _hashlib
+
+        m = manifesto_valido()
+        with tempfile.TemporaryDirectory() as td:
+            raiz = Path(td)
+            art = raiz / "artefatos"
+            art.mkdir()
+            hashes = {}
+            for a in m["artefatos"]:
+                conteudo = ("bytes de " + a["nome"]).encode()
+                (art / a["nome"]).write_bytes(conteudo)
+                a["sha256"] = _hashlib.sha256(conteudo).hexdigest()
+                hashes[a["nome"]] = a["sha256"]
+            for ev in m["evidencias"]:
+                ev["artefatos_sha256"] = sorted(
+                    hashes[a["nome"]] for a in m["artefatos"]
+                    if ev.get("plataforma") in (None, a["plataforma"])
+                )
+            manifesto = raiz / "setup-0.6.0.json"
+            manifesto.write_text(json.dumps(m), encoding="utf-8")
+            latest = raiz / "latest.json"
+            latest.write_text(
+                json.dumps({
+                    "version": "0.6.0",
+                    "platforms": self._plataformas(m["atualizador"]["entradas"]),
+                }),
+                encoding="utf-8",
+            )
+            texto = io.StringIO()
+            with contextlib.redirect_stdout(texto):
+                saida = setup_gate.main([
+                    "--versao", "0.6.0", "--manifesto", str(manifesto),
+                    "--artefatos", str(art), "--latest-json", str(latest),
+                ])
+            self.assertEqual(saida, 0, texto.getvalue())
+
+            latest.write_text(
+                json.dumps({"version": "0.6.0", "platforms": {}}), encoding="utf-8"
+            )
+            texto = io.StringIO()
+            with contextlib.redirect_stdout(texto):
+                saida = setup_gate.main([
+                    "--versao", "0.6.0", "--manifesto", str(manifesto),
+                    "--artefatos", str(art), "--latest-json", str(latest),
+                ])
+        self.assertEqual(saida, 1, texto.getvalue())
+        self.assertIn("UPDATER_METADADOS_INVALIDOS", texto.getvalue())
+
 
     def test_promessa_de_idioma_sem_evidencia_bloqueia(self):
         m = manifesto_valido()

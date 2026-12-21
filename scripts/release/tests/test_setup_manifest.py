@@ -306,6 +306,33 @@ class TestConstrucao(Base):
         with self.assertRaises(setup_manifest.ErroManifesto):
             self.gerar(latest=latest)
 
+    # --- metadados do updater (#2096) -----------------------------------
+    # Criterio da #2096: "metadados do updater". Uma entrada de plataforma
+    # sem `signature` deixa o updater baixar um pacote que ele nao consegue
+    # verificar; sem `url` ele nao baixa nada. Registrar a chave como coberta
+    # sem esses campos seria declarar escopo que o arquivo nao entrega.
+
+    def test_entrada_do_updater_sem_assinatura_reprova(self):
+        latest = self.latest()
+        del latest["platforms"]["darwin-x86_64"]["signature"]
+        with self.assertRaises(setup_manifest.ErroManifesto) as ctx:
+            self.gerar(latest=latest)
+        self.assertIn("darwin-x86_64", str(ctx.exception))
+
+    def test_entrada_do_updater_com_url_vazia_reprova(self):
+        latest = self.latest()
+        latest["platforms"]["linux-x86_64"]["url"] = ""
+        with self.assertRaises(setup_manifest.ErroManifesto) as ctx:
+            self.gerar(latest=latest)
+        self.assertIn("linux-x86_64", str(ctx.exception))
+
+    def test_alvo_do_updater_que_nao_e_objeto_reprova(self):
+        latest = self.latest()
+        latest["platforms"]["windows-x86_64"] = "https://example/x"
+        with self.assertRaises(setup_manifest.ErroManifesto) as ctx:
+            self.gerar(latest=latest)
+        self.assertIn("windows-x86_64", str(ctx.exception))
+
     def test_commit_invalido_reprova(self):
         for ruim in ("", "a" * 39, "A" * 40, "a" * 41):
             with self.assertRaises(setup_manifest.ErroManifesto):
