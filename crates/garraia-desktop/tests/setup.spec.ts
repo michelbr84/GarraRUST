@@ -2536,6 +2536,55 @@ test('fim do processo depois de concluir nao desfaz o conectado', async ({ page 
   await expect(page.getByTestId('canais-wa-status')).toHaveText('WhatsApp conectado');
 });
 
+/** Modulos com marcadores pretos: a `matriz()` de teste e toda '0' e deixa o
+ * canvas branco mesmo quando o QR foi desenhado — inutil para provar pixel. */
+function matrizComMarcas(tentativa: number) {
+  return {
+    tentativa,
+    max: 4,
+    largura: 21,
+    modulos: Array.from({ length: 21 }, (_, y) =>
+      Array.from({ length: 21 }, (_, x) => (x === y || x === y + 1 ? '1' : '0')).join(''),
+    ),
+  };
+}
+
+/** Pixels nao brancos do canvas do QR: o material transitorio desenhado. */
+async function pixelsDoQr(page: Page) {
+  return page.evaluate(() => {
+    const canvas = document.getElementById('canais-wa-qr') as HTMLCanvasElement;
+    const ctx = canvas.getContext('2d')!;
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    let escuros = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      // Fundo e branco opaco; qualquer pixel escuro e modulo desenhado.
+      if (data[i + 3] !== 0 && data[i] < 128) escuros += 1;
+    }
+    return escuros;
+  });
+}
+
+test('QR que saiu da tela nao deixa a matriz desenhada no canvas', async ({ page }) => {
+  await comPicker(page, {
+    setup_canais_whatsapp_estado: [vistaWa({ qr: matrizComMarcas(1) })],
+  });
+  await expect(page.getByTestId('canais-wa-qr')).toBeVisible();
+  expect(await pixelsDoQr(page)).toBeGreaterThan(0);
+
+  // O pareamento conclui: a vista deixa de trazer QR e o canvas some da tela.
+  await page.evaluate((v) => {
+    (window as unknown as { __emit: (n: string, p: unknown) => void }).__emit(
+      'setup://wa-estado',
+      v,
+    );
+  }, vistaWa({ fase: 'concluido', ativo: false, qr: null, estado: 'conectado' }));
+
+  await expect(page.getByTestId('canais-wa-qr')).toBeHidden();
+  await expect(page.getByTestId('canais-wa-status')).toHaveText('WhatsApp conectado');
+  // Material transitorio usado: nao pode ficar legivel no DOM depois do uso.
+  expect(await pixelsDoQr(page)).toBe(0);
+});
+
 test('cancelar um novo pareamento nao apaga o vinculo que ja existia', async ({ page }) => {
   // `Vinculo::cancelar` preserva o vinculo concluido: `estado` segue
   // `conectado` mesmo com a fase de volta a `conectando`.
