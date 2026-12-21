@@ -290,6 +290,12 @@ fn appimage_sem_fuse_bloqueia_mas_oferece_extracao_sem_fuse() {
                 "comando tem de rodar por extracao: {comando}"
             );
             assert!(!comando.contains("sudo"), "{comando}");
+            // O comando nomeia o asset publicado (`desktop.yml`/`release.yml`):
+            // um nome que nao existe no disco do usuario e um comando que falha.
+            assert!(
+                comando.ends_with("./garraia-desktop-linux-x86_64.AppImage"),
+                "comando tem de nomear o asset publicado: {comando}"
+            );
             assert_eq!(alternativa, Some("--appimage-extract-and-run"));
         }
         outro => panic!("esperava Bloqueado, veio {outro:?}"),

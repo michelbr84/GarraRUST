@@ -324,7 +324,8 @@ pub fn preparo(alvo: Alvo, presentes: &[&str], gerenciador: Gerenciador) -> Prep
     if sem_fuse && !sem_webkit {
         return Preparo::Bloqueado {
             faltando,
-            comando: "APPIMAGE_EXTRACT_AND_RUN=1 ./garraia-desktop-x86_64.AppImage".to_string(),
+            comando: "APPIMAGE_EXTRACT_AND_RUN=1 ./garraia-desktop-linux-x86_64.AppImage"
+                .to_string(),
             alternativa: Some("--appimage-extract-and-run"),
         };
     }
