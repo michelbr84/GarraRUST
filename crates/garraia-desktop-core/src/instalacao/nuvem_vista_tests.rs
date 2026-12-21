@@ -160,6 +160,65 @@ fn replay_e_estado_errado_viram_vista_acionavel() {
 }
 
 #[test]
+fn aguardando_conta_mostra_conta_e_instancia_que_serao_confirmadas() {
+    // O texto da etapa manda confirmar "a conta, a instância e o modelo", mas a
+    // vista não trazia nenhum deles: o usuário era convidado a confirmar o que
+    // não via (#2090, S107).
+    let mut sessao = sessao_com_retorno();
+    sessao.vincular(autorizacao(CONTRATO)).expect("vincula");
+
+    let vista = sessao.vista();
+    assert_eq!(vista.estado, Estado::AguardandoConta);
+    let confirmacao = vista
+        .confirmacao
+        .expect("a tela precisa ver o que vai confirmar antes do gesto");
+    assert_eq!(confirmacao.conta, "conta@example.com");
+    assert_eq!(confirmacao.instancia, "inst-1");
+    assert_eq!(confirmacao.modelos, vec!["modelo-a".to_string()]);
+}
+
+#[test]
+fn confirmacao_nao_aparece_sem_autorizacao_nem_depois_de_conectar() {
+    // Login voltou, mas o serviço ainda não autorizou conta/instância/modelo:
+    // não há o que confirmar e a tela não inventa dado.
+    let sessao = sessao_com_retorno();
+    assert!(
+        sessao.vista().confirmacao.is_none(),
+        "sem autorizacao nao ha confirmacao"
+    );
+    assert!(Vista::de(Estado::Desconectado, None).confirmacao.is_none());
+
+    // Conectada já provou o que precisava: não pede confirmação de novo.
+    let mut conectada = sessao_com_retorno();
+    conectada.vincular(autorizacao(CONTRATO)).expect("vincula");
+    let vista = conectada.testar_sessao("modelo-a", "inst-1");
+    assert_eq!(vista.estado, Estado::Conectada);
+    assert!(
+        vista.confirmacao.is_none(),
+        "conectada nao pede confirmacao"
+    );
+}
+
+#[test]
+fn login_adotado_ja_traz_o_que_sera_confirmado() {
+    // Caminho do fluxo loopback: a conexão chega pronta de fora da sessão.
+    let mut pedido = super::nuvem::Conexao::iniciar(BASE, STATE, DESAFIO, 1_000).expect("pedido");
+    pedido
+        .retorno(&format!("code=abc&state={STATE}"), 1_001)
+        .expect("retorno");
+    pedido
+        .vincular(autorizacao(CONTRATO))
+        .expect("autorizacao do servico");
+
+    let mut sessao = Sessao::nova();
+    let vista = sessao.adotar(pedido).expect("adota");
+
+    assert_eq!(vista.estado, Estado::AguardandoConta);
+    let confirmacao = vista.confirmacao.expect("adotado tambem mostra");
+    assert_eq!(confirmacao.instancia, "inst-1");
+}
+
+#[test]
 fn cancelar_nao_deixa_conectada() {
     let mut sessao = sessao_com_retorno();
     let vista = sessao.cancelar();

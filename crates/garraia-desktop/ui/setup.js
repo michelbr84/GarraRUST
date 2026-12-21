@@ -311,6 +311,24 @@
     // `acao: concluir_conexao`. Sem ele a conta ficava `AguardandoConta` para
     // sempre — a tela não tinha como pedir a conclusão.
     mostrar($('btn-nuvem-concluir'), v.acao === 'concluir_conexao');
+    // O que sera confirmado (#2090, S107): o core manda a conta, a instancia e
+    // os modelos que o servico autorizou. Sem isso a etapa pedia para
+    // confirmar o que o usuario nao via. Sem dado, o bloco fica oculto — a
+    // tela nao inventa conta.
+    const confirmacao = v.confirmacao;
+    const temConfirmacao =
+      !!confirmacao && typeof confirmacao.conta === 'string' && confirmacao.conta !== '';
+    mostrar($('nuvem-confirmacao'), temConfirmacao);
+    texto(
+      $('nuvem-confirmacao'),
+      temConfirmacao
+        ? t('nuvem_confirmacao', {
+            conta: confirmacao.conta,
+            instancia: confirmacao.instancia,
+            modelos: (confirmacao.modelos || []).join(', '),
+          })
+        : '',
+    );
   }
 
   // Conclui o vínculo Cloud (#2090, S105/S106): o core prova a sessão com a

@@ -162,7 +162,9 @@ impl Sessao {
             }
             self.autorizada = Some(guardar(autorizacao, conexao.expira_em()));
         }
-        let vista = Vista::de(conexao.estado(), None);
+        // Adotar é o caminho do fluxo loopback: a conexão chega com a
+        // autorização do serviço e é agora que a tela precisa vê-la (#2090, S107).
+        let vista = Vista::de_conexao(&conexao);
         self.atual = Some(conexao);
         self.confirmacao_pendente = None;
         Ok(vista)
@@ -214,7 +216,7 @@ impl Sessao {
             return Err(Vista::de(Estado::Desconectado, None));
         };
         match conexao.retorno(consulta, agora) {
-            Ok(()) => Ok(Vista::de(conexao.estado(), None)),
+            Ok(()) => Ok(Vista::de_conexao(conexao)),
             Err(e) => Err(self.erro_de(&e)),
         }
     }
@@ -279,7 +281,7 @@ impl Sessao {
                     self.autorizada = Some(guardar(&autorizacao, expira_em));
                 }
                 self.confirmacao_pendente = None;
-                Ok(Vista::de(estado, None))
+                Ok(Vista::de_conexao(conexao))
             }
             Err(e) => Err(self.erro_de(&e)),
         }
@@ -303,7 +305,7 @@ impl Sessao {
             return Vista::de(Estado::Desconectado, None);
         };
         conexao.testar_sessao(modelo, instancia);
-        Vista::de(conexao.estado(), None)
+        Vista::de_conexao(conexao)
     }
 
     /// Desconecta e oferece troca de conta.
@@ -363,7 +365,7 @@ impl Sessao {
             return Vista::de(Estado::Cancelada, None);
         }
         match self.atual.as_ref() {
-            Some(conexao) => Vista::de(conexao.estado(), None),
+            Some(conexao) => Vista::de_conexao(conexao),
             None => Vista::de(Estado::Desconectado, None),
         }
     }

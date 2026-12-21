@@ -13,9 +13,37 @@
 //! velho. Se a tela tratar os dois como "falhou", o usuário fica tentando
 //! conectar para sempre.
 
+use std::fmt;
+
 use serde::Serialize;
 
-use super::nuvem::{CONTRATO, ErroNuvem, Estado};
+use super::nuvem::{CONTRATO, Conexao, ErroNuvem, Estado};
+
+/// O que o serviço autorizou e a tela mostra **antes** do gesto de concluir
+/// (#2090, S107).
+///
+/// Sem isto a etapa pedia para confirmar "a conta, a instância e o modelo", e o
+/// usuário não via nenhum dos três: confirmar às cegas não é confirmação
+/// compreensível. Os dados saem da autorização que o serviço devolveu — nunca
+/// de um formulário da webview.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct Confirmacao {
+    pub conta: String,
+    pub instancia: String,
+    pub modelos: Vec<String>,
+}
+
+/// `conta` costuma ser e-mail: fica fora do `Debug`, que acaba em log. A tela
+/// recebe o valor por `Serialize`, que é o caminho da IPC, não do log.
+impl fmt::Debug for Confirmacao {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Confirmacao")
+            .field("conta", &"<redigido>")
+            .field("instancia", &self.instancia)
+            .field("modelos", &self.modelos)
+            .finish()
+    }
+}
 
 /// O que a interface desenha para a etapa Cloud.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -29,6 +57,13 @@ pub struct Vista {
     /// Contrato que **este** aplicativo fala; a mensagem de incompatível cita
     /// também o que o serviço respondeu.
     pub contrato_cliente: u32,
+    /// Conta, instância e modelos autorizados, quando há algo a confirmar
+    /// (#2090, S107). Fora de `AguardandoConta` com autorização, é `None`.
+    ///
+    /// Em `Box` para a `Vista` continuar pequena: ela é o tipo do erro em
+    /// `Result<Vista, Vista>` e um campo inline grande faz o clippy recusar
+    /// todo retorno (`result_large_err`).
+    pub confirmacao: Option<Box<Confirmacao>>,
 }
 
 /// Ação exibida quando o serviço fala outro contrato.
@@ -177,7 +212,34 @@ impl Vista {
             mensagem,
             acao,
             contrato_cliente: CONTRATO,
+            confirmacao: None,
         }
+    }
+
+    /// Vista do estado atual da conexão, já com o que há a confirmar (#2090,
+    /// S107).
+    ///
+    /// `AguardandoConta` com autorização vinculada é exatamente o momento em que
+    /// o usuário precisa ver conta, instância e modelo antes de concluir. Em
+    /// qualquer outro estado — ou sem autorização — a confirmação é `None`.
+    pub fn de_conexao(conexao: &Conexao) -> Self {
+        let mut vista = Self::de(conexao.estado(), None);
+        vista.confirmacao = vista.confirmacao_da_conexao(conexao);
+        vista
+    }
+
+    /// Identidade autorizada a exibir, quando o estado pede confirmação.
+    fn confirmacao_da_conexao(&self, conexao: &Conexao) -> Option<Box<Confirmacao>> {
+        if self.estado != Estado::AguardandoConta {
+            return None;
+        }
+        conexao.autorizacao().map(|autorizacao| {
+            Box::new(Confirmacao {
+                conta: autorizacao.conta.clone(),
+                instancia: autorizacao.instancia.clone(),
+                modelos: autorizacao.modelos.clone(),
+            })
+        })
     }
 
     /// `true` quando a tela deve mostrar o bloco de "conectado". Incompatível
@@ -200,6 +262,7 @@ impl Vista {
             ),
             acao: Some(ACAO_DESBLOQUEAR_COFRE),
             contrato_cliente: CONTRATO,
+            confirmacao: None,
         }
     }
 
@@ -218,6 +281,7 @@ impl Vista {
             ),
             acao: Some(ACAO_DESBLOQUEAR_COFRE),
             contrato_cliente: CONTRATO,
+            confirmacao: None,
         }
     }
 }
