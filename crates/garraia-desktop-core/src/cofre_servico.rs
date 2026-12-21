@@ -465,11 +465,11 @@ impl CofreDoAlvo {
     /// So o chaveiro do SO tem dialogo. Na alternativa propria nada e pedido:
     /// o desbloqueio dela e por senha, e a tela recebe a vista com
     /// `alternativa = true` para oferecer o campo. Nenhum segredo atravessa.
-    pub fn desbloquear_grafico(&self, agora: u64) -> Resposta {
+    pub fn desbloquear_grafico(&self, alvo: &crate::credenciais::Alvo, agora: u64) -> Resposta {
         match self {
             CofreDoAlvo::Servico(_) => {
                 let cofre = self.cofre();
-                desbloquear_e_reavaliar(cofre, &PedidoDoCofre(cofre), agora)
+                desbloquear_e_reavaliar(cofre, &PedidoDoCofre(cofre), alvo, agora)
             }
             CofreDoAlvo::Alternativa(_) => Resposta {
                 resultado: ResultadoDesbloqueio::NaoSolicitado,

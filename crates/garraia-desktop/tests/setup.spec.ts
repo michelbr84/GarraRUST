@@ -3619,4 +3619,31 @@ test.describe('#2087 S04-y — desbloqueio gráfico do chaveiro do SO na tela', 
     await expect(page.getByTestId('credenciais-alternativa')).toBeVisible();
     await expect(page.getByTestId('btn-credenciais-desbloquear-so')).toBeHidden();
   });
+
+  test('cofre do serviço do sistema encaminha a sessão do usuário na tela', async ({ page }) => {
+    // Vista que o core entrega quando o processo é serviço do sistema e o
+    // chaveiro está trancado (#2087, S04-ai). A tela não pode dizer "Estado
+    // desconhecido" nem oferecer um diálogo gráfico que não existe ali.
+    await comAlvo(
+      page,
+      {
+        estado: 'bloqueado',
+        codigo: 'cofre_da_sessao_do_usuario',
+        mensagem:
+          'O chaveiro desta credencial pertence à sessão do usuário. O Garra está rodando como serviço do sistema e não abre o diálogo do chaveiro: abra o Garra na sessão do usuário para desbloqueá-lo.',
+        acao: 'abrir_sessao_do_usuario',
+        acao_codigo: 'abrir_sessao_do_usuario',
+        coletar_valor: false,
+        alternativa: false,
+      },
+      { resultado: 'nao_solicitado', vista: bloqueadoSo },
+    );
+
+    await expect(page.getByTestId('credenciais-valor')).toHaveText('Sessão do usuário');
+    await expect(page.getByTestId('credenciais-valor')).not.toHaveText('Estado desconhecido');
+    await expect(page.getByTestId('credenciais-mensagem')).toContainText('sessão do usuário');
+    await expect(page.getByTestId('btn-credenciais-desbloquear-so')).toBeHidden();
+    await expect(page.getByTestId('credenciais-alternativa')).toBeHidden();
+    await expect(page.getByTestId('btn-credenciais-restaurar')).toBeHidden();
+  });
 });
