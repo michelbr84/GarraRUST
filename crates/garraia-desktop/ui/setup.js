@@ -306,6 +306,56 @@
       $('btn-nuvem-conectar'),
       v.acao === 'conectar' || v.acao === 'recomecar' || v.acao === 'tentar_de_novo',
     );
+    // "Concluir conexão" só aparece no estado em que o login já voltou e falta
+    // provar a sessão (#2090, S106): é o gesto que o core pede com
+    // `acao: concluir_conexao`. Sem ele a conta ficava `AguardandoConta` para
+    // sempre — a tela não tinha como pedir a conclusão.
+    mostrar($('btn-nuvem-concluir'), v.acao === 'concluir_conexao');
+    // O que sera confirmado (#2090, S107): o core manda a conta, a instancia e
+    // os modelos que o servico autorizou. Sem isso a etapa pedia para
+    // confirmar o que o usuario nao via. Sem dado, o bloco fica oculto — a
+    // tela nao inventa conta.
+    const confirmacao = v.confirmacao;
+    const temConfirmacao =
+      !!confirmacao && typeof confirmacao.conta === 'string' && confirmacao.conta !== '';
+    mostrar($('nuvem-confirmacao'), temConfirmacao);
+    texto(
+      $('nuvem-confirmacao'),
+      temConfirmacao
+        ? t('nuvem_confirmacao', {
+            conta: confirmacao.conta,
+            instancia: confirmacao.instancia,
+            modelos: (confirmacao.modelos || []).join(', '),
+          })
+        : '',
+    );
+  }
+
+  // Conclui o vínculo Cloud (#2090, S105/S106): o core prova a sessão com a
+  // identidade que o serviço autorizou e grava no cofre. A tela não manda
+  // modelo nem instância — ela não os tem; só desenha o que voltar.
+  async function concluirNuvem() {
+    const botao = $('btn-nuvem-concluir');
+    mostrar($('nuvem-erro'), false);
+    texto($('nuvem-erro'), '');
+    botao.disabled = true;
+    try {
+      const invoke = ponte();
+      const vista = await invoke('setup_nuvem_concluir');
+      ultimaNuvem = vista || {};
+      pintarNuvem(ultimaNuvem);
+    } catch (erro) {
+      const recusa = erro && typeof erro === 'object' && typeof erro.codigo === 'string';
+      if (recusa) {
+        ultimaNuvem = erro;
+        pintarNuvem(ultimaNuvem);
+      }
+      const msg = recusa ? erro.mensagem || erro.codigo : mensagem(erro);
+      texto($('nuvem-erro'), t('erro_nuvem_conectar', { msg }));
+      mostrar($('nuvem-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
   }
 
   async function lerNuvem() {
@@ -2355,6 +2405,7 @@
     $('btn-canais-telegram-cancelar').addEventListener('click', cancelarPareamento);
     $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);
     $('btn-nuvem-conectar').addEventListener('click', conectarNuvem);
+    $('btn-nuvem-concluir').addEventListener('click', concluirNuvem);
     $('btn-nuvem-desconectar').addEventListener('click', desconectarNuvem);
     $('btn-credenciais-atualizar').addEventListener('click', lerCredenciais);
     $('btn-credenciais-migrar').addEventListener('click', migrarLegado);
