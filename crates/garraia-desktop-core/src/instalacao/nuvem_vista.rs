@@ -13,9 +13,37 @@
 //! velho. Se a tela tratar os dois como "falhou", o usuário fica tentando
 //! conectar para sempre.
 
+use std::fmt;
+
 use serde::Serialize;
 
-use super::nuvem::{CONTRATO, ErroNuvem, Estado};
+use super::nuvem::{CONTRATO, Conexao, ErroNuvem, Estado};
+
+/// O que o serviço autorizou e a tela mostra **antes** do gesto de concluir
+/// (#2090, S107).
+///
+/// Sem isto a etapa pedia para confirmar "a conta, a instância e o modelo", e o
+/// usuário não via nenhum dos três: confirmar às cegas não é confirmação
+/// compreensível. Os dados saem da autorização que o serviço devolveu — nunca
+/// de um formulário da webview.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct Confirmacao {
+    pub conta: String,
+    pub instancia: String,
+    pub modelos: Vec<String>,
+}
+
+/// `conta` costuma ser e-mail: fica fora do `Debug`, que acaba em log. A tela
+/// recebe o valor por `Serialize`, que é o caminho da IPC, não do log.
+impl fmt::Debug for Confirmacao {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Confirmacao")
+            .field("conta", &"<redigido>")
+            .field("instancia", &self.instancia)
+            .field("modelos", &self.modelos)
+            .finish()
+    }
+}
 
 /// O que a interface desenha para a etapa Cloud.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -29,6 +57,13 @@ pub struct Vista {
     /// Contrato que **este** aplicativo fala; a mensagem de incompatível cita
     /// também o que o serviço respondeu.
     pub contrato_cliente: u32,
+    /// Conta, instância e modelos autorizados, quando há algo a confirmar
+    /// (#2090, S107). Fora de `AguardandoConta` com autorização, é `None`.
+    ///
+    /// Em `Box` para a `Vista` continuar pequena: ela é o tipo do erro em
+    /// `Result<Vista, Vista>` e um campo inline grande faz o clippy recusar
+    /// todo retorno (`result_large_err`).
+    pub confirmacao: Option<Box<Confirmacao>>,
 }
 
 /// Ação exibida quando o serviço fala outro contrato.
@@ -37,6 +72,10 @@ pub const ACAO_ATUALIZAR: &str = "atualizar_aplicativo";
 pub const ACAO_DESCONECTAR: &str = "desconectar";
 /// Ação exibida quando é a mesma conta em outra instância.
 pub const ACAO_CONFIRMAR_OUTRA_INSTANCIA: &str = "confirmar_outra_instancia";
+/// Ação exibida quando o login já voltou e falta provar a sessão para concluir
+/// o vínculo (#2090, S106). Sem esta ação a tela não tinha gesto nenhum em
+/// `AguardandoConta` e o vínculo parava ali para sempre.
+pub const ACAO_CONCLUIR_CONEXAO: &str = "concluir_conexao";
 /// Ação exibida quando o logout encerrou a memória mas a cópia persistida
 /// continua no cofre e o usuário precisa resolver o cofre (#2087, S04-l).
 pub const ACAO_DESBLOQUEAR_COFRE: &str = "desbloquear_cofre";
@@ -46,6 +85,13 @@ pub const ACAO_DESBLOQUEAR_COFRE: &str = "desbloquear_cofre";
 /// mas reabrir o app ainda a restauraria do cofre. A tela não pode dizer que o
 /// logout persistiu.
 pub const CODIGO_LOGOUT_NAO_PERSISTIDO: &str = "logout_nao_persistido";
+/// Código da conexão que concluiu mas **não** ficou no cofre (#2090, S105).
+///
+/// A conexão vale nesta sessão — o serviço provou a sessão — mas reabrir o
+/// aplicativo não a encontra. Distinto de `conectada` porque a tela precisa
+/// dizer que o reinício perde a conexão, e distinto de `desconectado` porque
+/// a sessão está viva agora.
+pub const CODIGO_CONECTADA_NAO_PERSISTIDA: &str = "conectada_nao_persistida";
 
 impl Vista {
     /// Converte estado + erro opcional na vista da tela.
@@ -124,7 +170,7 @@ impl Vista {
                 Estado::AguardandoConta => (
                     "aguardando_conta",
                     "Login recebido. Falta confirmar a conta, a instância e o modelo autorizados.".to_string(),
-                    None,
+                    Some(ACAO_CONCLUIR_CONEXAO),
                 ),
                 Estado::Conectada => (
                     "conectada",
@@ -166,13 +212,58 @@ impl Vista {
             mensagem,
             acao,
             contrato_cliente: CONTRATO,
+            confirmacao: None,
         }
+    }
+
+    /// Vista do estado atual da conexão, já com o que há a confirmar (#2090,
+    /// S107).
+    ///
+    /// `AguardandoConta` com autorização vinculada é exatamente o momento em que
+    /// o usuário precisa ver conta, instância e modelo antes de concluir. Em
+    /// qualquer outro estado — ou sem autorização — a confirmação é `None`.
+    pub fn de_conexao(conexao: &Conexao) -> Self {
+        let mut vista = Self::de(conexao.estado(), None);
+        vista.confirmacao = vista.confirmacao_da_conexao(conexao);
+        vista
+    }
+
+    /// Identidade autorizada a exibir, quando o estado pede confirmação.
+    fn confirmacao_da_conexao(&self, conexao: &Conexao) -> Option<Box<Confirmacao>> {
+        if self.estado != Estado::AguardandoConta {
+            return None;
+        }
+        conexao.autorizacao().map(|autorizacao| {
+            Box::new(Confirmacao {
+                conta: autorizacao.conta.clone(),
+                instancia: autorizacao.instancia.clone(),
+                modelos: autorizacao.modelos.clone(),
+            })
+        })
     }
 
     /// `true` quando a tela deve mostrar o bloco de "conectado". Incompatível
     /// nunca é conectado, mesmo que o serviço tenha autorizado algo.
     pub fn conectada(&self) -> bool {
         self.estado == Estado::Conectada && self.codigo == "conectada"
+    }
+
+    /// Vista da conexão que concluiu mas não ficou no cofre (#2090, S105).
+    ///
+    /// O estado é [`Estado::Conectada`] — a sessão vale agora. O código diz o
+    /// resto: reabrir o aplicativo não a encontra, e o usuário precisa liberar
+    /// o cofre para que o vínculo sobreviva.
+    pub fn conectada_nao_persistida(estado_cofre: &str) -> Self {
+        Self {
+            estado: Estado::Conectada,
+            codigo: CODIGO_CONECTADA_NAO_PERSISTIDA,
+            mensagem: format!(
+                "O Garra Cloud está conectado neste aplicativo, mas a sessão não pôde ser guardada no cofre (cofre {estado_cofre}). Se o aplicativo for fechado agora, a conexão precisará ser refeita. Libere o cofre e conecte de novo para que o vínculo sobreviva ao reinício."
+            ),
+            acao: Some(ACAO_DESBLOQUEAR_COFRE),
+            contrato_cliente: CONTRATO,
+            confirmacao: None,
+        }
     }
 
     /// Vista do logout que encerrou a memória mas não apagou a cópia persistida
@@ -190,6 +281,7 @@ impl Vista {
             ),
             acao: Some(ACAO_DESBLOQUEAR_COFRE),
             contrato_cliente: CONTRATO,
+            confirmacao: None,
         }
     }
 }

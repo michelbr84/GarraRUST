@@ -1175,7 +1175,7 @@ test.describe('#2090 — conexão Cloud na tela', () => {
               codigo: 'aguardando_conta',
               mensagem:
                 'Login recebido. Falta confirmar a conta, a instância e o modelo autorizados.',
-              acao: null,
+              acao: 'concluir_conexao',
               contrato_cliente: 1,
             },
           ],
@@ -1205,6 +1205,147 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     expect(String(args.state)).toMatch(/^[0-9a-f]{32}$/);
     expect(String(args.verifier)).toMatch(/^[0-9a-f]{64}$/);
     expect(args.state).not.toBe(args.verifier);
+  });
+
+  test('aguardando conta oferece concluir e o clique prova a sessão sem mandar identidade', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'desconectado',
+              codigo: 'desconectado',
+              mensagem: 'Sem conexão com o Garra Cloud.',
+              acao: 'conectar',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_login: [
+            {
+              estado: 'aguardando_conta',
+              codigo: 'aguardando_conta',
+              mensagem:
+                'Login recebido. Falta confirmar a conta, a instância e o modelo autorizados.',
+              acao: 'concluir_conexao',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_concluir: [
+            {
+              estado: 'conectada',
+              codigo: 'conectada',
+              mensagem: 'Conectado ao Garra Cloud na conta e na instância autorizadas.',
+              acao: null,
+              contrato_cliente: 1,
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('btn-nuvem-conectar').click();
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Aguardando confirmação da conta');
+    // O login sozinho não conecta: falta o gesto de concluir (#2090, S106).
+    await expect(page.getByTestId('btn-nuvem-concluir')).toBeVisible();
+    await expect(page.getByTestId('btn-nuvem-concluir')).toHaveText('Concluir conexão');
+
+    await page.getByTestId('btn-nuvem-concluir').click();
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Conectado');
+    await expect(page.getByTestId('btn-nuvem-concluir')).toBeHidden();
+
+    const invokes = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string; args: Record<string, unknown> }> })
+          .__invokes,
+    );
+    const conclusoes = invokes.filter((i: { cmd: string }) => i.cmd === 'setup_nuvem_concluir');
+    expect(conclusoes).toHaveLength(1);
+    // A identidade a provar vem da autorização do serviço, não da webview:
+    // mandar modelo/instância daqui deixaria a tela escolher o que "prova".
+    expect(conclusoes[0].args).toBeUndefined();
+  });
+
+  test('aguardando conta mostra a conta, a instância e o modelo que serão confirmados', async ({ page }) => {
+    // O texto da etapa manda confirmar conta, instância e modelo. Antes desta
+    // fatia (#2090, S107) a tela não mostrava nenhum dos três: confirmar às
+    // cegas. A vista traz a autorização do serviço; a tela só desenha.
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'desconectado',
+              codigo: 'desconectado',
+              mensagem: 'Sem conexão com o Garra Cloud.',
+              acao: 'conectar',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_login: [
+            {
+              estado: 'aguardando_conta',
+              codigo: 'aguardando_conta',
+              mensagem:
+                'Login recebido. Falta confirmar a conta, a instância e o modelo autorizados.',
+              acao: 'concluir_conexao',
+              contrato_cliente: 1,
+              confirmacao: {
+                conta: 'conta@example.com',
+                instancia: 'inst-1',
+                modelos: ['modelo-a', 'modelo-b'],
+              },
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('btn-nuvem-conectar').click();
+    const bloco = page.getByTestId('nuvem-confirmacao');
+    await expect(bloco).toBeVisible();
+    await expect(bloco).toContainText('conta@example.com');
+    await expect(bloco).toContainText('inst-1');
+    await expect(bloco).toContainText('modelo-a, modelo-b');
+  });
+
+  test('aguardando conta sem autorização não inventa conta na tela', async ({ page }) => {
+    // Sem `confirmacao` (serviço ainda não autorizou), o bloco fica oculto:
+    // a tela não preenche conta/instância por conta própria.
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'desconectado',
+              codigo: 'desconectado',
+              mensagem: 'Sem conexão com o Garra Cloud.',
+              acao: 'conectar',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_login: [
+            {
+              estado: 'aguardando_conta',
+              codigo: 'aguardando_conta',
+              mensagem:
+                'Login recebido. Falta confirmar a conta, a instância e o modelo autorizados.',
+              acao: 'concluir_conexao',
+              contrato_cliente: 1,
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('btn-nuvem-conectar').click();
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Aguardando confirmação da conta');
+    await expect(page.getByTestId('nuvem-confirmacao')).toBeHidden();
   });
 
   test('conectado e contrato incompatível não oferecem conectar', async ({ page }) => {
