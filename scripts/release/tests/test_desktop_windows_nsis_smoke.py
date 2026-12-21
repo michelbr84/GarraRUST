@@ -20,6 +20,7 @@ no runner windows-latest do PR. Aqui se trava a regressao estrutural.
 
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -154,6 +155,86 @@ class InstalaEDesinstalaOExe(unittest.TestCase):
             corpo,
             r"Test-Path\s+\(Join-Path\s+\$userData\s+[\"']smoke-marker\.txt[\"']\)",
             "o smoke NSIS nao verifica o marcador depois de desinstalar",
+        )
+
+    def test_upgrade_from_published_release_is_exercised(self) -> None:
+        corpo = str(
+            _step_containing("garraia-desktop-windows-x86_64-setup.exe").get("run") or ""
+        )
+        # O criterio da S10 exige atualizar DE UMA VERSAO SUPORTADA preservando
+        # dado do usuario. Instalar o build atual do zero nao prova upgrade: o
+        # .msi tem o job `update-windows`, o .exe nao tinha nada.
+        self.assertRegex(
+            corpo,
+            r"releases/download/v\d+\.\d+\.\d+/garraia-desktop-windows-x86_64-setup\.exe",
+            "o smoke NSIS nao baixa um setup.exe de release publicada para testar upgrade",
+        )
+        self.assertRegex(
+            corpo,
+            r"Invoke-WebRequest[^\n]*releases/download/v\d+\.\d+\.\d+/garraia-desktop-windows-x86_64-setup\.exe[^\n]*-OutFile",
+            "o instalador antigo tem de ser baixado para disco (-OutFile) para ser executado",
+        )
+        # A fase de upgrade tem de vir DEPOIS do smoke de instalacao limpa
+        # (senao o "antigo" instalado em cima do build do PR inverteria a ordem).
+        pos_uninstall_ok = corpo.find("UNINSTALL OK")
+        pos_antigo = corpo.find("releases/download/v")
+        self.assertGreater(pos_antigo, -1)
+        self.assertGreater(
+            pos_antigo,
+            pos_uninstall_ok,
+            "a fase de upgrade aparece antes do smoke de instalacao limpa",
+        )
+
+    def test_upgrade_preserva_marcador_do_usuario(self) -> None:
+        corpo = str(
+            _step_containing("garraia-desktop-windows-x86_64-setup.exe").get("run") or ""
+        )
+        # O marcador tem de ser recriado ANTES de instalar o pacote novo sobre o
+        # antigo e conferido DEPOIS — duas verificacoes de Test-Path no mesmo
+        # passo (uninstall e upgrade). Uma so nao prova nada do upgrade.
+        self.assertGreaterEqual(
+            len(
+                re.findall(
+                    r"Test-Path\s+\(Join-Path\s+\$userData\s+[\"']smoke-marker\.txt[\"']\)",
+                    corpo,
+                )
+            ),
+            2,
+            "o marcador do usuario nao e verificado depois do upgrade",
+        )
+        pos_antigo = corpo.find("releases/download/v")
+        pos_upgrade_install = corpo.rfind("Invoke-Bounded $setup")
+        self.assertGreater(pos_upgrade_install, pos_antigo, "o pacote novo nao e instalado depois do antigo")
+        # O marcador tem de ser recriado entre instalar o antigo e instalar o
+        # novo sobre ele; senao o "preservado" nao prova nada do upgrade.
+        self.assertNotEqual(
+            corpo.find("Set-Content", pos_antigo, pos_upgrade_install),
+            -1,
+            "o marcador do upgrade precisa ser criado entre o instalador antigo e o novo",
+        )
+
+    def test_upgrade_confere_versao_e_uma_unica_entrada(self) -> None:
+        corpo = str(
+            _step_containing("garraia-desktop-windows-x86_64-setup.exe").get("run") or ""
+        )
+        # Depois do upgrade a versao registrada tem de ser a do pacote novo
+        # (duas comparacoes TresCampos: instalacao limpa e pos-upgrade).
+        self.assertGreaterEqual(
+            corpo.count("(TresCampos $versaoRegistrada) -ne (TresCampos $versaoPacote)"),
+            2,
+            "o upgrade nao recompara a versao registrada com a do pacote",
+        )
+        # Coexistencia: se o installMode mudou entre as versoes, ficam DUAS
+        # instalacoes registradas — o job tem de detectar, nao passar.
+        self.assertRegex(
+            corpo,
+            r"if\s*\(\s*\$entradasAposUpgrade\.Count\s*-ne\s*1\s*\)",
+            "o job nao detecta coexistencia de duas entradas apos o upgrade NSIS",
+        )
+        self.assertIn(
+            "UPGRADE NSIS OK",
+            corpo,
+            "o job nao emite a linha de aceite do upgrade",
         )
 
     def test_tem_teto_proprio_por_passo(self) -> None:
