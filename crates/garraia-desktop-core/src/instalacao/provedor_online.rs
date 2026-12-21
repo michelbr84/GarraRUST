@@ -32,7 +32,23 @@ pub enum Provedor {
     OpenRouter,
 }
 
-/// Método de autenticação oficialmente suportado.
+/// Nome do alvo no cofre, igual ao usado no `config.yml` (`llm.openai`).
+///
+/// A mesma string identifica a credencial no cofre e o provedor na config:
+/// duas grafias divergentes fariam o runtime procurar uma chave que a tela
+/// gravou com outro nome.
+impl Provedor {
+    pub fn nome_do_alvo(self) -> &'static str {
+        match self {
+            Provedor::ChatGpt => "chatgpt",
+            Provedor::OpenAi => "openai",
+            Provedor::Claude => "claude",
+            Provedor::OpenRouter => "openrouter",
+        }
+    }
+}
+
+/// Metodo de autenticacao oficialmente suportado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Metodo {

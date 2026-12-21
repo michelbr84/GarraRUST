@@ -2236,6 +2236,12 @@
         chave: chave,
       });
       pintarRelatorio(relatorio || { proved: false, motivo: '' });
+      // A prova recebe a chave e a descarta no core: sem guardar aqui, teste
+      // verde e app sem credencial depois do reinicio (#2087, S04-an). Só
+      // guarda o que passou; chave reprovada não vira credencial.
+      if (relatorio && relatorio.proved && autenticacao === 'chave_api') {
+        await guardarChaveDoProvedor(opcao.provedor, autenticacao, chave);
+      }
     } catch (erro) {
       mostrar($('provedor-status'), false);
       texto($('provedor-erro'), t('erro_provedor', { msg: mensagem(erro) }));
@@ -2244,6 +2250,35 @@
       $('provedor-chave').value = '';
       botao.disabled = false;
       pintarMetodos();
+    }
+  }
+
+  // Guarda a chave que acabou de passar na prova (#2087, S04-an). A casca não
+  // devolve o valor: a resposta é o relato (`gravado`/`substituido`/
+  // `ja_gravada`) e o estado relido sem segredo. Falha aqui é dita como falha
+  // de guarda — o teste continua aprovado, a credencial não.
+  async function guardarChaveDoProvedor(provedor, autenticacao, chave) {
+    const aviso = $('provedor-credencial');
+    mostrar(aviso, false);
+    texto(aviso, '');
+    aviso.classList.remove('erro');
+    try {
+      const invoke = ponte();
+      const resposta = await invoke('setup_provedor_credencial_gravar', {
+        provedor: provedor,
+        autenticacao: autenticacao,
+        chave: chave,
+      });
+      texto(aviso, t('provedor_credencial_guardada'));
+      mostrar(aviso, true);
+      // O relato é diagnóstico curto e estável; o texto da tela carrega o
+      // significado, não o código.
+      aviso.dataset.relato = (resposta && resposta.relato) || 'gravado';
+    } catch (erro) {
+      texto(aviso, t('provedor_credencial_erro', { msg: mensagem(erro) }));
+      mostrar(aviso, true);
+      aviso.classList.add('erro');
+      delete aviso.dataset.relato;
     }
   }
 

@@ -277,6 +277,10 @@
     provedor_resposta: 'Resposta: {texto}',
     provedor_modelo_vazio: 'Informe o modelo antes de testar.',
     provedor_chave_vazia: 'Informe a chave de API antes de testar.',
+    provedor_credencial_guardada:
+      'Chave guardada no chaveiro do sistema. O app continua conectado depois de reiniciar.',
+    provedor_credencial_erro:
+      'A chave passou no teste, mas não foi guardada: {msg}.',
     provedor_navegador_indisponivel:
       'O login pelo navegador ainda não está nesta tela; use a chave de API por enquanto.',
     provedor_catalogo_falhou: 'Não foi possível listar os provedores: {msg}.',
@@ -664,6 +668,10 @@
     provedor_resposta: 'Response: {texto}',
     provedor_modelo_vazio: 'Enter the model before testing.',
     provedor_chave_vazia: 'Enter the API key before testing.',
+    provedor_credencial_guardada:
+      'Key saved in the system keychain. The app stays connected after a restart.',
+    provedor_credencial_erro:
+      'The key passed the test but was not saved: {msg}.',
     provedor_navegador_indisponivel:
       'Browser login is not on this screen yet; use the API key for now.',
     provedor_catalogo_falhou: 'The providers could not be listed: {msg}.',
@@ -1051,6 +1059,10 @@
     provedor_resposta: 'Respuesta: {texto}',
     provedor_modelo_vazio: 'Indica el modelo antes de probar.',
     provedor_chave_vazia: 'Indica la clave de API antes de probar.',
+    provedor_credencial_guardada:
+      'Clave guardada en el llavero del sistema. La app sigue conectada tras reiniciar.',
+    provedor_credencial_erro:
+      'La clave pasó la prueba, pero no se guardó: {msg}.',
     provedor_navegador_indisponivel:
       'El inicio de sesión por navegador aún no está en esta pantalla; usa la clave de API por ahora.',
     provedor_catalogo_falhou: 'No fue posible listar los proveedores: {msg}.',
@@ -1442,6 +1454,10 @@
     provedor_resposta: 'Réponse : {texto}',
     provedor_modelo_vazio: 'Indiquez le modèle avant de tester.',
     provedor_chave_vazia: 'Indiquez la clé d’API avant de tester.',
+    provedor_credencial_guardada:
+      'Clé enregistrée dans le trousseau du système. L’app reste connectée après un redémarrage.',
+    provedor_credencial_erro:
+      'La clé a réussi le test mais n’a pas été enregistrée : {msg}.',
     provedor_navegador_indisponivel:
       'La connexion par navigateur n’est pas encore sur cet écran ; utilisez la clé d’API pour l’instant.',
     provedor_catalogo_falhou: 'Impossible de lister les fournisseurs : {msg}.',

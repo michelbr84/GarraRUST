@@ -530,7 +530,7 @@ pub enum ErroHeranca {
 /// esses `None` — alvo ausente e observacao ausente, nunca evidencia de perda.
 pub fn alvo_da_credencial_do_provedor(backend: &Backend) -> Option<crate::credenciais::Alvo> {
     use crate::credenciais::{Alvo, CampoCredencial};
-    use crate::instalacao::provedor_online::{Metodo, Provedor};
+    use crate::instalacao::provedor_online::Metodo;
     let Backend::Online {
         provedor,
         autenticacao,
@@ -542,13 +542,10 @@ pub fn alvo_da_credencial_do_provedor(backend: &Backend) -> Option<crate::creden
     if *autenticacao != Metodo::ChaveApi {
         return None;
     }
-    let nome = match provedor {
-        Provedor::ChatGpt => "chatgpt",
-        Provedor::OpenAi => "openai",
-        Provedor::Claude => "claude",
-        Provedor::OpenRouter => "openrouter",
-    };
-    Some(Alvo::new(nome, CampoCredencial::ProvedorApi))
+    Some(Alvo::new(
+        provedor.nome_do_alvo(),
+        CampoCredencial::ProvedorApi,
+    ))
 }
 
 /// Identidade do boot do SO, para distinguir reinicio do computador de

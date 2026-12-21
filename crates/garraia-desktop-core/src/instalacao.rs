@@ -635,6 +635,9 @@ mod credenciais_desbloqueio_tests;
 pub mod credenciais_gravacao;
 #[cfg(test)]
 mod credenciais_gravacao_tests;
+pub mod credenciais_provedor;
+#[cfg(test)]
+mod credenciais_provedor_tests;
 pub mod credenciais_vista;
 #[cfg(test)]
 mod credenciais_vista_tests;
