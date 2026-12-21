@@ -947,6 +947,77 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     await expect(page.getByTestId('btn-nuvem-desconectar')).toBeHidden();
   });
 
+  test('sessao conectada mostra ate quando vale e renova pelo gesto', async ({ page }) => {
+    // Sem prazo na vista (#2090, S108) a tela nao avisava que a sessao estava
+    // perto de vencer: o usuario so descobria quando tudo ja tinha expirado.
+    const agora = Math.floor(Date.now() / 1000);
+    await instalarTauriFalso(page);
+    await page.addInitScript(
+      (t) => {
+        (window as unknown as { __cfg: unknown }).__cfg = {
+          porComando: {
+            setup_nuvem_estado: [
+              {
+                estado: 'conectada',
+                codigo: 'conectada',
+                mensagem: 'Conta e modelo autorizados.',
+                acao: null,
+                contrato_cliente: 1,
+                confirmacao: null,
+                expira_em: t + 600,
+              },
+            ],
+            setup_nuvem_renovar: [
+              {
+                estado: 'conectada',
+                codigo: 'conectada',
+                mensagem: 'Conta e modelo autorizados.',
+                acao: null,
+                contrato_cliente: 1,
+                confirmacao: null,
+                expira_em: t + 1200,
+              },
+            ],
+          },
+        };
+      },
+      agora,
+    );
+    await page.goto(PAGE_URL);
+
+    await expect(page.getByTestId('nuvem-prazo')).toBeVisible();
+    await expect(page.getByTestId('nuvem-prazo')).toContainText('10 min');
+    await expect(page.getByTestId('btn-nuvem-renovar')).toBeVisible();
+
+    await page.getByTestId('btn-nuvem-renovar').click();
+
+    await expect(page.getByTestId('nuvem-prazo')).toContainText('20 min');
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Conectado');
+    const renovacoes = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes.filter(
+          (i) => i.cmd === 'setup_nuvem_renovar',
+        ).length,
+    );
+    expect(renovacoes).toBe(1);
+  });
+
+  test('vista sem prazo nao inventa validade nem oferece renovar', async ({ page }) => {
+    // Payload sem `expira_em` (sessao nao conectada, ou core antigo): a tela
+    // nao pode desenhar validade que o core nao deu.
+    await comVista(page, {
+      estado: 'conectada',
+      codigo: 'conectada',
+      mensagem: 'Conta e modelo autorizados.',
+      acao: null,
+      contrato_cliente: 1,
+    });
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Conectado');
+    await expect(page.getByTestId('nuvem-prazo')).toBeHidden();
+    await expect(page.getByTestId('btn-nuvem-renovar')).toBeHidden();
+  });
+
   test('conectado oferece desconectar e o clique devolve a tela a sem conexão', async ({ page }) => {
     await instalarTauriFalso(page);
     await page.addInitScript(() => {

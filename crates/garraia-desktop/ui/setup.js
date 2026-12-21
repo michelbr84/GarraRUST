@@ -329,6 +329,51 @@
           })
         : '',
     );
+    // Ate quando a sessao vale (#2090, S108): o core manda o instante de
+    // vencimento so quando ha sessao provada. Sem esse campo a tela nao
+    // inventa validade nem oferece renovar o que nao existe; com ele, o
+    // usuario ve o prazo e renova pelo gesto antes de vencer — antes disso a
+    // expiracao so aparecia quando ja tinha acontecido.
+    const minutos = minutosDeNuvem(v);
+    const temPrazo = minutos !== null && minutos > 0;
+    mostrar($('nuvem-prazo'), temPrazo);
+    texto($('nuvem-prazo'), temPrazo ? t('nuvem_prazo', { minutos }) : '');
+    mostrar($('btn-nuvem-renovar'), temPrazo);
+  }
+
+  // Minutos ate o vencimento da sessao conectada, ou `null` quando nao ha
+  // prazo informado. Mesma conta do pareamento do Telegram: arredonda para
+  // cima para nunca anunciar menos tempo do que o core deu.
+  function minutosDeNuvem(v) {
+    if (!v || v.estado !== 'conectada' || typeof v.expira_em !== 'number') return null;
+    const falta = v.expira_em - Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(falta)) return null;
+    return falta > 0 ? Math.ceil(falta / 60) : 0;
+  }
+
+  // Renova a sessao Cloud e regrava o prazo no cofre (#2090, S108). O core so
+  // renova sessao conectada e persistivel; a recusa volta como codigo e a tela
+  // rele o estado real em vez de fingir que estendeu.
+  async function renovarNuvem() {
+    const invoke = ponte();
+    const botao = $('btn-nuvem-renovar');
+    mostrar($('nuvem-erro'), false);
+    texto($('nuvem-erro'), '');
+    botao.disabled = true;
+    try {
+      const vista = await invoke('setup_nuvem_renovar');
+      pintarNuvem(vista);
+    } catch (erro) {
+      texto($('nuvem-erro'), t('nuvem_renovar_falhou', { msg: mensagem(erro) }));
+      mostrar($('nuvem-erro'), true);
+      try {
+        pintarNuvem(await invoke('setup_nuvem_estado'));
+      } catch (_) {
+        // Sem estado, o erro acima ja diz o que aconteceu.
+      }
+    } finally {
+      botao.disabled = false;
+    }
   }
 
   // Conclui o vínculo Cloud (#2090, S105/S106): o core prova a sessão com a
@@ -2403,6 +2448,7 @@
     $('btn-nuvem-atualizar').addEventListener('click', lerNuvem);
     $('btn-nuvem-conectar').addEventListener('click', conectarNuvem);
     $('btn-nuvem-concluir').addEventListener('click', concluirNuvem);
+    $('btn-nuvem-renovar').addEventListener('click', renovarNuvem);
     $('btn-nuvem-desconectar').addEventListener('click', desconectarNuvem);
     $('btn-credenciais-atualizar').addEventListener('click', lerCredenciais);
     $('btn-credenciais-migrar').addEventListener('click', migrarLegado);

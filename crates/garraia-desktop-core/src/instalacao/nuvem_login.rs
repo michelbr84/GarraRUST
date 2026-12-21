@@ -72,6 +72,7 @@ pub fn vista_de_erro_fluxo(erro: &ErroFluxo) -> Vista {
             acao: Some("tentar_de_novo"),
             contrato_cliente: super::nuvem::CONTRATO,
             confirmacao: None,
+            expira_em: None,
         },
         ErroFluxo::SemRetorno(_) => Vista::de(Estado::Expirada, None),
         ErroFluxo::Navegador(_) => Vista {
@@ -81,6 +82,7 @@ pub fn vista_de_erro_fluxo(erro: &ErroFluxo) -> Vista {
             acao: Some("abrir_link"),
             contrato_cliente: super::nuvem::CONTRATO,
             confirmacao: None,
+            expira_em: None,
         },
         ErroFluxo::Contrato(erro) => {
             let estado = match erro {

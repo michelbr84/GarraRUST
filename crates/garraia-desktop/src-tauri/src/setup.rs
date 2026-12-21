@@ -1301,6 +1301,28 @@ pub fn setup_nuvem_concluir() -> Vista {
     com_cofre_do_alvo(|alvo| com_sessao(|sessao| sessao.concluir_da_autorizacao(alvo.cofre_mut())))
 }
 
+/// Renova a sessão Cloud e regrava o prazo no cofre (#2090, S108).
+///
+/// A tela mostra o prazo que a vista carrega e oferece o gesto; quem decide se
+/// pode renovar é o core (`Sessao::renovar_no_cofre`): só sessão conectada e
+/// persistível renova, e cofre indisponível recusa **antes** de estender
+/// qualquer coisa. A recusa volta como código estável — a tela relê o estado
+/// real em vez de anunciar uma sessão estendida que não foi gravada.
+#[tauri::command]
+pub fn setup_nuvem_renovar() -> Result<Vista, String> {
+    com_cofre_do_alvo(|alvo| {
+        com_sessao(
+            |sessao| match sessao.renovar_no_cofre(agora_segundos(), alvo.cofre_mut()) {
+                Ok(vista) => Ok(vista),
+                Err(nuvem_persistencia::ErroSessao::Cofre(_)) => {
+                    Err("cofre_indisponivel".to_string())
+                }
+                Err(_) => Err("sessao_nao_renovavel".to_string()),
+            },
+        )
+    })
+}
+
 #[tauri::command]
 pub fn setup_nuvem_cancelar() -> Vista {
     com_sessao(|sessao| sessao.cancelar())
