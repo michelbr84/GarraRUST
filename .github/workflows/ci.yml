@@ -1249,6 +1249,11 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
+      # Sem `target/` na cache de proposito: o post-save do `actions/cache`
+      # com o target inteiro travou no `windows-latest` em 2026-12-21 e o job
+      # morreu no teto de 20 min DEPOIS de o teste passar (passo 5 `success`,
+      # job `cancelled` no "Post Cache"). O build frio medido e ~2 min, entao
+      # o registry basta.
       - name: Cache cargo registry
         uses: actions/cache@v6
         with:
@@ -1257,7 +1262,6 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            target/
           key: ${{ runner.os }}-cargo-cofre-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-cofre-
