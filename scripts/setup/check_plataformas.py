@@ -60,6 +60,11 @@ def main() -> int:
         ("job desktop appimage real", "Smoke real do AppImage do desktop", desktop, True),
         ("job desktop macos dmg", "Build macOS .dmg (macos-latest)", desktop, True),
         ("job desktop macos smoke", "Smoke macOS", desktop, True),
+        # #2095/S12: DMG Intel. Chaves de job, como no smoke Linux, para que
+        # renomear o nome de exibicao nao derrube a matriz.
+        ("job desktop macos intel dmg", "\n  build-macos-intel-bundles:", desktop, True),
+        ("job desktop macos intel smoke", "\n  smoke-macos-intel:", desktop, True),
+        ("artefato dmg intel", "garraia-desktop-macos-x86_64.dmg", desktop, True),
         ("job release linux x86_64", "build-linux-x86_64:", release, True),
         ("job release linux arm64", "build-linux-arm64:", release, True),
         ("job release package linux", "package-linux:", release, True),

@@ -328,6 +328,14 @@ for macOS, built best-effort by the Tauri bundler:
 - `garraia-desktop-macos-x86_64.dmg` — open the DMG and drag to Applications
 - `garraia-desktop-macos-aarch64.dmg` — Apple Silicon, same install path
 
+**File names.** Releases up to `v0.5.4` uploaded the DMG with the bundler's raw name,
+which carries the version (`garraia-desktop_0.5.4_aarch64.dmg`). From the next 0.6.x cut the
+artifact is staged with a stable name (`garraia-desktop-macos-aarch64.dmg` /
+`garraia-desktop-macos-x86_64.dmg`) so `/releases/latest/download/<name>` keeps working
+across versions. The Intel DMG is built and smoke-tested in CI (`macos-15-intel`), but no
+published release carries it yet; on Intel Macs before that cut, use the `garraia-macos-x86_64`
+CLI binary.
+
 Both DMGs are built natively: the Apple Silicon one on a `macos-latest` runner and
 the Intel one on a `macos-15-intel` runner, each with its own private Node runtime
 (`darwin-arm64` / `darwin-x64`). Neither is a cross-build.
