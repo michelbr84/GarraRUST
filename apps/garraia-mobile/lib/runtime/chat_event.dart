@@ -44,7 +44,11 @@ sealed class ChatEvent {
         final name = _string(decoded['name']);
         return name == null
             ? null
-            : ChatToolStarted(name: name, detail: _string(decoded['detail']));
+            : ChatToolStarted(
+                name: name,
+                detail: _string(decoded['detail']),
+                callId: _string(decoded['call_id']),
+              );
 
       case 'tool_finished':
         final name = _string(decoded['name']);
@@ -54,6 +58,8 @@ sealed class ChatEvent {
                 name: name,
                 success: decoded['success'] == true,
                 summary: _string(decoded['summary']),
+                callId: _string(decoded['call_id']),
+                outcome: ToolOutcome.fromWire(_string(decoded['outcome'])),
               );
 
       case 'message':
@@ -89,23 +95,77 @@ final class ChatDelta extends ChatEvent {
   const ChatDelta(this.content);
 }
 
+/// How a tool call ended, as the gateway classifies it (`outcome` on the
+/// `tool_finished` frame, #1915).
+///
+/// `success: false` alone covers a failure, a timeout, a policy refusal and a
+/// call that is waiting for a human — which is not a failure at all. The
+/// outcome tells them apart. [wire] is the exact code the runtime emits
+/// (`DesfechoDaChamada::codigo` in `crates/garraia-agents/src/turn_events.rs`);
+/// `crates/garraia-gateway/tests/mobile_desfecho_da_chamada.rs` fails when the
+/// two lists drift apart, in either direction.
+enum ToolOutcome {
+  success('success'),
+  error('error'),
+  timeout('timeout'),
+  deniedByPolicy('denied_by_policy'),
+  unavailable('unavailable'),
+  breakerRefused('breaker_refused'),
+  awaitingConfirmation('awaiting_confirmation'),
+  loopBlocked('loop_blocked'),
+  budgetExhausted('budget_exhausted'),
+  cancelled('cancelled');
+
+  const ToolOutcome(this.wire);
+
+  /// The code on the wire.
+  final String wire;
+
+  /// The outcome named by [code], or `null` when the frame carries none (a
+  /// gateway older than the field) or one this client does not know yet. A
+  /// newer gateway must not take the frame down — the call still ended.
+  static ToolOutcome? fromWire(String? code) {
+    if (code == null) return null;
+    for (final outcome in values) {
+      if (outcome.wire == code) return outcome;
+    }
+    return null;
+  }
+
+  /// Whether the runtime saw how the call ended. Only [cancelled] is unseen:
+  /// the turn dropped with the call in flight, so "it failed" would be a
+  /// claim nobody observed (`DesfechoDaChamada::resultado_observado`).
+  bool get resultObserved => this != cancelled;
+}
+
 /// A tool call started. [detail] is a short human-readable argument summary.
+///
+/// [callId] pairs this frame with its `tool_finished` (#1981). It is `null`
+/// when the gateway predates the field.
 final class ChatToolStarted extends ChatEvent {
   final String name;
   final String? detail;
-  const ChatToolStarted({required this.name, this.detail});
+  final String? callId;
+  const ChatToolStarted({required this.name, this.detail, this.callId});
 }
 
 /// A tool call finished. The tool's full output is deliberately not on the
 /// wire — the frame says it ended, it does not carry the result.
+///
+/// [success] is kept for gateways that send nothing else; [outcome] is the
+/// classified ending when the gateway sends one, `null` otherwise.
 final class ChatToolFinished extends ChatEvent {
   final String name;
   final bool success;
   final String? summary;
+  final String? callId;
+  final ToolOutcome? outcome;
   const ChatToolFinished({
     required this.name,
     required this.success,
     this.summary,
+    this.callId,
+    this.outcome,
   });
 }
 
