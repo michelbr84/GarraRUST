@@ -93,6 +93,51 @@ class WorkflowRpm(unittest.TestCase):
         self.assertIn("/usr/lib/garraia-desktop/node/bin/node", corpo)
 
 
+class SmokeLinuxExecutaRpm(unittest.TestCase):
+    """O `.rpm` precisa ser EXTRAIDO e executado, nao so listado.
+
+    `rpm -qlp` prova o manifesto; nao prova que o layout extraido funciona. O
+    `.deb` e o AppImage sao extraidos no `smoke-linux` e o self-test roda a
+    partir da arvore; sem o mesmo tratamento, um `.rpm` com caminho relativo
+    quebrado (sidecar procurando o Node em outro prefixo) passa verde em PR e
+    so falha na maquina do usuario de Fedora/openSUSE.
+    """
+
+    def setUp(self) -> None:
+        self.passos = _job_steps("smoke-linux")
+        self.corpo = "\n".join(_runs(self.passos))
+
+    def test_smoke_linux_extrai_o_rpm(self):
+        self.assertIn(
+            "rpm2cpio",
+            self.corpo,
+            "smoke-linux nao extrai o .rpm (so o build-linux-bundles lista o manifesto)",
+        )
+        self.assertIn("garraia-desktop-linux-x86_64.rpm", self.corpo)
+
+    def test_self_test_roda_a_partir_do_rpm_extraido(self):
+        # A extracao tem de alimentar o mesmo assert_selftest do .deb: sidecar
+        # extraido do .rpm, nao o do .deb reaproveitado.
+        self.assertRegex(
+            self.corpo,
+            r"assert_selftest\s+\"?\$?\{?r[a-z]*_?sidecar",
+            "o self-test do .rpm nao roda a partir do sidecar extraido do proprio .rpm",
+        )
+
+    def test_smoke_instala_rpm2cpio(self):
+        instalacoes = [
+            str(s.get("run") or "")
+            for s in self.passos
+            if "apt-get install" in str(s.get("run") or "")
+        ]
+        self.assertTrue(
+            instalacoes, "smoke-linux nao instala as ferramentas de extracao"
+        )
+        corpo = "\n".join(instalacoes)
+        self.assertRegex(corpo, r"(?m)\brpm\b", "falta o pacote rpm (rpm2cpio)")
+        self.assertRegex(corpo, r"(?m)\bcpio\b", "falta o cpio")
+
+
 class ReconciliaComCli(unittest.TestCase):
     def test_rpm_declara_o_pacote_da_cli(self):
         conf = json.loads(TAURI_CONF.read_text(encoding="utf-8"))
