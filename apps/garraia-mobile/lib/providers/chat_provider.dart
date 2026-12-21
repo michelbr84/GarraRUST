@@ -74,10 +74,10 @@ class ChatMessages extends _$ChatMessages {
         switch (event) {
           case ChatDelta(:final content):
             streaming.appendDelta(content);
-          case ChatToolStarted(:final name):
-            streaming.toolStarted(name);
-          case ChatToolFinished():
-            streaming.toolFinished();
+          case ChatToolStarted(:final name, :final callId):
+            streaming.toolStarted(name, callId: callId);
+          case ChatToolFinished(:final callId):
+            streaming.toolFinished(callId: callId);
           case ChatCompleted(:final content):
             reply = content;
             completed = true;

@@ -19,21 +19,37 @@ class StreamingReply {
   /// Tool running right now, `null` between calls.
   final String? tool;
 
-  const StreamingReply({this.active = false, this.text = '', this.tool});
+  /// Gateway id of the call in [tool], when the gateway sends one (#1981).
+  /// Only the `tool_finished` carrying this id may clear the chip.
+  final String? toolCallId;
+
+  const StreamingReply({
+    this.active = false,
+    this.text = '',
+    this.tool,
+    this.toolCallId,
+  });
 
   static const idle = StreamingReply();
 
-  StreamingReply copyWith({bool? active, String? text, String? tool}) =>
-      StreamingReply(
-        active: active ?? this.active,
-        text: text ?? this.text,
-        // `copyWith(tool: null)` has to be able to clear it, which the usual
-        // `??` idiom cannot express — so clearing goes through [clearTool].
-        tool: tool ?? this.tool,
-      );
+  StreamingReply copyWith({bool? active, String? text}) => StreamingReply(
+    active: active ?? this.active,
+    text: text ?? this.text,
+    tool: tool,
+    toolCallId: toolCallId,
+  );
 
-  StreamingReply clearTool() =>
-      StreamingReply(active: active, text: text, tool: null);
+  /// The tool chip now shows [name]. Starting a call replaces the id too —
+  /// with a `null` id when the frame had none — so a stale id never outlives
+  /// the call it belonged to.
+  StreamingReply withTool(String name, {String? callId}) => StreamingReply(
+    active: active,
+    text: text,
+    tool: name,
+    toolCallId: callId,
+  );
+
+  StreamingReply clearTool() => StreamingReply(active: active, text: text);
 }
 
 /// Generated provider name: `streamingReplyStateProvider`.
@@ -48,9 +64,21 @@ class StreamingReplyState extends _$StreamingReplyState {
   void appendDelta(String chunk) =>
       state = state.copyWith(active: true, text: state.text + chunk);
 
-  void toolStarted(String name) => state = state.copyWith(tool: name);
+  void toolStarted(String name, {String? callId}) =>
+      state = state.withTool(name, callId: callId);
 
-  void toolFinished() => state = state.clearTool();
+  /// Clears the tool chip — but only for the call it shows.
+  ///
+  /// When both the running call and the finished one carry an id and the ids
+  /// differ, the frame closes some other call and the chip stays: the tool
+  /// on screen is still running. Without an id on either side there is
+  /// nothing to pair, and the chip clears as it always did, so an older
+  /// gateway behaves exactly as before.
+  void toolFinished({String? callId}) {
+    final running = state.toolCallId;
+    if (running != null && callId != null && running != callId) return;
+    state = state.clearTool();
+  }
 
   /// Ends the turn. The text is dropped because by now the caller has either
   /// committed it as a real message or decided not to.
