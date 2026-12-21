@@ -257,6 +257,18 @@ def avaliar(
             "CANAL_INCOMPATIVEL",
             f"latest.json estavel aponta '{latest_estavel}', candidato '{versao}'",
         )
+    # Corte RC tambem confere o canal estavel: o `latest.json` estavel nao pode
+    # ter sido contaminado por uma pre-release (o updater dos usuarios estaveis
+    # passaria a apontar para ela).
+    if (
+        canal == "rc"
+        and latest_estavel is not None
+        and _eh_pre_release(_normalizar_versao(latest_estavel))
+    ):
+        rel.adicionar(
+            "CANAL_INCOMPATIVEL",
+            f"latest.json estavel aponta pre-release '{latest_estavel}'",
+        )
 
     artefatos = list(manifesto.get("artefatos") or [])
     idx = _indice(artefatos)
