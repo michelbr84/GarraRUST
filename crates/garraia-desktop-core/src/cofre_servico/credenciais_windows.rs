@@ -19,8 +19,10 @@
 //! e a UI mostra o fluxo de recuperacao de [`crate::credenciais::observar`].
 
 use crate::cofre_servico::Falha;
+#[cfg(any(target_os = "windows", test))]
+use crate::cofre_servico::ItemId;
 #[cfg(target_os = "windows")]
-use crate::cofre_servico::{ItemId, Transporte};
+use crate::cofre_servico::Transporte;
 
 /// Prefixo dos target names que pertencem ao Garra Setup.
 pub const PREFIXO_ALVO: &str = "garraia-setup/";
@@ -132,6 +134,38 @@ pub fn valor_do_blob(bytes: &[u8]) -> Result<String, Falha> {
     String::from_utf16(&unidades).map_err(|_| Falha::Recusado)
 }
 
+/// Itens do Credential Manager que casam os atributos, a partir do resultado
+/// da listagem.
+///
+/// `Falha::Ausente` **na listagem** significa "nenhuma credencial casa o
+/// filtro" -- `CredEnumerateW` devolve `ERROR_NOT_FOUND` nesse caso, que e o
+/// estado de toda instalacao nova. Isso e conjunto vazio, nao cofre ausente:
+/// propagar a falha fazia a primeira gravacao de qualquer conta falhar como
+/// `Indisponivel`, reprovado no runner `windows-latest` em 2026-12-21. O
+/// adaptador do macOS ja traduzia assim; aqui a regra fica em funcao pura,
+/// exercitada nos testes de todas as plataformas.
+pub fn itens_de(
+    resultado: Result<Vec<String>, Falha>,
+    atributos: &[(String, String)],
+) -> Result<Vec<ItemId>, Falha> {
+    let nomes = match resultado {
+        Ok(nomes) => nomes,
+        Err(Falha::Ausente) => return Ok(Vec::new()),
+        Err(outra) => return Err(outra),
+    };
+    Ok(nomes
+        .into_iter()
+        .filter(|nome| {
+            atributos_do_nome(nome).is_some_and(|do_item| {
+                atributos
+                    .iter()
+                    .all(|(chave, valor)| do_item.iter().any(|(k, v)| k == chave && v == valor))
+            })
+        })
+        .map(ItemId::novo)
+        .collect())
+}
+
 #[cfg(target_os = "windows")]
 mod win32 {
     use super::*;
@@ -220,18 +254,9 @@ mod win32 {
         }
 
         fn buscar(&mut self, atributos: &[(String, String)]) -> Result<Vec<ItemId>, Falha> {
-            let nomes = listar(&format!("{PREFIXO_ALVO}*"))?;
-            Ok(nomes
-                .into_iter()
-                .filter(|nome| {
-                    atributos_do_nome(nome).is_some_and(|do_item| {
-                        atributos.iter().all(|(chave, valor)| {
-                            do_item.iter().any(|(k, v)| k == chave && v == valor)
-                        })
-                    })
-                })
-                .map(ItemId::novo)
-                .collect())
+            // `Ausente` da listagem = nenhuma credencial casa o filtro, nao
+            // cofre ausente: `itens_de` traduz para conjunto vazio.
+            itens_de(listar(&format!("{PREFIXO_ALVO}*")), atributos)
         }
 
         fn obter(&mut self, item: &ItemId) -> Result<String, Falha> {
