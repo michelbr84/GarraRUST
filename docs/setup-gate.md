@@ -27,7 +27,12 @@ deve ser exatamente
       "formato": "exe-nsis",
       "nome": "Garra_0.6.0_x64-setup.exe",
       "sha256": "<64 hex>",
-      "assinatura": {"tipo": "authenticode", "verificada": true, "identidade": "..."}
+      "assinatura": {"tipo": "authenticode", "verificada": true, "identidade": "..."},
+      "proveniencia": {
+        "verificada": true,
+        "sujeito_sha256": "<64 hex>",
+        "workflow": ".github/workflows/release.yml"
+      }
     }
   ],
   "atualizador": {
@@ -86,9 +91,26 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   Apple Silicon e Intel. Pacote CLI não satisfaz pacote gráfico.
 - **Artefato presente e hash medido** igual ao do manifesto (`ARTEFATO_AUSENTE`,
   `HASH_DIVERGENTE`).
+- **Chave de artefato única**: duas entradas para o mesmo
+  `plataforma/arquitetura/formato` não passam (`ARTEFATO_DUPLICADO`, nomeando
+  os dois arquivos) — sem isso uma delas sairia publicada sem conferência, por
+  trás do índice do gate. O gerador do manifesto recusa o diretório com dois
+  nomes na mesma chave antes de escrever o arquivo.
 - **Assinatura verificada** por artefato (`ASSINATURA_NAO_VERIFICADA`):
   Authenticode no Windows; Developer ID **e** notarização/stapling no macOS;
   checksum de pacote publicado no Linux.
+- **Proveniência atestada** por artefato (`PROVENIENCIA_AUSENTE`,
+  `PROVENIENCIA_NAO_VERIFICADA`): `gh attestation verify` tem de provar que o
+  pacote saiu do `release.yml` deste repositório e que o digest atestado é **o sha256 medido**.
+  Assinatura diz quem assinou e hash diz que bytes; nenhum dos dois prova de
+  qual build o arquivo veio. O mapa vem de
+  `scripts/release/setup_proveniencia.py` (no `release.yml`, o passo
+  *Prove Setup package provenance* roda depois da attestation e antes do
+  portão) e entra no gerador por `--proveniencia`; arquivo sem atestação entra
+  como `verificada: false` e reprova. A atestação é emitida **antes** do
+  portão, sobre tudo que está em `release/`: ela prova que o arquivo passou
+  pelo run de release, não que o candidato foi aprovado — um corte reprovado
+  deixa atestações publicadas, mas nenhuma release.
 - **Updater completo** para todos os alvos da matriz (`UPDATER_INCOMPLETO`).
   O portão lê também o `latest.json` que esta release vai publicar
   (`--latest-candidato`): a versão tem de ser a do manifesto e cada alvo
@@ -96,6 +118,10 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   na geração do manifesto (`UPDATER_METADADOS_INVALIDOS`). Ele é distinto do
   `latest.json` do canal **estável** (`--latest-json`), usado só na regra de
   canal abaixo: numa RC, o do candidato aponta para a própria RC.
+  Alvo **fora da matriz** é promessa quebrada nas duas pontas
+  (`UPDATER_ALVO_DESCONHECIDO` no portão e recusa na geração): um
+  `linux-aarch64` a mais não tem pacote, assinatura nem evidência, e o updater
+  passaria a oferecer update para quem nunca recebe build.
 - **Evidências** de instalação limpa e atualização por plataforma, mais
   idiomas, modalidades, canais e retomada (`EVIDENCIA_AUSENTE`), com status
   `success` — `skipped`, `cancelled`, `missing` e erro de API não valem
@@ -104,6 +130,10 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   (`COMMIT_INVALIDO`) e evidência do mesmo commit (`EVIDENCIA_SHA_DIVERGENTE`).
 - **Evidência não envelhece em silêncio**: se o hash de um pacote citado pela
   evidência não é mais o atual, a evidência é invalidada (`EVIDENCIA_ANTIGA`).
+- **Evidência de plataforma cita o pacote testado**: instalação limpa ou
+  atualização sem nenhum `sha256` de pacote no relatório só declara status —
+  não prova qual arquivo foi instalado — e reprova (`EVIDENCIA_SEM_ARTEFATO`),
+  nomeando o tipo e a plataforma.
 - **Canal coerente**: versão pré-release ou `latest.json` estável divergente
   não passam como `stable` (`CANAL_INCOMPATIVEL`). Num corte `rc` o
   `latest.json` **estável** também é conferido: se ele já aponta para uma

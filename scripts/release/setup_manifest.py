@@ -22,6 +22,7 @@ Uso:
     python3 scripts/release/setup_manifest.py --versao 0.6.0 \
         --commit <sha40> --artefatos release \
         --assinaturas release/assinaturas.json \
+        --proveniencia release/proveniencia.json \
         --evidencias release/evidencias.json \
         --promessas release/promessas.json \
         --latest-json release/latest.json \
@@ -44,6 +45,11 @@ from pathlib import Path
 CONTRATO = "garra-setup/v0.6.0"
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 PROMESSAS_OBRIGATORIAS = ("idiomas", "modalidades", "canais", "retomada")
+
+# Matriz versionada do contrato: define quais alvos o updater pode anunciar.
+# O gerador LE o arquivo do candidato, nunca uma constante que possa divergir.
+RAIZ_REPO = Path(__file__).resolve().parents[2]
+MATRIZ_PADRAO = RAIZ_REPO / "release-setup" / "matriz-v0.6.0.json"
 
 
 class ErroManifesto(Exception):
@@ -116,6 +122,24 @@ def _sha256(path: Path) -> str:
         for bloco in iter(lambda: fh.read(1 << 20), b""):
             h.update(bloco)
     return h.hexdigest()
+
+
+def _alvos_permitidos(matriz_path: Path | str | None) -> tuple[str, ...]:
+    """Alvos do updater que a matriz versionada do contrato promete.
+
+    Sem matriz legivel nao ha escopo: recusar em vez de aceitar qualquer alvo
+    que o `latest.json` traga.
+    """
+    caminho = Path(MATRIZ_PADRAO if matriz_path is None else matriz_path)
+    try:
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ErroManifesto(f"matriz '{caminho.name}' ilegivel: {exc}") from exc
+    atualizador = dados.get("atualizador") if isinstance(dados, dict) else None
+    entradas = atualizador.get("entradas") if isinstance(atualizador, dict) else None
+    if not isinstance(entradas, list) or not entradas:
+        raise ErroManifesto(f"matriz '{caminho.name}' sem entradas do atualizador")
+    return tuple(str(e) for e in entradas)
 
 
 def _validar_entradas_updater(plataformas: dict) -> None:
@@ -209,6 +233,40 @@ def _assinatura_de(
     return saida
 
 
+def _proveniencia_de(
+    nome: str, digest: str, proveniencia: dict[str, dict]
+) -> dict:
+    """Copia a prova de proveniencia medida para este pacote.
+
+    `verificada` so passa com True explicito da verificacao real
+    (`gh attestation verify`); arquivo sem entrada entra como nao verificada.
+    Digest atestado diferente do sha256 medido e atestacao de outro arquivo:
+    reprova aqui, e nao no portao, para o manifesto nunca carregar prova falsa.
+    """
+    entrada = proveniencia.get(nome)
+    if entrada is None:
+        return {
+            "verificada": False,
+            "sujeito_sha256": "",
+            "workflow": "",
+            "motivo": "sem verificacao de proveniencia para este arquivo",
+        }
+    if not isinstance(entrada, dict):
+        raise ErroManifesto(f"proveniencia de '{nome}' nao e um objeto JSON")
+    sujeito = str(entrada.get("sujeito_sha256", ""))
+    if entrada.get("verificada") is True and sujeito != digest:
+        raise ErroManifesto(
+            f"proveniencia de '{nome}': digest atestado '{sujeito}' difere do "
+            f"sha256 medido '{digest}'"
+        )
+    saida = dict(entrada)
+    saida["sujeito_sha256"] = sujeito
+    saida["verificada"] = entrada.get("verificada") is True
+    if not saida["verificada"] and not saida.get("motivo"):
+        saida["motivo"] = "proveniencia nao verificada"
+    return saida
+
+
 def construir(
     *,
     versao: str,
@@ -219,6 +277,8 @@ def construir(
     promessas: dict,
     latest: dict,
     canal: str = "stable",
+    matriz_path: Path | str | None = None,
+    proveniencia: dict[str, dict] | None = None,
 ) -> dict:
     """Mede os artefatos e devolve o manifesto; nao escreve nada."""
     versao = str(versao).lstrip("vV")
@@ -238,12 +298,22 @@ def construir(
     if not isinstance(plataformas, dict) or not plataformas:
         raise ErroManifesto("latest.json sem 'platforms': updater nao cobre alvo algum")
     _validar_entradas_updater(plataformas)
+    permitidos = set(_alvos_permitidos(matriz_path))
+    extras = sorted(set(plataformas) - permitidos)
+    if extras:
+        raise ErroManifesto(
+            "latest.json anuncia alvo fora da matriz do contrato: "
+            + ", ".join(extras)
+            + "; a matriz promete "
+            + ", ".join(sorted(permitidos))
+        )
 
     dir_path = Path(diretorio)
     if not dir_path.is_dir():
         raise ErroManifesto(f"diretorio de artefatos '{dir_path.name}' nao existe")
 
     assinaturas = assinaturas or {}
+    proveniencia = proveniencia or {}
     arquivos = sorted(p for p in dir_path.iterdir() if p.is_file())
     if not arquivos:
         raise ErroManifesto("diretorio de artefatos vazio: nada medido")
@@ -251,12 +321,25 @@ def construir(
     desconhecidos = []
     hashes: dict[str, str] = {}
     artefatos: list[dict] = []
+    vistos: dict[tuple[str, str, str], str] = {}
     for p in arquivos:
         try:
             plataforma, arquitetura, formato = classificar(p.name)
         except ErroManifesto:
             desconhecidos.append(p.name)
             continue
+        chave = (plataforma, arquitetura, formato)
+        # Dois nomes no mesmo diretorio podem cair na MESMA chave (nome estavel
+        # do staging + nome versionado do bundler). Escrever as duas entradas
+        # deixaria o portao conferindo so a ultima; recusar nomeando ambos.
+        anterior = vistos.get(chave)
+        if anterior is not None:
+            raise ErroManifesto(
+                f"'{anterior}' e '{p.name}' caem na mesma chave "
+                f"{plataforma}/{arquitetura} {formato}; remova um dos pacotes "
+                "antes de gerar o manifesto"
+            )
+        vistos[chave] = p.name
         digest = _sha256(p)
         hashes[p.name] = digest
         artefatos.append({
@@ -266,6 +349,7 @@ def construir(
             "nome": p.name,
             "sha256": digest,
             "assinatura": _assinatura_de(p.name, assinaturas),
+            "proveniencia": _proveniencia_de(p.name, digest, proveniencia),
         })
     if desconhecidos:
         raise ErroManifesto(
@@ -277,6 +361,13 @@ def construir(
     if orfas:
         raise ErroManifesto(
             "assinatura declarada para arquivo inexistente: " + ", ".join(orfas)
+        )
+
+    orfas_prov = sorted(set(proveniencia) - set(hashes))
+    if orfas_prov:
+        raise ErroManifesto(
+            "proveniencia declarada para arquivo inexistente: "
+            + ", ".join(orfas_prov)
         )
 
     return {
@@ -320,10 +411,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--commit", required=True)
     ap.add_argument("--artefatos", required=True)
     ap.add_argument("--assinaturas", default=None)
+    ap.add_argument("--proveniencia", default=None)
     ap.add_argument("--evidencias", required=True)
     ap.add_argument("--promessas", required=True)
     ap.add_argument("--latest-json", required=True)
     ap.add_argument("--canal", default="stable", choices=("stable", "rc"))
+    ap.add_argument(
+        "--matriz",
+        default=None,
+        help="matriz versionada do contrato (default: release-setup/matriz-v0.6.0.json)",
+    )
     ap.add_argument("--saida", required=True)
     args = ap.parse_args(argv)
 
@@ -338,10 +435,16 @@ def main(argv: list[str] | None = None) -> int:
             commit=args.commit,
             diretorio=args.artefatos,
             assinaturas=assinaturas,
+            proveniencia=(
+                _ler_json(args.proveniencia, "proveniencia")
+                if args.proveniencia
+                else {}
+            ),
             evidencias=_ler_json(args.evidencias, "evidencias"),
             promessas=_ler_json(args.promessas, "promessas"),
             latest=_ler_json(args.latest_json, "latest.json"),
             canal=args.canal,
+            matriz_path=args.matriz,
         )
     except ErroManifesto as exc:
         print(f"manifesto RECUSADO: {exc}", file=sys.stderr)
