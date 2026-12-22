@@ -30,6 +30,15 @@ def ler(caminho: str) -> str:
     return (RAIZ / caminho).read_text(encoding="utf-8")
 
 
+def chaves_de_job(workflow: str) -> set[str]:
+    """Chaves de job do workflow (indentacao de 2 espacos dentro de `jobs:`).
+
+    Ancora de evidencia so vale contra a chave do job; nome de exibicao e
+    texto livre e nao identificam job nenhum.
+    """
+    return set(re.findall(r"^  ([a-z0-9][a-z0-9_-]*):$", workflow, flags=re.MULTILINE))
+
+
 def main() -> int:
     doc_path = RAIZ / "docs/setup/matriz-plataformas.md"
     argv = sys.argv[1:]
@@ -99,7 +108,41 @@ def main() -> int:
     if coletadas == 0:
         falhas.append("coleta vazia: nenhuma ancora encontrada (caminho/globs errados?)")
 
-    print(f"matriz={doc_path.relative_to(RAIZ)}")
+    # #2095: o dono decidiu (22/12/2026) nao testar em Mac fisico. Sem a
+    # declaracao, a matriz calada vale como promessa maior do que o CI prova.
+    for rotulo, agulha in (
+        ("secao de evidencia macOS", "## Evidência de CI que substitui o teste físico em macOS"),
+        ("limite fisico macOS", "notariz"),
+        ("issue dona do limite macOS", "#2095"),
+    ):
+        if agulha not in doc:
+            falhas.append(f"{rotulo}: {agulha!r} ausente da matriz")
+
+    # Toda linha `| macOS |` com `publicado` precisa citar job que existe de
+    # fato: texto livre nao e evidencia (#2095). A linha do CLI citava
+    # `build-macos-aarch64`, job que o `release.yml` nao tem.
+    chaves = chaves_de_job(desktop) | chaves_de_job(release)
+    linhas_macos = [
+        l
+        for l in doc.splitlines()
+        if l.strip().startswith("| macOS |")
+        and "publicado" in l
+        and ("dmg" in l or "garraia-macos-" in l)
+    ]
+    if not linhas_macos:
+        falhas.append("matriz sem linha macOS 'publicado': denominador vazio")
+    for linha in linhas_macos:
+        citados = [t for t in re.findall(r"[a-z0-9][a-z0-9-]{3,}", linha) if t in chaves]
+        if not citados:
+            falhas.append(f"linha macOS sem job de CI verificavel: {linha.strip()[:90]}")
+
+    try:
+        rotulo_doc = doc_path.relative_to(RAIZ)
+    except ValueError:
+        # `--doc` fora do repo (teste) nao pode derrubar o gate com traceback:
+        # o veredito tem de ser impresso e o codigo de saida ser o do veredito.
+        rotulo_doc = doc_path
+    print(f"matriz={rotulo_doc}")
     print(f"ancoras obrigatorias encontradas: {coletadas}/{obrigatorias}")
     print(f"linhas 'pendente' com issue dona: {len(linhas_pendentes) - sum(1 for f in falhas if 'pendente sem issue' in f)}/{len(linhas_pendentes)}")
     if falhas:
