@@ -563,6 +563,35 @@ class PortaoSetupTest(unittest.TestCase):
                 self.assertIn((plataforma, arquitetura, formato), exigidos)
         self.assertTrue(set(setup_gate.UPDATER_ALVOS).issubset(set(matriz["atualizador"]["entradas"])))
 
+    def test_chave_de_artefato_duplicada_bloqueia(self):
+        # Duas entradas para a MESMA (plataforma, arquitetura, formato): o
+        # indice guarda so a ultima e a encoberta sairia publicada sem
+        # conferencia de hash/assinatura. Publicar dois .deb do mesmo alvo e
+        # ambiguo para o usuario: o portao tem de nomear os dois.
+        manifesto = manifesto_valido()
+        duplicada = _artefato(
+            "linux", "x86_64", "deb", "garraia-desktop-linux-x86_64.deb", "8" * 64
+        )
+        duplicada["assinatura"] = {"tipo": "sha256", "verificada": False}
+        manifesto["artefatos"].append(duplicada)
+        rel = avaliar(manifesto)
+        self.assertIn("ARTEFATO_DUPLICADO", codigos(rel))
+        detalhes = [f.detalhe for f in rel.falhas if f.codigo == "ARTEFATO_DUPLICADO"]
+        self.assertEqual(len(detalhes), 1, detalhes)
+        self.assertIn("linux/x86_64 deb", detalhes[0])
+        self.assertIn("garra_0.6.0_amd64.deb", detalhes[0])
+        self.assertIn("garraia-desktop-linux-x86_64.deb", detalhes[0])
+
+    def test_chave_duplicada_com_assinatura_valida_tambem_bloqueia(self):
+        # Assinatura verificada nos dois lados nao torna a duplicata legitima:
+        # o usuario ainda receberia dois pacotes para o mesmo alvo.
+        manifesto = manifesto_valido()
+        manifesto["artefatos"].append(
+            _artefato("linux", "x86_64", "deb", "garraia-desktop-linux-x86_64.deb", "9" * 64)
+        )
+        rel = avaliar(manifesto)
+        self.assertIn("ARTEFATO_DUPLICADO", codigos(rel))
+
 
 if __name__ == "__main__":
     unittest.main()

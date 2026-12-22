@@ -91,6 +91,11 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   Apple Silicon e Intel. Pacote CLI não satisfaz pacote gráfico.
 - **Artefato presente e hash medido** igual ao do manifesto (`ARTEFATO_AUSENTE`,
   `HASH_DIVERGENTE`).
+- **Chave de artefato única**: duas entradas para o mesmo
+  `plataforma/arquitetura/formato` não passam (`ARTEFATO_DUPLICADO`, nomeando
+  os dois arquivos) — sem isso uma delas sairia publicada sem conferência, por
+  trás do índice do gate. O gerador do manifesto recusa o diretório com dois
+  nomes na mesma chave antes de escrever o arquivo.
 - **Assinatura verificada** por artefato (`ASSINATURA_NAO_VERIFICADA`):
   Authenticode no Windows; Developer ID **e** notarização/stapling no macOS;
   checksum de pacote publicado no Linux.

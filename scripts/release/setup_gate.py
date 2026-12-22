@@ -193,6 +193,24 @@ def _indice(artefatos: list[dict]) -> dict[tuple[str, str, str], dict]:
     return idx
 
 
+def _chaves_duplicadas(
+    artefatos: list[dict],
+) -> list[tuple[tuple[str, str, str], list[str]]]:
+    """Chaves `(plataforma, arquitetura, formato)` que aparecem mais de uma vez.
+
+    O indice guarda so a ultima entrada da chave: a encoberta sairia publicada
+    sem a conferencia de hash/assinatura e o usuario receberia dois pacotes
+    para o mesmo alvo. Devolve a chave e TODOS os nomes, para o relatorio
+    nomear os dois lados.
+    """
+    nomes: dict[tuple[str, str, str], list[str]] = {}
+    for a in artefatos:
+        chave = (str(a.get("plataforma", "")), str(a.get("arquitetura", "")),
+                 str(a.get("formato", "")))
+        nomes.setdefault(chave, []).append(str(a.get("nome", "")))
+    return [(chave, lista) for chave, lista in nomes.items() if len(lista) > 1]
+
+
 def _assinatura_ok(artefato: dict) -> str | None:
     """Devolve o motivo da reprovacao, ou None quando a assinatura vale."""
     assinatura = artefato.get("assinatura") or {}
@@ -331,6 +349,14 @@ def avaliar(
     artefatos = list(manifesto.get("artefatos") or [])
     idx = _indice(artefatos)
     hashes_atuais = {a.get("sha256", "") for a in artefatos}
+
+    # Chave repetida e ambiguidade de escopo: nao ha como saber qual pacote o
+    # usuario recebe, e o indice esconderia um deles sem conferencia.
+    for (plataforma, arquitetura, formato), nomes in _chaves_duplicadas(artefatos):
+        rel.adicionar(
+            "ARTEFATO_DUPLICADO",
+            f"{plataforma}/{arquitetura} {formato}: " + ", ".join(nomes),
+        )
 
     for (plataforma, arquitetura), formatos in formatos_obrigatorios.items():
         for formato in formatos:

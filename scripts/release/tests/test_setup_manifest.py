@@ -395,6 +395,19 @@ class TestConstrucao(Base):
         dados = json.loads(saida.read_text(encoding="utf-8"))
         self.assertEqual(dados["versao"], VERSAO)
 
+    def test_dois_nomes_para_a_mesma_chave_recusam(self):
+        # Nome estavel do staging (garraia-desktop-*) e nome versionado do
+        # bundler (_amd64.deb) no MESMO diretorio caem na mesma
+        # (plataforma, arquitetura, formato). Medir os dois e escrever chave
+        # repetida esconderia um pacote: o gerador recusa e nomeia ambos.
+        (self.art / "garraia-desktop-linux-x86_64.deb").write_bytes(b"outro deb")
+        with self.assertRaises(setup_manifest.ErroManifesto) as ctx:
+            self.gerar()
+        msg = str(ctx.exception)
+        self.assertIn("linux/x86_64 deb", msg)
+        self.assertIn("garraia-desktop-linux-x86_64.deb", msg)
+        self.assertIn("garra_0.6.0_amd64.deb", msg)
+
 
 if __name__ == "__main__":
     unittest.main()
