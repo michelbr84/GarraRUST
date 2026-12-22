@@ -29,6 +29,13 @@ _spec.loader.exec_module(setup_gate)
 
 SHA = "a" * 40
 
+PROVENIENCIA_EXECUCAO = {
+    "origem": "manual",
+    "commit": SHA,
+    "operador": "michel",
+    "maquina": "vm-win11",
+}
+
 CONTRATO_PROMESSAS = {
     "contrato": "garra-setup/v0.6.0",
     "descricao": "promessas de teste",
@@ -79,6 +86,7 @@ def manifesto_valido(promessas=None, cobertura_canais=None):
                 "artefatos_sha256": sorted(
                     a["sha256"] for a in artefatos if a["plataforma"] == plataforma
                 ),
+                "proveniencia_execucao": dict(PROVENIENCIA_EXECUCAO),
             })
     for tipo, cobertura in (
         ("idiomas", list(CONTRATO_PROMESSAS["idiomas"])),
@@ -96,6 +104,7 @@ def manifesto_valido(promessas=None, cobertura_canais=None):
             # Natureza da execucao declarada (#2349/#2351): a promessa completa
             # so e positiva com execucao real.
             "execucao": "real",
+            "proveniencia_execucao": dict(PROVENIENCIA_EXECUCAO),
         })
     manifesto = {
         "contrato": "garra-setup/v0.6.0",

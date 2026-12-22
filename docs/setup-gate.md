@@ -145,7 +145,24 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   (`EVIDENCIA_ARQUITETURA_AUSENTE`, nomeando a arquitetura sem teste). O gerador
   aceita um relatório por tipo e plataforma: testado nos dois Macs, o mesmo
   relatório cita os dois DMGs, repetindo `--artefato`. Só se cita pacote
-  realmente testado: o portão confere a citação, não quem executou o teste.
+  realmente testado; quem executou o teste é registrado no bloco de
+  proveniência de execução (item abaixo).
+- **Proveniência de execução da evidência**: além da proveniência do
+  **artefato** (atestação do build), cada evidência carrega
+  `proveniencia_execucao`. Evidência sem esse bloco reprova
+  (`EVIDENCIA_SEM_PROVENIENCIA`) e bloco inválido reprova
+  (`EVIDENCIA_PROVENIENCIA_INVALIDA`): proveniência de outro commit, `origem`
+  fora de `actions|manual`, no `actions` `run_id`/`run_attempt` não numéricos,
+  `job`/`workflow_ref`/`runner` ausentes, e no `manual` `operador` ou `maquina`
+  vazios. O emissor grava o bloco automaticamente: rodando no GitHub Actions
+  usa `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`, `GITHUB_JOB`,
+  `GITHUB_WORKFLOW_REF`, `RUNNER_NAME/OS/ARCH` e recusa quando `GITHUB_SHA`
+  difere do `--commit` (relatório emitido de outro checkout não prova este
+  candidato); fora do Actions grava `origem: manual` com `--operador` (ou
+  usuário do ambiente) e o nome da máquina. O bloco é **declarado**: o portão
+  confere a forma e o vínculo com o commit, não consulta a API do GitHub para
+  atestar que o run existiu — por isso o ref `evidencias/setup` continua sendo
+  a raiz de confiança (ver abaixo).
 - **Instalação limpa cobre cada formato prometido**: `.exe` e `.msi`, ou `.deb`,
   `.rpm` e `.AppImage`, são instaladores distintos, e instalar um não prova o
   outro. Em `instalacao-limpa`, formato da matriz sem pacote testado reprova
@@ -249,6 +266,7 @@ python3 scripts/release/setup_evidence_report.py \
   --tipo instalacao-limpa --plataforma windows --status success \
   --artefato Garra_0.6.0_x64-setup.exe \
   --artefato Garra_0.6.0_x64_en-US.msi \
+  --operador "quem executou o teste" \
   --detalhe "VM limpa Windows 11 23H2; wizard completo"
 ```
 
@@ -261,7 +279,10 @@ evidência geral que cita artefato, `idiomas`/`modalidades`/`canais` sem
 cobre a promessa com comunicação real e `cloud` não fecha com mock),
 `--status` fora de `success`/`failure`/`skipped`, `--saida` que
 não termina em `.json` e `--saida` que já existe (substituir um relatório
-gravado pede `--forcar`). O status é o resultado **real**: uma falha é
+gravado pede `--forcar`). O emissor grava `proveniencia_execucao` sempre:
+`origem: actions` quando roda no GitHub Actions (recusa se `GITHUB_SHA` não for
+o `--commit`), `origem: manual` fora dele com `--operador` (ou usuário do
+ambiente) e o hostname da máquina. O status é o resultado **real**: uma falha é
 gravada como falha e quem reprova é o gerador/portão — o emissor não converte
 falha em sucesso. Saída `0` grava; `1` entrada não sustenta a evidência;
 `2` ambiente ilegível (matriz ausente ou malformada, diretório de artefatos
@@ -296,8 +317,10 @@ commit continua sendo recusado pelo gerador.
 
 **O ref `evidencias/setup` é raiz de confiança e precisa de proteção antes do
 primeiro tag `>= 0.6.0`.** O relatório prova *qual commit* foi testado, não
-*quem* testou: quem consegue dar push direto nesse ref consegue publicar um
-JSON citando o SHA do candidato e aprovar o portão. Enquanto o ref não existe
+*quem* testou de forma independente: `proveniencia_execucao` registra o
+run/job declarado ou o operador/máquina, mas é dado do próprio relatório, não
+uma consulta à API do GitHub. Quem consegue dar push direto nesse ref consegue
+publicar um JSON citando o SHA do candidato e aprovar o portão. Enquanto o ref não existe
 o corte falha fechado; ao criá-lo, o dono do repositório precisa aplicar um
 ruleset (push restrito, ou PR com revisão obrigatória) — é configuração do
 GitHub, fora do alcance deste repositório, e nenhum teste daqui a verifica.

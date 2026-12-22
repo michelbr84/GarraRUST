@@ -33,6 +33,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from setup_evidence import validar_proveniencia
+
 CONTRATO = "garra-setup/v0.6.0"
 VERSAO_MINIMA = (0, 6, 0)
 
@@ -633,6 +637,23 @@ def avaliar(
                     "EVIDENCIA_NAO_EXECUTADA",
                     f"{alvo}: status '{ev.get('status')}' nao prova execucao",
                 )
+            # Proveniencia do ARTEFATO (ateste de build) nao diz quem executou
+            # o teste de aceite. Sem o bloco de execucao a evidencia e so JSON
+            # com `status: success` — escrito a mao, sem run/job/operador.
+            prov_exec = ev.get("proveniencia_execucao")
+            if prov_exec is None:
+                rel.adicionar(
+                    "EVIDENCIA_SEM_PROVENIENCIA",
+                    f"{alvo}: evidencia sem proveniencia de execucao "
+                    "(run/job do Actions ou operador/maquina do teste manual)",
+                )
+            else:
+                motivo_prov = validar_proveniencia(prov_exec, commit=commit)
+                if motivo_prov:
+                    rel.adicionar(
+                        "EVIDENCIA_PROVENIENCIA_INVALIDA",
+                        f"{alvo}: {motivo_prov}",
+                    )
             if str(ev.get("commit", "")) != commit:
                 rel.adicionar("EVIDENCIA_SHA_DIVERGENTE", f"{alvo}: evidencia de outro commit")
             # Evidencia de plataforma prova que *um pacote deste candidato* foi

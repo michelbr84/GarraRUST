@@ -133,6 +133,13 @@ class Base(unittest.TestCase):
             "status": status,
             "cobertura": ["reinicio", "reboot", "cancelamento", "recuperacao"],
         })
+        for ev in out:
+            ev["proveniencia_execucao"] = {
+                "origem": "manual",
+                "commit": commit,
+                "operador": "michel",
+                "maquina": "vm-win11",
+            }
         return out
 
     def promessas(self):

@@ -60,6 +60,51 @@ STATUS_EXECUTADO = {"success"}
 # `cobertura` eles nao provam nada e o portao reprova a promessa por cima.
 TIPOS_COM_COBERTURA = ("idiomas", "modalidades", "canais", "retomada")
 
+ORIGENS_PROVENIENCIA = ("actions", "manual")
+
+
+def validar_proveniencia(prov: object, *, commit: str) -> str | None:
+    """Motivo da reprovacao da proveniencia de execucao, ou None se vale.
+
+    A proveniencia do ARTEFATO (ateste de build) nao responde *quem executou*
+    o teste de aceite. Sem este bloco um relatorio e so JSON com `status:
+    success`: nenhum run/job/operador real esta amarrado a ele.
+    """
+    if not isinstance(prov, dict):
+        return "sem bloco 'proveniencia_execucao' do teste que gerou a evidencia"
+    origem = prov.get("origem")
+    if origem not in ORIGENS_PROVENIENCIA:
+        return f"origem de execucao '{origem}' fora do contrato (use: {'|'.join(ORIGENS_PROVENIENCIA)})"
+    if str(prov.get("commit", "")) != commit:
+        return "proveniencia de execucao de outro commit; evidencia de outro SHA nao prova este candidato"
+    if origem == "actions":
+        run_id = str(prov.get("run_id", ""))
+        if not run_id.isdigit():
+            return "proveniencia actions com run_id invalido (esperado o id numerico do run)"
+        tentativa = str(prov.get("run_attempt", ""))
+        if not tentativa.isdigit() or int(tentativa) < 1:
+            return "proveniencia actions com run_attempt invalido"
+        for campo in ("job", "workflow_ref"):
+            valor = prov.get(campo)
+            if not isinstance(valor, str) or not valor.strip():
+                return f"proveniencia actions sem '{campo}'"
+        workflow = str(prov.get("workflow_ref"))
+        if ".github/workflows/" not in workflow:
+            return "workflow_ref nao aponta um workflow do repositorio"
+        runner = prov.get("runner")
+        if (
+            not isinstance(runner, dict)
+            or not str(runner.get("nome") or "").strip()
+            or not str(runner.get("os") or "").strip()
+        ):
+            return "proveniencia actions sem runner (nome/os)"
+    else:
+        for campo in ("operador", "maquina"):
+            valor = prov.get(campo)
+            if not isinstance(valor, str) or not valor.strip():
+                return f"proveniencia manual sem '{campo}'"
+    return None
+
 # `canais` promete comunicacao externa real (plano 0368 §9): o relatorio precisa
 # declarar se a execucao foi `real` ou `simulado`, e o portao so aceita `real`
 # como cobertura da promessa. `modalidades` declara a mesma natureza porque a
@@ -209,6 +254,10 @@ def coletar(
                 f"relatorio '{caminho.name}': evidencia de outro commit; "
                 "evidencia de outro SHA nao prova este candidato"
             )
+        prov = dados.get("proveniencia_execucao")
+        motivo_prov = validar_proveniencia(prov, commit=commit)
+        if motivo_prov:
+            raise ErroEvidencia(f"relatorio '{caminho.name}': {motivo_prov}")
         plataforma = dados.get("plataforma")
         if plataforma is not None and plataforma not in plataformas:
             raise ErroEvidencia(
@@ -280,6 +329,7 @@ def coletar(
                 "status": status,
                 "artefatos_sha256": hashes,
                 "fonte": caminho.name,
+                "proveniencia_execucao": dict(prov) if isinstance(prov, dict) else {},
             }
             if cobertura:
                 entrada["cobertura"] = [str(item) for item in cobertura]

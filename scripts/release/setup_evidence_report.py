@@ -42,6 +42,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import socket
 import sys
 from pathlib import Path
 
@@ -56,9 +57,57 @@ from setup_evidence import (  # noqa: E402
     _carregar_matriz,
     _plataformas,
     artefato_no_staging,
+    validar_proveniencia,
 )
 
 STATUS_REGISTRAVEIS = ("success", "failure", "skipped")
+
+
+def montar_proveniencia(
+    commit: str,
+    *,
+    operador: str | None = None,
+    ambiente: dict[str, str] | None = None,
+    maquina: str | None = None,
+) -> dict:
+    """Proveniencia de execucao do relatorio: run/job do Actions ou operador.
+
+    Sem ela o relatorio e so JSON com `status: success`. No Actions o run vem
+    do ambiente e o `GITHUB_SHA` tem de ser o commit testado — relatorio
+    emitido de outro checkout nao prova este candidato.
+    """
+    env = os.environ if ambiente is None else ambiente
+    if env.get("GITHUB_RUN_ID"):
+        if str(env.get("GITHUB_SHA", "")) != commit:
+            raise ErroEvidencia(
+                "relatorio emitido no Actions de outro checkout: GITHUB_SHA "
+                "difere do --commit; evidencia de outro SHA nao prova este candidato"
+            )
+        prov: dict = {
+            "origem": "actions",
+            "commit": commit,
+            "run_id": str(env.get("GITHUB_RUN_ID", "")),
+            "run_attempt": str(env.get("GITHUB_RUN_ATTEMPT", "")),
+            "job": str(env.get("GITHUB_JOB", "")),
+            "workflow_ref": str(env.get("GITHUB_WORKFLOW_REF", "")),
+            "runner": {
+                "nome": str(env.get("RUNNER_NAME", "")),
+                "os": str(env.get("RUNNER_OS", "")),
+                "arch": str(env.get("RUNNER_ARCH", "")),
+            },
+        }
+    else:
+        quem = (operador or env.get("USER") or env.get("USERNAME") or "").strip()
+        prov = {
+            "origem": "manual",
+            "commit": commit,
+            "operador": quem,
+            "maquina": str(maquina if maquina is not None else socket.gethostname()),
+        }
+    motivo = validar_proveniencia(prov, commit=commit)
+    if motivo:
+        raise ErroEvidencia(motivo)
+    return prov
 
 
 class ErroAmbiente(ErroEvidencia):
@@ -86,6 +135,9 @@ def montar_relatorio(
     matriz: Path | str,
     diretorio_artefatos: Path | str,
     execucao_natureza: str | None = None,
+    operador: str | None = None,
+    ambiente: dict[str, str] | None = None,
+    maquina: str | None = None,
 ) -> dict:
     """Valida a entrada e devolve o relatorio pronto para gravar."""
     commit = str(commit or "")
@@ -165,7 +217,15 @@ def montar_relatorio(
         execucao["execucao"] = natureza
     if detalhe:
         execucao["detalhe"] = detalhe
-    return {"commit": commit, "plataforma": plataforma, "execucoes": [execucao]}
+    prov = montar_proveniencia(
+        commit, operador=operador, ambiente=ambiente, maquina=maquina
+    )
+    return {
+        "commit": commit,
+        "plataforma": plataforma,
+        "proveniencia_execucao": prov,
+        "execucoes": [execucao],
+    }
 
 
 def conferir_saida(saida: Path | str, *, forcar: bool = False) -> Path:
@@ -209,6 +269,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cobertura", default="")
     parser.add_argument("--detalhe", default="")
     parser.add_argument(
+        "--operador",
+        default=None,
+        help="quem executou o teste manual (default: usuario do ambiente)",
+    )
+    parser.add_argument(
         "--execucao",
         default="",
         help="natureza da execucao (real|simulado); obrigatoria para canais e modalidades",
@@ -232,6 +297,7 @@ def main(argv: list[str] | None = None) -> int:
             matriz=args.matriz,
             diretorio_artefatos=args.artefatos,
             execucao_natureza=args.execucao,
+            operador=args.operador,
         )
         conferir_saida(args.saida, forcar=args.forcar)
     except ErroAmbiente as exc:
