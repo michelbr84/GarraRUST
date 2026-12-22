@@ -150,6 +150,7 @@ def classificar_atestacao(
 def _rodar_gh(arquivo: Path, repo: str) -> object:
     gh = shutil.which("gh")
     if gh is None:
+        print("gh nao encontrado no PATH", file=sys.stderr)
         return None
     try:
         proc = subprocess.run(
@@ -160,9 +161,17 @@ def _rodar_gh(arquivo: Path, repo: str) -> object:
             timeout=120,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"{arquivo.name}: gh nao rodou ({type(exc).__name__})", file=sys.stderr)
         return None
     if proc.returncode != 0:
+        # Sem isto, "gh sem credencial" e "pacote sem atestacao" viram o mesmo
+        # `verificada: false` e o log do corte nao diz qual dos dois ocorreu.
+        print(
+            f"{arquivo.name}: gh attestation verify saiu com {proc.returncode}: "
+            f"{proc.stderr.strip()}",
+            file=sys.stderr,
+        )
         return None
     return proc.stdout
 
