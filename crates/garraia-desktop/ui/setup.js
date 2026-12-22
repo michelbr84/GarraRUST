@@ -1981,8 +1981,10 @@
   // publicada e devolve a ação autenticada com o identificador do preparo que
   // o Rust guardou; `setup_instalacao_executar` recebe só esse identificador
   // (nunca programa/argumentos) e só é oferecido quando a ação não exige
-  // elevação. O preparo é de uso único: depois de executar, prepara de novo. Ação com elevação fica
-  // explicitamente pendente do passo aprovado — a tela não contorna o núcleo.
+  // elevação. O preparo é de uso único: depois de executar, prepara de novo. Ação com elevação
+  // ganha o botão do passo aprovado (`setup_instalacao_elevar`), que recebe só o mesmo
+  // identificador: o executor comum recusa `eleva: true`, então a tela nunca oferece executar
+  // para ela. Sem esse gesto, instalar na pasta do sistema (Windows/macOS) era um beco sem saída.
 
   let artefatoVerificado = null;
   let acaoPreparada = null;
@@ -2001,6 +2003,7 @@
     texto($('instalar-status'), '');
     mostrar($('instalar-status'), false);
     mostrar($('btn-instalar-executar'), false);
+    mostrar($('btn-instalar-elevar'), false);
     mostrar($('btn-instalar-preparar'), true);
   }
 
@@ -2039,15 +2042,18 @@
         texto($('instalar-status'), t('inst_eleva'));
         mostrar($('instalar-status'), true);
         mostrar($('btn-instalar-executar'), false);
+        mostrar($('btn-instalar-elevar'), true);
       } else {
         texto($('instalar-status'), t('inst_preparado'));
         mostrar($('instalar-status'), true);
+        mostrar($('btn-instalar-elevar'), false);
         mostrar($('btn-instalar-executar'), true);
       }
     } catch (erro) {
       acaoPreparada = null;
       mostrar($('instalar-acao'), false);
       mostrar($('btn-instalar-executar'), false);
+      mostrar($('btn-instalar-elevar'), false);
       mostrar($('instalar-status'), false);
       texto(
         $('instalar-erro'),
@@ -2098,9 +2104,39 @@
     }
   }
 
+  async function elevarInstalacao() {
+    const botao = $('btn-instalar-elevar');
+    botao.disabled = true;
+    mostrar($('instalar-erro'), false);
+    texto($('instalar-erro'), '');
+    texto($('instalar-status'), t('inst_elevando'));
+    mostrar($('instalar-status'), true);
+    try {
+      if (!acaoPreparada || !acaoPreparada.preparo) {
+        throw new Error(t('erro_sem_artefato'));
+      }
+      const invoke = ponte();
+      const preparo = acaoPreparada.preparo;
+      // Uso único no Rust: o mesmo preparo não eleva duas vezes.
+      acaoPreparada = null;
+      mostrar(botao, false);
+      await invoke('setup_instalacao_elevar', { preparo: preparo });
+      texto($('instalar-status'), t('inst_ok_elevado'));
+    } catch (erro) {
+      texto(
+        $('instalar-erro'),
+        t('erro_elevar', { msg: erro && erro.message ? erro.message : erro }),
+      );
+      mostrar($('instalar-erro'), true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
   function ligarInstalacao() {
     $('btn-instalar-preparar').addEventListener('click', prepararInstalacao);
     $('btn-instalar-executar').addEventListener('click', executarInstalacao);
+    $('btn-instalar-elevar').addEventListener('click', elevarInstalacao);
   }
 
   window.addEventListener('DOMContentLoaded', ligarInstalacao);

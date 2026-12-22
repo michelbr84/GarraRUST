@@ -237,6 +237,47 @@ class InstalaEDesinstalaOExe(unittest.TestCase):
             "o job nao emite a linha de aceite do upgrade",
         )
 
+    def test_uninstall_wait_covers_the_whole_install_tree(self) -> None:
+        """A espera do uninstaller tem de cobrir o diretorio, nao so o garraia.exe.
+
+        Medido no run 51037156900 (job 157621990385, head 1a667d53): depois de
+        `uninstall.exe /S` o laco parava assim que `garraia.exe` sumia e a
+        assercao de `bridge-whatsapp` reprovava 3 s depois — o uninstaller do
+        NSIS se relanca de %TEMP% e apaga arquivo por arquivo, e o proprio
+        runner terminou um processo `Un...` orfao no cleanup. Esperar so o exe
+        julga o diretorio no meio da limpeza.
+        """
+        corpo = str(
+            _step_containing("garraia-desktop-windows-x86_64-setup.exe").get("run") or ""
+        )
+        trecho = corpo[corpo.find('Fase "desinstalar (uninstall.exe') :]
+        self.assertTrue(trecho, "nao achei a fase de desinstalacao NSIS")
+        antes = trecho[: trecho.find("ainda presente apos desinstalar (NSIS)")]
+        linhas = [l.strip() for l in antes.splitlines() if l.strip()]
+        laco = [l for l in linhas if l.startswith("while") or l.startswith("for")]
+        self.assertTrue(laco, "a fase de desinstalacao NSIS nao tem laco de espera")
+        condicao = laco[-1]
+        self.assertIn(
+            "bridge-whatsapp",
+            condicao,
+            "o laco de espera do uninstaller nao aguarda `bridge-whatsapp` sumir",
+        )
+        self.assertIn(
+            "uninstall.exe",
+            condicao,
+            "o laco de espera nao aguarda o proprio uninstaller terminar",
+        )
+        self.assertIn(
+            "garraia.exe",
+            condicao,
+            "o laco de espera nao aguarda `garraia.exe` sumir",
+        )
+        self.assertIn(
+            "AddSeconds(",
+            antes,
+            "a espera do uninstaller nao tem teto explicito",
+        )
+
     def test_tem_teto_proprio_por_passo(self) -> None:
         executores = [
             s

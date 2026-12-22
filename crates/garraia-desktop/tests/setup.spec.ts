@@ -2032,8 +2032,9 @@ test.describe('#2086 — tela em EN/PT/ES/FR', () => {
  *      identificador do preparo (nunca programa/argumentos — revisão de
  *      segurança do #2191) para `setup_instalacao_executar` com a base
  *      escolhida; o preparo é de uso único e o botão some depois;
- *   3. ação com elevação NÃO ganha botão: a tela diz que falta o passo
- *      aprovado e nada é executado;
+ *   3. ação com elevação ganha o botão do passo aprovado; o clique manda SÓ o
+ *      identificador do preparo para `setup_instalacao_elevar` (o executor
+ *      comum recusa `eleva: true`), nunca `setup_instalacao_executar`;
  *   4. recusa da assinatura vira erro acionável, sem botão de executar.
  */
 test.describe('instalação do artefato (#2085)', () => {
@@ -2109,6 +2110,7 @@ test.describe('instalação do artefato (#2085)', () => {
       '/opt/garra/garraia-linux-x86_64',
     );
     await expect(page.getByTestId('btn-instalar-executar')).toBeVisible();
+    await expect(page.getByTestId('btn-instalar-elevar')).toBeHidden();
 
     const preparos = await page.evaluate(() =>
       (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> }).__invokes.filter(
@@ -2138,7 +2140,7 @@ test.describe('instalação do artefato (#2085)', () => {
     await expect(page.getByTestId('btn-instalar-executar')).toBeHidden();
   });
 
-  test('ação com elevação não ganha botão e explica o passo aprovado', async ({ page }) => {
+  test('ação com elevação ganha o botão do passo aprovado e eleva só o preparo', async ({ page }) => {
     await baixarEAbrirInstalacao(page, {
       setup_instalacao_preparar: [
         {
@@ -2149,19 +2151,60 @@ test.describe('instalação do artefato (#2085)', () => {
           eleva: true,
         },
       ],
+      setup_instalacao_elevar: [
+        { programa: 'msiexec.exe', argumentos: ['/i', 'garraia.msi', '/quiet'] },
+      ],
     });
 
     await page.getByTestId('btn-instalar-preparar').click();
     await expect(page.getByTestId('instalar-acao')).toBeVisible();
+    // O executor comum recusa `eleva: true`: a tela não pode oferecê-lo.
     await expect(page.getByTestId('btn-instalar-executar')).toBeHidden();
-    await expect(page.getByTestId('instalar-status')).toContainText('eleva');
+    await expect(page.getByTestId('btn-instalar-elevar')).toBeVisible();
+    await expect(page.getByTestId('instalar-status')).toContainText('administrador');
 
+    await page.getByTestId('btn-instalar-elevar').click();
+    await expect(page.getByTestId('instalar-status')).toContainText('concluída');
+    const elevares = await page.evaluate(() =>
+      (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> }).__invokes.filter(
+        (i) => i.cmd === 'setup_instalacao_elevar',
+      ),
+    );
+    expect(elevares).toHaveLength(1);
+    expect(elevares[0].args).toEqual({ preparo: 'preparo-8' });
     const execucoes = await page.evaluate(() =>
       (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes.filter(
         (i) => i.cmd === 'setup_instalacao_executar',
       ),
     );
     expect(execucoes).toHaveLength(0);
+    // Uso único: o preparo foi consumido pelo passo aprovado.
+    await expect(page.getByTestId('btn-instalar-elevar')).toBeHidden();
+    await expect(page.getByTestId('btn-instalar-executar')).toBeHidden();
+  });
+
+  test('elevação recusada pelo sistema vira erro, sem executar nada', async ({ page }) => {
+    await baixarEAbrirInstalacao(page, {
+      setup_instalacao_preparar: [
+        {
+          preparo: 'preparo-9',
+          tipo: 'rodar',
+          programa: 'msiexec.exe',
+          argumentos: ['/i', 'garraia.msi'],
+          eleva: true,
+        },
+      ],
+      setup_instalacao_elevar: [
+        { __rejeitar: 'sistema recusou a elevacao: prompt cancelado' },
+      ],
+    });
+
+    await page.getByTestId('btn-instalar-preparar').click();
+    await expect(page.getByTestId('btn-instalar-elevar')).toBeVisible();
+    await page.getByTestId('btn-instalar-elevar').click();
+    await expect(page.getByTestId('instalar-erro')).toBeVisible();
+    await expect(page.getByTestId('instalar-erro')).toContainText('recusou');
+    await expect(page.getByTestId('btn-instalar-elevar')).toBeHidden();
   });
 
   test('assinatura ausente vira erro acionável, sem botão de executar', async ({ page }) => {
