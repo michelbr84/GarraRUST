@@ -118,6 +118,10 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   na geração do manifesto (`UPDATER_METADADOS_INVALIDOS`). Ele é distinto do
   `latest.json` do canal **estável** (`--latest-json`), usado só na regra de
   canal abaixo: numa RC, o do candidato aponta para a própria RC.
+  Alvo **fora da matriz** é promessa quebrada nas duas pontas
+  (`UPDATER_ALVO_DESCONHECIDO` no portão e recusa na geração): um
+  `linux-aarch64` a mais não tem pacote, assinatura nem evidência, e o updater
+  passaria a oferecer update para quem nunca recebe build.
 - **Evidências** de instalação limpa e atualização por plataforma, mais
   idiomas, modalidades, canais e retomada (`EVIDENCIA_AUSENTE`), com status
   `success` — `skipped`, `cancelled`, `missing` e erro de API não valem
