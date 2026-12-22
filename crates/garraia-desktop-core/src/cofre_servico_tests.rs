@@ -10,7 +10,8 @@ use crate::cofre_servico::{
     OrigemCofre, Transporte, atributos, cofre_do_alvo_com,
 };
 use crate::credenciais::{
-    Alvo, CampoCredencial, Cofre as _, ErroCofre, EstadoCofre, EstadoCredencial, Segredo,
+    AcaoRecuperacao, Alvo, CampoCredencial, Cofre as _, ErroCofre, EstadoCofre, EstadoCredencial,
+    Segredo,
 };
 use crate::instalacao::credenciais_desbloqueio::ResultadoDesbloqueio;
 
@@ -905,4 +906,52 @@ fn fabrica_do_alvo_nao_troca_chaveiro_sem_permissao_pela_alternativa() {
 
     assert_eq!(alvo_cofre.origem(), OrigemCofre::Servico);
     assert_eq!(alvo_cofre.cofre().estado(), EstadoCofre::SemPermissao);
+}
+
+/// Processo rodando como serviço do sistema não tem sessão gráfica: pedir o
+/// diálogo do chaveiro do SO ali não abre nada e ainda devolveria uma vista
+/// oferecendo o mesmo diálogo (#2087, S04-ai estendida ao comando de ação).
+#[test]
+fn servico_do_sistema_nao_pede_dialogo_grafico() {
+    let alvo_cofre = cofre_do_alvo_com(
+        || Some(Box::new(Falso::com_estado(EstadoColecao::Trancada)) as Box<dyn Transporte + Send>),
+        "nao-usado.bin",
+    );
+
+    let resposta = alvo_cofre.desbloquear_grafico_com_modo(
+        &crate::instalacao::nuvem_persistencia::alvo(),
+        0,
+        Some(crate::setup::ModoInicio::ServicoSistema),
+    );
+
+    assert_eq!(
+        resposta.resultado,
+        ResultadoDesbloqueio::NaoSolicitado,
+        "sem sessao de usuario o dialogo nao pode ser pedido"
+    );
+    assert_eq!(
+        resposta.vista.acao,
+        AcaoRecuperacao::AbrirSessaoDoUsuario,
+        "a tela encaminha para a sessao do usuario"
+    );
+    assert_eq!(resposta.vista.codigo, "cofre_da_sessao_do_usuario");
+}
+
+/// O mesmo chaveiro trancado na sessão do usuário continua pedindo o diálogo:
+/// a guarda é do modo de início, não do estado do cofre.
+#[test]
+fn sessao_do_usuario_continua_pedindo_dialogo_grafico() {
+    let alvo_cofre = cofre_do_alvo_com(
+        || Some(Box::new(Falso::com_estado(EstadoColecao::Trancada)) as Box<dyn Transporte + Send>),
+        "nao-usado.bin",
+    );
+
+    let resposta = alvo_cofre.desbloquear_grafico_com_modo(
+        &crate::instalacao::nuvem_persistencia::alvo(),
+        0,
+        Some(crate::setup::ModoInicio::SessaoUsuario),
+    );
+
+    assert_eq!(resposta.resultado, ResultadoDesbloqueio::Desbloqueado);
+    assert_eq!(resposta.vista.codigo, "credencial_nao_configurada");
 }
