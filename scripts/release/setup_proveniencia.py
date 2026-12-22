@@ -49,6 +49,9 @@ import sys
 from pathlib import Path
 
 TIPO_ESPERADO = "https://slsa.dev/provenance/v1"
+# So o workflow de release constroi pacote publicavel; atestacao emitida por
+# outro workflow deste mesmo repositorio nao prova o build da release.
+WORKFLOW_ESPERADO = ".github/workflows/release.yml"
 
 
 def _sha256(path: Path) -> str:
@@ -110,23 +113,30 @@ def classificar_atestacao(
         if not isinstance(sujeitos, list):
             continue
         for sujeito in sujeitos:
-            digest = ((sujeito or {}).get("digest") or {}).get("sha256")
+            digests = sujeito.get("digest") if isinstance(sujeito, dict) else None
+            digest = digests.get("sha256") if isinstance(digests, dict) else None
             if not isinstance(digest, str) or not digest:
                 continue
             sujeito_visto = sujeito_visto or digest
             if digest != sha_medido:
                 continue
             assinatura = resultado.get("signature") or {}
-            cert = (assinatura.get("certificate") or {}) if isinstance(assinatura, dict) else {}
+            cert = assinatura.get("certificate") if isinstance(assinatura, dict) else None
+            cert = cert if isinstance(cert, dict) else {}
             san = str(cert.get("subjectAlternativeName", ""))
-            esperado = f"github.com/{repo}/"
-            if esperado not in san:
+            if not san.startswith(f"https://github.com/{repo}/"):
                 return _nao_verificada(
                     f"atestacao de outro repositorio (certificado '{san or 'sem SAN'}')",
                     sujeito=digest,
                 )
-            workflow = san.split("/.github/", 1)[-1]
-            workflow = f".github/{workflow}" if san.split("/.github/", 1)[-1] != san else san
+            # SAN: https://github.com/<repo>/<caminho do workflow>@<ref>
+            workflow = san.removeprefix(f"https://github.com/{repo}/").split("@", 1)[0]
+            if workflow != WORKFLOW_ESPERADO:
+                return _nao_verificada(
+                    f"atestacao do workflow '{workflow}', esperado "
+                    f"'{WORKFLOW_ESPERADO}'",
+                    sujeito=digest,
+                )
             tipo = str(statement.get("predicateType", ""))
             if tipo and tipo != TIPO_ESPERADO:
                 return _nao_verificada(
@@ -155,6 +165,7 @@ def _rodar_gh(arquivo: Path, repo: str) -> object:
     try:
         proc = subprocess.run(
             [gh, "attestation", "verify", str(arquivo), "--repo", repo,
+             "--signer-workflow", f"{repo}/{WORKFLOW_ESPERADO}",
              "--format", "json"],
             capture_output=True,
             text=True,

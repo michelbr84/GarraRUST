@@ -353,7 +353,7 @@ def avaliar(
                 rel.adicionar("ASSINATURA_NAO_VERIFICADA", f"{alvo}: {motivo}")
             prov = artefato.get("proveniencia")
             rotulo = f"{alvo} ({nome})"
-            if not isinstance(prov, dict) or "proveniencia" not in artefato:
+            if not isinstance(prov, dict):
                 rel.adicionar("PROVENIENCIA_AUSENTE", f"{rotulo}: sem atestacao do build")
             else:
                 motivo_prov = _proveniencia_ok(artefato)

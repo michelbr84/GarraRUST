@@ -91,11 +91,36 @@ class TestClassificacao(unittest.TestCase):
             self.assertFalse(r["verificada"], entrada)
             self.assertTrue(r["motivo"])
 
-    def test_arquivo_sem_saida_do_gh_nao_vira_verificada(self):
+    def test_atestacao_de_outro_workflow_do_repo_nao_vale(self):
         r = setup_proveniencia.classificar_atestacao(
-            _saida_gh(HEX_A), sha_medido=HEX_A, repo="michelbr84/GarraRUST"
+            _saida_gh(HEX_A, workflow=".github/workflows/desktop.yml"),
+            sha_medido=HEX_A, repo="michelbr84/GarraRUST",
         )
-        self.assertTrue(r["verificada"])
+        self.assertFalse(r["verificada"])
+        self.assertIn("workflow", r["motivo"])
+
+    def test_workflow_sai_sem_o_ref(self):
+        r = setup_proveniencia.classificar_atestacao(
+            _saida_gh(HEX_A, workflow=".github/workflows/release.yml@refs/tags/v0.6.0"),
+            sha_medido=HEX_A, repo="michelbr84/GarraRUST",
+        )
+        self.assertTrue(r["verificada"], r)
+        self.assertEqual(r["workflow"], ".github/workflows/release.yml")
+
+    def test_saida_malformada_vira_nao_verificada_sem_derrubar(self):
+        for sujeito in ("texto", None, {"digest": HEX_A}, {"digest": None}):
+            dados = _saida_gh(HEX_A)
+            dados[0]["verificationResult"]["statement"]["subject"] = [sujeito]
+            r = setup_proveniencia.classificar_atestacao(
+                dados, sha_medido=HEX_A, repo="michelbr84/GarraRUST"
+            )
+            self.assertFalse(r["verificada"], sujeito)
+        dados = _saida_gh(HEX_A)
+        dados[0]["verificationResult"]["signature"]["certificate"] = "texto"
+        r = setup_proveniencia.classificar_atestacao(
+            dados, sha_medido=HEX_A, repo="michelbr84/GarraRUST"
+        )
+        self.assertFalse(r["verificada"])
 
     def test_cli_escreve_mapa_por_nome_sem_inventar_arquivo(self):
         with tempfile.TemporaryDirectory() as td:

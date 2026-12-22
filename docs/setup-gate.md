@@ -96,7 +96,7 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   checksum de pacote publicado no Linux.
 - **Proveniência atestada** por artefato (`PROVENIENCIA_AUSENTE`,
   `PROVENIENCIA_NAO_VERIFICADA`): `gh attestation verify` tem de provar que o
-  pacote saiu deste repositório e que o digest atestado é **o sha256 medido**.
+  pacote saiu do `release.yml` deste repositório e que o digest atestado é **o sha256 medido**.
   Assinatura diz quem assinou e hash diz que bytes; nenhum dos dois prova de
   qual build o arquivo veio. O mapa vem de
   `scripts/release/setup_proveniencia.py` (no `release.yml`, o passo
