@@ -14,12 +14,17 @@ sha256 medido do pacote encenado.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+import yaml
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "setup_proveniencia.py"
 _spec = importlib.util.spec_from_file_location("setup_proveniencia", MODULE_PATH)
@@ -129,6 +134,20 @@ class TestClassificacao(unittest.TestCase):
             self.assertFalse(dados["Garra_0.6.0_x64-setup.exe"]["verificada"])
             self.assertTrue(dados["Garra_0.6.0_x64-setup.exe"]["motivo"])
 
+    def test_falha_do_gh_nao_prova_e_aparece_no_log(self):
+        with tempfile.TemporaryDirectory() as td:
+            gh = Path(td) / "gh"
+            gh.write_text("#!/bin/sh\necho 'sem credencial' >&2\nexit 4\n", encoding="utf-8")
+            gh.chmod(0o755)
+            erro = io.StringIO()
+            with (
+                mock.patch.object(setup_proveniencia.shutil, "which", return_value=str(gh)),
+                contextlib.redirect_stderr(erro),
+            ):
+                saida = setup_proveniencia._rodar_gh(Path(td) / "x.exe", "dono/repo")
+        self.assertIsNone(saida)
+        self.assertIn("sem credencial", erro.getvalue())
+
 
 class TestLigacaoNoWorkflow(unittest.TestCase):
     """O passo do portao so vale se a release REALMENTE produz a prova antes."""
@@ -152,6 +171,14 @@ class TestLigacaoNoWorkflow(unittest.TestCase):
         trecho = bloco.split("- name:", 1)[0]
         self.assertIn("--gh", trecho)
         self.assertIn("--repo", trecho)
+
+    def test_prova_tem_credencial_para_o_gh(self):
+        # Em Actions o `gh` sai com 4 sem GH_TOKEN: o mapa inteiro viraria
+        # "nao verificada" e nenhum corte 0.6.0 passaria no portao.
+        passos = yaml.safe_load(self.corpo)["jobs"]["release"]["steps"]
+        prova = [p for p in passos if "setup_proveniencia.py" in str(p.get("run"))]
+        self.assertEqual(len(prova), 1)
+        self.assertEqual(prova[0]["env"].get("GH_TOKEN"), "${{ github.token }}")
 
     def test_manifesto_recebe_o_mapa_de_proveniencia(self):
         bloco = self.corpo.split("python3 scripts/release/setup_manifest.py", 1)[1]

@@ -1546,7 +1546,10 @@ jobs:
         # atestado igual ao sha256 medido e a identidade deste repositorio, e
         # grava o mapa que o gerador do manifesto consome. Ausencia de
         # attestation entra como nao verificada e o portao reprova.
+        # GH_TOKEN explicito: em Actions o `gh` recusa rodar sem ele (exit 4),
+        # e todo pacote sairia "nao verificado" em qualquer corte 0.6.0.
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION_FULL: ${{ steps.version.outputs.VERSION }}
         run: |
           set -euo pipefail
