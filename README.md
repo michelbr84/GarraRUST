@@ -780,6 +780,18 @@ anyone paired over IRC up to v0.5.2 needs a new `/pair` code, and an owner
 paired over IRC edits `allowlist.json` once.
 See [What's New in v0.5.3](https://github.com/michelbr84/GarraRUST/wiki/Whats-New-v0.5.3).
 
+**v0.5.6** (Dec 2026) is a maintenance and security release built on v0.5.5,
+with none of the unreleased work from `main`. It moves `wasmtime` from 51.0.1
+to 51.0.2, closing three RustSec advisories published after v0.5.5 in the
+WebAssembly plugin runtime (RUSTSEC-2026-0691, RUSTSEC-2026-0692,
+RUSTSEC-2026-0693); the updater's `latest.json` carries the release notes
+again; and the release gate gets its own per-platform criteria. **No behaviour
+change and no migration**: upgrade from v0.5.5 and restart. The packages are the
+same as in v0.5.5 (CLI, desktop, Android app, and installers for Linux, Windows
+and macOS); the macOS artifacts were built and checked by CI and were not run
+on physical Mac hardware.
+See [What's New in v0.5.6](https://github.com/michelbr84/GarraRUST/wiki/Whats-New-v0.5.6).
+
 **v0.5.5** (Dec 2026) is a security release built on v0.5.4, with nothing
 else in it. Tools that execute code (`bash`, `run_tests`) now exist only behind
 an isolation that is verified by effect — a rootless container runtime, a
