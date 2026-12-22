@@ -666,10 +666,13 @@ jobs:
   # versao registrada contra a do proprio pacote, roda o self-test com o node
   # privado e desinstala preservando o dado do usuario.
   smoke-windows-nsis:
-    name: Smoke Windows NSIS (.exe instala limpo, self-test, desinstala)
+    name: Smoke Windows NSIS (.exe instala limpo, upgrade de release, desinstala)
     needs: build-installer
     runs-on: windows-latest
-    timeout-minutes: 25
+    # Orcamento: instalacao limpa + self-test + uninstall (medido) mais a fase
+    # de upgrade (baixar o setup.exe publicado, instalar, atualizar, conferir),
+    # que acrescenta ~3 min. 34 mantem folga sobre 28 do passo unico.
+    timeout-minutes: 34
     permissions:
       contents: read
     steps:
@@ -686,7 +689,7 @@ jobs:
       # o job e o log do instalador nunca aparece.
       - name: Instala o .exe NSIS (/S), confere versao/layout/self-test e desinstala
         shell: pwsh
-        timeout-minutes: 20
+        timeout-minutes: 28
         run: |
           $ErrorActionPreference = "Stop"
           function Fase($nome) { Write-Host "[$((Get-Date).ToUniversalTime().ToString('HH:mm:ss'))Z] FASE: $nome" }
@@ -805,7 +808,66 @@ jobs:
           $restantes = @(EntradasDesinstalacao 'HKCU:') + @(EntradasDesinstalacao 'HKLM:')
           if ($restantes.Count -gt 0) { throw "o NSIS deixou entrada de desinstalacao orfa: $($restantes[0].DisplayName)" }
           Write-Host "UNINSTALL OK: node/ e bridge-whatsapp/ removidos, ~/.garraia/whatsapp preservado"
-          Write-Host "SMOKE WINDOWS NSIS OK: instalar limpo + versao + self-test(privado) + desinstalar"
+
+          # ---- Fase de UPGRADE (#2093, criterio "atualizar de uma versao
+          # suportada preservando configuracoes/sessoes"). O MSI tinha o job
+          # `update-windows` (v0.4.9 -> 0.4.10); o .exe NSIS so provava
+          # instalacao limpa. Aqui o setup.exe publicado da v0.5.3 e instalado,
+          # o dado do usuario e marcado, e o pacote DESTE PR e instalado por
+          # cima. Depois exige: uma unica entrada de desinstalacao (coexistencia
+          # por installMode denunciada), versao registrada == versao do pacote
+          # novo e marcador intacto.
+          Fase "upgrade: baixa e instala o setup.exe publicado (v0.5.3)"
+          $antigo = "$env:RUNNER_TEMP\garraia-setup-v0.5.3.exe"
+          Invoke-WebRequest -UseBasicParsing "https://github.com/michelbr84/GarraRUST/releases/download/v0.5.3/garraia-desktop-windows-x86_64-setup.exe" -OutFile $antigo
+          if (-not (Test-Path $antigo)) { throw "o setup.exe da v0.5.3 nao foi baixado" }
+          Write-Host "TAMANHO setup.exe v0.5.3: $((Get-Item $antigo).Length) bytes"
+          $rc = Invoke-Bounded $antigo @('/S') 480
+          if ($rc -ne 0) { throw "instalar o setup.exe da v0.5.3 falhou (exit $rc)" }
+          $entradasAntigas = @(EntradasDesinstalacao 'HKCU:') + @(EntradasDesinstalacao 'HKLM:')
+          if ($entradasAntigas.Count -lt 1) { throw "a v0.5.3 nao registrou entrada de desinstalacao" }
+          Write-Host "v0.5.3 instalada: $($entradasAntigas[0].DisplayName) $($entradasAntigas[0].DisplayVersion)"
+          # Marcador DEPOIS de instalar o antigo e ANTES de instalar o novo:
+          # o que sobreviver ao upgrade veio da versao anterior.
+          Set-Content -Path (Join-Path $userData "smoke-marker.txt") -Value "sessao-antes-do-upgrade"
+
+          Fase "upgrade: instala o pacote deste PR sobre a v0.5.3 (teto 480 s)"
+          $rc = Invoke-Bounded $setup @('/S') 480
+          if ($rc -ne 0) { throw "upgrade do NSIS (v0.5.3 -> pacote do PR) falhou (exit $rc)" }
+
+          $entradasAposUpgrade = @(EntradasDesinstalacao 'HKCU:') + @(EntradasDesinstalacao 'HKLM:')
+          if ($entradasAposUpgrade.Count -ne 1) {
+            throw "o upgrade NSIS deixou $($entradasAposUpgrade.Count) entradas de desinstalacao (coexistencia): $($entradasAposUpgrade.DisplayName -join ', ')"
+          }
+          $entrada = $entradasAposUpgrade[0]
+          $versaoRegistrada = "$($entrada.DisplayVersion)"
+          $versaoPacote = "$((Get-Item $setup).VersionInfo.ProductVersion)"
+          if (-not $versaoRegistrada.Trim()) { throw "DisplayVersion vazio apos o upgrade NSIS" }
+          if ((TresCampos $versaoRegistrada) -ne (TresCampos $versaoPacote)) {
+            throw "apos o upgrade a versao registrada '$versaoRegistrada' != versao do pacote '$versaoPacote'"
+          }
+          if (-not (Test-Path (Join-Path $userData "smoke-marker.txt"))) { throw "o dado do usuario (~/.garraia/whatsapp) sumiu no upgrade NSIS" }
+
+          $dirApos = $null
+          if ($entrada.InstallLocation -and (Test-Path $entrada.InstallLocation)) { $dirApos = $entrada.InstallLocation }
+          if (-not $dirApos -and $entrada.UninstallString) {
+            $unApos = ($entrada.UninstallString -replace '"', '').Trim()
+            if ($unApos) { $dirApos = Split-Path -Parent $unApos }
+          }
+          if (-not $dirApos) { throw "nao foi possivel localizar a instalacao apos o upgrade NSIS" }
+          $exeApos = Get-ChildItem $dirApos -Recurse -Filter garraia.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exeApos) { throw "garraia.exe ausente apos o upgrade NSIS" }
+          if (-not (Test-Path (Join-Path $exeApos.DirectoryName "node\node.exe"))) { throw "node privado ausente apos o upgrade NSIS" }
+          if (-not (Test-Path (Join-Path $exeApos.DirectoryName "bridge-whatsapp\node_modules"))) { throw "bridge-whatsapp ausente apos o upgrade NSIS" }
+          $outApos = "selftest-nsis-upgrade.json"
+          $spApos = Start-Process -FilePath $exeApos.FullName -ArgumentList @('whatsapp', 'self-test', '--json') -PassThru -NoNewWindow -RedirectStandardOutput $outApos -RedirectStandardError "selftest-nsis-upgrade.err"
+          if (-not $spApos.WaitForExit(180000)) { try { $spApos.Kill($true) } catch {}; throw "TIMEOUT no self-test pos-upgrade NSIS" }
+          if ($spApos.ExitCode -ne 0) { if (Test-Path "selftest-nsis-upgrade.err") { Get-Content "selftest-nsis-upgrade.err" }; throw "self-test pos-upgrade saiu com codigo $($spApos.ExitCode)" }
+          $oApos = ((Get-Content $outApos -Raw) -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1) | ConvertFrom-Json
+          if ($oApos.self_test -ne "ok" -or $oApos.node_origin -ne "privado") { throw "self-test pos-upgrade falhou: $($oApos | ConvertTo-Json -Compress)" }
+          Write-Host "UPGRADE NSIS OK: v0.5.3 -> pacote do PR, uma entrada, versao $versaoRegistrada, dado e node privado preservados"
+
+          Write-Host "SMOKE WINDOWS NSIS OK: instalar limpo + versao + self-test(privado) + desinstalar + upgrade de release"
           exit 0
 
   smoke-linux:
