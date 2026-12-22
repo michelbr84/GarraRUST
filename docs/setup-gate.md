@@ -143,11 +143,14 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   sem evidência de cobertura reprova (`PROMESSA_NAO_COBERTA`), e promessa
   omitida reprova (`PROMESSA_AUSENTE`): os cenários de `retomada` prometidos em
   `release-setup/promessas-v0.6.0.json` (reinício, reboot, cancelamento,
-  recuperação — plano 0368 §9) são cobrados um a um. O contrato
-  versionado precisa declarar `idiomas`, `modalidades`, `canais` e `retomada`
-  como listas não vazias de texto (`PROMESSAS_CONTRATO_INVALIDA`); promessa do
-  manifesto fora de objeto é reportada como `PROMESSA_INVALIDA` em vez de
-  interromper o portão.
+  recuperação — plano 0368 §9) são cobrados um a um.
+- **Versão legível e a mesma do manifesto**: `--versao` aceita a tag como o
+  `release.yml` a entrega (`v0.6.0`) e o número puro (`0.6.0`). Versão que o
+  gate não consegue ler reprova (`VERSAO_INVALIDA`) em vez de ser tratada como
+  série antiga, e manifesto de outra versão não vale (`VERSAO_DIVERGENTE`).
+- **`latest.json` pedido tem de ser lido**: `--latest-json` ou
+  `--latest-candidato` apontando para arquivo ausente ou ilegível reprova
+  (`LATEST_JSON_ILEGIVEL`).
 - **Promessa não pode ser encurtada no manifesto**: o manifesto *repete* as
   listas de `release-setup/promessas-v0.6.0.json`, e o portão compara as duas.
   Item prometido que o manifesto não declara — ou `promessas` ausente por
@@ -158,13 +161,9 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   caminho), ilegível/de outro contrato/lista vazia reprovam
   (`PROMESSAS_CONTRATO_INVALIDA`) em vez de desligar a checagem. Declarar item
   **a mais** continua permitido — só exige a evidência de cobertura dele.
-- **Versão legível e a mesma do manifesto**: `--versao` aceita a tag como o
-  `release.yml` a entrega (`v0.6.0`) e o número puro (`0.6.0`). Versão que o
-  gate não consegue ler reprova (`VERSAO_INVALIDA`) em vez de ser tratada como
-  série antiga, e manifesto de outra versão não vale (`VERSAO_DIVERGENTE`).
-- **`latest.json` pedido tem de ser lido**: `--latest-json` ou
-  `--latest-candidato` apontando para arquivo ausente ou ilegível reprova
-  (`LATEST_JSON_ILEGIVEL`).
+  O contrato precisa declarar `idiomas`, `modalidades`, `canais` e `retomada`
+  como listas não vazias de texto; `promessas` do manifesto fora de objeto é
+  reportada como `PROMESSA_INVALIDA` em vez de interromper o portão.
 
 ## Uso
 
