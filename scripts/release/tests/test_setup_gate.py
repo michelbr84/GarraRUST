@@ -251,14 +251,66 @@ class PortaoSetupTest(unittest.TestCase):
         self.assertIn("instalacao-limpa (windows)", rel.render())
 
     def test_evidencia_de_plataforma_com_o_proprio_pacote_passa(self):
+        # Linux tem uma arquitetura e tres formatos: o portao cobra pacote
+        # testado por arquitetura, nao por formato.
         m = manifesto_valido()
-        ev = next(e for e in m["evidencias"] if e["id"] == "atualizacao-macos")
-        hash_macos = next(
-            a["sha256"] for a in m["artefatos"] if a["plataforma"] == "macos"
+        ev = next(e for e in m["evidencias"] if e["id"] == "atualizacao-linux")
+        hash_linux = next(
+            a["sha256"] for a in m["artefatos"] if a["plataforma"] == "linux"
         )
-        ev["artefatos_sha256"] = [hash_macos]
+        ev["artefatos_sha256"] = [hash_linux]
         rel = avaliar(m)
         self.assertNotIn("EVIDENCIA_PLATAFORMA_DIVERGENTE", codigos(rel))
+        self.assertTrue(rel.ok, rel.render())
+
+    def test_evidencia_macos_so_de_uma_arquitetura_nao_prova_a_outra(self):
+        """O DMG Apple Silicon instalado nao prova o DMG Intel, nem o inverso.
+
+        A matriz promete os dois alvos; o portao comparava so a plataforma, e
+        um relatorio `macos` citando um unico DMG aprovava ambos.
+        """
+        for testada, faltante in (("aarch64", "x86_64"), ("x86_64", "aarch64")):
+            for tipo in ("instalacao-limpa", "atualizacao"):
+                with self.subTest(testada=testada, tipo=tipo):
+                    m = manifesto_valido()
+                    ev = next(e for e in m["evidencias"] if e["id"] == f"{tipo}-macos")
+                    ev["artefatos_sha256"] = [
+                        a["sha256"] for a in m["artefatos"]
+                        if a["plataforma"] == "macos" and a["arquitetura"] == testada
+                    ]
+                    rel = avaliar(m)
+                    self.assertEqual(codigos(rel), {"EVIDENCIA_ARQUITETURA_AUSENTE"})
+                    self.assertEqual(len(rel.falhas), 1)
+                    self.assertIn(f"{tipo} (macos)", rel.render())
+                    self.assertIn(f"macos/{faltante}", rel.render())
+
+    def test_evidencia_nao_executada_nao_prova_arquitetura(self):
+        m = manifesto_valido()
+        ev = next(e for e in m["evidencias"] if e["id"] == "instalacao-limpa-macos")
+        primeiro, segundo = ev["artefatos_sha256"]
+        ev["artefatos_sha256"] = [primeiro]
+        m["evidencias"].append(
+            dict(ev, id="macos-pulada", artefatos_sha256=[segundo], status="skipped")
+        )
+        self.assertEqual(
+            codigos(avaliar(m)),
+            {"EVIDENCIA_NAO_EXECUTADA", "EVIDENCIA_ARQUITETURA_AUSENTE"},
+        )
+
+    def test_arquiteturas_provadas_em_evidencias_separadas_passam(self):
+        """A uniao das evidencias cobre os alvos da plataforma.
+
+        Robustez do portao: hoje o gerador so emite uma evidencia por tipo e
+        plataforma, que cita todos os pacotes testados.
+        """
+        m = manifesto_valido()
+        ev = next(e for e in m["evidencias"] if e["id"] == "instalacao-limpa-macos")
+        primeiro, segundo = ev["artefatos_sha256"]
+        ev["artefatos_sha256"] = [primeiro]
+        m["evidencias"].append(
+            dict(ev, id="instalacao-limpa-macos-2", artefatos_sha256=[segundo])
+        )
+        rel = avaliar(m)
         self.assertTrue(rel.ok, rel.render())
 
     def test_evidencia_de_plataforma_citando_pacote_proprio_e_alheio_passa(self):

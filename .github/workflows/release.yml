@@ -1604,7 +1604,7 @@ jobs:
             "${ASSINATURAS[@]}" \
             "${PROVENIENCIA[@]}" \
             --evidencias "release-setup/evidencias-${VERSION}.json" \
-            --promessas "release-setup/promessas-v${VERSION}.json" \
+            --promessas "release-setup/promessas-v0.6.0.json" \
             --latest-json release/latest.json \
             --canal "${CANAL}" \
             --saida "release-setup/setup-${VERSION}.json"

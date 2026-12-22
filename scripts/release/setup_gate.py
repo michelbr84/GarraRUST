@@ -283,6 +283,44 @@ def _evidencias_de(evidencias: list[dict], tipo: str, plataforma: str | None) ->
     ]
 
 
+def _conferir_arquiteturas(
+    rel: Relatorio,
+    alvo: str,
+    plataforma: str,
+    evidencias: list[dict],
+    artefatos: list[dict],
+    arquiteturas: list[str],
+) -> None:
+    """Cada arquitetura prometida da plataforma precisa de pacote testado.
+
+    O alvo da matriz e plataforma + arquitetura: o DMG Apple Silicon instalado
+    nao prova o DMG Intel. Vale a uniao das evidencias executadas do tipo. Limite
+    deste portao: os formatos da mesma arquitetura nao sao cobrados um a um.
+    Nenhum pacote da plataforma provado ja reprova por outro codigo
+    (EVIDENCIA_SEM_ARTEFATO, _PLATAFORMA_DIVERGENTE ou _NAO_EXECUTADA).
+    """
+    citados: set[str] = set()
+    for ev in evidencias:
+        if ev.get("status") not in STATUS_EXECUTADO:
+            continue
+        hashes = ev.get("artefatos_sha256")
+        if isinstance(hashes, list):
+            citados.update(str(h) for h in hashes)
+    provadas = {
+        str(a.get("arquitetura", ""))
+        for a in artefatos
+        if a.get("plataforma") == plataforma and str(a.get("sha256", "")) in citados
+    }
+    if not provadas:
+        return
+    for arquitetura in arquiteturas:
+        if arquitetura not in provadas:
+            rel.adicionar(
+                "EVIDENCIA_ARQUITETURA_AUSENTE",
+                f"{alvo}: nenhum pacote de '{plataforma}/{arquitetura}' foi testado",
+            )
+
+
 def carregar_promessas_contrato(
     caminho: Path | str | None,
 ) -> tuple[dict | None, Relatorio | None]:
@@ -559,6 +597,15 @@ def avaliar(
         if not encontradas:
             rel.adicionar("EVIDENCIA_AUSENTE", f"sem evidencia de {alvo}")
             continue
+        if plataforma is not None:
+            _conferir_arquiteturas(
+                rel,
+                alvo,
+                plataforma,
+                encontradas,
+                artefatos,
+                [arq for plat, arq in formatos_obrigatorios if plat == plataforma],
+            )
         for ev in encontradas:
             if ev.get("status") not in STATUS_EXECUTADO:
                 rel.adicionar(

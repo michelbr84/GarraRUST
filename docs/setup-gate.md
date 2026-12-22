@@ -139,6 +139,15 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   AppImage do Linux) não prova a instalação no alvo prometido e reprova
   (`EVIDENCIA_PLATAFORMA_DIVERGENTE`). Citar também pacotes de outras
   plataformas continua válido, desde que ao menos um seja do próprio alvo.
+- **Evidência de plataforma cobre cada arquitetura prometida**: o alvo da matriz
+  é plataforma + arquitetura, então um relatório `macos` que cite só o DMG Apple
+  Silicon não prova o DMG Intel (nem o inverso) e reprova
+  (`EVIDENCIA_ARQUITETURA_AUSENTE`, nomeando a arquitetura sem teste). O gerador
+  aceita um relatório por tipo e plataforma: testado nos dois Macs, o mesmo
+  relatório cita os dois DMGs, repetindo `--artefato`. Só se cita pacote
+  realmente testado: o portão confere a citação, não quem executou o teste.
+  Limite conhecido: os formatos de uma mesma arquitetura não são cobrados um a
+  um, então um `.rpm` ou `.msi` sem teste ainda passa aqui.
 - **Canal coerente**: versão pré-release ou `latest.json` estável divergente
   não passam como `stable` (`CANAL_INCOMPATIVEL`). Num corte `rc` o
   `latest.json` **estável** também é conferido: se ele já aponta para uma
@@ -155,7 +164,8 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   (`EVIDENCIA_NATUREZA_INVALIDA`) e item coberto apenas por execução simulada
   reprova (`PROMESSA_SO_SIMULADA`), nomeando o canal. É o plano 0368 §9:
   "comunicação real pelos caminhos anunciados; fixtures da UI não substituem
-  integração externa". O gerador (`setup_evidence.py`) e o emissor
+  integração externa". Os canais prometidos são Telegram, WhatsApp e o chat do
+  app (`app`), como no épico #2083. O gerador (`setup_evidence.py`) e o emissor
   (`setup_evidence_report.py --execucao real|simulado`) aplicam a mesma regra
   antes de gravar.
 - **Modalidade declara a natureza e Cloud exige execução real**: a evidência de

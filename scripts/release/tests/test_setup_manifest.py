@@ -123,7 +123,7 @@ class Base(unittest.TestCase):
             "tipo": "canais",
             "commit": commit,
             "status": status,
-            "cobertura": ["telegram", "whatsapp"],
+            "cobertura": ["telegram", "whatsapp", "app"],
             "execucao": "real",
         })
         out.append({
@@ -142,7 +142,7 @@ class Base(unittest.TestCase):
             # (ex.: so `pt-BR`) nao prova o escopo prometido.
             "idiomas": ["pt", "en", "es", "fr"],
             "modalidades": ["local", "online", "cloud"],
-            "canais": ["telegram", "whatsapp"],
+            "canais": ["telegram", "whatsapp", "app"],
             "retomada": ["reinicio", "reboot", "cancelamento", "recuperacao"],
         }
 

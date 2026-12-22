@@ -34,7 +34,7 @@ CONTRATO_PROMESSAS = {
     "descricao": "promessas de teste",
     "idiomas": ["pt", "en", "es", "fr"],
     "modalidades": ["local", "online", "cloud"],
-    "canais": ["telegram", "whatsapp"],
+    "canais": ["telegram", "whatsapp", "app"],
     "retomada": ["reinicio", "reboot", "cancelamento", "recuperacao"],
 }
 
@@ -239,7 +239,7 @@ class PromessaVersionadaTest(Base):
 
     def test_manifesto_com_item_a_mais_passa(self):
         extra = dict(manifesto_valido()["promessas"])
-        extra["canais"] = sorted(set(extra["canais"]) | {"app", "email"})
+        extra["canais"] = sorted(set(extra["canais"]) | {"email"})
         rel = self._rodar(
             manifesto_valido(promessas=extra, cobertura_canais=extra["canais"])
         )

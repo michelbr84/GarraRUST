@@ -71,7 +71,7 @@ class GeradorNoWorkflow(unittest.TestCase):
             "--commit",
             '--artefatos release-setup/artefatos',
             "--latest-json release/latest.json",
-            '--promessas "release-setup/promessas-v${VERSION}.json"',
+            '--promessas "release-setup/promessas-v0.6.0.json"',
             '--saida "release-setup/setup-${VERSION}.json"',
         ):
             self.assertIn(esperado, corpo, f"passo do gerador sem '{esperado}'")
@@ -79,28 +79,25 @@ class GeradorNoWorkflow(unittest.TestCase):
     def test_promessas_do_passo_resolvem_para_arquivo_real(self):
         """O `--promessas` do passo tem de resolver para o arquivo versionado.
 
-        O teste acima so confere o texto do argumento; aqui o `${VERSION}` e
-        substituido como no passo (o `v` do tag sai) e o arquivo apontado
-        precisa existir. Sem isso, um nome sem o `v` (ou com prefixo trocado)
-        passa no teste e falha no corte real com "promessas ilegiveis".
+        O teste acima so confere o texto do argumento; aqui o caminho e
+        resolvido para cada versao que passa pelo portao, como o passo faz
+        (`${VERSION}` sem o `v` da tag). O contrato e um so, o da v0.6.0, e o
+        portao le sempre ele: com o nome montado pela versao, a RC pedia
+        `promessas-v0.6.0-rc1.json`, que nao existe, e o corte morria antes do
+        portao.
         """
         corpo = _script(_passos_do_job_release()[_indices(GERADOR)[0]])
         achado = re.search(r'--promessas\s+"([^"]+)"', corpo)
         if achado is None:
             self.fail("passo do gerador sem --promessas")
-        argumento = achado.group(1)
-        self.assertIn(
-            "${VERSION}", argumento,
-            "o caminho de promessas precisa acompanhar a versao do run",
-        )
-        versao = "0.6.0"  # como no passo: ${VERSION_FULL#v} para a tag v0.6.0
-        caminho = Path(argumento.replace("${VERSION}", versao))
-        if not caminho.is_absolute():
-            caminho = REPO_ROOT / caminho
-        self.assertTrue(
-            caminho.is_file(),
-            f"o passo pede '{caminho.relative_to(REPO_ROOT)}', que nao existe",
-        )
+        for versao in ("0.6.0", "0.6.0-rc1", "0.6.1"):
+            with self.subTest(versao=versao):
+                caminho = REPO_ROOT / achado.group(1).replace("${VERSION}", versao)
+                self.assertEqual(
+                    caminho, PROMESSAS,
+                    "o gerador tem de ler o mesmo contrato que o portao compara",
+                )
+                self.assertTrue(caminho.is_file(), f"'{caminho.name}' nao existe")
 
     def test_gerador_so_roda_a_partir_da_0_6(self):
         # A serie 0.5.x mantem o proprio processo: nada de promessas exigidas
@@ -137,7 +134,9 @@ class PromessasVersionadas(unittest.TestCase):
         # reduziria o escopo exigido sem reprovar em lugar nenhum.
         dados = json.loads(PROMESSAS.read_text(encoding="utf-8"))
         self.assertLessEqual({"local", "online", "cloud"}, set(dados["modalidades"]))
-        self.assertLessEqual({"telegram", "whatsapp"}, set(dados["canais"]))
+        # O epico #2083 e o plano 0368 §3 prometem Telegram, WhatsApp E chat do
+        # app; fora do contrato, o portao nunca cobraria a evidencia do `app`.
+        self.assertLessEqual({"telegram", "whatsapp", "app"}, set(dados["canais"]))
 
     def test_promessas_passam_na_validacao_do_gerador(self):
         import sys
