@@ -21,8 +21,8 @@ confere os nomes de job/artefato citados aqui contra os workflows reais.
 | Linux (glibc) | aarch64 | `garraia-linux-aarch64`, `.deb`, `.rpm` | publicado (best-effort) | `build-linux-arm64`; `package-linux` empacota `aarch64` só se o binário saiu |
 | Windows | x86_64 | `garraia-windows-x86_64.exe`, instalador NSIS/MSI | publicado | `build-windows-x86_64`, `build-windows-installer` |
 | Windows | aarch64 | `garraia-windows-aarch64.exe` | publicado (best-effort) | `build-windows-aarch64` |
-| macOS | aarch64 (Apple Silicon) | `garraia-macos-aarch64` | publicado | `build-macos-aarch64` |
-| macOS | x86_64 (Intel) | `garraia-macos-x86_64` | publicado | job de `release.yml` (`macos-13` aposentado; binário cross-compilado em runner atual) |
+| macOS | aarch64 (Apple Silicon) | `garraia-macos-aarch64` | publicado | `release.yml` job `build-macos-arm64` (artefato `garraia-macos-aarch64`) |
+| macOS | x86_64 (Intel) | `garraia-macos-x86_64` | publicado | `release.yml` job `build-macos-x86_64` (cross-compilado em runner atual; `macos-13` aposentado) |
 | Android (Termux) | aarch64 | `garraia-android-aarch64` | publicado | `build-android` (bionic, API 21+) |
 
 ## Desktop (`garraia-desktop` + sidecar `garraia`)
@@ -32,7 +32,7 @@ confere os nomes de job/artefato citados aqui contra os workflows reais.
 | Windows | x86_64 | `.msi` (WiX, `pt-BR`) + `.exe` NSIS | publicado, instalação/upgrade testados | `desktop.yml` `Build MSI + NSIS (windows-latest)`; `Update/Uninstall Windows (MSI v0.4.9 -> 0.4.10)` |
 | Linux | x86_64 | `.deb` + `.AppImage` | publicado, smoke real | `Build Linux .deb + .rpm + AppImage (ubuntu-22.04)`; `Smoke Linux`, `Smoke real do AppImage do desktop` |
 | Linux | x86_64 | `.rpm` | **instalado via `dnf` em Fedora 41 limpo (container); execução gráfica em máquina rpm real pendente (S11/#2094)** | `Build Linux .deb + .rpm + AppImage (ubuntu-22.04)` gera o `.rpm` e confere o conteúdo (`rpm -qlp`); `Smoke Linux` extrai o payload (`scripts/ci/extract-rpm-payload.sh`) e roda `garraia whatsapp self-test` a partir da árvore extraída; instalação real: `.rpm` do head `ed8570b9` em `fedora:41` limpo, `dnf install` rc 0 com o `Requires` (`libgtk-3`, `libwebkit2gtk-4.1`, `libayatana-appindicator3`) resolvido, 1889 arquivos, `ldd /usr/bin/garraia-desktop` sem `not found` e `whatsapp self-test` ok; falta abrir a janela numa máquina rpm real |
-| macOS | aarch64 (Apple Silicon) | `garraia-desktop-macos-aarch64.dmg` | publicado, smoke real (a `v0.5.4` subiu o nome cru do bundler `garraia-desktop_0.5.4_aarch64.dmg`; nome estável a partir do próximo corte) | `Build macOS .dmg (macos-latest)`; `Smoke macOS` |
+| macOS | aarch64 (Apple Silicon) | `garraia-desktop-macos-aarch64.dmg` | publicado, smoke real (a `v0.5.4` subiu o nome cru do bundler `garraia-desktop_0.5.4_aarch64.dmg`; nome estável a partir do próximo corte) | `build-macos-bundles` (`Build macOS .dmg (macos-latest)`); `smoke-macos` |
 | macOS | x86_64 (Intel) | `garraia-desktop-macos-x86_64.dmg` | smoke real no CI; instalação/upgrade em máquina Intel física pendente (S12/#2095) | `Build macOS Intel .dmg (macos-15-intel)` (`build-macos-intel-bundles`) gera `garraia-desktop-macos-x86_64.dmg` (82.398.943 bytes no head `316b0edd`), `Smoke macOS Intel` (`smoke-macos-intel`) monta o DMG em runner Intel, copia o `.app` para caminho **com espaço**, exige sidecar + `node` privado + `bridge-whatsapp/node_modules` e roda `whatsapp self-test --json` sem Node global (self_test=ok, node_origin=privado, node v24.22.1) |
 | Windows | aarch64 | `.msi`/NSIS | **fora da promessa** | issue #2084: só entra quando houver artefato e teste próprio |
 | Linux | aarch64 | `.deb`/`.AppImage`/`.rpm` | **fora da promessa** | idem |
@@ -93,6 +93,32 @@ então esta seção declara a regra e o comando, não uma tela verificada (S11/#
   margem para variação de runner, não para falha de código.
 - **ARM64 desktop** (Windows e Linux): anunciado nos binários CLI, **não** no Desktop. A promessa do Setup
   segue o artefato, nunca a arquitetura do binário de CLI.
+
+## Evidência de CI que substitui o teste físico em macOS
+
+O dono decidiu em 22/12/2026 **não executar teste em Mac físico**. Para a v0.6.0 a promessa
+macOS se apoia nestes jobs, e só neles (S12/#2095):
+
+- `build-macos-bundles` (`macos-latest`, arm64) produz `garraia-desktop-macos-aarch64.dmg`;
+  `build-macos-intel-bundles` (`macos-15-intel`) produz `garraia-desktop-macos-x86_64.dmg`.
+- `smoke-macos` e `smoke-macos-intel` montam o DMG (`hdiutil attach`), copiam o `.app` para caminho
+  com espaço, exigem sidecar, `node` privado, `bridge-whatsapp/node_modules` e
+  `THIRD_PARTY_NOTICES.txt`, e rodam `whatsapp self-test --json` com `PATH` sem Node global,
+  reprovando se `self_test != "ok"`, `node_origin != "privado"` ou faltar `baileys`/`pino`/`sharp`.
+- Os dois smokes rodam em runner macOS real (não emulador), nas duas arquiteturas, no mesmo SHA
+  dos artefatos que conferem.
+
+O que esse conjunto **não** prova, e por isso não conta como cumprido:
+
+- primeira abertura pelo Gatekeeper e o diálogo de app baixado — os workflows não têm assinatura
+  Developer ID nem notarização hoje; sem elas o aceite macOS de S12/#2095 segue aberto e a
+  credencial Apple é ação do dono;
+- as etapas S03–S09 do assistente (idioma, provedores, canais, conversa ponta a ponta) numa
+  máquina macOS;
+- atualização in-place de uma versão anterior suportada, reboot e desinstalação em máquina real.
+
+O risco residual dessa substituição entra, por SHA, no aceite do GO da tag — não nesta matriz e
+não antecipa a aprovação do environment `release`.
 
 ## O que esta matriz não afirma
 
