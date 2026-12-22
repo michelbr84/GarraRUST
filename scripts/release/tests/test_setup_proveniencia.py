@@ -142,6 +142,17 @@ class TestClassificacao(unittest.TestCase):
             entrada = dados["Garra_0.6.0_x64-setup.exe"]
             self.assertTrue(entrada["verificada"], entrada)
 
+    def test_gh_json_nao_pode_sobrepor_a_verificacao_real(self):
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit) as ctx,
+        ):
+            setup_proveniencia.main([
+                "--artefatos", ".", "--saida", "x.json", "--repo", "dono/repo",
+                "--gh", "--gh-json", "a.exe=[]",
+            ])
+        self.assertEqual(ctx.exception.code, 2)
+
     def test_cli_sem_saida_do_gh_marca_nao_verificada(self):
         with tempfile.TemporaryDirectory() as td:
             raiz = Path(td)
@@ -194,7 +205,9 @@ class TestLigacaoNoWorkflow(unittest.TestCase):
     def test_prova_roda_gh_attestation_verify(self):
         bloco = self.corpo.split("scripts/release/setup_proveniencia.py", 1)[1]
         trecho = bloco.split("- name:", 1)[0]
-        self.assertIn("--gh", trecho)
+        self.assertRegex(trecho, r"--gh(\s|$)")
+        # `--gh-json` aceita JSON sem verificar assinatura: so para ensaio.
+        self.assertNotIn("--gh-json", self.corpo)
         self.assertIn("--repo", trecho)
 
     def test_prova_tem_credencial_para_o_gh(self):

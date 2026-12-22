@@ -210,11 +210,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--artefatos", required=True)
     ap.add_argument("--saida", required=True)
     ap.add_argument("--repo", required=True)
-    ap.add_argument("--gh", action="store_true",
-                    help="roda `gh attestation verify` para cada arquivo")
-    ap.add_argument("--gh-json", action="append", default=[],
-                    metavar="NOME=JSON|@ARQUIVO",
-                    help="saida do gh para ensaio offline (repetivel)")
+    # Mutuamente exclusivos: `--gh-json` nao verifica assinatura nenhuma, entao
+    # nunca pode sobrepor a conferencia real num run que pediu `--gh`.
+    fonte = ap.add_mutually_exclusive_group()
+    fonte.add_argument("--gh", action="store_true",
+                       help="roda `gh attestation verify` para cada arquivo")
+    fonte.add_argument("--gh-json", action="append", default=[],
+                       metavar="NOME=JSON|@ARQUIVO",
+                       help="saida do gh para ensaio offline (repetivel)")
     args = ap.parse_args(argv)
 
     diretorio = Path(args.artefatos)
