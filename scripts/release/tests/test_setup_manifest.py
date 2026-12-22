@@ -333,6 +333,28 @@ class TestConstrucao(Base):
             self.gerar(latest=latest)
         self.assertIn("windows-x86_64", str(ctx.exception))
 
+    def test_alvo_fora_da_matriz_reprova(self):
+        """`latest.json` com alvo a mais nao sustenta o manifesto.
+
+        O gerador copiava `sorted(plataformas)` direto para
+        `atualizador.entradas`: um alvo que a matriz nao promete (ex.:
+        `linux-aarch64`, sem pacote nem evidencia) entrava no manifesto e o
+        portao aceitava, porque conferia so a direcao matriz -> manifesto.
+        """
+        latest = self.latest()
+        latest["platforms"]["linux-aarch64"] = {
+            "signature": "x",
+            "url": "https://example/linux-aarch64",
+        }
+        with self.assertRaises(setup_manifest.ErroManifesto) as ctx:
+            self.gerar(latest=latest)
+        self.assertIn("linux-aarch64", str(ctx.exception))
+
+    def test_matriz_ausente_reprova_em_vez_de_aceitar_alvo(self):
+        """Sem matriz versionada nao ha escopo: recusar, nunca adivinhar."""
+        with self.assertRaises(setup_manifest.ErroManifesto):
+            self.gerar(matriz_path=self.root / "matriz-inexistente.json")
+
     def test_commit_invalido_reprova(self):
         for ruim in ("", "a" * 39, "A" * 40, "a" * 41):
             with self.assertRaises(setup_manifest.ErroManifesto):

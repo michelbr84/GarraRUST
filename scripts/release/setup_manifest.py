@@ -42,6 +42,11 @@ CONTRATO = "garra-setup/v0.6.0"
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 PROMESSAS_OBRIGATORIAS = ("idiomas", "modalidades", "canais")
 
+# Matriz versionada do contrato: define quais alvos o updater pode anunciar.
+# O gerador LE o arquivo do candidato, nunca uma constante que possa divergir.
+RAIZ_REPO = Path(__file__).resolve().parents[2]
+MATRIZ_PADRAO = RAIZ_REPO / "release-setup" / "matriz-v0.6.0.json"
+
 
 class ErroManifesto(Exception):
     """Entrada nao sustenta o manifesto; nada e escrito."""
@@ -113,6 +118,24 @@ def _sha256(path: Path) -> str:
         for bloco in iter(lambda: fh.read(1 << 20), b""):
             h.update(bloco)
     return h.hexdigest()
+
+
+def _alvos_permitidos(matriz_path: Path | str | None) -> tuple[str, ...]:
+    """Alvos do updater que a matriz versionada do contrato promete.
+
+    Sem matriz legivel nao ha escopo: recusar em vez de aceitar qualquer alvo
+    que o `latest.json` traga.
+    """
+    caminho = Path(MATRIZ_PADRAO if matriz_path is None else matriz_path)
+    try:
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ErroManifesto(f"matriz '{caminho.name}' ilegivel: {exc}") from exc
+    atualizador = dados.get("atualizador") if isinstance(dados, dict) else None
+    entradas = atualizador.get("entradas") if isinstance(atualizador, dict) else None
+    if not isinstance(entradas, list) or not entradas:
+        raise ErroManifesto(f"matriz '{caminho.name}' sem entradas do atualizador")
+    return tuple(str(e) for e in entradas)
 
 
 def _validar_entradas_updater(plataformas: dict) -> None:
@@ -216,6 +239,7 @@ def construir(
     promessas: dict,
     latest: dict,
     canal: str = "stable",
+    matriz_path: Path | str | None = None,
 ) -> dict:
     """Mede os artefatos e devolve o manifesto; nao escreve nada."""
     versao = str(versao).lstrip("vV")
@@ -235,6 +259,15 @@ def construir(
     if not isinstance(plataformas, dict) or not plataformas:
         raise ErroManifesto("latest.json sem 'platforms': updater nao cobre alvo algum")
     _validar_entradas_updater(plataformas)
+    permitidos = set(_alvos_permitidos(matriz_path))
+    extras = sorted(set(plataformas) - permitidos)
+    if extras:
+        raise ErroManifesto(
+            "latest.json anuncia alvo fora da matriz do contrato: "
+            + ", ".join(extras)
+            + "; a matriz promete "
+            + ", ".join(sorted(permitidos))
+        )
 
     dir_path = Path(diretorio)
     if not dir_path.is_dir():
@@ -321,6 +354,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--promessas", required=True)
     ap.add_argument("--latest-json", required=True)
     ap.add_argument("--canal", default="stable", choices=("stable", "rc"))
+    ap.add_argument(
+        "--matriz",
+        default=None,
+        help="matriz versionada do contrato (default: release-setup/matriz-v0.6.0.json)",
+    )
     ap.add_argument("--saida", required=True)
     args = ap.parse_args(argv)
 
@@ -339,6 +377,7 @@ def main(argv: list[str] | None = None) -> int:
             promessas=_ler_json(args.promessas, "promessas"),
             latest=_ler_json(args.latest_json, "latest.json"),
             canal=args.canal,
+            matriz_path=args.matriz,
         )
     except ErroManifesto as exc:
         print(f"manifesto RECUSADO: {exc}", file=sys.stderr)

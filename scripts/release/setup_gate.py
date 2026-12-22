@@ -238,6 +238,14 @@ def _validar_latest_candidato(
     plataformas = latest.get("platforms")
     if not isinstance(plataformas, dict):
         plataformas = {}
+    # Alvo a MAIS no `latest.json` e promessa quebrada: nao ha pacote,
+    # assinatura nem evidencia para ele, mas o updater ofereceria update.
+    extras = sorted(set(plataformas) - set(alvos))
+    if extras:
+        rel.adicionar(
+            "UPDATER_ALVO_DESCONHECIDO",
+            "latest.json anuncia alvo fora da matriz: " + ", ".join(extras),
+        )
     for alvo in alvos:
         entrada = plataformas.get(alvo)
         if not isinstance(entrada, dict):

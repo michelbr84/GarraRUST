@@ -302,6 +302,27 @@ class PortaoSetupTest(unittest.TestCase):
         rel = avaliar(m, latest_candidato=self._latest(plataformas, versao="0.5.4"))
         self.assertEqual(codigos(rel), {"UPDATER_METADADOS_INVALIDOS"})
 
+    def test_latest_json_com_alvo_fora_da_matriz_bloqueia(self):
+        """Alvo EXTRA no `latest.json` tambem e promessa quebrada.
+
+        O portao conferia so a direcao matriz -> manifesto/`latest.json`. Um
+        alvo a mais no `latest.json` (ex.: `linux-aarch64`) nao tem pacote,
+        assinatura nem evidencia, mas o updater passaria a oferecer update
+        para essa plataforma — e o portao ficava verde.
+        """
+        m = manifesto_valido()
+        plataformas = self._plataformas(m["atualizador"]["entradas"])
+        plataformas["linux-aarch64"] = {
+            "signature": "x",
+            "url": "https://example/linux-aarch64",
+        }
+        rel = avaliar(m, latest_candidato=self._latest(plataformas))
+        self.assertIn("UPDATER_ALVO_DESCONHECIDO", codigos(rel))
+        detalhes = " ".join(
+            f.detalhe for f in rel.falhas if f.codigo == "UPDATER_ALVO_DESCONHECIDO"
+        )
+        self.assertIn("linux-aarch64", detalhes)
+
     def test_cli_reprova_latest_do_candidato_ilegivel(self):
         with tempfile.TemporaryDirectory() as td:
             latest = Path(td) / "latest.json"
