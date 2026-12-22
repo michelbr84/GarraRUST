@@ -435,8 +435,44 @@ fn fabrica_com_backend_trancado_devolve_bloqueado() {
 // ---------------------------------------------------------------------------
 
 use crate::cofre_servico::credenciais_windows::{
-    BLOB_MAXIMO, atributos_do_nome, blob_de, nome_alvo, valor_do_blob,
+    BLOB_MAXIMO, atributos_do_nome, blob_de, itens_de, nome_alvo, valor_do_blob,
 };
+
+#[test]
+fn busca_sem_item_no_credential_manager_nao_e_cofre_ausente() {
+    // `CredEnumerateW` devolve `ERROR_NOT_FOUND` quando NENHUMA credencial casa
+    // com o filtro -- o estado de toda instalacao nova. A busca tem de traduzir
+    // isso para conjunto vazio: propagar `Ausente` fazia a primeira gravacao de
+    // qualquer conta falhar como "cofre indisponivel" (reprovou em
+    // `windows-latest`, 2026-12-21).
+    let vazio = itens_de(
+        Err(Falha::Ausente),
+        &atr(&[("garra-campo", "provedor_api")]),
+    )
+    .expect("Ausente na busca = conjunto vazio, nao cofre ausente");
+    assert!(vazio.is_empty());
+
+    // Recusa de verdade continua recusa: nao se inventa vazio para mascarar.
+    assert_eq!(
+        itens_de(
+            Err(Falha::Recusado),
+            &atr(&[("garra-campo", "provedor_api")])
+        )
+        .unwrap_err(),
+        Falha::Recusado
+    );
+
+    // Lista real passa pelo filtro: so o que casa os atributos vira item.
+    let nomes = vec![
+        nome_alvo(&atr(&[
+            ("garra-campo", "provedor_api"),
+            ("garra-conta", "teste"),
+        ])),
+        nome_alvo(&atr(&[("garra-campo", "bot"), ("garra-conta", "outro")])),
+    ];
+    let itens = itens_de(Ok(nomes), &atr(&[("garra-campo", "provedor_api")])).unwrap();
+    assert_eq!(itens.len(), 1, "so a credencial do campo pedido");
+}
 
 fn atr(pares: &[(&str, &str)]) -> Vec<(String, String)> {
     pares
