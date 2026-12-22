@@ -42,6 +42,10 @@ VERSAO_MINIMA = (0, 6, 0)
 # provado: o que vale e o contrato que acompanha o candidato.
 RAIZ_REPO = Path(__file__).resolve().parents[2]
 MATRIZ_PADRAO = RAIZ_REPO / "release-setup" / "matriz-v0.6.0.json"
+# Promessa de escopo que o manifesto REPETE. Sem compara-la com o arquivo
+# versionado, encurtar a lista no manifesto (ou omiti-la) reduz o escopo no ar
+# sem decisao registrada do dono.
+PROMESSAS_PADRAO = RAIZ_REPO / "release-setup" / "promessas-v0.6.0.json"
 
 # Sentinela: "nao informado" usa a matriz do repo; `None` explicito reprova.
 _AUTO = object()
@@ -269,6 +273,108 @@ def _evidencias_de(evidencias: list[dict], tipo: str, plataforma: str | None) ->
     ]
 
 
+def carregar_promessas_contrato(
+    caminho: Path | str | None,
+) -> tuple[dict | None, Relatorio | None]:
+    """Le a promessa versionada do contrato (`release-setup/promessas-v0.6.0.json`).
+
+    Devolve `(promessas, None)` ou `(None, relatorio)` com o motivo. Arquivo
+    ausente, ilegivel, de outro contrato ou com lista vazia nao libera 0.6.0:
+    promessa vazia desligaria a checagem de cobertura que dela depende.
+    """
+    if caminho is None:
+        rel = Relatorio()
+        rel.adicionar(
+            "PROMESSAS_CONTRATO_AUSENTE",
+            f"contrato {CONTRATO} exige promessa versionada",
+        )
+        return None, rel
+    p = Path(caminho)
+    if not p.is_file():
+        rel = Relatorio()
+        rel.adicionar(
+            "PROMESSAS_CONTRATO_AUSENTE", f"promessas '{p.name}' nao encontradas"
+        )
+        return None, rel
+    try:
+        dados = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        rel = Relatorio()
+        rel.adicionar("PROMESSAS_CONTRATO_INVALIDA", f"'{p.name}' nao e JSON legivel")
+        return None, rel
+    if not isinstance(dados, dict):
+        rel = Relatorio()
+        rel.adicionar("PROMESSAS_CONTRATO_INVALIDA", f"'{p.name}' nao e um objeto JSON")
+        return None, rel
+    if dados.get("contrato") != CONTRATO:
+        rel = Relatorio()
+        rel.adicionar(
+            "PROMESSAS_CONTRATO_INVALIDA",
+            f"contrato '{dados.get('contrato')}' nao e o do portao '{CONTRATO}'",
+        )
+        return None, rel
+    motivo = _validar_schema_promessas(dados)
+    if motivo:
+        rel = Relatorio()
+        rel.adicionar("PROMESSAS_CONTRATO_INVALIDA", motivo)
+        return None, rel
+    return dados, None
+
+
+def _validar_schema_promessas(dados: dict) -> str | None:
+    """Listas obrigatorias, nao vazias e com itens nao vazios.
+
+    Ignorar chave ausente ou de tipo errado transformava contrato corrompido
+    em contrato sem promessa: o manifesto passava sem comparar o escopo.
+    """
+    for obrigatoria in EVIDENCIAS_COM_PROMESSA:
+        if obrigatoria not in dados:
+            return f"promessa obrigatoria '{obrigatoria}' ausente"
+    for chave, valor in dados.items():
+        if chave in ("contrato", "descricao"):
+            continue
+        if not isinstance(valor, list):
+            return f"promessa '{chave}' deve ser uma lista"
+        if not valor:
+            return f"promessa '{chave}' vazia desliga a cobertura correspondente"
+        if any(not isinstance(item, str) or not item.strip() for item in valor):
+            return f"promessa '{chave}' tem item vazio ou que nao e texto"
+    return None
+
+
+def _tipos_de_promessa(dados: dict) -> dict[str, list[str]]:
+    """Chaves de promessa (listas) do arquivo, sem os campos de cabecalho."""
+    tipos: dict[str, list[str]] = {}
+    for chave, valor in dados.items():
+        if chave in ("contrato", "descricao"):
+            continue
+        if isinstance(valor, list):
+            tipos[str(chave)] = [str(item) for item in valor]
+    return tipos
+
+
+def _conferir_promessa_do_manifesto(
+    rel: Relatorio, promessas_manifesto: object, contrato: dict
+) -> None:
+    """Manifesto que encurta (ou omite) a promessa versionada reprova.
+
+    O arquivo do contrato e o escopo prometido; o manifesto so pode repetir
+    (ou ampliar) a lista. Item ausente significa publicar 0.6.0 sem o que foi
+    prometido, e a evidencia de cobertura correspondente nem e exigida.
+    """
+    declaradas = promessas_manifesto if isinstance(promessas_manifesto, dict) else {}
+    for tipo, exigidos in _tipos_de_promessa(contrato).items():
+        informados = declaradas.get(tipo)
+        informados = {str(i) for i in informados} if isinstance(informados, list) else set()
+        faltando = [item for item in exigidos if item not in informados]
+        if faltando:
+            rel.adicionar(
+                "PROMESSA_REDUZIDA",
+                f"{tipo}: manifesto nao declara {', '.join(sorted(faltando))} "
+                f"(prometido em 'promessas-v0.6.0.json')",
+            )
+
+
 def _validar_latest_candidato(
     rel: Relatorio, latest: dict, versao: str, alvos: tuple[str, ...]
 ) -> None:
@@ -421,7 +527,14 @@ def avaliar(
         _validar_latest_candidato(rel, latest_candidato, versao, updater_alvos)
 
     evidencias = list(manifesto.get("evidencias") or [])
-    promessas = manifesto.get("promessas") or {}
+    promessas_brutas = manifesto.get("promessas") or {}
+    if not isinstance(promessas_brutas, dict):
+        rel.adicionar(
+            "PROMESSA_INVALIDA", "promessas do manifesto deve ser um objeto JSON"
+        )
+        promessas: dict = {}
+    else:
+        promessas = promessas_brutas
 
     exigidas: list[tuple[str, str | None]] = []
     for plataforma in ("windows", "linux", "macos"):
@@ -536,6 +649,7 @@ def portao(
     latest_estavel: str | None = None,
     latest_candidato: dict | None = None,
     matriz_path: Path | str | None | object = _AUTO,
+    promessas_path: Path | str | None | object = _AUTO,
 ) -> Relatorio:
     """Aplica o gate para `versao`; a serie 0.5.x mantem o proprio processo."""
     tupla = _tupla_versao(versao)
@@ -555,6 +669,18 @@ def portao(
     if erro_matriz is not None:
         return erro_matriz
     assert matriz is not None
+
+    # A promessa versionada e exigida junto da matriz: o manifesto que "passa"
+    # precisa declarar o mesmo escopo, nao um recorte dele.
+    caminho_promessas = (
+        PROMESSAS_PADRAO
+        if promessas_path is _AUTO
+        else cast("Path | str | None", promessas_path)
+    )
+    contrato_promessas, erro_promessas = carregar_promessas_contrato(caminho_promessas)
+    if erro_promessas is not None:
+        return erro_promessas
+    assert contrato_promessas is not None
 
     if manifesto_path is None:
         rel = Relatorio()
@@ -583,6 +709,9 @@ def portao(
         latest_candidato=latest_candidato,
         matriz=matriz,
     )
+    # Manifesto que encurta a promessa versionada nao prova o escopo prometido,
+    # mesmo que a cobertura do recorte que ele declarou esteja completa.
+    _conferir_promessa_do_manifesto(rel, manifesto.get("promessas"), contrato_promessas)
     # Manifesto valido de OUTRA versao nao prova nada sobre esta.
     if str(manifesto.get("versao", "")) != _normalizar_versao(versao):
         rel.adicionar(
@@ -611,6 +740,11 @@ def main(argv: list[str] | None = None) -> int:
         "--matriz",
         default=None,
         help="matriz versionada do contrato (default: release-setup/matriz-v0.6.0.json)",
+    )
+    ap.add_argument(
+        "--promessas",
+        default=None,
+        help="promessa versionada do contrato (default: release-setup/promessas-v0.6.0.json)",
     )
     ap.add_argument("--canal", default="stable", choices=("stable", "rc"))
     ap.add_argument("--artefatos", default=None, help="diretorio com os pacotes publicados")
@@ -667,6 +801,7 @@ def main(argv: list[str] | None = None) -> int:
         latest_estavel=latest_estavel,
         latest_candidato=latest_candidato,
         matriz_path=_AUTO if args.matriz is None else args.matriz,
+        promessas_path=_AUTO if args.promessas is None else args.promessas,
     )
     print(rel.render())
     return 0 if rel.ok else 1

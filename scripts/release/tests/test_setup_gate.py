@@ -84,7 +84,7 @@ def manifesto_valido():
         ("idiomas", ["en", "pt", "es", "fr"]),
         ("modalidades", ["local", "online", "cloud"]),
         ("canais", ["telegram", "whatsapp", "app"]),
-        ("retomada", ["cancelamento", "reinicio"]),
+        ("retomada", ["reinicio", "reboot", "cancelamento", "recuperacao"]),
     ):
         evidencia = {
             "id": f"{tipo}-geral",
@@ -113,7 +113,7 @@ def manifesto_valido():
             "idiomas": ["en", "pt", "es", "fr"],
             "modalidades": ["local", "online", "cloud"],
             "canais": ["telegram", "whatsapp", "app"],
-            "retomada": ["cancelamento", "reinicio"],
+            "retomada": ["reinicio", "reboot", "cancelamento", "recuperacao"],
         },
         "evidencias": evidencias,
     }
@@ -488,7 +488,9 @@ class PortaoSetupTest(unittest.TestCase):
         # v0.6.0 no plano §9; prometer um cenario sem evidencia dele nao pode
         # passar so porque o tipo "retomada" existe na lista de evidencias.
         m = manifesto_valido()
-        m["promessas"]["retomada"] = ["cancelamento", "reinicio", "reboot"]
+        next(e for e in m["evidencias"] if e["tipo"] == "retomada")["cobertura"] = [
+            "cancelamento", "reinicio", "recuperacao",
+        ]
         rel = avaliar(m)
         self.assertIn("PROMESSA_NAO_COBERTA", codigos(rel))
         self.assertIn("reboot", rel.render())

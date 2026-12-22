@@ -132,6 +132,13 @@ class PromessasVersionadas(unittest.TestCase):
         prometidos = {str(v).lower() for v in dados["idiomas"]}
         self.assertLessEqual({"pt", "en", "es", "fr"}, prometidos)
 
+    def test_modalidades_e_canais_do_plano_estao_prometidos(self):
+        # O portao compara o manifesto com ESTE arquivo: encurta-lo aqui
+        # reduziria o escopo exigido sem reprovar em lugar nenhum.
+        dados = json.loads(PROMESSAS.read_text(encoding="utf-8"))
+        self.assertLessEqual({"local", "online", "cloud"}, set(dados["modalidades"]))
+        self.assertLessEqual({"telegram", "whatsapp"}, set(dados["canais"]))
+
     def test_promessas_passam_na_validacao_do_gerador(self):
         import sys
         sys.path.insert(0, str(REPO_ROOT / "scripts" / "release"))
