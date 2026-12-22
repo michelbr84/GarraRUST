@@ -193,6 +193,24 @@ def _indice(artefatos: list[dict]) -> dict[tuple[str, str, str], dict]:
     return idx
 
 
+def _chaves_duplicadas(
+    artefatos: list[dict],
+) -> list[tuple[tuple[str, str, str], list[str]]]:
+    """Chaves `(plataforma, arquitetura, formato)` que aparecem mais de uma vez.
+
+    O indice guarda so a ultima entrada da chave: a encoberta sairia publicada
+    sem a conferencia de hash/assinatura e o usuario receberia dois pacotes
+    para o mesmo alvo. Devolve a chave e TODOS os nomes, para o relatorio
+    nomear os dois lados.
+    """
+    nomes: dict[tuple[str, str, str], list[str]] = {}
+    for a in artefatos:
+        chave = (str(a.get("plataforma", "")), str(a.get("arquitetura", "")),
+                 str(a.get("formato", "")))
+        nomes.setdefault(chave, []).append(str(a.get("nome", "")))
+    return [(chave, lista) for chave, lista in nomes.items() if len(lista) > 1]
+
+
 def _assinatura_ok(artefato: dict) -> str | None:
     """Devolve o motivo da reprovacao, ou None quando a assinatura vale."""
     assinatura = artefato.get("assinatura") or {}
@@ -205,6 +223,24 @@ def _assinatura_ok(artefato: dict) -> str | None:
             return "dmg sem notarizacao/stapling"
     if plataforma == "windows" and assinatura.get("tipo") not in ("authenticode",):
         return "executavel Windows sem Authenticode"
+    return None
+
+
+def _proveniencia_ok(artefato: dict) -> str | None:
+    """Devolve o motivo da reprovacao da proveniencia, ou None quando vale.
+
+    Assinatura responde "quem assinou"; o hash responde "que bytes". Faltava
+    "de qual build": `gh attestation verify` prova que o arquivo saiu do
+    workflow deste repositorio, e o digest atestado e o sha256 medido. Pacote
+    sem atestacao, com atestacao de outro digest ou nao verificada reprova.
+    """
+    prov = artefato.get("proveniencia")
+    if not isinstance(prov, dict):
+        return "sem proveniencia atestada"
+    if prov.get("verificada") is not True:
+        return "proveniencia nao verificada"
+    if str(prov.get("sujeito_sha256", "")) != str(artefato.get("sha256", "")):
+        return "digest atestado difere do sha256 do pacote"
     return None
 
 
@@ -322,6 +358,14 @@ def avaliar(
     idx = _indice(artefatos)
     hashes_atuais = {a.get("sha256", "") for a in artefatos}
 
+    # Chave repetida e ambiguidade de escopo: nao ha como saber qual pacote o
+    # usuario recebe, e o indice esconderia um deles sem conferencia.
+    for (plataforma, arquitetura, formato), nomes in _chaves_duplicadas(artefatos):
+        rel.adicionar(
+            "ARTEFATO_DUPLICADO",
+            f"{plataforma}/{arquitetura} {formato}: " + ", ".join(nomes),
+        )
+
     for (plataforma, arquitetura), formatos in formatos_obrigatorios.items():
         for formato in formatos:
             artefato = idx.get((plataforma, arquitetura, formato))
@@ -341,6 +385,16 @@ def avaliar(
             motivo = _assinatura_ok(artefato)
             if motivo:
                 rel.adicionar("ASSINATURA_NAO_VERIFICADA", f"{alvo}: {motivo}")
+            prov = artefato.get("proveniencia")
+            rotulo = f"{alvo} ({nome})"
+            if not isinstance(prov, dict):
+                rel.adicionar("PROVENIENCIA_AUSENTE", f"{rotulo}: sem atestacao do build")
+            else:
+                motivo_prov = _proveniencia_ok(artefato)
+                if motivo_prov:
+                    rel.adicionar(
+                        "PROVENIENCIA_NAO_VERIFICADA", f"{rotulo}: {motivo_prov}"
+                    )
 
     entradas = set((manifesto.get("atualizador") or {}).get("entradas") or [])
     for alvo_updater in updater_alvos:
@@ -373,6 +427,16 @@ def avaliar(
                 )
             if str(ev.get("commit", "")) != commit:
                 rel.adicionar("EVIDENCIA_SHA_DIVERGENTE", f"{alvo}: evidencia de outro commit")
+            # Evidencia de plataforma prova que *um pacote deste candidato* foi
+            # instalado/atualizado. Sem nenhum sha256 citado ela so declara o
+            # status: relatorio sem o pacote testado passaria como execucao.
+            if plataforma is not None:
+                citados = ev.get("artefatos_sha256")
+                if not isinstance(citados, list) or not citados:
+                    rel.adicionar(
+                        "EVIDENCIA_SEM_ARTEFATO",
+                        f"{alvo}: evidencia nao cita o pacote testado",
+                    )
             antigos = [h for h in ev.get("artefatos_sha256") or [] if h not in hashes_atuais]
             if antigos:
                 rel.adicionar(

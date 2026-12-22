@@ -19,6 +19,7 @@ Uso:
     python3 scripts/release/setup_manifest.py --versao 0.6.0 \
         --commit <sha40> --artefatos release \
         --assinaturas release/assinaturas.json \
+        --proveniencia release/proveniencia.json \
         --evidencias release/evidencias.json \
         --promessas release/promessas.json \
         --latest-json release/latest.json \
@@ -229,6 +230,40 @@ def _assinatura_de(
     return saida
 
 
+def _proveniencia_de(
+    nome: str, digest: str, proveniencia: dict[str, dict]
+) -> dict:
+    """Copia a prova de proveniencia medida para este pacote.
+
+    `verificada` so passa com True explicito da verificacao real
+    (`gh attestation verify`); arquivo sem entrada entra como nao verificada.
+    Digest atestado diferente do sha256 medido e atestacao de outro arquivo:
+    reprova aqui, e nao no portao, para o manifesto nunca carregar prova falsa.
+    """
+    entrada = proveniencia.get(nome)
+    if entrada is None:
+        return {
+            "verificada": False,
+            "sujeito_sha256": "",
+            "workflow": "",
+            "motivo": "sem verificacao de proveniencia para este arquivo",
+        }
+    if not isinstance(entrada, dict):
+        raise ErroManifesto(f"proveniencia de '{nome}' nao e um objeto JSON")
+    sujeito = str(entrada.get("sujeito_sha256", ""))
+    if entrada.get("verificada") is True and sujeito != digest:
+        raise ErroManifesto(
+            f"proveniencia de '{nome}': digest atestado '{sujeito}' difere do "
+            f"sha256 medido '{digest}'"
+        )
+    saida = dict(entrada)
+    saida["sujeito_sha256"] = sujeito
+    saida["verificada"] = entrada.get("verificada") is True
+    if not saida["verificada"] and not saida.get("motivo"):
+        saida["motivo"] = "proveniencia nao verificada"
+    return saida
+
+
 def construir(
     *,
     versao: str,
@@ -240,6 +275,7 @@ def construir(
     latest: dict,
     canal: str = "stable",
     matriz_path: Path | str | None = None,
+    proveniencia: dict[str, dict] | None = None,
 ) -> dict:
     """Mede os artefatos e devolve o manifesto; nao escreve nada."""
     versao = str(versao).lstrip("vV")
@@ -274,6 +310,7 @@ def construir(
         raise ErroManifesto(f"diretorio de artefatos '{dir_path.name}' nao existe")
 
     assinaturas = assinaturas or {}
+    proveniencia = proveniencia or {}
     arquivos = sorted(p for p in dir_path.iterdir() if p.is_file())
     if not arquivos:
         raise ErroManifesto("diretorio de artefatos vazio: nada medido")
@@ -281,12 +318,25 @@ def construir(
     desconhecidos = []
     hashes: dict[str, str] = {}
     artefatos: list[dict] = []
+    vistos: dict[tuple[str, str, str], str] = {}
     for p in arquivos:
         try:
             plataforma, arquitetura, formato = classificar(p.name)
         except ErroManifesto:
             desconhecidos.append(p.name)
             continue
+        chave = (plataforma, arquitetura, formato)
+        # Dois nomes no mesmo diretorio podem cair na MESMA chave (nome estavel
+        # do staging + nome versionado do bundler). Escrever as duas entradas
+        # deixaria o portao conferindo so a ultima; recusar nomeando ambos.
+        anterior = vistos.get(chave)
+        if anterior is not None:
+            raise ErroManifesto(
+                f"'{anterior}' e '{p.name}' caem na mesma chave "
+                f"{plataforma}/{arquitetura} {formato}; remova um dos pacotes "
+                "antes de gerar o manifesto"
+            )
+        vistos[chave] = p.name
         digest = _sha256(p)
         hashes[p.name] = digest
         artefatos.append({
@@ -296,6 +346,7 @@ def construir(
             "nome": p.name,
             "sha256": digest,
             "assinatura": _assinatura_de(p.name, assinaturas),
+            "proveniencia": _proveniencia_de(p.name, digest, proveniencia),
         })
     if desconhecidos:
         raise ErroManifesto(
@@ -307,6 +358,13 @@ def construir(
     if orfas:
         raise ErroManifesto(
             "assinatura declarada para arquivo inexistente: " + ", ".join(orfas)
+        )
+
+    orfas_prov = sorted(set(proveniencia) - set(hashes))
+    if orfas_prov:
+        raise ErroManifesto(
+            "proveniencia declarada para arquivo inexistente: "
+            + ", ".join(orfas_prov)
         )
 
     return {
@@ -350,6 +408,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--commit", required=True)
     ap.add_argument("--artefatos", required=True)
     ap.add_argument("--assinaturas", default=None)
+    ap.add_argument("--proveniencia", default=None)
     ap.add_argument("--evidencias", required=True)
     ap.add_argument("--promessas", required=True)
     ap.add_argument("--latest-json", required=True)
@@ -373,6 +432,11 @@ def main(argv: list[str] | None = None) -> int:
             commit=args.commit,
             diretorio=args.artefatos,
             assinaturas=assinaturas,
+            proveniencia=(
+                _ler_json(args.proveniencia, "proveniencia")
+                if args.proveniencia
+                else {}
+            ),
             evidencias=_ler_json(args.evidencias, "evidencias"),
             promessas=_ler_json(args.promessas, "promessas"),
             latest=_ler_json(args.latest_json, "latest.json"),

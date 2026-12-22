@@ -43,6 +43,14 @@ def _artefato(plataforma, arquitetura, formato, nome, hash_="1" * 64):
         "nome": nome,
         "sha256": hash_,
         "assinatura": assinatura,
+        # Proveniencia: o digest atestado pelo workflow tem de ser o hash medido
+        # do proprio pacote (S13/#2096). O gerador copia `verificada` do
+        # `gh attestation verify`; o portao exige os dois juntos.
+        "proveniencia": {
+            "verificada": True,
+            "sujeito_sha256": hash_,
+            "workflow": ".github/workflows/release.yml",
+        },
     }
 
 
@@ -156,6 +164,28 @@ class PortaoSetupTest(unittest.TestCase):
         rel = avaliar(m)
         self.assertIn("ASSINATURA_NAO_VERIFICADA", codigos(rel))
 
+    def test_proveniencia_ausente_bloqueia_nomeando_o_pacote(self):
+        m = manifesto_valido()
+        del m["artefatos"][0]["proveniencia"]
+        rel = avaliar(m)
+        self.assertIn("PROVENIENCIA_AUSENTE", codigos(rel))
+        self.assertIn("Garra_0.6.0_x64-setup.exe", rel.render())
+
+    def test_proveniencia_de_outro_digest_bloqueia(self):
+        # Atestacao de OUTRO arquivo (digest diferente do sha256 medido): o
+        # pacote nao pode se apresentar como proveniente deste build.
+        m = manifesto_valido()
+        m["artefatos"][2]["proveniencia"]["sujeito_sha256"] = "0" * 64
+        rel = avaliar(m)
+        self.assertIn("PROVENIENCIA_NAO_VERIFICADA", codigos(rel))
+        self.assertIn("Garra_0.6.0_amd64.AppImage", rel.render())
+
+    def test_proveniencia_nao_verificada_bloqueia(self):
+        m = manifesto_valido()
+        m["artefatos"][5]["proveniencia"]["verificada"] = False
+        rel = avaliar(m)
+        self.assertIn("PROVENIENCIA_NAO_VERIFICADA", codigos(rel))
+
     def test_dmg_sem_notarizacao_bloqueia(self):
         m = manifesto_valido()
         for a in m["artefatos"]:
@@ -181,6 +211,20 @@ class PortaoSetupTest(unittest.TestCase):
         m["evidencias"][1]["status"] = "skipped"
         rel = avaliar(m)
         self.assertIn("EVIDENCIA_NAO_EXECUTADA", codigos(rel))
+
+    def test_evidencia_de_plataforma_sem_pacote_nao_prova(self):
+        m = manifesto_valido()
+        for ev in m["evidencias"]:
+            if ev.get("plataforma"):
+                ev["artefatos_sha256"] = []
+        rel = avaliar(m)
+        self.assertIn("EVIDENCIA_SEM_ARTEFATO", codigos(rel))
+
+    def test_evidencia_de_plataforma_sem_pacote_nomeia_o_alvo(self):
+        m = manifesto_valido()
+        m["evidencias"][0]["artefatos_sha256"] = []
+        rel = avaliar(m)
+        self.assertIn("instalacao-limpa (windows)", rel.render())
 
     def test_evidencia_apos_troca_de_artefato_nao_vale(self):
         m = manifesto_valido()
@@ -350,6 +394,7 @@ class PortaoSetupTest(unittest.TestCase):
                 conteudo = ("bytes de " + a["nome"]).encode()
                 (art / a["nome"]).write_bytes(conteudo)
                 a["sha256"] = _hashlib.sha256(conteudo).hexdigest()
+                a["proveniencia"]["sujeito_sha256"] = a["sha256"]
                 hashes[a["nome"]] = a["sha256"]
             for ev in m["evidencias"]:
                 ev["artefatos_sha256"] = sorted(
@@ -538,6 +583,35 @@ class PortaoSetupTest(unittest.TestCase):
             for formato in formatos:
                 self.assertIn((plataforma, arquitetura, formato), exigidos)
         self.assertTrue(set(setup_gate.UPDATER_ALVOS).issubset(set(matriz["atualizador"]["entradas"])))
+
+    def test_chave_de_artefato_duplicada_bloqueia(self):
+        # Duas entradas para a MESMA (plataforma, arquitetura, formato): o
+        # indice guarda so a ultima e a encoberta sairia publicada sem
+        # conferencia de hash/assinatura. Publicar dois .deb do mesmo alvo e
+        # ambiguo para o usuario: o portao tem de nomear os dois.
+        manifesto = manifesto_valido()
+        duplicada = _artefato(
+            "linux", "x86_64", "deb", "garraia-desktop-linux-x86_64.deb", "8" * 64
+        )
+        duplicada["assinatura"] = {"tipo": "sha256", "verificada": False}
+        manifesto["artefatos"].append(duplicada)
+        rel = avaliar(manifesto)
+        self.assertIn("ARTEFATO_DUPLICADO", codigos(rel))
+        detalhes = [f.detalhe for f in rel.falhas if f.codigo == "ARTEFATO_DUPLICADO"]
+        self.assertEqual(len(detalhes), 1, detalhes)
+        self.assertIn("linux/x86_64 deb", detalhes[0])
+        self.assertIn("garra_0.6.0_amd64.deb", detalhes[0])
+        self.assertIn("garraia-desktop-linux-x86_64.deb", detalhes[0])
+
+    def test_chave_duplicada_com_assinatura_valida_tambem_bloqueia(self):
+        # Assinatura verificada nos dois lados nao torna a duplicata legitima:
+        # o usuario ainda receberia dois pacotes para o mesmo alvo.
+        manifesto = manifesto_valido()
+        manifesto["artefatos"].append(
+            _artefato("linux", "x86_64", "deb", "garraia-desktop-linux-x86_64.deb", "9" * 64)
+        )
+        rel = avaliar(manifesto)
+        self.assertIn("ARTEFATO_DUPLICADO", codigos(rel))
 
 
 if __name__ == "__main__":
