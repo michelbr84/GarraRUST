@@ -56,7 +56,7 @@ COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 STATUS_EXECUTADO = {"success"}
 # Tipos gerais que declaram promessa em `promessas-v<versao>.json`; sem
 # `cobertura` eles nao provam nada e o portao reprova a promessa por cima.
-TIPOS_COM_COBERTURA = ("idiomas", "modalidades", "canais")
+TIPOS_COM_COBERTURA = ("idiomas", "modalidades", "canais", "retomada")
 
 
 class ErroEvidencia(Exception):

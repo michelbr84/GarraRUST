@@ -112,12 +112,20 @@ class GeradorNoWorkflow(unittest.TestCase):
 
 
 class PromessasVersionadas(unittest.TestCase):
-    def test_arquivo_existe_e_tem_as_tres_promessas(self):
+    def test_arquivo_existe_e_tem_as_quatro_promessas(self):
         self.assertTrue(PROMESSAS.is_file(), "falta release-setup/promessas-v0.6.0.json")
         dados = json.loads(PROMESSAS.read_text(encoding="utf-8"))
-        for chave in ("idiomas", "modalidades", "canais"):
+        for chave in ("idiomas", "modalidades", "canais", "retomada"):
             self.assertIsInstance(dados.get(chave), list, f"promessa '{chave}' ausente")
             self.assertTrue(dados.get(chave), f"promessa '{chave}' vazia desliga o portao")
+
+    def test_retomada_promete_os_cenarios_do_plano(self):
+        # Plano 0368 §9: restart/reboot, cancelamento/retomada, recuperacao.
+        dados = json.loads(PROMESSAS.read_text(encoding="utf-8"))
+        prometidos = {str(v) for v in dados["retomada"]}
+        self.assertLessEqual(
+            {"reinicio", "reboot", "cancelamento", "recuperacao"}, prometidos
+        )
 
     def test_idiomas_do_handoff_estao_prometidos(self):
         dados = json.loads(PROMESSAS.read_text(encoding="utf-8"))
@@ -133,7 +141,9 @@ class PromessasVersionadas(unittest.TestCase):
             sys.path.pop(0)
         dados = json.loads(PROMESSAS.read_text(encoding="utf-8"))
         validado = setup_manifest._validar_promessas(dados)
-        self.assertEqual(set(validado), {"idiomas", "modalidades", "canais"})
+        self.assertEqual(
+            set(validado), {"idiomas", "modalidades", "canais", "retomada"}
+        )
 
 
 if __name__ == "__main__":

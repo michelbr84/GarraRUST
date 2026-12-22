@@ -60,6 +60,13 @@ UPDATER_ALVOS = ("windows-x86_64", "linux-x86_64", "darwin-aarch64", "darwin-x86
 EVIDENCIAS_POR_PLATAFORMA = ("instalacao-limpa", "atualizacao")
 EVIDENCIAS_GERAIS = ("idiomas", "modalidades", "canais", "retomada")
 
+# Evidencias gerais que declaram cobertura item a item em `promessas`. A
+# `retomada` entra aqui porque o plano (§9) promete restart/reboot,
+# cancelamento/retomada e recuperacao: existir uma evidencia do tipo sem
+# `cobertura` deixaria a promessa sem prova por cenario.
+EVIDENCIAS_COM_PROMESSA = ("idiomas", "modalidades", "canais", "retomada")
+
+
 # Status que provam execucao. Qualquer outro (skipped, cancelled, missing,
 # erro de API) nao vale como sucesso.
 STATUS_EXECUTADO = {"success"}
@@ -372,11 +379,18 @@ def avaliar(
                     f"{alvo}: evidencia cita {len(antigos)} artefato(s) que mudaram",
                 )
 
-    for tipo in ("idiomas", "modalidades", "canais"):
-        prometido = set(promessas.get(tipo) or [])
+    for tipo in EVIDENCIAS_COM_PROMESSA:
+        prometido = {str(item) for item in (promessas.get(tipo) or [])}
+        if not prometido:
+            rel.adicionar(
+                "PROMESSA_AUSENTE",
+                f"promessa '{tipo}' ausente ou vazia: omitir a promessa desliga a "
+                "checagem de cobertura correspondente",
+            )
+            continue
         coberto: set[str] = set()
         for ev in _evidencias_de(evidencias, tipo, None):
-            coberto.update(ev.get("cobertura") or [])
+            coberto.update(str(item) for item in (ev.get("cobertura") or []))
         faltando = prometido - coberto
         if faltando:
             rel.adicionar(

@@ -127,6 +127,7 @@ class Base(unittest.TestCase):
             "idiomas": ["pt-BR", "en", "es", "fr"],
             "modalidades": ["local", "online-nativo", "online-claude", "cloud"],
             "canais": ["telegram", "whatsapp"],
+            "retomada": ["instalacao-interrompida"],
         }
 
     def latest(self):
@@ -285,6 +286,15 @@ class TestConstrucao(Base):
     def test_promessa_nao_declarada_reprova(self):
         with self.assertRaises(setup_manifest.ErroManifesto):
             self.gerar(promessas={})
+
+    def test_promessa_de_retomada_omitida_reprova(self):
+        # O tipo "retomada" e evidencia exigida pela matriz; sem a lista de
+        # cenarios prometidos o portao nao tem como cobrar cobertura por cenario.
+        promessas = self.promessas()
+        promessas.pop("retomada")
+        with self.assertRaises(setup_manifest.ErroManifesto) as ctx:
+            self.gerar(promessas=promessas)
+        self.assertIn("retomada", str(ctx.exception))
 
     def test_updater_vem_do_latest_json_e_nao_da_constante(self):
         latest = self.latest()
