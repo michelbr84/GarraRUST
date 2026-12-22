@@ -252,10 +252,11 @@ class PortaoSetupTest(unittest.TestCase):
     def test_evidencia_de_plataforma_com_o_proprio_pacote_passa(self):
         m = manifesto_valido()
         ev = next(e for e in m["evidencias"] if e["id"] == "atualizacao-macos")
-        hash_macos = next(
+        # macOS promete os dois alvos (arm64 e Intel): a evidencia cita os dois DMGs.
+        hashes_macos = [
             a["sha256"] for a in m["artefatos"] if a["plataforma"] == "macos"
-        )
-        ev["artefatos_sha256"] = [hash_macos]
+        ]
+        ev["artefatos_sha256"] = hashes_macos
         rel = avaliar(m)
         self.assertNotIn("EVIDENCIA_PLATAFORMA_DIVERGENTE", codigos(rel))
         self.assertTrue(rel.ok, rel.render())
@@ -270,6 +271,35 @@ class PortaoSetupTest(unittest.TestCase):
         ev["artefatos_sha256"] = list(ev["artefatos_sha256"]) + [hash_windows]
         rel = avaliar(m)
         self.assertNotIn("EVIDENCIA_PLATAFORMA_DIVERGENTE", codigos(rel))
+        self.assertTrue(rel.ok, rel.render())
+
+    def test_evidencia_de_plataforma_nao_cobre_arquitetura_prometida(self):
+        """macOS promete Intel e Apple Silicon; uma evidencia de uma arquitetura nao prova a outra.
+
+        O portao exigia so *algum* pacote da plataforma. `instalacao-limpa
+        (macos)` citando apenas o `.dmg` arm64 passava e a instalacao no alvo
+        Intel ficava sem nenhuma prova, embora a matriz prometa os dois DMGs.
+        """
+        m = manifesto_valido()
+        hash_arm = next(
+            a["sha256"] for a in m["artefatos"]
+            if a["plataforma"] == "macos" and a["arquitetura"] == "aarch64"
+        )
+        ev = next(e for e in m["evidencias"] if e["id"] == "instalacao-limpa-macos")
+        ev["artefatos_sha256"] = [hash_arm]
+        rel = avaliar(m)
+        self.assertIn("EVIDENCIA_ARQUITETURA_AUSENTE", codigos(rel))
+        self.assertIn("instalacao-limpa (macos/x86_64)", rel.render())
+
+    def test_evidencia_de_plataforma_citando_as_duas_arquiteturas_passa(self):
+        m = manifesto_valido()
+        hashes_macos = [
+            a["sha256"] for a in m["artefatos"] if a["plataforma"] == "macos"
+        ]
+        ev = next(e for e in m["evidencias"] if e["id"] == "atualizacao-macos")
+        ev["artefatos_sha256"] = hashes_macos
+        rel = avaliar(m)
+        self.assertNotIn("EVIDENCIA_ARQUITETURA_AUSENTE", codigos(rel))
         self.assertTrue(rel.ok, rel.render())
 
     def test_evidencia_apos_troca_de_artefato_nao_vale(self):
