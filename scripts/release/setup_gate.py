@@ -437,6 +437,22 @@ def avaliar(
                         "EVIDENCIA_SEM_ARTEFATO",
                         f"{alvo}: evidencia nao cita o pacote testado",
                     )
+                else:
+                    # Citar QUALQUER hash nao prova ESTE alvo: uma evidencia de
+                    # instalacao no Windows que liste so pacotes Linux passava e
+                    # o alvo prometido ficava sem prova de execucao. Exige ao
+                    # menos um pacote da propria plataforma (citar outros junto
+                    # continua valido).
+                    do_alvo = {
+                        str(a.get("sha256", ""))
+                        for a in artefatos
+                        if a.get("plataforma") == plataforma
+                    }
+                    if not ({str(h) for h in citados} & do_alvo):
+                        rel.adicionar(
+                            "EVIDENCIA_PLATAFORMA_DIVERGENTE",
+                            f"{alvo}: evidencia nao cita pacote de '{plataforma}'",
+                        )
             antigos = [h for h in ev.get("artefatos_sha256") or [] if h not in hashes_atuais]
             if antigos:
                 rel.adicionar(
