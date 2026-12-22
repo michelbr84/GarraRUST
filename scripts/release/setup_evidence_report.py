@@ -24,7 +24,9 @@ Regras (falham ANTES de gravar, para nao deixar relatorio parcial):
   `..` nem symlink (o hash e medido depois, do arquivo, nunca do relatorio);
 * `--saida` termina em `.json` (o gerador so le esse sufixo) e nao sobrescreve
   relatorio existente sem `--forcar`: uma falha ja gravada nao some calada;
-* `idiomas`/`modalidades`/`canais` exigem `--cobertura` nao vazia;
+* `idiomas`/`modalidades`/`canais`/`retomada` exigem `--cobertura` nao vazia
+  (`retomada` nomeia os cenarios do plano §9: reinicio, reboot, cancelamento,
+  recuperacao; sem eles a evidencia nao cobre promessa nenhuma);
 * `--status` registra o resultado REAL (`success`, `failure`, `skipped`): o
   emissor grava a falha como falha e e o gerador/portao que reprova. Inventar
   sucesso aqui e a unica coisa que o script nao permite.

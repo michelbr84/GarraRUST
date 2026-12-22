@@ -249,6 +249,14 @@ class TestNegativos(Base):
             self.coletar(promessas={"idiomas": ["pt-BR", "de"]})
         self.assertIn("de", str(ctx.exception))
 
+    def test_cenario_de_retomada_prometido_fora_da_cobertura_reprova(self):
+        self.escrever_completo()
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar(
+                promessas={"retomada": ["instalacao-interrompida", "reboot"]}
+            )
+        self.assertIn("reboot", str(ctx.exception))
+
     def test_evidencia_duplicada_reprova(self):
         self.escrever_completo()
         relatorio = self.relatorio_plataforma("linux")

@@ -147,11 +147,18 @@ class EmissorTest(unittest.TestCase):
 
     def test_plataforma_vazia_e_evidencia_geral(self) -> None:
         r = self.emitir(
-            "--tipo", "retomada", "--plataforma", "", "--status", "success"
+            "--tipo", "retomada", "--plataforma", "", "--status", "success",
+            "--cobertura", "reinicio",
         )
         self.assertEqual(r.returncode, 0, r.stderr)
         dados = json.loads(self.saida.read_text(encoding="utf-8"))
         self.assertIsNone(dados["plataforma"])
+
+    def test_retomada_sem_cobertura_e_recusada(self) -> None:
+        # O tipo "retomada" promete cenarios (plano §9); evidencia sem a lista
+        # de cenarios nao prova promessa nenhuma e nao pode ser emitida.
+        r = self.emitir("--tipo", "retomada", "--status", "success")
+        self._recusa_sem_gravar(r, "sem cobertura")
 
     def test_diretorio_de_artefatos_ausente_e_ambiente(self) -> None:
         self.artefatos = self.base / "nao-existe"
@@ -342,7 +349,7 @@ class EmissorTest(unittest.TestCase):
             "idiomas": "en,pt,es,fr",
             "modalidades": "desktop,cli",
             "canais": "telegram,whatsapp",
-            "retomada": "",
+            "retomada": "reinicio,reboot,cancelamento,recuperacao",
         }.items():
             self.saida = brass / f"{tipo}.json"
             extra = ["--cobertura", valor] if valor else []

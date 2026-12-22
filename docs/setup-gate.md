@@ -139,8 +139,11 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   `latest.json` **estável** também é conferido: se ele já aponta para uma
   pré-release, o gate reprova em vez de deixar o updater dos usuários estáveis
   na RC.
-- **Promessa coberta**: idioma/modalidade/canal anunciado sem evidência de
-  cobertura reprova (`PROMESSA_NAO_COBERTA`).
+- **Promessa coberta**: idioma/modalidade/canal/cenário de retomada anunciado
+  sem evidência de cobertura reprova (`PROMESSA_NAO_COBERTA`), e promessa
+  omitida reprova (`PROMESSA_AUSENTE`): os cenários de `retomada` prometidos em
+  `release-setup/promessas-v0.6.0.json` (reinício, reboot, cancelamento,
+  recuperação — plano 0368 §9) são cobrados um a um.
 - **Versão legível e a mesma do manifesto**: `--versao` aceita a tag como o
   `release.yml` a entrega (`v0.6.0`) e o número puro (`0.6.0`). Versão que o
   gate não consegue ler reprova (`VERSAO_INVALIDA`) em vez de ser tratada como
