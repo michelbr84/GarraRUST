@@ -86,7 +86,7 @@ def manifesto_valido():
         ("canais", ["telegram", "whatsapp", "app"]),
         ("retomada", ["cancelamento", "reinicio"]),
     ):
-        evidencias.append({
+        evidencia = {
             "id": f"{tipo}-geral",
             "tipo": tipo,
             "commit": SHA,
@@ -94,7 +94,11 @@ def manifesto_valido():
             "artefatos_sha256": [hashes["Garra_0.6.0_x64-setup.exe"]],
             "cobertura": cobertura,
             "canal": "stable",
-        })
+        }
+        # So `canais` exige declarar a natureza da execucao (plano 0368 §9).
+        if tipo == "canais":
+            evidencia["execucao"] = "real"
+        evidencias.append(evidencia)
 
     return {
         "contrato": "garra-setup/v0.6.0",
@@ -463,6 +467,64 @@ class PortaoSetupTest(unittest.TestCase):
         m["promessas"].pop("retomada", None)
         rel = avaliar(m)
         self.assertIn("PROMESSA_AUSENTE", codigos(rel))
+
+    def _evidencia_de(self, manifesto, tipo):
+        return next(ev for ev in manifesto["evidencias"] if ev["tipo"] == tipo)
+
+    def test_canais_cobertos_por_execucao_simulada_bloqueiam(self):
+        # Plano 0368 §9: "comunicacao real pelos caminhos anunciados; fixtures
+        # da UI nao substituem integracao externa". Uma execucao simulada nao
+        # pode cobrir a promessa de canal.
+        m = manifesto_valido()
+        self._evidencia_de(m, "canais")["execucao"] = "simulado"
+        rel = avaliar(m)
+        self.assertIn("PROMESSA_SO_SIMULADA", codigos(rel))
+        detalhes = " ".join(
+            f.detalhe for f in rel.falhas if f.codigo == "PROMESSA_SO_SIMULADA"
+        )
+        self.assertIn("whatsapp", detalhes)
+
+    def test_evidencia_de_canal_sem_execucao_declarada_bloqueia(self):
+        # Ausencia de declaracao nao pode valer como execucao real: o portao
+        # exige o campo e nao o presume.
+        m = manifesto_valido()
+        self._evidencia_de(m, "canais").pop("execucao", None)
+        rel = avaliar(m)
+        self.assertIn("EVIDENCIA_NATUREZA_AUSENTE", codigos(rel))
+        self.assertIn("PROMESSA_SO_SIMULADA", codigos(rel))
+
+    def test_canais_com_execucao_real_cobrem(self):
+        m = manifesto_valido()
+        self._evidencia_de(m, "canais")["execucao"] = "real"
+        rel = avaliar(m)
+        self.assertTrue(rel.ok, [f.codigo for f in rel.falhas])
+
+    def test_mistura_real_e_simulada_cobre_so_o_real(self):
+        # Uma evidencia real de telegram cobre telegram; whatsapp coberto so
+        # por simulacao continua bloqueado.
+        m = manifesto_valido()
+        real = self._evidencia_de(m, "canais")
+        real["execucao"] = "real"
+        real["cobertura"] = ["telegram"]
+        simulado = copy.deepcopy(real)
+        simulado.update({"id": "canais-simulado", "execucao": "simulado",
+                         "cobertura": ["telegram", "whatsapp"]})
+        m["evidencias"].append(simulado)
+        rel = avaliar(m)
+        self.assertIn("PROMESSA_SO_SIMULADA", codigos(rel))
+        detalhes = " ".join(
+            f.detalhe for f in rel.falhas if f.codigo == "PROMESSA_SO_SIMULADA"
+        )
+        self.assertIn("whatsapp", detalhes)
+        self.assertNotIn("telegram", detalhes)
+
+    def test_execucao_declarada_com_valor_invalido_bloqueia(self):
+        # "fixture"/"mock" nao sao vocabulario do contrato: valor inventado
+        # nao pode virar cobertura por acidente.
+        m = manifesto_valido()
+        self._evidencia_de(m, "canais")["execucao"] = "fixture"
+        rel = avaliar(m)
+        self.assertIn("EVIDENCIA_NATUREZA_INVALIDA", codigos(rel))
 
     def test_portao_le_manifesto_do_disco(self):
         m = manifesto_valido()

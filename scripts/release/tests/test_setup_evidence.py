@@ -109,15 +109,15 @@ class Base(unittest.TestCase):
 
     def relatorio_geral(self, *, commit=SHA, status="success", cobertura=None):
         cobertura = COBERTURA if cobertura is None else cobertura
-        return {
-            "commit": commit,
-            "plataforma": None,
-            "execucoes": [
-                {"tipo": tipo, "status": status, "cobertura": list(itens),
-                 "detalhe": f"{tipo} verificado"}
-                for tipo, itens in cobertura.items()
-            ],
-        }
+        execucoes = []
+        for tipo, itens in cobertura.items():
+            execucao = {"tipo": tipo, "status": status, "cobertura": list(itens),
+                        "detalhe": f"{tipo} verificado"}
+            # `canais` declara se a comunicacao foi real ou simulada (plano §9).
+            if tipo == "canais":
+                execucao["execucao"] = "real"
+            execucoes.append(execucao)
+        return {"commit": commit, "plataforma": None, "execucoes": execucoes}
 
     def escrever(self, nome, dados):
         caminho = self.rel / nome
@@ -180,6 +180,47 @@ class TestColetar(Base):
         evidencias = self.coletar()
         por_tipo = {e["tipo"]: e for e in evidencias if e.get("plataforma") is None}
         self.assertEqual(por_tipo["idiomas"]["cobertura"], COBERTURA["idiomas"])
+
+    def test_canais_sem_natureza_de_execucao_recusa(self):
+        # O portao so conta canal com execucao `real`; o gerador precisa exigir
+        # a declaracao, senao o relatorio nao pode ser provado em lugar nenhum.
+        relatorio = self.relatorio_geral()
+        for execucao in relatorio["execucoes"]:
+            if execucao["tipo"] == "canais":
+                execucao.pop("execucao", None)
+        self.escrever("geral.json", relatorio)
+        self.escrever("windows.json", self.relatorio_plataforma("windows"))
+        self.escrever("linux.json", self.relatorio_plataforma("linux"))
+        self.escrever("macos.json", self.relatorio_plataforma("macos"))
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("execucao", str(ctx.exception))
+
+    def test_canais_com_natureza_invalida_recusa(self):
+        relatorio = self.relatorio_geral()
+        for execucao in relatorio["execucoes"]:
+            if execucao["tipo"] == "canais":
+                execucao["execucao"] = "fixture"
+        self.escrever("geral.json", relatorio)
+        self.escrever("windows.json", self.relatorio_plataforma("windows"))
+        self.escrever("linux.json", self.relatorio_plataforma("linux"))
+        self.escrever("macos.json", self.relatorio_plataforma("macos"))
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("execucao", str(ctx.exception))
+
+    def test_canais_simulado_e_preservado_sem_perder_a_natureza(self):
+        relatorio = self.relatorio_geral()
+        for execucao in relatorio["execucoes"]:
+            if execucao["tipo"] == "canais":
+                execucao["execucao"] = "simulado"
+        self.escrever("geral.json", relatorio)
+        self.escrever("windows.json", self.relatorio_plataforma("windows"))
+        self.escrever("linux.json", self.relatorio_plataforma("linux"))
+        self.escrever("macos.json", self.relatorio_plataforma("macos"))
+        evidencias = self.coletar()
+        por_tipo = {e["tipo"]: e for e in evidencias if e.get("plataforma") is None}
+        self.assertEqual(por_tipo["canais"]["execucao"], "simulado")
 
     def test_conjunto_gerado_passa_no_portao(self):
         self.escrever_completo()

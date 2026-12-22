@@ -48,7 +48,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from setup_evidence import (  # noqa: E402
     COMMIT_RE,
+    NATUREZAS_EXECUCAO,
     TIPOS_COM_COBERTURA,
+    TIPOS_SO_DE_EXECUCAO_REAL,
     ErroEvidencia,
     _carregar_matriz,
     _plataformas,
@@ -82,6 +84,7 @@ def montar_relatorio(
     detalhe: str | None,
     matriz: Path | str,
     diretorio_artefatos: Path | str,
+    execucao_natureza: str | None = None,
 ) -> dict:
     """Valida a entrada e devolve o relatorio pronto para gravar."""
     commit = str(commit or "")
@@ -142,9 +145,23 @@ def montar_relatorio(
             f"'{tipo}' sem cobertura; promessa sem cobertura declarada nao e evidencia"
         )
 
+    natureza = (execucao_natureza or "").strip()
+    if natureza and natureza not in NATUREZAS_EXECUCAO:
+        raise ErroEvidencia(
+            f"execucao '{natureza}' fora do contrato (use: "
+            f"{'|'.join(NATUREZAS_EXECUCAO)})"
+        )
+    if tipo in TIPOS_SO_DE_EXECUCAO_REAL and not natureza:
+        raise ErroEvidencia(
+            f"'{tipo}' exige --execucao real|simulado; canal so cobre a promessa "
+            "com comunicacao externa real"
+        )
+
     execucao: dict = {"tipo": tipo, "status": status, "artefatos": list(artefatos)}
     if cobertura:
         execucao["cobertura"] = list(cobertura)
+    if natureza:
+        execucao["execucao"] = natureza
     if detalhe:
         execucao["detalhe"] = detalhe
     return {"commit": commit, "plataforma": plataforma, "execucoes": [execucao]}
@@ -191,6 +208,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cobertura", default="")
     parser.add_argument("--detalhe", default="")
     parser.add_argument(
+        "--execucao",
+        default="",
+        help="natureza da execucao (real|simulado); obrigatoria para canais",
+    )
+    parser.add_argument(
         "--forcar",
         action="store_true",
         help="substitui um relatorio que ja existe em --saida",
@@ -208,6 +230,7 @@ def main(argv: list[str] | None = None) -> int:
             detalhe=args.detalhe or None,
             matriz=args.matriz,
             diretorio_artefatos=args.artefatos,
+            execucao_natureza=args.execucao,
         )
         conferir_saida(args.saida, forcar=args.forcar)
     except ErroAmbiente as exc:

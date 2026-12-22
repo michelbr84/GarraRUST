@@ -123,6 +123,7 @@ class Base(unittest.TestCase):
             "commit": commit,
             "status": status,
             "cobertura": ["telegram", "whatsapp"],
+            "execucao": "real",
         })
         out.append({
             "id": "retomada",

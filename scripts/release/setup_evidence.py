@@ -58,6 +58,12 @@ STATUS_EXECUTADO = {"success"}
 # `cobertura` eles nao provam nada e o portao reprova a promessa por cima.
 TIPOS_COM_COBERTURA = ("idiomas", "modalidades", "canais", "retomada")
 
+# `canais` promete comunicacao externa real (plano 0368 §9): o relatorio precisa
+# declarar se a execucao foi `real` ou `simulado`, e o portao so aceita `real`
+# como cobertura da promessa.
+TIPOS_SO_DE_EXECUCAO_REAL = ("canais",)
+NATUREZAS_EXECUCAO = ("real", "simulado")
+
 
 class ErroEvidencia(Exception):
     """A entrada nao sustenta as evidencias; nada e usado rio abaixo."""
@@ -246,6 +252,22 @@ def coletar(
                     f"relatorio '{caminho.name}': '{tipo}' sem cobertura; "
                     "promessa sem cobertura declarada nao e evidencia"
                 )
+            natureza = execucao.get("execucao")
+            if natureza is not None and not isinstance(natureza, str):
+                raise ErroEvidencia(
+                    f"relatorio '{caminho.name}': execucao nao e texto "
+                    f"(use: {'|'.join(NATUREZAS_EXECUCAO)})"
+                )
+            if tipo in TIPOS_SO_DE_EXECUCAO_REAL and natureza is None:
+                raise ErroEvidencia(
+                    f"relatorio '{caminho.name}': '{tipo}' sem campo 'execucao'; "
+                    f"canal exige execucao real declarada ({'|'.join(NATUREZAS_EXECUCAO)})"
+                )
+            if natureza is not None and natureza not in NATUREZAS_EXECUCAO:
+                raise ErroEvidencia(
+                    f"relatorio '{caminho.name}': execucao '{natureza}' fora do "
+                    f"contrato (use: {'|'.join(NATUREZAS_EXECUCAO)})"
+                )
             entrada = {
                 "id": f"{tipo}-{plataforma}" if plataforma else tipo,
                 "tipo": tipo,
@@ -257,6 +279,8 @@ def coletar(
             }
             if cobertura:
                 entrada["cobertura"] = [str(item) for item in cobertura]
+            if natureza:
+                entrada["execucao"] = natureza
             if execucao.get("detalhe"):
                 entrada["detalhe"] = str(execucao["detalhe"])
             entradas[chave] = entrada
