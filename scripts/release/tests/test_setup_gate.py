@@ -95,8 +95,9 @@ def manifesto_valido():
             "cobertura": cobertura,
             "canal": "stable",
         }
-        # So `canais` exige declarar a natureza da execucao (plano 0368 §9).
-        if tipo == "canais":
+        # `canais` e `modalidades` exigem declarar a natureza da execucao
+        # (plano 0368 §9; Cloud: "link ou mock nao fecha #2090").
+        if tipo in ("canais", "modalidades"):
             evidencia["execucao"] = "real"
         evidencias.append(evidencia)
 
@@ -566,6 +567,55 @@ class PortaoSetupTest(unittest.TestCase):
         # nao pode virar cobertura por acidente.
         m = manifesto_valido()
         self._evidencia_de(m, "canais")["execucao"] = "fixture"
+        rel = avaliar(m)
+        self.assertIn("EVIDENCIA_NATUREZA_INVALIDA", codigos(rel))
+
+    def test_modalidades_sem_natureza_de_execucao_declarada_bloqueia(self):
+        # Modalidade local/online/cloud sem `execucao` nao pode ser presumida
+        # real: a ausencia vira falha explicita, como em canais.
+        m = manifesto_valido()
+        self._evidencia_de(m, "modalidades").pop("execucao", None)
+        rel = avaliar(m)
+        self.assertIn("EVIDENCIA_NATUREZA_AUSENTE", codigos(rel))
+
+    def test_cloud_coberto_so_por_execucao_simulada_bloqueia(self):
+        # Plano 0368 §4: "link ou mock nao fecha #2090". Uma evidencia de
+        # modalidades simulada cobre local/online, mas nao a promessa Cloud.
+        m = manifesto_valido()
+        self._evidencia_de(m, "modalidades")["execucao"] = "simulado"
+        rel = avaliar(m)
+        self.assertIn("PROMESSA_SO_SIMULADA", codigos(rel))
+        detalhes = " ".join(
+            f.detalhe for f in rel.falhas if f.codigo == "PROMESSA_SO_SIMULADA"
+        )
+        self.assertIn("cloud", detalhes)
+        # local/online seguem cobertos pela mesma evidencia: so cloud bloqueia.
+        self.assertNotIn("PROMESSA_NAO_COBERTA", codigos(rel))
+
+    def test_cloud_ausente_da_cobertura_simulada_reprova_como_nao_coberto(self):
+        # Simulado de local/online nao "contamina" cloud: o item nem foi
+        # declarado coberto, entao a falha e de cobertura ausente.
+        m = manifesto_valido()
+        ev = self._evidencia_de(m, "modalidades")
+        ev["execucao"] = "simulado"
+        ev["cobertura"] = ["local", "online"]
+        rel = avaliar(m)
+        self.assertIn("PROMESSA_NAO_COBERTA", codigos(rel))
+        detalhes = " ".join(
+            f.detalhe for f in rel.falhas if f.codigo == "PROMESSA_NAO_COBERTA"
+        )
+        self.assertIn("cloud", detalhes)
+        self.assertNotIn("PROMESSA_SO_SIMULADA", codigos(rel))
+
+    def test_modalidades_com_execucao_real_cobrem(self):
+        m = manifesto_valido()
+        self._evidencia_de(m, "modalidades")["execucao"] = "real"
+        rel = avaliar(m)
+        self.assertTrue(rel.ok, [f.codigo for f in rel.falhas])
+
+    def test_modalidades_com_execucao_invalida_bloqueia(self):
+        m = manifesto_valido()
+        self._evidencia_de(m, "modalidades")["execucao"] = "fixture"
         rel = avaliar(m)
         self.assertIn("EVIDENCIA_NATUREZA_INVALIDA", codigos(rel))
 

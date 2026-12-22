@@ -116,6 +116,7 @@ class Base(unittest.TestCase):
             "commit": commit,
             "status": status,
             "cobertura": ["local", "online", "cloud"],
+            "execucao": "real",
         })
         out.append({
             "id": "canais",

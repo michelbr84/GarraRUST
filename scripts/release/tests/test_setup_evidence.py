@@ -113,8 +113,9 @@ class Base(unittest.TestCase):
         for tipo, itens in cobertura.items():
             execucao = {"tipo": tipo, "status": status, "cobertura": list(itens),
                         "detalhe": f"{tipo} verificado"}
-            # `canais` declara se a comunicacao foi real ou simulada (plano §9).
-            if tipo == "canais":
+            # `canais` e `modalidades` declaram se a execucao foi real ou
+            # simulada (plano §9; Cloud nao fecha com mock).
+            if tipo in ("canais", "modalidades"):
                 execucao["execucao"] = "real"
             execucoes.append(execucao)
         return {"commit": commit, "plataforma": None, "execucoes": execucoes}
@@ -221,6 +222,34 @@ class TestColetar(Base):
         evidencias = self.coletar()
         por_tipo = {e["tipo"]: e for e in evidencias if e.get("plataforma") is None}
         self.assertEqual(por_tipo["canais"]["execucao"], "simulado")
+
+    def test_modalidades_sem_natureza_de_execucao_recusa(self):
+        # O portao so aceita `cloud` com execucao real e exige a declaracao em
+        # toda evidencia de modalidades: o gerador precisa recusar a ausencia.
+        relatorio = self.relatorio_geral()
+        for execucao in relatorio["execucoes"]:
+            if execucao["tipo"] == "modalidades":
+                execucao.pop("execucao", None)
+        self.escrever("geral.json", relatorio)
+        self.escrever("windows.json", self.relatorio_plataforma("windows"))
+        self.escrever("linux.json", self.relatorio_plataforma("linux"))
+        self.escrever("macos.json", self.relatorio_plataforma("macos"))
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("execucao", str(ctx.exception))
+
+    def test_modalidades_simulada_e_preservada_sem_perder_a_natureza(self):
+        relatorio = self.relatorio_geral()
+        for execucao in relatorio["execucoes"]:
+            if execucao["tipo"] == "modalidades":
+                execucao["execucao"] = "simulado"
+        self.escrever("geral.json", relatorio)
+        self.escrever("windows.json", self.relatorio_plataforma("windows"))
+        self.escrever("linux.json", self.relatorio_plataforma("linux"))
+        self.escrever("macos.json", self.relatorio_plataforma("macos"))
+        evidencias = self.coletar()
+        por_tipo = {e["tipo"]: e for e in evidencias if e.get("plataforma") is None}
+        self.assertEqual(por_tipo["modalidades"]["execucao"], "simulado")
 
     def test_conjunto_gerado_passa_no_portao(self):
         self.escrever_completo()
