@@ -359,6 +359,7 @@ class PortaoSetupTest(unittest.TestCase):
                 conteudo = ("bytes de " + a["nome"]).encode()
                 (art / a["nome"]).write_bytes(conteudo)
                 a["sha256"] = _hashlib.sha256(conteudo).hexdigest()
+                a["proveniencia"]["sujeito_sha256"] = a["sha256"]
                 hashes[a["nome"]] = a["sha256"]
             for ev in m["evidencias"]:
                 ev["artefatos_sha256"] = sorted(
