@@ -9,7 +9,7 @@ Assistente gráfico para instalar/atualizar Garra nos formatos Windows .exe/.msi
 - Evoluir Desktop/core/config existentes, preservando ADR 0007/0021 e as entregas anteriores.
 - **13 issues de implementação:** [S01 #2084](https://github.com/michelbr84/GarraRUST/issues/2084) até [S13 #2096](https://github.com/michelbr84/GarraRUST/issues/2096), com dependências e aceite no plano.
 - Alvo v0.6.0; preparação pode entrar em 0.5.x. A entrega completa depende de Cloud real, pacotes/assinaturas e evidência no SHA/artefatos candidatos.
-- O gate de release será implementado em [#2096](https://github.com/michelbr84/GarraRUST/issues/2096); o PR de planejamento não entrega instaladores.
+- O gate de release foi entregue em [#2096](https://github.com/michelbr84/GarraRUST/issues/2096), fechada em 2026-12-22. Seguem abertas S04 [#2087](https://github.com/michelbr84/GarraRUST/issues/2087), S07 [#2090](https://github.com/michelbr84/GarraRUST/issues/2090), S11 [#2094](https://github.com/michelbr84/GarraRUST/issues/2094) e S12 [#2095](https://github.com/michelbr84/GarraRUST/issues/2095); estado detalhado no `TODO.md`.
 - M2–M7 gerais do Control Center e demais frentes mantêm tracking próprio.
 
 ---
