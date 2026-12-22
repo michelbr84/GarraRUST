@@ -12,7 +12,8 @@ Este emissor e o lado do testador:
         --commit <sha40> --matriz release-setup/matriz-v0.6.0.json \\
         --artefatos release-setup/artefatos --saida relatorios-do-setup/v0.6.0/windows.json \\
         --tipo instalacao-limpa --plataforma windows --status success \\
-        --artefato Garra_0.6.0_x64-setup.exe --detalhe "VM limpa Windows 11"
+        --artefato Garra_0.6.0_x64-setup.exe --artefato Garra_0.6.0_x64_en-US.msi \\
+        --detalhe "VM limpa Windows 11"
 
 Regras (falham ANTES de gravar, para nao deixar relatorio parcial):
 * `--commit` tem de ser o SHA inteiro de 40 hex minusculos;

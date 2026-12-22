@@ -13,7 +13,8 @@ relatorio JSON no formato::
     {"commit": "<sha40>", "plataforma": "windows" | "linux" | "macos" | null,
      "execucoes": [
         {"tipo": "instalacao-limpa", "status": "success",
-         "artefatos": ["Garra_0.6.0_x64-setup.exe"], "detalhe": "..."}
+         "artefatos": ["Garra_0.6.0_x64-setup.exe", "Garra_0.6.0_x64_en-US.msi"],
+         "detalhe": "..."}
      ]}
 
 Este coletor mede o sha256 dos pacotes no diretorio encenado e monta as

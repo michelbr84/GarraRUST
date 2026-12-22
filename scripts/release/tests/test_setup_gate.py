@@ -251,8 +251,9 @@ class PortaoSetupTest(unittest.TestCase):
         self.assertIn("instalacao-limpa (windows)", rel.render())
 
     def test_evidencia_de_plataforma_com_o_proprio_pacote_passa(self):
-        # Linux tem uma arquitetura e tres formatos: o portao cobra pacote
-        # testado por arquitetura, nao por formato.
+        # Linux tem uma arquitetura e tres formatos: a atualizacao e cobrada
+        # por arquitetura, nao por formato (o `.rpm` grafico nao tem versao
+        # publicada de onde atualizar).
         m = manifesto_valido()
         ev = next(e for e in m["evidencias"] if e["id"] == "atualizacao-linux")
         hash_linux = next(
@@ -309,6 +310,69 @@ class PortaoSetupTest(unittest.TestCase):
         ev["artefatos_sha256"] = [primeiro]
         m["evidencias"].append(
             dict(ev, id="instalacao-limpa-macos-2", artefatos_sha256=[segundo])
+        )
+        rel = avaliar(m)
+        self.assertTrue(rel.ok, rel.render())
+
+    def test_instalacao_limpa_cobra_cada_formato_prometido(self):
+        """Instalar o `.deb` nao prova o `.rpm`: cada pacote e um instalador.
+
+        A matriz promete os formatos um a um, mas bastava um pacote por
+        arquitetura e um `.rpm`/`.msi` que ninguem instalou saia publicado.
+        """
+        for plataforma, formato in (
+            ("windows", "exe-nsis"), ("windows", "msi"),
+            ("linux", "appimage"), ("linux", "deb"), ("linux", "rpm"),
+        ):
+            with self.subTest(plataforma=plataforma, formato=formato):
+                m = manifesto_valido()
+                ev = next(
+                    e for e in m["evidencias"] if e["id"] == f"instalacao-limpa-{plataforma}"
+                )
+                ev["artefatos_sha256"] = [
+                    a["sha256"] for a in m["artefatos"]
+                    if a["plataforma"] == plataforma and a["formato"] != formato
+                ]
+                rel = avaliar(m)
+                detalhe = (
+                    f"instalacao-limpa ({plataforma}): o pacote "
+                    f"'{plataforma}/x86_64 {formato}' nao foi testado"
+                )
+                self.assertEqual(
+                    [(f.codigo, f.detalhe) for f in rel.falhas],
+                    [("EVIDENCIA_FORMATO_AUSENTE", detalhe)],
+                )
+
+    def test_formato_so_em_evidencia_nao_executada_nao_conta(self):
+        m = manifesto_valido()
+        ev = next(e for e in m["evidencias"] if e["id"] == "instalacao-limpa-windows")
+        exe, msi = ev["artefatos_sha256"]
+        ev["artefatos_sha256"] = [exe]
+        m["evidencias"].append(
+            dict(ev, id="windows-pulada", artefatos_sha256=[msi], status="skipped")
+        )
+        self.assertEqual(
+            codigos(avaliar(m)),
+            {"EVIDENCIA_NAO_EXECUTADA", "EVIDENCIA_FORMATO_AUSENTE"},
+        )
+
+    def test_tipo_cobrado_por_formato_existe_na_matriz(self):
+        """Renomear o tipo na matriz desligaria a cobranca por formato em silencio."""
+        matriz = json.loads(setup_gate.MATRIZ_PADRAO.read_text(encoding="utf-8"))
+        self.assertTrue(setup_gate.EVIDENCIAS_POR_FORMATO)
+        self.assertLessEqual(
+            set(setup_gate.EVIDENCIAS_POR_FORMATO),
+            set(matriz["evidencias"]["por_plataforma"]),
+        )
+
+    def test_formatos_provados_em_evidencias_separadas_passam(self):
+        """Robustez do portao: hoje o gerador emite uma evidencia por alvo."""
+        m = manifesto_valido()
+        ev = next(e for e in m["evidencias"] if e["id"] == "instalacao-limpa-linux")
+        primeiro, *resto = ev["artefatos_sha256"]
+        ev["artefatos_sha256"] = [primeiro]
+        m["evidencias"].append(
+            dict(ev, id="instalacao-limpa-linux-2", artefatos_sha256=resto)
         )
         rel = avaliar(m)
         self.assertTrue(rel.ok, rel.render())
