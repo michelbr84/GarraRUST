@@ -96,7 +96,7 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   checksum de pacote publicado no Linux.
 - **Proveniência atestada** por artefato (`PROVENIENCIA_AUSENTE`,
   `PROVENIENCIA_NAO_VERIFICADA`): `gh attestation verify` tem de provar que o
-  pacote saiu deste repositório e que o digest atestado é **o sha256 medido**.
+  pacote saiu do `release.yml` deste repositório e que o digest atestado é **o sha256 medido**.
   Assinatura diz quem assinou e hash diz que bytes; nenhum dos dois prova de
   qual build o arquivo veio. O mapa vem de
   `scripts/release/setup_proveniencia.py` (no `release.yml`, o passo
@@ -104,6 +104,12 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   portão) e entra no gerador por `--proveniencia`; arquivo sem atestação entra
   como `verificada: false` e reprova.
 - **Updater completo** para todos os alvos da matriz (`UPDATER_INCOMPLETO`).
+  O portão lê também o `latest.json` que esta release vai publicar
+  (`--latest-candidato`): a versão tem de ser a do manifesto e cada alvo
+  prometido precisa de `signature` e `url` não vazias, par exigido igualmente
+  na geração do manifesto (`UPDATER_METADADOS_INVALIDOS`). Ele é distinto do
+  `latest.json` do canal **estável** (`--latest-json`), usado só na regra de
+  canal abaixo: numa RC, o do candidato aponta para a própria RC.
 - **Evidências** de instalação limpa e atualização por plataforma, mais
   idiomas, modalidades, canais e retomada (`EVIDENCIA_AUSENTE`), com status
   `success` — `skipped`, `cancelled`, `missing` e erro de API não valem
@@ -127,8 +133,9 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   `release.yml` a entrega (`v0.6.0`) e o número puro (`0.6.0`). Versão que o
   gate não consegue ler reprova (`VERSAO_INVALIDA`) em vez de ser tratada como
   série antiga, e manifesto de outra versão não vale (`VERSAO_DIVERGENTE`).
-- **`latest.json` pedido tem de ser lido**: `--latest-json` apontando para
-  arquivo ausente ou ilegível reprova (`LATEST_JSON_ILEGIVEL`).
+- **`latest.json` pedido tem de ser lido**: `--latest-json` ou
+  `--latest-candidato` apontando para arquivo ausente ou ilegível reprova
+  (`LATEST_JSON_ILEGIVEL`).
 
 ## Uso
 
@@ -139,7 +146,8 @@ python3 scripts/release/setup_gate.py \
   --versao "${VERSION#v}" \
   --manifesto "release-setup/setup-${VERSION#v}.json" \
   --canal "${CANAL}" \
-  --artefatos release-setup/artefatos
+  --artefatos release-setup/artefatos \
+  --latest-candidato release/latest.json
 ```
 
 Fora do workflow, sobre um diretório já encenado:
@@ -152,7 +160,7 @@ python3 scripts/release/setup_gate.py \
   --manifesto release-setup/setup-0.6.0.json \
   --canal stable \
   --artefatos release-setup/artefatos \
-  --latest-json release/latest.json
+  --latest-candidato release/latest.json
 ```
 
 Saída `0` quando passa; `1` listando um bloqueio por linha, no formato
