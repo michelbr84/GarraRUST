@@ -140,7 +140,10 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   pré-release, o gate reprova em vez de deixar o updater dos usuários estáveis
   na RC.
 - **Promessa coberta**: idioma/modalidade/canal anunciado sem evidência de
-  cobertura reprova (`PROMESSA_NAO_COBERTA`).
+  cobertura reprova (`PROMESSA_NAO_COBERTA`). O contrato versionado precisa
+  declarar `idiomas`, `modalidades` e `canais` como listas não vazias de texto
+  (`PROMESSAS_CONTRATO_INVALIDA`); promessa do manifesto fora de objeto é
+  reportada como `PROMESSA_INVALIDA` em vez de interromper o portão.
 - **Promessa não pode ser encurtada no manifesto**: o manifesto *repete* as
   listas de `release-setup/promessas-v0.6.0.json`, e o portão compara as duas.
   Item prometido que o manifesto não declara — ou `promessas` ausente por

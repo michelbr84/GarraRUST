@@ -281,7 +281,7 @@ def carregar_promessas_contrato(
         return None, rel
     try:
         dados = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         rel = Relatorio()
         rel.adicionar("PROMESSAS_CONTRATO_INVALIDA", f"'{p.name}' nao e JSON legivel")
         return None, rel
@@ -296,20 +296,33 @@ def carregar_promessas_contrato(
             f"contrato '{dados.get('contrato')}' nao e o do portao '{CONTRATO}'",
         )
         return None, rel
-    tipos = _tipos_de_promessa(dados)
-    if not tipos:
+    motivo = _validar_schema_promessas(dados)
+    if motivo:
         rel = Relatorio()
-        rel.adicionar("PROMESSAS_CONTRATO_INVALIDA", "promessa sem nenhuma lista de itens")
+        rel.adicionar("PROMESSAS_CONTRATO_INVALIDA", motivo)
         return None, rel
-    for tipo, itens in tipos.items():
-        if not itens:
-            rel = Relatorio()
-            rel.adicionar(
-                "PROMESSAS_CONTRATO_INVALIDA",
-                f"promessa '{tipo}' vazia desliga a cobertura correspondente",
-            )
-            return None, rel
     return dados, None
+
+
+def _validar_schema_promessas(dados: dict) -> str | None:
+    """Listas obrigatorias, nao vazias e com itens nao vazios.
+
+    Ignorar chave ausente ou de tipo errado transformava contrato corrompido
+    em contrato sem promessa: o manifesto passava sem comparar o escopo.
+    """
+    for obrigatoria in ("idiomas", "modalidades", "canais"):
+        if obrigatoria not in dados:
+            return f"promessa obrigatoria '{obrigatoria}' ausente"
+    for chave, valor in dados.items():
+        if chave in ("contrato", "descricao"):
+            continue
+        if not isinstance(valor, list):
+            return f"promessa '{chave}' deve ser uma lista"
+        if not valor:
+            return f"promessa '{chave}' vazia desliga a cobertura correspondente"
+        if any(not isinstance(item, str) or not item.strip() for item in valor):
+            return f"promessa '{chave}' tem item vazio ou que nao e texto"
+    return None
 
 
 def _tipos_de_promessa(dados: dict) -> dict[str, list[str]]:
@@ -497,7 +510,14 @@ def avaliar(
         _validar_latest_candidato(rel, latest_candidato, versao, updater_alvos)
 
     evidencias = list(manifesto.get("evidencias") or [])
-    promessas = manifesto.get("promessas") or {}
+    promessas_brutas = manifesto.get("promessas") or {}
+    if not isinstance(promessas_brutas, dict):
+        rel.adicionar(
+            "PROMESSA_INVALIDA", "promessas do manifesto deve ser um objeto JSON"
+        )
+        promessas: dict = {}
+    else:
+        promessas = promessas_brutas
 
     exigidas: list[tuple[str, str | None]] = []
     for plataforma in ("windows", "linux", "macos"):

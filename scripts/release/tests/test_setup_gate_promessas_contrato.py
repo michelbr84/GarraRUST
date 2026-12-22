@@ -188,12 +188,41 @@ class PromessaVersionadaTest(Base):
         self.assertFalse(rel.ok)
         self.assertIn("PROMESSAS_CONTRATO_INVALIDA", self.codigos(rel))
 
+    def test_promessa_do_contrato_sem_chave_obrigatoria_reprova(self):
+        sem_idiomas = dict(CONTRATO_PROMESSAS)
+        del sem_idiomas["idiomas"]
+        caminho = self._escrever("sem-idiomas.json", sem_idiomas)
+        rel = self._rodar(manifesto_valido(), contrato_path=caminho)
+        self.assertFalse(rel.ok)
+        self.assertIn("PROMESSAS_CONTRATO_INVALIDA", self.codigos(rel))
+
+    def test_promessa_do_contrato_com_tipo_errado_reprova(self):
+        tipo_errado = dict(CONTRATO_PROMESSAS, idiomas="pt")
+        caminho = self._escrever("tipo-errado.json", tipo_errado)
+        rel = self._rodar(manifesto_valido(), contrato_path=caminho)
+        self.assertFalse(rel.ok)
+        self.assertIn("PROMESSAS_CONTRATO_INVALIDA", self.codigos(rel))
+
+    def test_promessa_do_contrato_com_item_vazio_reprova(self):
+        vazio = dict(CONTRATO_PROMESSAS, idiomas=["pt", ""])
+        caminho = self._escrever("item-vazio.json", vazio)
+        rel = self._rodar(manifesto_valido(), contrato_path=caminho)
+        self.assertFalse(rel.ok)
+        self.assertIn("PROMESSAS_CONTRATO_INVALIDA", self.codigos(rel))
+
     def test_promessa_do_contrato_vazia_reprova(self):
         vazio = dict(CONTRATO_PROMESSAS, idiomas=[])
         caminho = self._escrever("vazio.json", vazio)
         rel = self._rodar(manifesto_valido(), contrato_path=caminho)
         self.assertFalse(rel.ok)
         self.assertIn("PROMESSAS_CONTRATO_INVALIDA", self.codigos(rel))
+
+    def test_manifesto_com_promessas_de_tipo_errado_reprova_sem_traceback(self):
+        manifesto = manifesto_valido()
+        manifesto["promessas"] = ["idiomas"]
+        rel = self._rodar(manifesto)
+        self.assertFalse(rel.ok)
+        self.assertIn("PROMESSA_INVALIDA", self.codigos(rel))
 
     def test_manifesto_com_promessa_completa_passa(self):
         # Positivo: mesma promessa do contrato (e um superconjunto) nao pode ser
