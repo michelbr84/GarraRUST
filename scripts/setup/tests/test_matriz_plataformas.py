@@ -127,5 +127,135 @@ class LinhaMacosIntelDeclaraOsJobsReais(unittest.TestCase):
         self.assertIn("macos-15-intel", doc, "a matriz não cita o runner Intel real")
 
 
+class EvidenciaMacosSemTesteFisico(unittest.TestCase):
+    """#2095/#2096: o dono decidiu (22/12/2026) que não haverá teste em Mac físico.
+
+    Sem essa declaração a matriz fica calada e passa a valer como promessa
+    maior do que o CI prova: instalação/primeira abertura/update em máquina
+    macOS real não são exercitados por smoke de runner. A seção é obrigatória
+    e o gate tem de reprovar quando ela sai.
+    """
+
+    SECAO = "## Evidência de CI que substitui o teste físico em macOS"
+
+    def _doc(self) -> str:
+        return DOC.read_text(encoding="utf-8")
+
+    def test_doc_declara_a_secao_e_o_que_ela_nao_prova(self):
+        doc = self._doc()
+        self.assertIn(
+            self.SECAO,
+            doc,
+            "a matriz não declara qual evidência de CI substitui o teste físico",
+        )
+        secao = doc.split(self.SECAO, 1)[1]
+        for chave in (
+            "`build-macos-bundles`",
+            "`smoke-macos`",
+            "`build-macos-intel-bundles`",
+            "`smoke-macos-intel`",
+        ):
+            self.assertIn(chave, secao, f"a seção não cita o job {chave}")
+        for limite in ("Gatekeeper", "notariz", "S03", "#2095"):
+            self.assertIn(limite, secao, f"a seção omite o limite {limite!r}")
+
+    def test_gate_reprova_doc_sem_a_secao(self):
+        import tempfile
+
+        doc_text = self._doc()
+        self.assertIn(self.SECAO, doc_text)
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = Path(tmp) / "matriz.md"
+            doc.write_text(doc_text.replace(self.SECAO, "## Outra coisa"), encoding="utf-8")
+            proc = _rodar_gate(doc)
+        self.assertNotEqual(proc.returncode, 0, "doc sem a seção passou pelo gate")
+        self.assertIn("evidencia macOS", proc.stdout, f"saída:\n{proc.stdout}")
+
+
+class AncoraDasLinhasMacosPublicadas(unittest.TestCase):
+    """Toda linha `| macOS |` com `publicado` tem de citar um job que existe.
+
+    A matriz citava `build-macos-aarch64` para o CLI: esse job não existe no
+    `release.yml` (é `build-macos-arm64`). Âncora de job só vale se o gate
+    conferir a chave contra o workflow — texto livre não é evidência.
+    """
+
+    def _fontes(self) -> str:
+        return (
+            (REPO_ROOT / ".github" / "workflows" / "desktop.yml").read_text(encoding="utf-8")
+            + (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        )
+
+    def _linhas(self) -> list[str]:
+        return [
+            l
+            for l in DOC.read_text(encoding="utf-8").splitlines()
+            if l.strip().startswith("| macOS |")
+            and "publicado" in l
+            and ("dmg" in l or "garraia-macos-" in l)
+        ]
+
+    def test_toda_linha_macos_publicado_cita_job_existente(self):
+        fontes = self._fontes()
+        linhas = self._linhas()
+        self.assertTrue(linhas, "a matriz perdeu as linhas macOS 'publicado'")
+        for linha in linhas:
+            chaves = {
+                t
+                for t in _tokens(linha)
+                if f"\n  {t}:" in fontes
+            }
+            self.assertTrue(
+                chaves,
+                f"linha macOS sem job de CI verificável: {linha.strip()[:100]}",
+            )
+
+    def test_linha_cli_aarch64_cita_o_job_real(self):
+        linhas = [
+            l
+            for l in DOC.read_text(encoding="utf-8").splitlines()
+            if l.strip().startswith("| macOS | aarch64")
+            and "garraia-macos-aarch64" in l
+        ]
+        self.assertTrue(linhas, "a matriz perdeu a linha do CLI macOS aarch64")
+        self.assertIn(
+            "`build-macos-arm64`", linhas[0], "a linha do CLI não cita o job que existe"
+        )
+        self.assertNotIn(
+            "build-macos-aarch64", linhas[0], "volta a citar um job inexistente"
+        )
+
+    def test_gate_reprova_linha_macos_sem_job(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = Path(tmp) / "matriz.md"
+            doc.write_text(
+                DOC.read_text(encoding="utf-8").replace(
+                    "`build-macos-bundles` (`Build macOS .dmg (macos-latest)`); `smoke-macos`",
+                    "job inexistente `job-que-nao-existe`; `outro-job-fantasma`",
+                ),
+                encoding="utf-8",
+            )
+            self.assertIn("job-que-nao-existe", doc.read_text(encoding="utf-8"))
+            proc = _rodar_gate(doc)
+        self.assertNotEqual(proc.returncode, 0, "linha sem job existente passou pelo gate")
+
+
+def _rodar_gate(doc: Path):
+    return subprocess.run(
+        [sys.executable, str(GATE), "--doc", str(doc)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _tokens(linha: str) -> set[str]:
+    import re
+
+    return set(re.findall(r"[a-z0-9][a-z0-9-]{3,}", linha))
+
+
 if __name__ == "__main__":
     unittest.main()
