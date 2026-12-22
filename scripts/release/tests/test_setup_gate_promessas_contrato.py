@@ -93,6 +93,9 @@ def manifesto_valido(promessas=None, cobertura_canais=None):
             "status": "success",
             "artefatos_sha256": [hashes["Garra_0.6.0_x64-setup.exe"]],
             "cobertura": cobertura,
+            # Natureza da execucao declarada (#2349/#2351): a promessa completa
+            # so e positiva com execucao real.
+            "execucao": "real",
         })
     manifesto = {
         "contrato": "garra-setup/v0.6.0",
