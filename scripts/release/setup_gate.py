@@ -593,6 +593,25 @@ def avaliar(
                             "EVIDENCIA_PLATAFORMA_DIVERGENTE",
                             f"{alvo}: evidencia nao cita pacote de '{plataforma}'",
                         )
+                    # A matriz promete ALVOS (plataforma/arquitetura). Provar a
+                    # instalacao no macOS arm64 nao prova o alvo Intel: uma
+                    # evidencia de plataforma citando so um dos DMGs deixava o
+                    # outro alvo prometido sem execucao nenhuma. Cada arquitetura
+                    # prometida para a plataforma precisa de um pacote citado.
+                    arqs_prometidas = {
+                        a for (p, a) in formatos_obrigatorios if p == plataforma
+                    }
+                    arqs_citadas = {
+                        str(atual.get("arquitetura", ""))
+                        for atual in artefatos
+                        if str(atual.get("sha256", "")) in {str(h) for h in citados}
+                    }
+                    for arq in sorted(arqs_prometidas - arqs_citadas):
+                        rel.adicionar(
+                            "EVIDENCIA_ARQUITETURA_AUSENTE",
+                            f"{tipo} ({plataforma}/{arq}): evidencia nao cita pacote "
+                            "dessa arquitetura",
+                        )
             antigos = [h for h in ev.get("artefatos_sha256") or [] if h not in hashes_atuais]
             if antigos:
                 rel.adicionar(

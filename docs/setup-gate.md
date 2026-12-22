@@ -139,6 +139,12 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   AppImage do Linux) não prova a instalação no alvo prometido e reprova
   (`EVIDENCIA_PLATAFORMA_DIVERGENTE`). Citar também pacotes de outras
   plataformas continua válido, desde que ao menos um seja do próprio alvo.
+- **Evidência cobre cada arquitetura prometida pela plataforma**: provar a instalação no macOS
+  arm64 não prova o alvo Intel. Cada `arquitetura` prometida em `release-setup/matriz-v0.6.0.json`
+  para a plataforma precisa de ao menos um pacote citado na evidência de instalação/atualização;
+  faltando, reprova (`EVIDENCIA_ARQUITETURA_AUSENTE`) nomeando
+  `instalacao-limpa (macos/x86_64)`. Citar os dois DMGs na mesma evidência (o emissor aceita
+  `--artefato` repetido) continua válido, assim como citar pacotes de outras plataformas.
 - **Canal coerente**: versão pré-release ou `latest.json` estável divergente
   não passam como `stable` (`CANAL_INCOMPATIVEL`). Num corte `rc` o
   `latest.json` **estável** também é conferido: se ele já aponta para uma
