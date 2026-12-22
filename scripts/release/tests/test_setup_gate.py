@@ -212,6 +212,20 @@ class PortaoSetupTest(unittest.TestCase):
         rel = avaliar(m)
         self.assertIn("EVIDENCIA_NAO_EXECUTADA", codigos(rel))
 
+    def test_evidencia_de_plataforma_sem_pacote_nao_prova(self):
+        m = manifesto_valido()
+        for ev in m["evidencias"]:
+            if ev.get("plataforma"):
+                ev["artefatos_sha256"] = []
+        rel = avaliar(m)
+        self.assertIn("EVIDENCIA_SEM_ARTEFATO", codigos(rel))
+
+    def test_evidencia_de_plataforma_sem_pacote_nomeia_o_alvo(self):
+        m = manifesto_valido()
+        m["evidencias"][0]["artefatos_sha256"] = []
+        rel = avaliar(m)
+        self.assertIn("instalacao-limpa (windows)", rel.render())
+
     def test_evidencia_apos_troca_de_artefato_nao_vale(self):
         m = manifesto_valido()
         m["artefatos"][2]["sha256"] = "8" * 64  # AppImage reconstruido
