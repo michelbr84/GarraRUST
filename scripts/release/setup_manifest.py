@@ -115,6 +115,29 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _validar_entradas_updater(plataformas: dict) -> None:
+    """Cada alvo do `latest.json` precisa de `signature` e `url` nao vazias.
+
+    Criterio "metadados do updater" da #2096: uma entrada sem `signature`
+    faz o updater baixar um pacote que ele nao consegue verificar; sem `url`
+    ele nao baixa nada. O manifesto so pode registrar como coberta a
+    plataforma cujo arquivo realmente entrega o que o updater consome.
+    """
+    for alvo in sorted(plataformas):
+        entrada = plataformas[alvo]
+        if not isinstance(entrada, dict):
+            raise ErroManifesto(
+                f"latest.json: entrada do updater '{alvo}' nao e um objeto JSON"
+            )
+        for campo in ("signature", "url"):
+            valor = entrada.get(campo)
+            if not isinstance(valor, str) or not valor.strip():
+                raise ErroManifesto(
+                    f"latest.json: alvo '{alvo}' sem '{campo}'; o updater nao "
+                    "consegue verificar/baixar esse pacote"
+                )
+
+
 def _validar_commit(commit: str) -> str:
     if not COMMIT_RE.match(commit or ""):
         raise ErroManifesto(
@@ -211,6 +234,7 @@ def construir(
     plataformas = latest.get("platforms")
     if not isinstance(plataformas, dict) or not plataformas:
         raise ErroManifesto("latest.json sem 'platforms': updater nao cobre alvo algum")
+    _validar_entradas_updater(plataformas)
 
     dir_path = Path(diretorio)
     if not dir_path.is_dir():
