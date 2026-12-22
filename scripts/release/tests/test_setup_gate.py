@@ -251,8 +251,8 @@ class PortaoSetupTest(unittest.TestCase):
         self.assertIn("instalacao-limpa (windows)", rel.render())
 
     def test_evidencia_de_plataforma_com_o_proprio_pacote_passa(self):
-        # Linux tem uma arquitetura e tres formatos: um pacote basta, o portao
-        # nao cobra o produto cartesiano por formato (plano 0368 §9).
+        # Linux tem uma arquitetura e tres formatos: o portao cobra pacote
+        # testado por arquitetura, nao por formato.
         m = manifesto_valido()
         ev = next(e for e in m["evidencias"] if e["id"] == "atualizacao-linux")
         hash_linux = next(
@@ -284,8 +284,25 @@ class PortaoSetupTest(unittest.TestCase):
                     self.assertIn(f"{tipo} (macos)", rel.render())
                     self.assertIn(f"macos/{faltante}", rel.render())
 
+    def test_evidencia_nao_executada_nao_prova_arquitetura(self):
+        m = manifesto_valido()
+        ev = next(e for e in m["evidencias"] if e["id"] == "instalacao-limpa-macos")
+        primeiro, segundo = ev["artefatos_sha256"]
+        ev["artefatos_sha256"] = [primeiro]
+        m["evidencias"].append(
+            dict(ev, id="macos-pulada", artefatos_sha256=[segundo], status="skipped")
+        )
+        self.assertEqual(
+            codigos(avaliar(m)),
+            {"EVIDENCIA_NAO_EXECUTADA", "EVIDENCIA_ARQUITETURA_AUSENTE"},
+        )
+
     def test_arquiteturas_provadas_em_evidencias_separadas_passam(self):
-        """Duas maquinas, duas evidencias: a uniao cobre os alvos da plataforma."""
+        """A uniao das evidencias cobre os alvos da plataforma.
+
+        Robustez do portao: hoje o gerador so emite uma evidencia por tipo e
+        plataforma, que cita todos os pacotes testados.
+        """
         m = manifesto_valido()
         ev = next(e for e in m["evidencias"] if e["id"] == "instalacao-limpa-macos")
         primeiro, segundo = ev["artefatos_sha256"]

@@ -294,13 +294,15 @@ def _conferir_arquiteturas(
     """Cada arquitetura prometida da plataforma precisa de pacote testado.
 
     O alvo da matriz e plataforma + arquitetura: o DMG Apple Silicon instalado
-    nao prova o DMG Intel. Vale a uniao das evidencias do tipo; os formatos da
-    mesma arquitetura nao sao cobrados um a um (o plano 0368 §9 dispensa o
-    produto cartesiano). Nenhum pacote da plataforma citado ja reprova como
-    EVIDENCIA_SEM_ARTEFATO ou EVIDENCIA_PLATAFORMA_DIVERGENTE.
+    nao prova o DMG Intel. Vale a uniao das evidencias executadas do tipo. Limite
+    deste portao: os formatos da mesma arquitetura nao sao cobrados um a um.
+    Nenhum pacote da plataforma provado ja reprova por outro codigo
+    (EVIDENCIA_SEM_ARTEFATO, _PLATAFORMA_DIVERGENTE ou _NAO_EXECUTADA).
     """
     citados: set[str] = set()
     for ev in evidencias:
+        if ev.get("status") not in STATUS_EXECUTADO:
+            continue
         hashes = ev.get("artefatos_sha256")
         if isinstance(hashes, list):
             citados.update(str(h) for h in hashes)

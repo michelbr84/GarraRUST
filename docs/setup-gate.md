@@ -144,8 +144,10 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   Silicon não prova o DMG Intel (nem o inverso) e reprova
   (`EVIDENCIA_ARQUITETURA_AUSENTE`, nomeando a arquitetura sem teste). O gerador
   aceita um relatório por tipo e plataforma: testado nos dois Macs, o mesmo
-  relatório cita os dois DMGs, repetindo `--artefato`. Os formatos de uma mesma
-  arquitetura não são cobrados um a um (plano 0368 §9).
+  relatório cita os dois DMGs, repetindo `--artefato`. Só se cita pacote
+  realmente testado: o portão confere a citação, não quem executou o teste.
+  Limite conhecido: os formatos de uma mesma arquitetura não são cobrados um a
+  um, então um `.rpm` ou `.msi` sem teste ainda passa aqui.
 - **Canal coerente**: versão pré-release ou `latest.json` estável divergente
   não passam como `stable` (`CANAL_INCOMPATIVEL`). Num corte `rc` o
   `latest.json` **estável** também é conferido: se ele já aponta para uma
