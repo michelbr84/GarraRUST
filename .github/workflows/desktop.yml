@@ -798,9 +798,15 @@ jobs:
           if (-not (Test-Path $desinstalador)) { throw "uninstall.exe ausente em $dirExe" }
           $rc = Invoke-Bounded $desinstalador @('/S') 480
           if ($rc -ne 0) { throw "uninstall.exe /S falhou (exit $rc)" }
-          # O uninstaller do NSIS costuma se relancar de %TEMP% para se
-          # autodeletar: espera o exe sumir (ate 120 s) antes de julgar.
-          for ($i = 0; $i -lt 60 -and (Test-Path "$dirExe\garraia.exe"); $i++) { Start-Sleep -Seconds 2 }
+          # O uninstaller do NSIS se relanca de %TEMP% para se autodeletar e
+          # apaga arquivo por arquivo: `garraia.exe` some primeiro e o proprio
+          # uninstaller ainda esta rodando quando node/ e bridge-whatsapp/
+          # somem. Esperar so o exe julga o diretorio no meio da limpeza —
+          # foi o que reprovou o run 51037156900 (bridge-whatsapp presente 3 s
+          # depois do /S, com um processo `Un...` orfao no cleanup do runner).
+          # Aqui a espera cobre o diretorio inteiro, com teto de 180 s.
+          $limiteUninstall = (Get-Date).AddSeconds(180)
+          while ((Get-Date) -lt $limiteUninstall -and ((Test-Path "$dirExe\garraia.exe") -or (Test-Path "$dirExe\uninstall.exe") -or (Test-Path "$dirExe\node") -or (Test-Path "$dirExe\bridge-whatsapp"))) { Start-Sleep -Seconds 2 }
           if (Test-Path "$dirExe\garraia.exe") { throw "garraia.exe ainda presente apos desinstalar (NSIS)" }
           if (Test-Path "$dirExe\node\node.exe") { throw "node\node.exe ainda presente apos desinstalar (NSIS)" }
           if (Test-Path "$dirExe\bridge-whatsapp") { throw "bridge-whatsapp ainda presente apos desinstalar (NSIS)" }
