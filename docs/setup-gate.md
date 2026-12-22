@@ -153,6 +153,13 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   integração externa". O gerador (`setup_evidence.py`) e o emissor
   (`setup_evidence_report.py --execucao real|simulado`) aplicam a mesma regra
   antes de gravar.
+- **Modalidade declara a natureza e Cloud exige execução real**: a evidência de
+  `modalidades` também precisa declarar `"execucao": "real"|"simulado"` — sem o
+  campo reprova (`EVIDENCIA_NATUREZA_AUSENTE`). Um ensaio **simulado** cobre
+  `local` e `online`, mas não a promessa `cloud`: o item fica de fora da
+  cobertura real e reprova (`PROMESSA_SO_SIMULADA`, nomeando `cloud`). É o
+  plano 0368 §4: "link ou mock não fecha #2090". O gerador e o emissor
+  (`--execucao`) aplicam a mesma regra antes de gravar.
 - **Versão legível e a mesma do manifesto**: `--versao` aceita a tag como o
   `release.yml` a entrega (`v0.6.0`) e o número puro (`0.6.0`). Versão que o
   gate não consegue ler reprova (`VERSAO_INVALIDA`) em vez de ser tratada como
@@ -217,8 +224,9 @@ tipo fora da matriz para aquela plataforma (ou tipo de plataforma sem
 `--plataforma`), artefato que não é o nome simples de um arquivo do diretório
 encenado (caminho, `..` e symlink recusam, pela mesma regra do gerador),
 evidência geral que cita artefato, `idiomas`/`modalidades`/`canais` sem
-`--cobertura`, `canais` sem `--execucao real|simulado` (canal só cobre a
-promessa com comunicação real), `--status` fora de `success`/`failure`/`skipped`, `--saida` que
+`--cobertura`, `canais`/`modalidades` sem `--execucao real|simulado` (canal só
+cobre a promessa com comunicação real e `cloud` não fecha com mock),
+`--status` fora de `success`/`failure`/`skipped`, `--saida` que
 não termina em `.json` e `--saida` que já existe (substituir um relatório
 gravado pede `--forcar`). O status é o resultado **real**: uma falha é
 gravada como falha e quem reprova é o gerador/portão — o emissor não converte

@@ -311,6 +311,30 @@ class EmissorTest(unittest.TestCase):
         dados = json.loads(self.saida.read_text(encoding="utf-8"))
         self.assertEqual(dados["execucoes"][0]["execucao"], "real")
 
+    def test_modalidades_sem_execucao_declarada_recusa(self) -> None:
+        # O portao exige a natureza em modalidades (Cloud nao fecha com mock);
+        # o emissor precisa recusar antes de gravar.
+        self.saida = self.base / "brutos" / "modalidades.json"
+        r = self.emitir(
+            "--tipo", "modalidades",
+            "--status", "success",
+            "--cobertura", "local,online,cloud",
+        )
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("execucao", r.stderr)
+
+    def test_modalidades_simulada_grava_a_natureza(self) -> None:
+        self.saida = self.base / "brutos" / "modalidades.json"
+        r = self.emitir(
+            "--tipo", "modalidades",
+            "--status", "success",
+            "--cobertura", "local,online,cloud",
+            "--execucao", "simulado",
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        dados = json.loads(self.saida.read_text(encoding="utf-8"))
+        self.assertEqual(dados["execucoes"][0]["execucao"], "simulado")
+
     def test_status_desconhecido_recusa(self) -> None:
         r = self.emitir(
             "--tipo", "instalacao-limpa",
@@ -386,10 +410,12 @@ class EmissorTest(unittest.TestCase):
         }.items():
             self.saida = brass / f"{tipo}.json"
             extra = ["--cobertura", valor] if valor else []
-            if tipo == "canais":
+            if tipo in ("canais", "modalidades"):
                 # Comunicacao externa simulada ate a execucao real: o relatorio
                 # declara a natureza e o portao cobra `real` para a promessa.
                 extra += ["--execucao", "simulado"]
+                if tipo == "modalidades":
+                    extra = ["--cobertura", "local,online,cloud", "--execucao", "simulado"]
             r = self.emitir("--tipo", tipo, "--status", "success", *extra)
             self.assertEqual(r.returncode, 0, r.stderr)
 

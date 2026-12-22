@@ -24,7 +24,8 @@ entradas que o manifesto rele e o portao avalia. Nada e inventado:
 * artefato citado que nao esta no staging reprova (o hash vem do arquivo, nunca
   do relatorio);
 * tipo fora da matriz, duplicata de (tipo, plataforma), cobertura vazia em
-  idiomas/modalidades/canais, plataforma exigida sem relatorio e diretorio de
+  idiomas/modalidades/canais, `canais`/`modalidades` sem `execucao` (ou valor
+  fora de real|simulado), plataforma exigida sem relatorio e diretorio de
   relatorios vazio (ou com JSON ilegivel) reprovam em vez de gerar conjunto
   parcial.
 
@@ -60,8 +61,10 @@ TIPOS_COM_COBERTURA = ("idiomas", "modalidades", "canais", "retomada")
 
 # `canais` promete comunicacao externa real (plano 0368 §9): o relatorio precisa
 # declarar se a execucao foi `real` ou `simulado`, e o portao so aceita `real`
-# como cobertura da promessa.
-TIPOS_SO_DE_EXECUCAO_REAL = ("canais",)
+# como cobertura da promessa. `modalidades` declara a mesma natureza porque a
+# promessa Cloud nao fecha com link ou mock (plano §4: "link ou mock nao fecha
+# #2090"): ausencia nao pode ser presumida real.
+TIPOS_COM_NATUREZA = ("canais", "modalidades")
 NATUREZAS_EXECUCAO = ("real", "simulado")
 
 
@@ -258,10 +261,10 @@ def coletar(
                     f"relatorio '{caminho.name}': execucao nao e texto "
                     f"(use: {'|'.join(NATUREZAS_EXECUCAO)})"
                 )
-            if tipo in TIPOS_SO_DE_EXECUCAO_REAL and natureza is None:
+            if tipo in TIPOS_COM_NATUREZA and natureza is None:
                 raise ErroEvidencia(
                     f"relatorio '{caminho.name}': '{tipo}' sem campo 'execucao'; "
-                    f"canal exige execucao real declarada ({'|'.join(NATUREZAS_EXECUCAO)})"
+                    f"exige execucao declarada ({'|'.join(NATUREZAS_EXECUCAO)})"
                 )
             if natureza is not None and natureza not in NATUREZAS_EXECUCAO:
                 raise ErroEvidencia(

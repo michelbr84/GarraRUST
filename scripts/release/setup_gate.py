@@ -72,6 +72,16 @@ EVIDENCIAS_COM_PROMESSA = ("idiomas", "modalidades", "canais", "retomada")
 # ensaio mas nao cobre a promessa.
 EVIDENCIAS_SO_DE_EXECUCAO_REAL = ("canais",)
 
+# Evidencias que declaram a natureza da execucao em `execucao`
+# ('real'|'simulado'). `modalidades` entra aqui porque a promessa Cloud nao
+# fecha com link ou mock (plano 0368 §4: "link ou mock nao fecha #2090"): a
+# ausencia do campo nao pode ser presumida real.
+EVIDENCIAS_COM_NATUREZA = ("canais", "modalidades")
+
+# Itens individuais da promessa que exigem execucao real: o Cloud promete
+# integracao externa; um ensaio simulado cobre local/online, mas nao `cloud`.
+ITENS_SO_DE_EXECUCAO_REAL = (("modalidades", "cloud"),)
+
 # Vocabulario fechado do campo `execucao`. Valor inventado nao vira cobertura.
 NATUREZAS_EXECUCAO = ("real", "simulado")
 NATUREZA_REAL = "real"
@@ -474,7 +484,7 @@ def avaliar(
         so_simulado: set[str] = set()
         for ev in _evidencias_de(evidencias, tipo, None):
             itens = {str(item) for item in (ev.get("cobertura") or [])}
-            if tipo in EVIDENCIAS_SO_DE_EXECUCAO_REAL:
+            if tipo in EVIDENCIAS_COM_NATUREZA:
                 natureza = ev.get("execucao")
                 if natureza is None:
                     rel.adicionar(
@@ -489,8 +499,17 @@ def avaliar(
                         f"'{natureza}' fora do contrato (real|simulado)",
                     )
                 if natureza != NATUREZA_REAL:
-                    so_simulado.update(itens)
-                    continue
+                    if tipo in EVIDENCIAS_SO_DE_EXECUCAO_REAL:
+                        so_simulado.update(itens)
+                        continue
+                    # Modalidade simulada cobre local/online, mas nao o item
+                    # que promete integracao externa (`cloud`).
+                    bloqueados = {
+                        item for item in itens
+                        if (tipo, item) in ITENS_SO_DE_EXECUCAO_REAL
+                    }
+                    so_simulado.update(bloqueados)
+                    itens -= bloqueados
             coberto.update(itens)
         faltando = prometido - coberto
         if faltando:
