@@ -108,14 +108,14 @@ class Base(unittest.TestCase):
             "tipo": "idiomas",
             "commit": commit,
             "status": status,
-            "cobertura": ["pt-BR", "en", "es", "fr"],
+            "cobertura": ["pt", "en", "es", "fr"],
         })
         out.append({
             "id": "modalidades",
             "tipo": "modalidades",
             "commit": commit,
             "status": status,
-            "cobertura": ["local", "online-nativo", "online-claude", "cloud"],
+            "cobertura": ["local", "online", "cloud"],
         })
         out.append({
             "id": "canais",
@@ -135,8 +135,11 @@ class Base(unittest.TestCase):
 
     def promessas(self):
         return {
-            "idiomas": ["pt-BR", "en", "es", "fr"],
-            "modalidades": ["local", "online-nativo", "online-claude", "cloud"],
+            # Mesmos itens de `release-setup/promessas-v0.6.0.json`: o portao
+            # compara a promessa do manifesto com a versionada e um recorte
+            # (ex.: so `pt-BR`) nao prova o escopo prometido.
+            "idiomas": ["pt", "en", "es", "fr"],
+            "modalidades": ["local", "online", "cloud"],
             "canais": ["telegram", "whatsapp"],
         }
 

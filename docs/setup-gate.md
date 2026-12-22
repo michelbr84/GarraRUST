@@ -141,6 +141,16 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   na RC.
 - **Promessa coberta**: idioma/modalidade/canal anunciado sem evidência de
   cobertura reprova (`PROMESSA_NAO_COBERTA`).
+- **Promessa não pode ser encurtada no manifesto**: o manifesto *repete* as
+  listas de `release-setup/promessas-v0.6.0.json`, e o portão compara as duas.
+  Item prometido que o manifesto não declara — ou `promessas` ausente por
+  inteiro — reprova com `PROMESSA_REDUZIDA` nomeando o tipo e os itens. Sem
+  essa comparação, `"idiomas": ["en"]` passava e a cobertura exigida encolhia
+  junto: publicar 0.6.0 com recorte de escopo pela via mais barata. O arquivo
+  versionado é exigido (`PROMESSAS_CONTRATO_AUSENTE`; `--promessas` para outro
+  caminho), ilegível/de outro contrato/lista vazia reprovam
+  (`PROMESSAS_CONTRATO_INVALIDA`) em vez de desligar a checagem. Declarar item
+  **a mais** continua permitido — só exige a evidência de cobertura dele.
 - **Versão legível e a mesma do manifesto**: `--versao` aceita a tag como o
   `release.yml` a entrega (`v0.6.0`) e o número puro (`0.6.0`). Versão que o
   gate não consegue ler reprova (`VERSAO_INVALIDA`) em vez de ser tratada como
