@@ -51,7 +51,7 @@ deve ser exatamente
       "plataforma": "windows",
       "commit": "<mesmo SHA do manifesto>",
       "status": "success",
-      "artefatos_sha256": ["<hash do pacote realmente instalado>"],
+      "artefatos_sha256": ["<hash de cada pacote realmente instalado>"],
       "canal": "stable"
     }
   ]
@@ -146,8 +146,12 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   aceita um relatório por tipo e plataforma: testado nos dois Macs, o mesmo
   relatório cita os dois DMGs, repetindo `--artefato`. Só se cita pacote
   realmente testado: o portão confere a citação, não quem executou o teste.
-  Limite conhecido: os formatos de uma mesma arquitetura não são cobrados um a
-  um, então um `.rpm` ou `.msi` sem teste ainda passa aqui.
+- **Instalação limpa cobre cada formato prometido**: `.exe` e `.msi`, ou `.deb`,
+  `.rpm` e `.AppImage`, são instaladores distintos, e instalar um não prova o
+  outro. Em `instalacao-limpa`, formato da matriz sem pacote testado reprova
+  (`EVIDENCIA_FORMATO_AUSENTE`, nomeando o formato).
+  Limite conhecido: `atualizacao` é cobrada só por arquitetura, porque um
+  formato novo (o `.rpm` gráfico) não tem versão publicada de onde atualizar.
 - **Canal coerente**: versão pré-release ou `latest.json` estável divergente
   não passam como `stable` (`CANAL_INCOMPATIVEL`). Num corte `rc` o
   `latest.json` **estável** também é conferido: se ele já aponta para uma
@@ -244,6 +248,7 @@ python3 scripts/release/setup_evidence_report.py \
   --saida relatorios-do-setup/v0.6.0/windows-instalacao.json \
   --tipo instalacao-limpa --plataforma windows --status success \
   --artefato Garra_0.6.0_x64-setup.exe \
+  --artefato Garra_0.6.0_x64_en-US.msi \
   --detalhe "VM limpa Windows 11 23H2; wizard completo"
 ```
 

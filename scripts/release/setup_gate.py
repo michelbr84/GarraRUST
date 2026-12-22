@@ -62,6 +62,10 @@ FORMATOS_OBRIGATORIOS = {
 UPDATER_ALVOS = ("windows-x86_64", "linux-x86_64", "darwin-aarch64", "darwin-x86_64")
 
 EVIDENCIAS_POR_PLATAFORMA = ("instalacao-limpa", "atualizacao")
+# Evidencias que provam CADA formato prometido, nao so um pacote por arquitetura:
+# `.deb` e `.rpm` sao instaladores distintos. `atualizacao` fica de fora porque
+# um formato novo (o `.rpm` grafico) nao tem versao publicada de onde atualizar.
+EVIDENCIAS_POR_FORMATO = ("instalacao-limpa",)
 EVIDENCIAS_GERAIS = ("idiomas", "modalidades", "canais", "retomada")
 
 # Evidencias gerais que declaram cobertura item a item em `promessas`. A
@@ -283,19 +287,21 @@ def _evidencias_de(evidencias: list[dict], tipo: str, plataforma: str | None) ->
     ]
 
 
-def _conferir_arquiteturas(
+def _conferir_pacotes_testados(
     rel: Relatorio,
     alvo: str,
     plataforma: str,
     evidencias: list[dict],
     artefatos: list[dict],
-    arquiteturas: list[str],
+    formatos_por_arquitetura: dict[str, tuple[str, ...]],
+    *,
+    por_formato: bool,
 ) -> None:
     """Cada arquitetura prometida da plataforma precisa de pacote testado.
 
     O alvo da matriz e plataforma + arquitetura: o DMG Apple Silicon instalado
-    nao prova o DMG Intel. Vale a uniao das evidencias executadas do tipo. Limite
-    deste portao: os formatos da mesma arquitetura nao sao cobrados um a um.
+    nao prova o DMG Intel. Com `por_formato`, cada formato prometido da
+    arquitetura tambem. Vale a uniao das evidencias executadas do tipo.
     Nenhum pacote da plataforma provado ja reprova por outro codigo
     (EVIDENCIA_SEM_ARTEFATO, _PLATAFORMA_DIVERGENTE ou _NAO_EXECUTADA).
     """
@@ -306,19 +312,29 @@ def _conferir_arquiteturas(
         hashes = ev.get("artefatos_sha256")
         if isinstance(hashes, list):
             citados.update(str(h) for h in hashes)
-    provadas = {
-        str(a.get("arquitetura", ""))
+    provados = {
+        (str(a.get("arquitetura", "")), str(a.get("formato", "")))
         for a in artefatos
         if a.get("plataforma") == plataforma and str(a.get("sha256", "")) in citados
     }
-    if not provadas:
+    if not provados:
         return
-    for arquitetura in arquiteturas:
-        if arquitetura not in provadas:
+    arquiteturas_provadas = {arquitetura for arquitetura, _ in provados}
+    for arquitetura, formatos in formatos_por_arquitetura.items():
+        if arquitetura not in arquiteturas_provadas:
             rel.adicionar(
                 "EVIDENCIA_ARQUITETURA_AUSENTE",
                 f"{alvo}: nenhum pacote de '{plataforma}/{arquitetura}' foi testado",
             )
+            continue
+        if not por_formato:
+            continue
+        for formato in formatos:
+            if (arquitetura, formato) not in provados:
+                rel.adicionar(
+                    "EVIDENCIA_FORMATO_AUSENTE",
+                    f"{alvo}: o pacote '{plataforma}/{arquitetura} {formato}' nao foi testado",
+                )
 
 
 def carregar_promessas_contrato(
@@ -598,13 +614,18 @@ def avaliar(
             rel.adicionar("EVIDENCIA_AUSENTE", f"sem evidencia de {alvo}")
             continue
         if plataforma is not None:
-            _conferir_arquiteturas(
+            _conferir_pacotes_testados(
                 rel,
                 alvo,
                 plataforma,
                 encontradas,
                 artefatos,
-                [arq for plat, arq in formatos_obrigatorios if plat == plataforma],
+                {
+                    arq: formatos
+                    for (plat, arq), formatos in formatos_obrigatorios.items()
+                    if plat == plataforma
+                },
+                por_formato=tipo in EVIDENCIAS_POR_FORMATO,
             )
         for ev in encontradas:
             if ev.get("status") not in STATUS_EXECUTADO:
