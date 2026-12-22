@@ -8,8 +8,9 @@
 
 use super::pacotes_linux::{
     Alvo, Classe, Conflito, Dependencia, Formato, Gerenciador, Integracao, Preparo,
-    arquitetura_anunciada, conflitos, dependencias, integracao, pacote_grafico, preparo,
-    proprietario, requer_remocao_previa,
+    arquitetura_anunciada, conflitos, dependencias, gerenciador_do_os_release, integracao,
+    pacote_grafico, preparo, preparo_do_sistema, presentes_da_listagem, proprietario,
+    requer_remocao_previa,
 };
 
 fn todos() -> [Alvo; 3] {
@@ -352,5 +353,143 @@ fn nome_parecido_nao_conta_como_dependencia_presente() {
             assert_eq!(faltando, vec!["libwebkit2gtk-4.1-0"]);
         }
         outro => panic!("nome parecido liberou a abertura: {outro:?}"),
+    }
+}
+
+// ---- S11/#2094: a distro e a listagem do gerenciador viram dados do preparo ----
+
+#[test]
+fn gerenciador_do_os_release_das_familias_reais() {
+    // Debian/Ubuntu e derivados (ID ou ID_LIKE) -> apt.
+    for texto in [
+        "NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"22.04\"\n",
+        "NAME=\"Debian GNU/Linux\"\nID=debian\n",
+        "NAME=\"Linux Mint\"\nID=linuxmint\nID_LIKE=\"ubuntu debian\"\n",
+        "NAME=\"Pop!_OS\"\nID=pop\nID_LIKE=\"ubuntu debian\"\n",
+    ] {
+        assert_eq!(
+            gerenciador_do_os_release(texto),
+            Gerenciador::Apt,
+            "texto: {texto}"
+        );
+    }
+    // Fedora/RHEL e derivados -> dnf.
+    for texto in [
+        "NAME=\"Fedora Linux\"\nID=fedora\n",
+        "NAME=\"Red Hat Enterprise Linux\"\nID=\"rhel\"\n",
+        "NAME=\"CentOS Stream\"\nID=\"centos\"\nID_LIKE=\"rhel fedora\"\n",
+        "NAME=\"Rocky Linux\"\nID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n",
+    ] {
+        assert_eq!(
+            gerenciador_do_os_release(texto),
+            Gerenciador::Dnf,
+            "texto: {texto}"
+        );
+    }
+}
+
+#[test]
+fn gerenciador_desconhecido_nao_adivinha_apt() {
+    // openSUSE usa zypper: tratar como apt/dnf daria um comando que falha.
+    assert_eq!(
+        gerenciador_do_os_release(
+            "NAME=\"openSUSE Leap\"\nID=\"opensuse-leap\"\nID_LIKE=\"suse opensuse\"\n"
+        ),
+        Gerenciador::Desconhecido
+    );
+    // Gentoo/Arch/Alpine também não têm apt nem dnf.
+    assert_eq!(
+        gerenciador_do_os_release("NAME=Arch\nID=arch\n"),
+        Gerenciador::Desconhecido
+    );
+    // Texto ausente/ilegível não vira suposição.
+    assert_eq!(gerenciador_do_os_release(""), Gerenciador::Desconhecido);
+    assert_eq!(
+        gerenciador_do_os_release("isto nao e os-release\n"),
+        Gerenciador::Desconhecido
+    );
+}
+
+#[test]
+fn listagem_vira_presentes_sem_linhas_vazias_nem_repeticao() {
+    // Saída de `dpkg-query -W -f='${Package}\n'` / `rpm -qa --qf '%{NAME}\n'`:
+    // um nome por linha, sem versão.
+    let saida = "libgtk-3-0\nlibwebkit2gtk-4.1-0\n\n  libgtk-3-0  \nxdg-utils\n";
+    let lista = presentes_da_listagem(saida);
+    assert_eq!(
+        lista,
+        vec![
+            "libgtk-3-0".to_string(),
+            "libwebkit2gtk-4.1-0".to_string(),
+            "xdg-utils".to_string()
+        ]
+    );
+    assert!(presentes_da_listagem("").is_empty());
+    // Linha com versão colada não é nome de pacote: `presente()` compara exato,
+    // então o preparo bloqueia em vez de liberar a abertura por prefixo.
+    let com_versao = "webkit2gtk4.1-2.44.3-1.fc41.x86_64\n";
+    let p = preparo_do_sistema(Alvo::Rpm, "ID=fedora\n", com_versao);
+    match p {
+        Preparo::Bloqueado {
+            faltando, comando, ..
+        } => {
+            assert!(faltando.contains(&"webkit2gtk4.1"));
+            assert!(comando.starts_with("sudo dnf install -y "));
+        }
+        outro => panic!("versão colada não pode liberar o preparo: {outro:?}"),
+    }
+}
+
+#[test]
+fn preparo_do_sistema_usa_a_distro_para_montar_o_comando() {
+    // Ubuntu sem o runtime webkit: bloqueia com o comando do apt.
+    let p = preparo_do_sistema(Alvo::Deb, "ID=ubuntu\nID_LIKE=debian\n", "libgtk-3-0\n");
+    match p {
+        Preparo::Bloqueado {
+            faltando,
+            comando,
+            alternativa,
+        } => {
+            assert_eq!(faltando, vec!["libwebkit2gtk-4.1-0"]);
+            assert_eq!(comando, "sudo apt-get install -y libwebkit2gtk-4.1-0");
+            assert!(alternativa.is_none());
+        }
+        outro => panic!("faltando o runtime deve bloquear: {outro:?}"),
+    }
+
+    // Distro desconhecida: texto neutro, sem prometer um comando executável.
+    let p = preparo_do_sistema(Alvo::Rpm, "ID=opensuse-leap\n", "gtk3\n");
+    match p {
+        Preparo::Bloqueado { comando, .. } => {
+            assert!(comando.contains("gerenciador da sua distribuicao"));
+            // O texto neutro cita os dois gerenciadores como exemplo; o que não
+            // pode existir é a forma executável (com sudo + install).
+            assert!(!comando.starts_with("sudo"));
+        }
+        outro => panic!("distro desconhecida deve bloquear com texto neutro: {outro:?}"),
+    }
+
+    // Com as obrigatórias presentes, o preparo fecha (opcionais só degradam).
+    let p = preparo_do_sistema(Alvo::Rpm, "ID=fedora\n", "webkit2gtk4.1\ngtk3\n");
+    assert_eq!(
+        p,
+        Preparo::Completo {
+            opcionais_faltando: vec!["libappindicator-gtk3"]
+        }
+    );
+
+    // AppImage sem FUSE na distro sem gerenciador reconhecido: a alternativa
+    // extract-and-run vale mesmo assim.
+    let p = preparo_do_sistema(Alvo::AppImage, "ID=arch\n", "libwebkit2gtk-4.1-0\n");
+    match p {
+        Preparo::Bloqueado {
+            comando,
+            alternativa,
+            ..
+        } => {
+            assert!(comando.contains("APPIMAGE_EXTRACT_AND_RUN=1"));
+            assert_eq!(alternativa, Some("--appimage-extract-and-run"));
+        }
+        outro => panic!("AppImage sem FUSE deve oferecer a alternativa: {outro:?}"),
     }
 }

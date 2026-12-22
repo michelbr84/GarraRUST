@@ -345,3 +345,99 @@ pub fn preparo(alvo: Alvo, presentes: &[&str], gerenciador: Gerenciador) -> Prep
         alternativa: None,
     }
 }
+
+/// Famílias cujo gerenciador é o `apt` (Debian e derivados).
+const FAMILIA_APT: [&str; 8] = [
+    "debian",
+    "ubuntu",
+    "linuxmint",
+    "pop",
+    "elementary",
+    "zorin",
+    "kali",
+    "raspbian",
+];
+
+/// Famílias cujo gerenciador é o `dnf` (Fedora/RHEL e derivados).
+///
+/// Só entram as que **de fato** usam `dnf`. `centos` antigo, `opensuse`/`suse`
+/// (zypper) e `amzn` (yum/dnf dependendo da versão) ficam de fora de propósito:
+/// um comando errado é pior que o texto neutro, porque o usuário o copia.
+const FAMILIA_DNF: [&str; 6] = ["fedora", "rhel", "centos", "rocky", "almalinux", "ol"];
+
+/// Lê `ID`/`ID_LIKE` de um `/etc/os-release` e devolve o gerenciador.
+///
+/// O módulo não adivinha a distro: distro fora das famílias conhecidas, texto
+/// vazio ou arquivo ilegível devolvem [`Gerenciador::Desconhecido`]. `ID` manda;
+/// `ID_LIKE` só é consultado quando o `ID` não está em nenhuma família (é o
+/// caso de derivados como Mint e Rocky).
+pub fn gerenciador_do_os_release(texto: &str) -> Gerenciador {
+    let mut id = String::new();
+    let mut id_like = String::new();
+    for linha in texto.lines() {
+        let Some((chave, valor)) = linha.split_once('=') else {
+            continue;
+        };
+        let valor = valor.trim().trim_matches('"').trim_matches('\'').trim();
+        match chave.trim() {
+            "ID" => id = valor.to_ascii_lowercase(),
+            "ID_LIKE" => id_like = valor.to_ascii_lowercase(),
+            _ => {}
+        }
+    }
+
+    let classificar = |nome: &str| {
+        if FAMILIA_APT.contains(&nome) {
+            Some(Gerenciador::Apt)
+        } else if FAMILIA_DNF.contains(&nome) {
+            Some(Gerenciador::Dnf)
+        } else {
+            None
+        }
+    };
+
+    if let Some(g) = classificar(id.as_str()) {
+        return g;
+    }
+    // `ID_LIKE` pode listar mais de uma família ("ubuntu debian"); a primeira
+    // reconhecida decide, na ordem em que o arquivo declara.
+    for token in id_like.split_whitespace() {
+        if let Some(g) = classificar(token) {
+            return g;
+        }
+    }
+    Gerenciador::Desconhecido
+}
+
+/// Converte a listagem do gerenciador em nomes de pacote presentes.
+///
+/// A fonte é uma saída **de um nome por linha, sem versão** — é o que a casca
+/// obtém com `dpkg-query -W -f='${Package}\n'` ou `rpm -qa --qf '%{NAME}\n'`.
+/// Linha vazia é descartada e repetição é removida preservando a ordem; nada é
+/// inferido de linhas com versão colada (`nome-1.2.3`), porque [`presente`]
+/// compara exato e liberar a abertura por prefixo abriria uma janela quebrada.
+pub fn presentes_da_listagem(saida: &str) -> Vec<String> {
+    let mut vistos: Vec<String> = Vec::new();
+    for linha in saida.lines() {
+        let nome = linha.trim();
+        if nome.is_empty() {
+            continue;
+        }
+        if !vistos.iter().any(|v| v == nome) {
+            vistos.push(nome.to_string());
+        }
+    }
+    vistos
+}
+
+/// Preparo completo a partir das duas leituras do sistema.
+///
+/// Junta o que a casca consegue ler sem privilégio — conteúdo de
+/// `/etc/os-release` e a listagem do gerenciador — na decisão de [`preparo`].
+/// Continua sem executar nada: a UI mostra o comando, o usuário decide.
+pub fn preparo_do_sistema(alvo: Alvo, os_release: &str, listagem: &str) -> Preparo {
+    let gerenciador = gerenciador_do_os_release(os_release);
+    let presentes = presentes_da_listagem(listagem);
+    let refs: Vec<&str> = presentes.iter().map(String::as_str).collect();
+    preparo(alvo, &refs, gerenciador)
+}

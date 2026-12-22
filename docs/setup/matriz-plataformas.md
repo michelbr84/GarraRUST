@@ -59,6 +59,10 @@ Regras da decisão (`preparo`), todas com teste:
   exibe o texto e **nunca executa `sudo`** (critério S02/#2085 mantém a elevação fora da UI).
 - O gerenciador é dado de entrada (`Gerenciador`), lido da distro pela casca: `.deb` com `apt-get`,
   `.rpm` com `dnf`. Gerenciador desconhecido devolve texto neutro em vez de assumir uma distro.
+  A tradução de `/etc/os-release` (campos `ID`/`ID_LIKE`) em `Gerenciador` e da listagem do
+  gerenciador em nomes presentes já está no módulo (`gerenciador_do_os_release`,
+  `presentes_da_listagem`, `preparo_do_sistema`), então a casca só precisa ler o arquivo e rodar a
+  consulta de leitura; falta a exposição por IPC.
 - `.AppImage` sem FUSE não exige `sudo`: a alternativa `--appimage-extract-and-run`
   (`APPIMAGE_EXTRACT_AND_RUN=1`) abre o assistente sem montar o bundle. FUSE só bloqueia quando
   não há essa saída — e a UI precisa dizer as duas coisas.
