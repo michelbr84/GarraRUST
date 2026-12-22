@@ -73,6 +73,23 @@ COBERTURA = {
     "retomada": ["instalacao-interrompida"],
 }
 
+PROVENIENCIA_ACTIONS = {
+    "origem": "actions",
+    "commit": SHA,
+    "run_id": "12345678901",
+    "run_attempt": "1",
+    "job": "smoke-windows",
+    "workflow_ref": "michelbr84/GarraRUST/.github/workflows/desktop.yml@refs/heads/main",
+    "runner": {"nome": "GitHub Actions 1", "os": "Linux", "arch": "X64"},
+}
+
+PROVENIENCIA_MANUAL = {
+    "origem": "manual",
+    "commit": SHA,
+    "operador": "michel",
+    "maquina": "vm-win11-setup",
+}
+
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -96,6 +113,7 @@ class Base(unittest.TestCase):
         return {
             "commit": commit,
             "plataforma": plataforma,
+            "proveniencia_execucao": dict(PROVENIENCIA_ACTIONS, commit=commit),
             "execucoes": [
                 {
                     "tipo": tipo,
@@ -118,7 +136,12 @@ class Base(unittest.TestCase):
             if tipo in ("canais", "modalidades"):
                 execucao["execucao"] = "real"
             execucoes.append(execucao)
-        return {"commit": commit, "plataforma": None, "execucoes": execucoes}
+        return {
+            "commit": commit,
+            "plataforma": None,
+            "proveniencia_execucao": dict(PROVENIENCIA_MANUAL, commit=commit),
+            "execucoes": execucoes,
+        }
 
     def escrever(self, nome, dados):
         caminho = self.rel / nome
@@ -445,6 +468,67 @@ class TestNegativos(Base):
         with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
             self.coletar()
         self.assertIn("quebrado.json", str(ctx.exception))
+
+    # --- proveniencia de execucao ------------------------------------------
+    # O relatorio diz `status: success`; sem proveniencia de execucao nada
+    # amarra esse sucesso a um run/job/operador real — JSON escrito a mao
+    # passaria como teste executado.
+    def test_relatorio_sem_proveniencia_reprova(self):
+        self.escrever_completo()
+        relatorio = self.relatorio_plataforma("linux")
+        del relatorio["proveniencia_execucao"]
+        self.escrever("linux.json", relatorio)
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("proveniencia", str(ctx.exception))
+
+    def test_proveniencia_de_outro_commit_reprova(self):
+        self.escrever_completo()
+        relatorio = self.relatorio_plataforma("linux")
+        relatorio["proveniencia_execucao"]["commit"] = SHA_ANTERIOR
+        self.escrever("linux.json", relatorio)
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("outro commit", str(ctx.exception))
+
+    def test_proveniencia_actions_com_run_id_invalido_reprova(self):
+        self.escrever_completo()
+        relatorio = self.relatorio_plataforma("windows")
+        relatorio["proveniencia_execucao"]["run_id"] = "abc"
+        self.escrever("windows.json", relatorio)
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("run_id", str(ctx.exception))
+
+    def test_proveniencia_actions_sem_runner_reprova(self):
+        self.escrever_completo()
+        relatorio = self.relatorio_plataforma("windows")
+        del relatorio["proveniencia_execucao"]["runner"]
+        self.escrever("windows.json", relatorio)
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("runner", str(ctx.exception))
+
+    def test_proveniencia_manual_sem_operador_reprova(self):
+        self.escrever_completo()
+        relatorio = self.relatorio_geral()
+        relatorio["proveniencia_execucao"]["operador"] = ""
+        self.escrever("geral.json", relatorio)
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("operador", str(ctx.exception))
+
+    def test_proveniencia_preservada_na_evidencia_gerada(self):
+        self.escrever_completo()
+        entradas = self.coletar()
+        por_id = {e["id"]: e for e in entradas}
+        prov = por_id["instalacao-limpa-windows"]["proveniencia_execucao"]
+        self.assertEqual(prov["origem"], "actions")
+        self.assertEqual(prov["run_id"], "12345678901")
+        self.assertEqual(prov["commit"], SHA)
+        prov_geral = por_id["idiomas"]["proveniencia_execucao"]
+        self.assertEqual(prov_geral["origem"], "manual")
+        self.assertEqual(prov_geral["operador"], "michel")
 
 
 class TestCli(Base):

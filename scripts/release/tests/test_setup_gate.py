@@ -28,6 +28,16 @@ _spec.loader.exec_module(setup_gate)
 SHA = "a" * 40
 SHA_ANTERIOR = "b" * 40
 
+PROVENIENCIA_EXECUCAO = {
+    "origem": "actions",
+    "commit": SHA,
+    "run_id": "12345678901",
+    "run_attempt": "1",
+    "job": "smoke-windows",
+    "workflow_ref": "michelbr84/GarraRUST/.github/workflows/desktop.yml@refs/heads/main",
+    "runner": {"nome": "GitHub Actions 1", "os": "Linux", "arch": "X64"},
+}
+
 
 def _artefato(plataforma, arquitetura, formato, nome, hash_="1" * 64):
     assinatura = {
@@ -79,6 +89,7 @@ def manifesto_valido():
                     a["sha256"] for a in artefatos if a["plataforma"] == plataforma
                 ),
                 "canal": "stable",
+                "proveniencia_execucao": dict(PROVENIENCIA_EXECUCAO),
             })
     for tipo, cobertura in (
         ("idiomas", ["en", "pt", "es", "fr"]),
@@ -94,6 +105,7 @@ def manifesto_valido():
             "artefatos_sha256": [hashes["Garra_0.6.0_x64-setup.exe"]],
             "cobertura": cobertura,
             "canal": "stable",
+            "proveniencia_execucao": dict(PROVENIENCIA_EXECUCAO),
         }
         # `canais` e `modalidades` exigem declarar a natureza da execucao
         # (plano 0368 §9; Cloud: "link ou mock nao fecha #2090").
@@ -191,6 +203,32 @@ class PortaoSetupTest(unittest.TestCase):
         m["artefatos"][5]["proveniencia"]["verificada"] = False
         rel = avaliar(m)
         self.assertIn("PROVENIENCIA_NAO_VERIFICADA", codigos(rel))
+
+    def test_evidencia_sem_proveniencia_de_execucao_bloqueia(self):
+        # A proveniencia do ARTEFATO prova o build; nao prova quem executou o
+        # teste de aceite. Sem bloco de execucao a evidencia e so um JSON.
+        m = manifesto_valido()
+        del m["evidencias"][0]["proveniencia_execucao"]
+        rel = avaliar(m)
+        self.assertIn("EVIDENCIA_SEM_PROVENIENCIA", codigos(rel))
+
+    def test_evidencia_com_proveniencia_de_execucao_invalida_bloqueia(self):
+        m = manifesto_valido()
+        m["evidencias"][0]["proveniencia_execucao"]["run_id"] = "abc"
+        rel = avaliar(m)
+        self.assertIn("EVIDENCIA_PROVENIENCIA_INVALIDA", codigos(rel))
+
+    def test_evidencia_com_proveniencia_manual_valida_passa(self):
+        m = manifesto_valido()
+        for ev in m["evidencias"]:
+            ev["proveniencia_execucao"] = {
+                "origem": "manual",
+                "commit": SHA,
+                "operador": "michel",
+                "maquina": "vm-win11",
+            }
+        rel = avaliar(m)
+        self.assertTrue(rel.ok, [f.codigo for f in rel.falhas])
 
     def test_dmg_sem_notarizacao_bloqueia(self):
         m = manifesto_valido()

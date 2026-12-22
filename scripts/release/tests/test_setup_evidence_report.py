@@ -11,6 +11,7 @@ gravar um relatorio que o gerador vai rejeitar depois.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -47,7 +48,17 @@ class EmissorTest(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def emitir(self, *extra: str) -> subprocess.CompletedProcess:
+    def _ambiente(self, env=None) -> dict[str, str]:
+        base = {
+            k: v for k, v in os.environ.items()
+            if not k.startswith("GITHUB_") and k not in ("USER", "USERNAME")
+        }
+        base["USER"] = "testador"
+        if env:
+            base.update(env)
+        return base
+
+    def emitir(self, *extra: str, env=None) -> subprocess.CompletedProcess:
         argv = [
             sys.executable,
             str(EMISSOR),
@@ -57,7 +68,9 @@ class EmissorTest(unittest.TestCase):
             "--saida", str(self.saida),
             *extra,
         ]
-        return subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        return subprocess.run(
+            argv, capture_output=True, text=True, timeout=60, env=self._ambiente(env)
+        )
 
     def test_gravacao_valida_desktop(self) -> None:
         r = self.emitir(
@@ -259,6 +272,77 @@ class EmissorTest(unittest.TestCase):
         r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 1)
         self.assertIn("40", r.stderr)
+
+    # --- proveniencia de execucao ------------------------------------------
+    def test_relatorio_grava_proveniencia_manual(self) -> None:
+        r = self.emitir(
+            "--tipo", "instalacao-limpa",
+            "--plataforma", "windows",
+            "--status", "success",
+            "--artefato", "Garra_0.6.0_x64-setup.exe",
+            "--operador", "michel",
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        dados = json.loads(self.saida.read_text(encoding="utf-8"))
+        prov = dados["proveniencia_execucao"]
+        self.assertEqual(prov["origem"], "manual")
+        self.assertEqual(prov["commit"], SHA)
+        self.assertEqual(prov["operador"], "michel")
+        self.assertTrue(prov["maquina"])
+
+    def test_ambiente_actions_grava_proveniencia_do_run(self) -> None:
+        r = self.emitir(
+            "--tipo", "instalacao-limpa",
+            "--plataforma", "windows",
+            "--status", "success",
+            "--artefato", "Garra_0.6.0_x64-setup.exe",
+            env={
+                "GITHUB_RUN_ID": "987654321",
+                "GITHUB_RUN_ATTEMPT": "2",
+                "GITHUB_JOB": "smoke-windows",
+                "GITHUB_WORKFLOW_REF": "michelbr84/GarraRUST/.github/workflows/desktop.yml@refs/heads/main",
+                "GITHUB_SHA": SHA,
+                "RUNNER_NAME": "GitHub Actions 7",
+                "RUNNER_OS": "Windows",
+                "RUNNER_ARCH": "X64",
+            },
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        prov = json.loads(self.saida.read_text(encoding="utf-8"))["proveniencia_execucao"]
+        self.assertEqual(prov["origem"], "actions")
+        self.assertEqual(prov["run_id"], "987654321")
+        self.assertEqual(prov["run_attempt"], "2")
+        self.assertEqual(prov["job"], "smoke-windows")
+        self.assertEqual(prov["runner"]["nome"], "GitHub Actions 7")
+
+    def test_actions_com_sha_de_outro_checkout_recusa(self) -> None:
+        r = self.emitir(
+            "--tipo", "instalacao-limpa",
+            "--plataforma", "windows",
+            "--status", "success",
+            "--artefato", "Garra_0.6.0_x64-setup.exe",
+            env={
+                "GITHUB_RUN_ID": "987654321",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_JOB": "smoke-windows",
+                "GITHUB_WORKFLOW_REF": "michelbr84/GarraRUST/.github/workflows/desktop.yml@refs/heads/main",
+                "GITHUB_SHA": "b" * 40,
+                "RUNNER_NAME": "GitHub Actions 7",
+                "RUNNER_OS": "Windows",
+                "RUNNER_ARCH": "X64",
+            },
+        )
+        self._recusa_sem_gravar(r, "outro checkout")
+
+    def test_manual_sem_operador_recusa(self) -> None:
+        r = self.emitir(
+            "--tipo", "instalacao-limpa",
+            "--plataforma", "windows",
+            "--status", "success",
+            "--artefato", "Garra_0.6.0_x64-setup.exe",
+            env={"USER": "", "USERNAME": ""},
+        )
+        self._recusa_sem_gravar(r, "operador")
 
     def test_plataforma_sem_artefato_recusa(self) -> None:
         r = self.emitir(
