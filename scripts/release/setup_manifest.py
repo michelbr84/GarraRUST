@@ -224,12 +224,25 @@ def construir(
     desconhecidos = []
     hashes: dict[str, str] = {}
     artefatos: list[dict] = []
+    vistos: dict[tuple[str, str, str], str] = {}
     for p in arquivos:
         try:
             plataforma, arquitetura, formato = classificar(p.name)
         except ErroManifesto:
             desconhecidos.append(p.name)
             continue
+        chave = (plataforma, arquitetura, formato)
+        # Dois nomes no mesmo diretorio podem cair na MESMA chave (nome estavel
+        # do staging + nome versionado do bundler). Escrever as duas entradas
+        # deixaria o portao conferindo so a ultima; recusar nomeando ambos.
+        anterior = vistos.get(chave)
+        if anterior is not None:
+            raise ErroManifesto(
+                f"'{anterior}' e '{p.name}' caem na mesma chave "
+                f"{plataforma}/{arquitetura} {formato}; remova um dos pacotes "
+                "antes de gerar o manifesto"
+            )
+        vistos[chave] = p.name
         digest = _sha256(p)
         hashes[p.name] = digest
         artefatos.append({
