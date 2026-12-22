@@ -8,7 +8,7 @@
 const String kAppVersion = '0.5.6';
 
 /// Android `versionCode` — the `+N` suffix of the pubspec version.
-const int kAppBuildNumber = 18;
+const int kAppBuildNumber = 19;
 
 /// Human-facing label, e.g. `Garra Mobile v0.4.2`.
 const String kAppVersionLabel =
