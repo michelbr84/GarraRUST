@@ -84,7 +84,7 @@ def manifesto_valido():
         ("idiomas", ["en", "pt", "es", "fr"]),
         ("modalidades", ["local", "online", "cloud"]),
         ("canais", ["telegram", "whatsapp", "app"]),
-        ("retomada", ["cancelamento", "reinicio"]),
+        ("retomada", ["reinicio", "reboot", "cancelamento", "recuperacao"]),
     ):
         evidencia = {
             "id": f"{tipo}-geral",
@@ -114,7 +114,7 @@ def manifesto_valido():
             "idiomas": ["en", "pt", "es", "fr"],
             "modalidades": ["local", "online", "cloud"],
             "canais": ["telegram", "whatsapp", "app"],
-            "retomada": ["cancelamento", "reinicio"],
+            "retomada": ["reinicio", "reboot", "cancelamento", "recuperacao"],
         },
         "evidencias": evidencias,
     }
@@ -231,6 +231,47 @@ class PortaoSetupTest(unittest.TestCase):
         m["evidencias"][0]["artefatos_sha256"] = []
         rel = avaliar(m)
         self.assertIn("instalacao-limpa (windows)", rel.render())
+
+    def test_evidencia_de_plataforma_com_pacote_de_outra_plataforma_nao_prova(self):
+        """Instalar no Windows citando o AppImage do Linux prova outro alvo.
+
+        O portao so exigia *algum* hash; a evidencia de `instalacao-limpa
+        (windows)` que citasse apenas pacotes Linux passava, e a instalacao
+        real no Windows ficava sem prova nenhuma.
+        """
+        m = manifesto_valido()
+        hash_linux = next(
+            a["sha256"] for a in m["artefatos"]
+            if a["plataforma"] == "linux" and a["formato"] == "appimage"
+        )
+        ev = next(e for e in m["evidencias"] if e["id"] == "instalacao-limpa-windows")
+        ev["artefatos_sha256"] = [hash_linux]
+        rel = avaliar(m)
+        self.assertIn("EVIDENCIA_PLATAFORMA_DIVERGENTE", codigos(rel))
+        self.assertIn("instalacao-limpa (windows)", rel.render())
+
+    def test_evidencia_de_plataforma_com_o_proprio_pacote_passa(self):
+        m = manifesto_valido()
+        ev = next(e for e in m["evidencias"] if e["id"] == "atualizacao-macos")
+        hash_macos = next(
+            a["sha256"] for a in m["artefatos"] if a["plataforma"] == "macos"
+        )
+        ev["artefatos_sha256"] = [hash_macos]
+        rel = avaliar(m)
+        self.assertNotIn("EVIDENCIA_PLATAFORMA_DIVERGENTE", codigos(rel))
+        self.assertTrue(rel.ok, rel.render())
+
+    def test_evidencia_de_plataforma_citando_pacote_proprio_e_alheio_passa(self):
+        """Citar tambem o pacote de outra plataforma nao invalida a evidencia."""
+        m = manifesto_valido()
+        ev = next(e for e in m["evidencias"] if e["id"] == "atualizacao-linux")
+        hash_windows = next(
+            a["sha256"] for a in m["artefatos"] if a["plataforma"] == "windows"
+        )
+        ev["artefatos_sha256"] = list(ev["artefatos_sha256"]) + [hash_windows]
+        rel = avaliar(m)
+        self.assertNotIn("EVIDENCIA_PLATAFORMA_DIVERGENTE", codigos(rel))
+        self.assertTrue(rel.ok, rel.render())
 
     def test_evidencia_apos_troca_de_artefato_nao_vale(self):
         m = manifesto_valido()
@@ -448,7 +489,9 @@ class PortaoSetupTest(unittest.TestCase):
         # v0.6.0 no plano §9; prometer um cenario sem evidencia dele nao pode
         # passar so porque o tipo "retomada" existe na lista de evidencias.
         m = manifesto_valido()
-        m["promessas"]["retomada"] = ["cancelamento", "reinicio", "reboot"]
+        next(e for e in m["evidencias"] if e["tipo"] == "retomada")["cobertura"] = [
+            "cancelamento", "reinicio", "recuperacao",
+        ]
         rel = avaliar(m)
         self.assertIn("PROMESSA_NAO_COBERTA", codigos(rel))
         self.assertIn("reboot", rel.render())

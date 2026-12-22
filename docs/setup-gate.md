@@ -134,6 +134,11 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   atualização sem nenhum `sha256` de pacote no relatório só declara status —
   não prova qual arquivo foi instalado — e reprova (`EVIDENCIA_SEM_ARTEFATO`),
   nomeando o tipo e a plataforma.
+- **Evidência de plataforma cita pacote daquela plataforma**: citar só o hash de
+  outro alvo (por exemplo, `instalacao-limpa (windows)` listando apenas o
+  AppImage do Linux) não prova a instalação no alvo prometido e reprova
+  (`EVIDENCIA_PLATAFORMA_DIVERGENTE`). Citar também pacotes de outras
+  plataformas continua válido, desde que ao menos um seja do próprio alvo.
 - **Canal coerente**: versão pré-release ou `latest.json` estável divergente
   não passam como `stable` (`CANAL_INCOMPATIVEL`). Num corte `rc` o
   `latest.json` **estável** também é conferido: se ele já aponta para uma
@@ -167,6 +172,19 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
 - **`latest.json` pedido tem de ser lido**: `--latest-json` ou
   `--latest-candidato` apontando para arquivo ausente ou ilegível reprova
   (`LATEST_JSON_ILEGIVEL`).
+- **Promessa não pode ser encurtada no manifesto**: o manifesto *repete* as
+  listas de `release-setup/promessas-v0.6.0.json`, e o portão compara as duas.
+  Item prometido que o manifesto não declara — ou `promessas` ausente por
+  inteiro — reprova com `PROMESSA_REDUZIDA` nomeando o tipo e os itens. Sem
+  essa comparação, `"idiomas": ["en"]` passava e a cobertura exigida encolhia
+  junto: publicar 0.6.0 com recorte de escopo pela via mais barata. O arquivo
+  versionado é exigido (`PROMESSAS_CONTRATO_AUSENTE`; `--promessas` para outro
+  caminho), ilegível/de outro contrato/lista vazia reprovam
+  (`PROMESSAS_CONTRATO_INVALIDA`) em vez de desligar a checagem. Declarar item
+  **a mais** continua permitido — só exige a evidência de cobertura dele.
+  O contrato precisa declarar `idiomas`, `modalidades`, `canais` e `retomada`
+  como listas não vazias de texto; `promessas` do manifesto fora de objeto é
+  reportada como `PROMESSA_INVALIDA` em vez de interromper o portão.
 
 ## Uso
 
