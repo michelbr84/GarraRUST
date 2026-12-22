@@ -102,7 +102,10 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   `scripts/release/setup_proveniencia.py` (no `release.yml`, o passo
   *Prove Setup package provenance* roda depois da attestation e antes do
   portão) e entra no gerador por `--proveniencia`; arquivo sem atestação entra
-  como `verificada: false` e reprova.
+  como `verificada: false` e reprova. A atestação é emitida **antes** do
+  portão, sobre tudo que está em `release/`: ela prova que o arquivo passou
+  pelo run de release, não que o candidato foi aprovado — um corte reprovado
+  deixa atestações publicadas, mas nenhuma release.
 - **Updater completo** para todos os alvos da matriz (`UPDATER_INCOMPLETO`).
   O portão lê também o `latest.json` que esta release vai publicar
   (`--latest-candidato`): a versão tem de ser a do manifesto e cada alvo
