@@ -134,6 +134,11 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   atualização sem nenhum `sha256` de pacote no relatório só declara status —
   não prova qual arquivo foi instalado — e reprova (`EVIDENCIA_SEM_ARTEFATO`),
   nomeando o tipo e a plataforma.
+- **Evidência de plataforma cita pacote daquela plataforma**: citar só o hash de
+  outro alvo (por exemplo, `instalacao-limpa (windows)` listando apenas o
+  AppImage do Linux) não prova a instalação no alvo prometido e reprova
+  (`EVIDENCIA_PLATAFORMA_DIVERGENTE`). Citar também pacotes de outras
+  plataformas continua válido, desde que ao menos um seja do próprio alvo.
 - **Canal coerente**: versão pré-release ou `latest.json` estável divergente
   não passam como `stable` (`CANAL_INCOMPATIVEL`). Num corte `rc` o
   `latest.json` **estável** também é conferido: se ele já aponta para uma
