@@ -144,6 +144,15 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   omitida reprova (`PROMESSA_AUSENTE`): os cenários de `retomada` prometidos em
   `release-setup/promessas-v0.6.0.json` (reinício, reboot, cancelamento,
   recuperação — plano 0368 §9) são cobrados um a um.
+- **Canal exige comunicação real**: a promessa `canais` só é coberta por
+  evidência que declara `"execucao": "real"`. Evidência sem o campo reprova
+  (`EVIDENCIA_NATUREZA_AUSENTE`), valor fora de `real|simulado` reprova
+  (`EVIDENCIA_NATUREZA_INVALIDA`) e item coberto apenas por execução simulada
+  reprova (`PROMESSA_SO_SIMULADA`), nomeando o canal. É o plano 0368 §9:
+  "comunicação real pelos caminhos anunciados; fixtures da UI não substituem
+  integração externa". O gerador (`setup_evidence.py`) e o emissor
+  (`setup_evidence_report.py --execucao real|simulado`) aplicam a mesma regra
+  antes de gravar.
 - **Versão legível e a mesma do manifesto**: `--versao` aceita a tag como o
   `release.yml` a entrega (`v0.6.0`) e o número puro (`0.6.0`). Versão que o
   gate não consegue ler reprova (`VERSAO_INVALIDA`) em vez de ser tratada como
@@ -208,7 +217,8 @@ tipo fora da matriz para aquela plataforma (ou tipo de plataforma sem
 `--plataforma`), artefato que não é o nome simples de um arquivo do diretório
 encenado (caminho, `..` e symlink recusam, pela mesma regra do gerador),
 evidência geral que cita artefato, `idiomas`/`modalidades`/`canais` sem
-`--cobertura`, `--status` fora de `success`/`failure`/`skipped`, `--saida` que
+`--cobertura`, `canais` sem `--execucao real|simulado` (canal só cobre a
+promessa com comunicação real), `--status` fora de `success`/`failure`/`skipped`, `--saida` que
 não termina em `.json` e `--saida` que já existe (substituir um relatório
 gravado pede `--forcar`). O status é o resultado **real**: uma falha é
 gravada como falha e quem reprova é o gerador/portão — o emissor não converte

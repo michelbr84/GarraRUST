@@ -66,6 +66,16 @@ EVIDENCIAS_GERAIS = ("idiomas", "modalidades", "canais", "retomada")
 # `cobertura` deixaria a promessa sem prova por cenario.
 EVIDENCIAS_COM_PROMESSA = ("idiomas", "modalidades", "canais", "retomada")
 
+# Promessas que so valem com execucao externa real. O plano 0368 (§9) exige
+# "comunicacao real pelos caminhos anunciados; fixtures da UI nao substituem
+# integracao externa": para `canais`, uma execucao simulada/mock documenta o
+# ensaio mas nao cobre a promessa.
+EVIDENCIAS_SO_DE_EXECUCAO_REAL = ("canais",)
+
+# Vocabulario fechado do campo `execucao`. Valor inventado nao vira cobertura.
+NATUREZAS_EXECUCAO = ("real", "simulado")
+NATUREZA_REAL = "real"
+
 
 # Status que provam execucao. Qualquer outro (skipped, cancelled, missing,
 # erro de API) nao vale como sucesso.
@@ -461,14 +471,42 @@ def avaliar(
             )
             continue
         coberto: set[str] = set()
+        so_simulado: set[str] = set()
         for ev in _evidencias_de(evidencias, tipo, None):
-            coberto.update(str(item) for item in (ev.get("cobertura") or []))
+            itens = {str(item) for item in (ev.get("cobertura") or [])}
+            if tipo in EVIDENCIAS_SO_DE_EXECUCAO_REAL:
+                natureza = ev.get("execucao")
+                if natureza is None:
+                    rel.adicionar(
+                        "EVIDENCIA_NATUREZA_AUSENTE",
+                        f"{tipo}: evidencia '{ev.get('id', '?')}' sem campo 'execucao' "
+                        "('real' ou 'simulado'): ausencia nao vale como execucao real",
+                    )
+                elif natureza not in NATUREZAS_EXECUCAO:
+                    rel.adicionar(
+                        "EVIDENCIA_NATUREZA_INVALIDA",
+                        f"{tipo}: evidencia '{ev.get('id', '?')}' declara execucao "
+                        f"'{natureza}' fora do contrato (real|simulado)",
+                    )
+                if natureza != NATUREZA_REAL:
+                    so_simulado.update(itens)
+                    continue
+            coberto.update(itens)
         faltando = prometido - coberto
         if faltando:
-            rel.adicionar(
-                "PROMESSA_NAO_COBERTA",
-                f"{tipo} prometido sem evidencia: {', '.join(sorted(faltando))}",
-            )
+            reais = faltando - so_simulado
+            if reais:
+                rel.adicionar(
+                    "PROMESSA_NAO_COBERTA",
+                    f"{tipo} prometido sem evidencia: {', '.join(sorted(reais))}",
+                )
+            simulados = faltando & so_simulado
+            if simulados:
+                rel.adicionar(
+                    "PROMESSA_SO_SIMULADA",
+                    f"{tipo} coberto apenas por execucao simulada: "
+                    f"{', '.join(sorted(simulados))}",
+                )
 
     return rel
 
