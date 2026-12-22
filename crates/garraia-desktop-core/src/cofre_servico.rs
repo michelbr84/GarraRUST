@@ -33,11 +33,11 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 use crate::cofre_arquivo::{CofreArquivo, ErroDesbloqueio};
-use crate::credenciais::{Alvo, Cofre, ErroCofre, EstadoCofre, Segredo};
+use crate::credenciais::{Alvo, Cofre, ErroCofre, EstadoCofre, EstadoCredencial, Segredo};
 use crate::instalacao::credenciais_desbloqueio::{
     PedidoDoCofre, Resposta, ResultadoDesbloqueio, desbloquear_e_reavaliar,
 };
-use crate::instalacao::credenciais_vista::vista_da_sessao_com;
+use crate::instalacao::credenciais_vista::{vista_com_modo, vista_da_sessao_com};
 
 /// Prefixo de aplicacao gravado nos atributos do item do chaveiro. Nao e
 /// segredo: permite listar/apagar so o que e do Garra Setup.
@@ -466,9 +466,39 @@ impl CofreDoAlvo {
     /// o desbloqueio dela e por senha, e a tela recebe a vista com
     /// `alternativa = true` para oferecer o campo. Nenhum segredo atravessa.
     pub fn desbloquear_grafico(&self, alvo: &crate::credenciais::Alvo, agora: u64) -> Resposta {
+        self.desbloquear_grafico_com_modo(alvo, agora, None)
+    }
+
+    /// Igual a [`Self::desbloquear_grafico`], mas conhece o modo de inicio do
+    /// processo (#2087, S04-ai estendida ao comando de acao).
+    ///
+    /// Rodando como **servico do sistema** nao existe sessao grafica: pedir o
+    /// dialogo do chaveiro ali nao abre nada e a vista devolvida ofereceria de
+    /// novo o mesmo dialogo — um beco sem saida, irmão do que a leitura da
+    /// credencial ja recusa. Nesse modo o comando nao solicita nada ao SO e
+    /// devolve a vista que encaminha para a sessao do usuario. Cofre ja
+    /// disponivel ou alternativa propria seguem o caminho normal.
+    pub fn desbloquear_grafico_com_modo(
+        &self,
+        alvo: &crate::credenciais::Alvo,
+        agora: u64,
+        modo_inicio: Option<crate::setup::ModoInicio>,
+    ) -> Resposta {
         match self {
             CofreDoAlvo::Servico(_) => {
                 let cofre = self.cofre();
+                if modo_inicio == Some(crate::setup::ModoInicio::ServicoSistema)
+                    && cofre.estado() == EstadoCofre::Bloqueado
+                {
+                    return Resposta {
+                        resultado: ResultadoDesbloqueio::NaoSolicitado,
+                        vista: vista_com_modo(
+                            cofre.estado(),
+                            EstadoCredencial::Bloqueado,
+                            modo_inicio,
+                        ),
+                    };
+                }
                 desbloquear_e_reavaliar(cofre, &PedidoDoCofre(cofre), alvo, agora)
             }
             CofreDoAlvo::Alternativa(_) => Resposta {

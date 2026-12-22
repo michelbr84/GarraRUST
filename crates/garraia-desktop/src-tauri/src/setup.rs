@@ -1213,7 +1213,7 @@ fn com_cofre_do_alvo<T>(f: impl FnOnce(&mut cofre_servico::CofreDoAlvo) -> T) ->
 pub fn setup_credenciais_desbloquear_so() -> credenciais_desbloqueio::Resposta {
     com_cofre_do_alvo(|alvo| {
         let destino = nuvem_persistencia::alvo();
-        alvo.desbloquear_grafico(&destino, agora_segundos())
+        alvo.desbloquear_grafico_com_modo(&destino, agora_segundos(), setup::modo_de_inicio())
     })
 }
 
