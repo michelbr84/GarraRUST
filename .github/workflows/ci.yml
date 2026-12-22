@@ -1219,6 +1219,63 @@ jobs:
           cargo test -p garraia-common --lib parent_watch -- --nocapture
           cargo test -p garraia-common --test parent_watch -- --nocapture
 
+  # Chaveiro real do SO (#2087 / S04). O teste `integracao_chaveiro_real_ida_e_volta`
+  # do garraia-desktop-core estava `#[ignore]` e nenhum job o executava: a prova
+  # de que o cofre grava, substitui e apaga no chaveiro de verdade nunca rodava
+  # em CI, so na maquina de quem lembrasse do comando. Aqui ele roda nos dois SOs
+  # com backend de chaveiro no runner:
+  #   - Windows: Credential Manager (CredWriteW/CredReadW/CredDeleteW);
+  #   - macOS: Keychain (SecItemAdd/SecItemCopyMatching/SecItemDelete).
+  # Linux fica FORA de proposito: o backend e Secret Service por D-Bus e o
+  # runner nao tem sessao D-Bus com o servico, entao o cofre responde `Ausente`
+  # e o teste falharia por ambiente, nao por codigo. Cobertura Linux = testes
+  # unitarios com transporte falso (job `test`) + validacao local documentada.
+  # O `#[ignore]` continua: fora deste job o teste segue pulado, e o guard
+  # `GARRA_COFRE_INTEGRACAO` impede uso acidental do chaveiro de quem roda.
+  cofre-real:
+    name: Cofre real do SO (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      # Sem `target/` na cache de proposito: o post-save do `actions/cache`
+      # com o target inteiro travou no `windows-latest` em 2026-12-21 e o job
+      # morreu no teto de 20 min DEPOIS de o teste passar (passo 5 `success`,
+      # job `cancelled` no "Post Cache"). O build frio medido e ~2 min, entao
+      # o registry basta.
+      - name: Cache cargo registry
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ runner.os }}-cargo-cofre-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-cofre-
+            ${{ runner.os }}-cargo-
+
+      - name: Ida e volta no chaveiro real
+        shell: bash
+        env:
+          GARRA_COFRE_INTEGRACAO: "1"
+        run: |
+          set -euo pipefail
+          cargo test -p garraia-desktop-core --lib integracao_chaveiro_real \
+            -- --ignored --nocapture --test-threads=1
+
   # Integração garraia-auth com test-support (plan 0354).
   #
   # Os 15 binários de teste de integração do garraia-auth (extractor, matriz
@@ -2118,7 +2175,7 @@ jobs:
     needs: [fmt, systemd-unit-verify, agent-frontmatter-lint, whatsapp-bridge, ledger-anchors, changelog,
             matriz-setup, dogfood-reprova-falha, installer-shellcheck, installer-powershell, clippy, cargo-deny,
             dependency-review, gitleaks, test, unit-tests, orphan-processes, auth-integration, coverage, build,
-            msrv, android, gateway-integration, e2e, playwright, security]
+            msrv, android, gateway-integration, e2e, playwright, security, cofre-real]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
