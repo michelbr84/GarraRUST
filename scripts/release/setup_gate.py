@@ -393,6 +393,16 @@ def avaliar(
                 )
             if str(ev.get("commit", "")) != commit:
                 rel.adicionar("EVIDENCIA_SHA_DIVERGENTE", f"{alvo}: evidencia de outro commit")
+            # Evidencia de plataforma prova que *um pacote deste candidato* foi
+            # instalado/atualizado. Sem nenhum sha256 citado ela so declara o
+            # status: relatorio sem o pacote testado passaria como execucao.
+            if plataforma is not None:
+                citados = ev.get("artefatos_sha256")
+                if not isinstance(citados, list) or not citados:
+                    rel.adicionar(
+                        "EVIDENCIA_SEM_ARTEFATO",
+                        f"{alvo}: evidencia nao cita o pacote testado",
+                    )
             antigos = [h for h in ev.get("artefatos_sha256") or [] if h not in hashes_atuais]
             if antigos:
                 rel.adicionar(

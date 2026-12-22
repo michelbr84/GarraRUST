@@ -121,6 +121,10 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
   (`COMMIT_INVALIDO`) e evidência do mesmo commit (`EVIDENCIA_SHA_DIVERGENTE`).
 - **Evidência não envelhece em silêncio**: se o hash de um pacote citado pela
   evidência não é mais o atual, a evidência é invalidada (`EVIDENCIA_ANTIGA`).
+- **Evidência de plataforma cita o pacote testado**: instalação limpa ou
+  atualização sem nenhum `sha256` de pacote no relatório só declara status —
+  não prova qual arquivo foi instalado — e reprova (`EVIDENCIA_SEM_ARTEFATO`),
+  nomeando o tipo e a plataforma.
 - **Canal coerente**: versão pré-release ou `latest.json` estável divergente
   não passam como `stable` (`CANAL_INCOMPATIVEL`). Num corte `rc` o
   `latest.json` **estável** também é conferido: se ele já aponta para uma
