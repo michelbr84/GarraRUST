@@ -27,7 +27,12 @@ deve ser exatamente
       "formato": "exe-nsis",
       "nome": "Garra_0.6.0_x64-setup.exe",
       "sha256": "<64 hex>",
-      "assinatura": {"tipo": "authenticode", "verificada": true, "identidade": "..."}
+      "assinatura": {"tipo": "authenticode", "verificada": true, "identidade": "..."},
+      "proveniencia": {
+        "verificada": true,
+        "sujeito_sha256": "<64 hex>",
+        "workflow": ".github/workflows/release.yml"
+      }
     }
   ],
   "atualizador": {
@@ -89,6 +94,18 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
 - **Assinatura verificada** por artefato (`ASSINATURA_NAO_VERIFICADA`):
   Authenticode no Windows; Developer ID **e** notarização/stapling no macOS;
   checksum de pacote publicado no Linux.
+- **Proveniência atestada** por artefato (`PROVENIENCIA_AUSENTE`,
+  `PROVENIENCIA_NAO_VERIFICADA`): `gh attestation verify` tem de provar que o
+  pacote saiu do `release.yml` deste repositório e que o digest atestado é **o sha256 medido**.
+  Assinatura diz quem assinou e hash diz que bytes; nenhum dos dois prova de
+  qual build o arquivo veio. O mapa vem de
+  `scripts/release/setup_proveniencia.py` (no `release.yml`, o passo
+  *Prove Setup package provenance* roda depois da attestation e antes do
+  portão) e entra no gerador por `--proveniencia`; arquivo sem atestação entra
+  como `verificada: false` e reprova. A atestação é emitida **antes** do
+  portão, sobre tudo que está em `release/`: ela prova que o arquivo passou
+  pelo run de release, não que o candidato foi aprovado — um corte reprovado
+  deixa atestações publicadas, mas nenhuma release.
 - **Updater completo** para todos os alvos da matriz (`UPDATER_INCOMPLETO`).
   O portão lê também o `latest.json` que esta release vai publicar
   (`--latest-candidato`): a versão tem de ser a do manifesto e cada alvo

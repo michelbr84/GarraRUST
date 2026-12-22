@@ -208,6 +208,24 @@ def _assinatura_ok(artefato: dict) -> str | None:
     return None
 
 
+def _proveniencia_ok(artefato: dict) -> str | None:
+    """Devolve o motivo da reprovacao da proveniencia, ou None quando vale.
+
+    Assinatura responde "quem assinou"; o hash responde "que bytes". Faltava
+    "de qual build": `gh attestation verify` prova que o arquivo saiu do
+    workflow deste repositorio, e o digest atestado e o sha256 medido. Pacote
+    sem atestacao, com atestacao de outro digest ou nao verificada reprova.
+    """
+    prov = artefato.get("proveniencia")
+    if not isinstance(prov, dict):
+        return "sem proveniencia atestada"
+    if prov.get("verificada") is not True:
+        return "proveniencia nao verificada"
+    if str(prov.get("sujeito_sha256", "")) != str(artefato.get("sha256", "")):
+        return "digest atestado difere do sha256 do pacote"
+    return None
+
+
 def _evidencias_de(evidencias: list[dict], tipo: str, plataforma: str | None) -> list[dict]:
     return [
         e for e in evidencias
@@ -333,6 +351,16 @@ def avaliar(
             motivo = _assinatura_ok(artefato)
             if motivo:
                 rel.adicionar("ASSINATURA_NAO_VERIFICADA", f"{alvo}: {motivo}")
+            prov = artefato.get("proveniencia")
+            rotulo = f"{alvo} ({nome})"
+            if not isinstance(prov, dict):
+                rel.adicionar("PROVENIENCIA_AUSENTE", f"{rotulo}: sem atestacao do build")
+            else:
+                motivo_prov = _proveniencia_ok(artefato)
+                if motivo_prov:
+                    rel.adicionar(
+                        "PROVENIENCIA_NAO_VERIFICADA", f"{rotulo}: {motivo_prov}"
+                    )
 
     entradas = set((manifesto.get("atualizador") or {}).get("entradas") or [])
     for alvo_updater in updater_alvos:

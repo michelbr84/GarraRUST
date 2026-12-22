@@ -43,6 +43,14 @@ def _artefato(plataforma, arquitetura, formato, nome, hash_="1" * 64):
         "nome": nome,
         "sha256": hash_,
         "assinatura": assinatura,
+        # Proveniencia: o digest atestado pelo workflow tem de ser o hash medido
+        # do proprio pacote (S13/#2096). O gerador copia `verificada` do
+        # `gh attestation verify`; o portao exige os dois juntos.
+        "proveniencia": {
+            "verificada": True,
+            "sujeito_sha256": hash_,
+            "workflow": ".github/workflows/release.yml",
+        },
     }
 
 
@@ -155,6 +163,28 @@ class PortaoSetupTest(unittest.TestCase):
         m["artefatos"][0]["assinatura"]["verificada"] = False
         rel = avaliar(m)
         self.assertIn("ASSINATURA_NAO_VERIFICADA", codigos(rel))
+
+    def test_proveniencia_ausente_bloqueia_nomeando_o_pacote(self):
+        m = manifesto_valido()
+        del m["artefatos"][0]["proveniencia"]
+        rel = avaliar(m)
+        self.assertIn("PROVENIENCIA_AUSENTE", codigos(rel))
+        self.assertIn("Garra_0.6.0_x64-setup.exe", rel.render())
+
+    def test_proveniencia_de_outro_digest_bloqueia(self):
+        # Atestacao de OUTRO arquivo (digest diferente do sha256 medido): o
+        # pacote nao pode se apresentar como proveniente deste build.
+        m = manifesto_valido()
+        m["artefatos"][2]["proveniencia"]["sujeito_sha256"] = "0" * 64
+        rel = avaliar(m)
+        self.assertIn("PROVENIENCIA_NAO_VERIFICADA", codigos(rel))
+        self.assertIn("Garra_0.6.0_amd64.AppImage", rel.render())
+
+    def test_proveniencia_nao_verificada_bloqueia(self):
+        m = manifesto_valido()
+        m["artefatos"][5]["proveniencia"]["verificada"] = False
+        rel = avaliar(m)
+        self.assertIn("PROVENIENCIA_NAO_VERIFICADA", codigos(rel))
 
     def test_dmg_sem_notarizacao_bloqueia(self):
         m = manifesto_valido()
@@ -329,6 +359,7 @@ class PortaoSetupTest(unittest.TestCase):
                 conteudo = ("bytes de " + a["nome"]).encode()
                 (art / a["nome"]).write_bytes(conteudo)
                 a["sha256"] = _hashlib.sha256(conteudo).hexdigest()
+                a["proveniencia"]["sujeito_sha256"] = a["sha256"]
                 hashes[a["nome"]] = a["sha256"]
             for ev in m["evidencias"]:
                 ev["artefatos_sha256"] = sorted(

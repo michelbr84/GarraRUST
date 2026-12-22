@@ -79,6 +79,17 @@ class Base(unittest.TestCase):
                 mapa[nome] = _assinar(plataforma, nome)
         return mapa
 
+    def proveniencia(self, *, hashes=None):
+        hashes = self.hashes if hashes is None else hashes
+        return {
+            nome: {
+                "verificada": True,
+                "sujeito_sha256": sha,
+                "workflow": ".github/workflows/release.yml",
+            }
+            for nome, sha in hashes.items()
+        }
+
     def evidencias(self, *, commit=SHA, hashes=None, status="success"):
         hashes = self.hashes if hashes is None else hashes
         out = []
@@ -143,6 +154,7 @@ class Base(unittest.TestCase):
             commit=SHA,
             diretorio=self.art,
             assinaturas=self.assinaturas(),
+            proveniencia=self.proveniencia(),
             evidencias=self.evidencias(),
             promessas=self.promessas(),
             latest=self.latest(),
@@ -232,7 +244,11 @@ class TestConstrucao(Base):
         mapa = self.assinaturas()
         mapa.pop("Garra_0.6.0_x64.dmg")
         restantes = {n: h for n, h in self.hashes.items() if n != "Garra_0.6.0_x64.dmg"}
-        m = self.gerar(assinaturas=mapa, evidencias=self.evidencias(hashes=restantes))
+        m = self.gerar(
+            assinaturas=mapa,
+            proveniencia=self.proveniencia(hashes=restantes),
+            evidencias=self.evidencias(hashes=restantes),
+        )
         nomes = {a["nome"] for a in m["artefatos"]}
         self.assertNotIn("Garra_0.6.0_x64.dmg", nomes)
         rel = setup_gate.avaliar(
@@ -254,6 +270,36 @@ class TestConstrucao(Base):
             latest_estavel=VERSAO,
         )
         self.assertIn("ASSINATURA_NAO_VERIFICADA", [f.codigo for f in rel.falhas])
+
+    def test_proveniencia_ausente_nao_vira_verificada(self):
+        # Sem saida do `gh attestation verify` o pacote entra como NAO
+        # verificado — o portao reprova. Ausencia de prova nunca e prova.
+        m = self.gerar(proveniencia={})
+        for a in m["artefatos"]:
+            self.assertFalse(a["proveniencia"]["verificada"], a["nome"])
+            self.assertTrue(a["proveniencia"]["motivo"], a["nome"])
+
+    def test_proveniencia_com_digest_divergente_reprova(self):
+        mapa = self.proveniencia()
+        nome = "Garra_0.6.0_x64-setup.exe"
+        mapa[nome]["sujeito_sha256"] = "0" * 64
+        with self.assertRaises(setup_manifest.ErroManifesto) as ctx:
+            self.gerar(proveniencia=mapa)
+        self.assertIn("digest", str(ctx.exception).lower())
+
+    def test_proveniencia_para_arquivo_inexistente_reprova(self):
+        mapa = self.proveniencia()
+        mapa["sumiu.exe"] = {"verificada": True, "sujeito_sha256": "0" * 64}
+        with self.assertRaises(setup_manifest.ErroManifesto) as ctx:
+            self.gerar(proveniencia=mapa)
+        self.assertIn("sumiu.exe", str(ctx.exception))
+
+    def test_proveniencia_preservada_no_manifesto(self):
+        m = self.gerar()
+        por_nome = {a["nome"]: a for a in m["artefatos"]}
+        entrada = por_nome["garra_0.6.0_amd64.deb"]["proveniencia"]
+        self.assertTrue(entrada["verificada"])
+        self.assertEqual(entrada["sujeito_sha256"], self.hashes["garra_0.6.0_amd64.deb"])
 
     def test_assinatura_para_arquivo_inexistente_reprova(self):
         mapa = self.assinaturas()
