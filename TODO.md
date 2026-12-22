@@ -5,7 +5,7 @@ Status operacional do backlog do GarraIA/GarraRUST. Este arquivo complementa
 foi concluído, o que ficou parcial ou adiado, decisões tomadas e próximos passos
 curtos para a próxima sessão autônoma.
 
-**Atualizado:** 2026-12-06 (America/New_York) — inclusão do programa Garra Setup; histórico anterior preservado.
+**Atualizado:** 2026-12-22 (America/New_York) — estado real do programa Garra Setup e da v0.5.6; histórico anterior preservado.
 
 > O Linear foi descontinuado em 2026-08-18; o planejamento vive no tracker
 > interno. Menções a "Done in Linear", "In Review" ou "issues Linear" nas seções
@@ -14,17 +14,17 @@ curtos para a próxima sessão autônoma.
 
 ## Próxima entrega de produto — Garra Setup v0.6.0
 
-Escopo do pedido de 2026-12-06: [épico #2083](https://github.com/michelbr84/GarraRUST/issues/2083) e [plan 0368](plans/0368-garra-setup-v0.6.0.md). **Estado: planejamento registrado; implementação pendente.**
+Escopo do pedido de 2026-12-06: [épico #2083](https://github.com/michelbr84/GarraRUST/issues/2083) e [plan 0368](plans/0368-garra-setup-v0.6.0.md). **Estado em 2026-12-22: 9 das 13 issues de implementação fechadas; v0.6.0 não publicada.**
 
-1. Começar por [#2084](https://github.com/michelbr84/GarraRUST/issues/2084) (contratos/estado/matriz) e [#2085](https://github.com/michelbr84/GarraRUST/issues/2085) (instalação e atualização).
-2. Integrar UI EN/PT-BR/ES/FR e credenciais protegidas ([#2086](https://github.com/michelbr84/GarraRUST/issues/2086)/[#2087](https://github.com/michelbr84/GarraRUST/issues/2087)).
-3. Local, Online e Cloud ([#2088](https://github.com/michelbr84/GarraRUST/issues/2088)/[#2089](https://github.com/michelbr84/GarraRUST/issues/2089)/[#2090](https://github.com/michelbr84/GarraRUST/issues/2090)), canais [#2091](https://github.com/michelbr84/GarraRUST/issues/2091) e validação ponta a ponta [#2092](https://github.com/michelbr84/GarraRUST/issues/2092).
-4. Validar pacotes Windows/Linux/macOS ([#2093](https://github.com/michelbr84/GarraRUST/issues/2093)/[#2094](https://github.com/michelbr84/GarraRUST/issues/2094)/[#2095](https://github.com/michelbr84/GarraRUST/issues/2095)).
-5. Implementar gate e conduzir release verificável em [#2096](https://github.com/michelbr84/GarraRUST/issues/2096); fechar o épico somente após publicação e verificação dos artefatos.
+- **Fechadas:** S01 [#2084](https://github.com/michelbr84/GarraRUST/issues/2084), S02 [#2085](https://github.com/michelbr84/GarraRUST/issues/2085), S03 [#2086](https://github.com/michelbr84/GarraRUST/issues/2086), S05 [#2088](https://github.com/michelbr84/GarraRUST/issues/2088), S06 [#2089](https://github.com/michelbr84/GarraRUST/issues/2089), S08 [#2091](https://github.com/michelbr84/GarraRUST/issues/2091), S09 [#2092](https://github.com/michelbr84/GarraRUST/issues/2092), S10 [#2093](https://github.com/michelbr84/GarraRUST/issues/2093) e S13 [#2096](https://github.com/michelbr84/GarraRUST/issues/2096) (o gate de release; a release em si ainda não rodou por ele).
+- **Abertas:** S04 [#2087](https://github.com/michelbr84/GarraRUST/issues/2087) (credenciais; resta o aceite em cofre bloqueado e reboot reais), S07 [#2090](https://github.com/michelbr84/GarraRUST/issues/2090) (depende do serviço Garra Cloud), S11 [#2094](https://github.com/michelbr84/GarraRUST/issues/2094) (pacotes gráficos Linux) e S12 [#2095](https://github.com/michelbr84/GarraRUST/issues/2095) (DMG assinado e notarizado depende de credencial Apple; teste em Mac físico dispensado pelo dono em 2026-12-22, com o recorte de CI declarado em `docs/setup/matriz-plataformas.md`).
+- Fechar o épico somente após publicação e verificação dos artefatos.
 
 Dependências externas: contrato de conexão Garra Cloud, assinatura Windows/Apple e publicação do site de download. Manter bloqueios explícitos; não concluir com mock/QR/health ou remover requisitos para produzir verde.
 
-A v0.5.4 segue rastreada em [#2074](https://github.com/michelbr84/GarraRUST/issues/2074). Atualizar a main/PRs antes de implementar para reaproveitar correções posteriores ao snapshot do plano.
+## Linha estável — v0.5.6 aguardando tag
+
+O PR [#2352](https://github.com/michelbr84/GarraRUST/pull/2352) (wasmtime 51.0.2, RUSTSEC-2026-0691/0692/0693) entrou na `maint/v0.5` em 2026-12-22, commit `aaa89b4b`. A v0.5.5 publicada ainda carrega o wasmtime 51.0.1. Falta, nesta ordem: dogfood de instalação limpa e de upgrade 0.5.5 → 0.5.6, tag `v0.5.6` nesse commit (ação do dono) e levar a seção `[0.5.6]` do `CHANGELOG.md` e as páginas da wiki para a `main`.
 
 ## Release v0.4.9 — 2026-10-15
 
