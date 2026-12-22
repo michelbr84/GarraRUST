@@ -12,8 +12,11 @@ arquivo a partir de **evidencia medida**, nunca de texto escrito a mao:
   arquivo de evidencias com `commit` e `status` preservados; evidencia de outro
   commit ou que cita hash que nao existe mais no diretorio reprova;
 - entradas do updater saem do `latest.json` real da release;
-- promessas (`idiomas`/`modalidades`/`canais`) sao obrigatorias: manifesto que
-  omite a promessa desliga a checagem do portao, entao omitir reprova.
+- promessas (`idiomas`/`modalidades`/`canais`/`retomada`) sao obrigatorias:
+  manifesto que omite a promessa desliga a checagem do portao, entao omitir
+  reprova. Em `retomada` a lista nomeia os cenarios prometidos (reinicio,
+  reboot, cancelamento, recuperacao), cobrados um a um pela cobertura da
+  evidencia.
 
 Uso:
     python3 scripts/release/setup_manifest.py --versao 0.6.0 \
@@ -41,7 +44,7 @@ from pathlib import Path
 
 CONTRATO = "garra-setup/v0.6.0"
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
-PROMESSAS_OBRIGATORIAS = ("idiomas", "modalidades", "canais")
+PROMESSAS_OBRIGATORIAS = ("idiomas", "modalidades", "canais", "retomada")
 
 # Matriz versionada do contrato: define quais alvos o updater pode anunciar.
 # O gerador LE o arquivo do candidato, nunca uma constante que possa divergir.

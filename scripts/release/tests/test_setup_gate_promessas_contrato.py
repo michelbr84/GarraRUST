@@ -189,12 +189,16 @@ class PromessaVersionadaTest(Base):
         self.assertIn("PROMESSAS_CONTRATO_INVALIDA", self.codigos(rel))
 
     def test_promessa_do_contrato_sem_chave_obrigatoria_reprova(self):
-        sem_idiomas = dict(CONTRATO_PROMESSAS)
-        del sem_idiomas["idiomas"]
-        caminho = self._escrever("sem-idiomas.json", sem_idiomas)
-        rel = self._rodar(manifesto_valido(), contrato_path=caminho)
-        self.assertFalse(rel.ok)
-        self.assertIn("PROMESSAS_CONTRATO_INVALIDA", self.codigos(rel))
+        # `retomada` inclusive: e promessa cobrada por cenario desde a #2348.
+        for chave in ("idiomas", "modalidades", "canais", "retomada"):
+            with self.subTest(chave=chave):
+                incompleto = dict(CONTRATO_PROMESSAS)
+                del incompleto[chave]
+                caminho = self._escrever(f"sem-{chave}.json", incompleto)
+                rel = self._rodar(manifesto_valido(), contrato_path=caminho)
+                self.assertFalse(rel.ok)
+                self.assertIn("PROMESSAS_CONTRATO_INVALIDA", self.codigos(rel))
+                self.assertIn(chave, rel.render())
 
     def test_promessa_do_contrato_com_tipo_errado_reprova(self):
         tipo_errado = dict(CONTRATO_PROMESSAS, idiomas="pt")
@@ -245,7 +249,7 @@ class PromessaVersionadaTest(Base):
         self.assertIsNone(erro, erro.render() if erro else "")
         assert dados is not None
         self.assertEqual(dados["contrato"], setup_gate.CONTRATO)
-        for chave in ("idiomas", "modalidades", "canais"):
+        for chave in ("idiomas", "modalidades", "canais", "retomada"):
             self.assertTrue(dados.get(chave), f"promessa '{chave}' vazia no contrato")
 
 
