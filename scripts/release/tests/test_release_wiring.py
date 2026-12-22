@@ -73,14 +73,17 @@ class LigacaoDoPortao(unittest.TestCase):
         self.assertIn('--canal "${CANAL}"', corpo)
 
     def test_gate_le_os_metadados_do_latest_json(self):
-        # #2096: "metadados do updater". Sem `--latest-json` o passo confere
+        # #2096: "metadados do updater". Sem `--latest-candidato` o passo confere
         # so o que o manifesto declara; o arquivo que o updater consome de
         # verdade (`signature`/`url` por alvo) ficava sem checagem no caminho
         # real. O manifesto e o `release/latest.json` nascem antes do portao.
         passos = [s for s in _passos_do_job_release() if GATE in _script(s)]
         self.assertEqual(len(passos), 1, "o portao deve ter um unico passo")
         corpo = _script(passos[0])
-        self.assertIn("--latest-json release/latest.json", corpo)
+        self.assertIn("--latest-candidato release/latest.json", corpo)
+        # O arquivo deste run e o do CANDIDATO. Como `--latest-json` (canal
+        # estavel) ele reprovaria toda RC, que aponta para si mesma.
+        self.assertNotIn("--latest-json release/latest.json", corpo)
 
     def test_serie_0_5_nao_e_bloqueada_pelo_passo(self):
         # O gate devolve OK abaixo de 0.6.0; o YAML nao deve pular a chamada por

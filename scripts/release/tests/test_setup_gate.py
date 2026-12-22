@@ -200,6 +200,26 @@ class PortaoSetupTest(unittest.TestCase):
         rel = avaliar(m, latest_estavel="0.6.0-rc1")
         self.assertIn("CANAL_INCOMPATIVEL", codigos(rel))
 
+    def test_rc_com_canal_estavel_contaminado_bloqueia(self):
+        """Publicar RC nao pode deixar o latest.json estavel apontando para a RC.
+
+        O gate so comparava o latest estavel quando `canal == "stable"`; num
+        corte RC o valor do canal estavel era ignorado, entao um latest.json
+        ja contaminado com `0.6.0-rc1` passava e o updater dos usuarios estaveis
+        apontava para uma pre-release.
+        """
+        m = manifesto_valido()
+        m["versao"] = "0.6.0-rc1"
+        rel = avaliar(m, canal="rc", latest_estavel="0.6.0-rc1")
+        self.assertIn("CANAL_INCOMPATIVEL", codigos(rel))
+
+    def test_rc_com_canal_estavel_intacto_nao_bloqueia(self):
+        """A guarda nova nao pode reprovar um corte RC com o canal estavel intacto."""
+        m = manifesto_valido()
+        m["versao"] = "0.6.0-rc1"
+        rel = avaliar(m, canal="rc", latest_estavel="0.5.4")
+        self.assertEqual(rel.falhas, [])
+
     def test_contrato_renomeado_nao_escapa(self):
         m = manifesto_valido()
         m["contrato"] = "garra-setup/v0.6.0-custom"
@@ -222,10 +242,17 @@ class PortaoSetupTest(unittest.TestCase):
     def _plataformas(entradas):
         return {a: {"signature": "x", "url": f"https://example/{a}"} for a in entradas}
 
+    @staticmethod
+    def _latest(plataformas, versao="0.6.0"):
+        return {"version": versao, "platforms": plataformas}
+
     def test_latest_json_real_com_metadados_completos_passa(self):
         m = manifesto_valido()
         rel = avaliar(
-            m, latest_plataformas=self._plataformas(m["atualizador"]["entradas"])
+            m,
+            latest_candidato=self._latest(
+                self._plataformas(m["atualizador"]["entradas"])
+            ),
         )
         self.assertTrue(rel.ok, [f.codigo for f in rel.falhas])
 
@@ -233,22 +260,61 @@ class PortaoSetupTest(unittest.TestCase):
         m = manifesto_valido()
         plataformas = self._plataformas(m["atualizador"]["entradas"])
         del plataformas["darwin-x86_64"]["signature"]
-        rel = avaliar(m, latest_plataformas=plataformas)
+        rel = avaliar(m, latest_candidato=self._latest(plataformas))
         self.assertIn("UPDATER_METADADOS_INVALIDOS", codigos(rel))
 
     def test_latest_json_real_com_url_vazia_bloqueia(self):
         m = manifesto_valido()
         plataformas = self._plataformas(m["atualizador"]["entradas"])
         plataformas["windows-x86_64"]["url"] = ""
-        rel = avaliar(m, latest_plataformas=plataformas)
+        rel = avaliar(m, latest_candidato=self._latest(plataformas))
         self.assertIn("UPDATER_METADADOS_INVALIDOS", codigos(rel))
 
     def test_latest_json_real_sem_alvo_prometido_bloqueia(self):
         m = manifesto_valido()
         plataformas = self._plataformas(m["atualizador"]["entradas"])
         del plataformas["linux-x86_64"]
-        rel = avaliar(m, latest_plataformas=plataformas)
+        rel = avaliar(m, latest_candidato=self._latest(plataformas))
         self.assertIn("UPDATER_METADADOS_INVALIDOS", codigos(rel))
+
+    def test_rc_com_metadados_da_propria_rc_passa(self):
+        """O latest.json do candidato aponta para a RC: isso nao e contaminacao.
+
+        So o `latest.json` do canal ESTAVEL nao pode apontar para pre-release;
+        confundir os dois bloquearia toda RC valida.
+        """
+        m = manifesto_valido()
+        m["versao"] = "0.6.0-rc1"
+        plataformas = self._plataformas(m["atualizador"]["entradas"])
+        candidato = self._latest(plataformas, versao="0.6.0-rc1")
+        rel = avaliar(
+            m, canal="rc", latest_estavel="0.5.4", latest_candidato=candidato
+        )
+        self.assertEqual(rel.falhas, [])
+        rel = avaliar(
+            m, canal="rc", latest_estavel="0.6.0-rc1", latest_candidato=candidato
+        )
+        self.assertEqual(codigos(rel), {"CANAL_INCOMPATIVEL"})
+
+    def test_metadados_de_outra_versao_bloqueiam(self):
+        m = manifesto_valido()
+        plataformas = self._plataformas(m["atualizador"]["entradas"])
+        rel = avaliar(m, latest_candidato=self._latest(plataformas, versao="0.5.4"))
+        self.assertEqual(codigos(rel), {"UPDATER_METADADOS_INVALIDOS"})
+
+    def test_cli_reprova_latest_do_candidato_ilegivel(self):
+        with tempfile.TemporaryDirectory() as td:
+            latest = Path(td) / "latest.json"
+            for conteudo in (None, "{", "[]", "null"):
+                if conteudo is not None:
+                    latest.write_text(conteudo, encoding="utf-8")
+                texto = io.StringIO()
+                with contextlib.redirect_stdout(texto):
+                    saida = setup_gate.main([
+                        "--versao", "0.6.0", "--latest-candidato", str(latest),
+                    ])
+                self.assertEqual(saida, 1, conteudo)
+                self.assertIn("LATEST_JSON_ILEGIVEL", texto.getvalue())
 
     def test_cli_le_os_metadados_do_latest_json(self):
         import hashlib as _hashlib
@@ -283,7 +349,7 @@ class PortaoSetupTest(unittest.TestCase):
             with contextlib.redirect_stdout(texto):
                 saida = setup_gate.main([
                     "--versao", "0.6.0", "--manifesto", str(manifesto),
-                    "--artefatos", str(art), "--latest-json", str(latest),
+                    "--artefatos", str(art), "--latest-candidato", str(latest),
                 ])
             self.assertEqual(saida, 0, texto.getvalue())
 
@@ -294,11 +360,10 @@ class PortaoSetupTest(unittest.TestCase):
             with contextlib.redirect_stdout(texto):
                 saida = setup_gate.main([
                     "--versao", "0.6.0", "--manifesto", str(manifesto),
-                    "--artefatos", str(art), "--latest-json", str(latest),
+                    "--artefatos", str(art), "--latest-candidato", str(latest),
                 ])
         self.assertEqual(saida, 1, texto.getvalue())
         self.assertIn("UPDATER_METADADOS_INVALIDOS", texto.getvalue())
-
 
     def test_promessa_de_idioma_sem_evidencia_bloqueia(self):
         m = manifesto_valido()

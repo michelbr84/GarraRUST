@@ -1576,7 +1576,7 @@ jobs:
             --manifesto "release-setup/setup-${VERSION#v}.json" \
             --canal "${CANAL}" \
             --artefatos release-setup/artefatos \
-            --latest-json release/latest.json
+            --latest-candidato release/latest.json
 
       - name: Attest build provenance
         # P1-5 (supply chain): cada asset da release ganha uma attestacao

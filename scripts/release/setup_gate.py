@@ -16,7 +16,7 @@ evidencia que citava o hash antigo.
 Uso (no workflow e o caminho real; manifesto gerado no run sobre o staging):
     python3 scripts/release/setup_gate.py --versao 0.6.0 \
         --manifesto release-setup/setup-0.6.0.json --canal stable \
-        --artefatos release-setup/artefatos --latest-json release/latest.json
+        --artefatos release-setup/artefatos --latest-candidato release/latest.json
 
 Saida 0 quando o gate passa; 1 listando cada bloqueio por codigo.
 O relatorio imprime codigos e alvos, nunca identidade de assinatura, token,
@@ -216,14 +216,28 @@ def _evidencias_de(evidencias: list[dict], tipo: str, plataforma: str | None) ->
     ]
 
 
-def _validar_metadados_updater(rel: Relatorio, plataformas: dict, alvos: tuple[str, ...]) -> None:
-    """Le o `latest.json` REAL: cada alvo prometido precisa de `signature` e `url`.
+def _validar_latest_candidato(
+    rel: Relatorio, latest: dict, versao: str, alvos: tuple[str, ...]
+) -> None:
+    """Confere o `latest.json` que ESTA release vai publicar.
 
     Criterio "metadados do updater" da #2096. O manifesto declara as entradas;
     quem serve o pacote e este arquivo. Entrada ausente, sem `signature` (o
-    updater recusaria o download) ou com `url` vazia nao cobre o alvo, mesmo
-    que o manifesto liste o nome.
+    updater recusaria o download) ou sem `url` nao cobre o alvo, mesmo que o
+    manifesto liste o nome.
+
+    Nao e o `latest.json` do canal estavel (`latest_estavel`): num corte RC o
+    do candidato aponta para a propria RC, e isso e correto.
     """
+    if _normalizar_versao(str(latest.get("version", ""))) != versao:
+        rel.adicionar(
+            "UPDATER_METADADOS_INVALIDOS",
+            f"latest.json do candidato e da versao '{latest.get('version')}', "
+            f"manifesto '{versao}'",
+        )
+    plataformas = latest.get("platforms")
+    if not isinstance(plataformas, dict):
+        plataformas = {}
     for alvo in alvos:
         entrada = plataformas.get(alvo)
         if not isinstance(entrada, dict):
@@ -247,7 +261,7 @@ def avaliar(
     canal: str,
     artefatos_reais: dict[str, str],
     latest_estavel: str | None = None,
-    latest_plataformas: dict | None = None,
+    latest_candidato: dict | None = None,
     matriz: dict | None = None,
 ) -> Relatorio:
     rel = Relatorio()
@@ -283,6 +297,18 @@ def avaliar(
             "CANAL_INCOMPATIVEL",
             f"latest.json estavel aponta '{latest_estavel}', candidato '{versao}'",
         )
+    # Corte RC tambem confere o canal estavel: o `latest.json` estavel nao pode
+    # ter sido contaminado por uma pre-release (o updater dos usuarios estaveis
+    # passaria a apontar para ela).
+    if (
+        canal == "rc"
+        and latest_estavel is not None
+        and _eh_pre_release(_normalizar_versao(latest_estavel))
+    ):
+        rel.adicionar(
+            "CANAL_INCOMPATIVEL",
+            f"latest.json estavel aponta pre-release '{latest_estavel}'",
+        )
 
     artefatos = list(manifesto.get("artefatos") or [])
     idx = _indice(artefatos)
@@ -312,8 +338,8 @@ def avaliar(
     for alvo_updater in updater_alvos:
         if alvo_updater not in entradas:
             rel.adicionar("UPDATER_INCOMPLETO", f"latest.json sem entrada '{alvo_updater}'")
-    if latest_plataformas is not None:
-        _validar_metadados_updater(rel, latest_plataformas, updater_alvos)
+    if latest_candidato is not None:
+        _validar_latest_candidato(rel, latest_candidato, versao, updater_alvos)
 
     evidencias = list(manifesto.get("evidencias") or [])
     promessas = manifesto.get("promessas") or {}
@@ -368,7 +394,7 @@ def portao(
     canal: str,
     artefatos_reais: dict[str, str],
     latest_estavel: str | None = None,
-    latest_plataformas: dict | None = None,
+    latest_candidato: dict | None = None,
     matriz_path: Path | str | None | object = _AUTO,
 ) -> Relatorio:
     """Aplica o gate para `versao`; a serie 0.5.x mantem o proprio processo."""
@@ -414,7 +440,7 @@ def portao(
         canal=canal,
         artefatos_reais=artefatos_reais,
         latest_estavel=latest_estavel,
-        latest_plataformas=latest_plataformas,
+        latest_candidato=latest_candidato,
         matriz=matriz,
     )
     # Manifesto valido de OUTRA versao nao prova nada sobre esta.
@@ -448,7 +474,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--canal", default="stable", choices=("stable", "rc"))
     ap.add_argument("--artefatos", default=None, help="diretorio com os pacotes publicados")
-    ap.add_argument("--latest-json", default=None)
+    ap.add_argument(
+        "--latest-json",
+        default=None,
+        help="latest.json do canal estavel: confere so a coerencia do canal",
+    )
+    ap.add_argument(
+        "--latest-candidato",
+        default=None,
+        help="latest.json gerado para esta release: confere versao, signature e url",
+    )
     args = ap.parse_args(argv)
 
     artefatos_reais: dict[str, str] = {}
@@ -456,19 +491,31 @@ def main(argv: list[str] | None = None) -> int:
         artefatos_reais = _hashes_do_diretorio(Path(args.artefatos))
 
     latest_estavel = None
-    latest_plataformas = None
     if args.latest_json:
         try:
             dados = json.loads(Path(args.latest_json).read_text(encoding="utf-8"))
             latest_estavel = str(dados.get("version", "")) or None
-            plataformas = dados.get("platforms")
-            # Ilegivel nao e "sem divergencia": platforms ausente/invalido
-            # reprova, porque o updater so cobre o alvo que o arquivo lista.
-            latest_plataformas = plataformas if isinstance(plataformas, dict) else {}
         except (OSError, json.JSONDecodeError, AttributeError):
             # Pedir a conferencia e nao conseguir ler nao e "sem divergencia".
             rel = Relatorio()
             rel.adicionar("LATEST_JSON_ILEGIVEL", "latest.json informado nao e um objeto JSON legivel")
+            print(rel.render())
+            return 1
+
+    latest_candidato = None
+    if args.latest_candidato:
+        try:
+            latest_candidato = json.loads(
+                Path(args.latest_candidato).read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            latest_candidato = None
+        if not isinstance(latest_candidato, dict):
+            rel = Relatorio()
+            rel.adicionar(
+                "LATEST_JSON_ILEGIVEL",
+                "latest.json do candidato nao e um objeto JSON legivel",
+            )
             print(rel.render())
             return 1
 
@@ -478,7 +525,7 @@ def main(argv: list[str] | None = None) -> int:
         canal=args.canal,
         artefatos_reais=artefatos_reais,
         latest_estavel=latest_estavel,
-        latest_plataformas=latest_plataformas,
+        latest_candidato=latest_candidato,
         matriz_path=_AUTO if args.matriz is None else args.matriz,
     )
     print(rel.render())
