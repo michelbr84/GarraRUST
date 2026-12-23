@@ -1226,11 +1226,10 @@ jobs:
   # com backend de chaveiro no runner:
   #   - Windows: Credential Manager (CredWriteW/CredReadW/CredDeleteW);
   #   - macOS: Keychain (SecItemAdd/SecItemCopyMatching/SecItemDelete).
-  # Linux fica FORA de proposito: o backend e Secret Service por D-Bus e o
-  # runner nao tem sessao D-Bus com o servico, entao o cofre responde `Ausente`
-  # e o teste falharia por ambiente, nao por codigo. Cobertura Linux = testes
-  # unitarios com transporte falso (job `test`) + validacao local documentada.
-  # O `#[ignore]` continua: fora deste job o teste segue pulado, e o guard
+  # Linux (Secret Service por D-Bus) tem job proprio, `cofre-real-linux`: ele
+  # abre um barramento de sessao PRIVADO com chaveiro descartavel, entao nao
+  # depende de sessao grafica do runner nem encosta no chaveiro de quem roda.
+  # O `#[ignore]` continua: fora destes jobs o teste segue pulado, e o guard
   # `GARRA_COFRE_INTEGRACAO` impede uso acidental do chaveiro de quem roda.
   cofre-real:
     name: Cofre real do SO (${{ matrix.os }})
@@ -1275,6 +1274,48 @@ jobs:
           set -euo pipefail
           cargo test -p garraia-desktop-core --lib integracao_chaveiro_real \
             -- --ignored --nocapture --test-threads=1
+
+  # Linux: o backend e Secret Service por D-Bus, e o runner do CI nao tem
+  # sessao grafica. Ate #2366 a prova real do chaveiro Linux nao rodava em
+  # lugar nenhum (o `#[ignore]` sem executor e teste inexistente). Este job
+  # chama `scripts/ci/cofre-real-linux.sh`, que abre um `dbus-run-session`
+  # proprio com `XDG_DATA_HOME`/`XDG_RUNTIME_DIR` temporarios e um
+  # `gnome-keyring-daemon` descartavel: nada do chaveiro de quem roda e lido
+  # ou escrito, e o script reprova se o teste nao executar (`0 passed`/`ignored`).
+  cofre-real-linux:
+    name: Cofre real do SO (ubuntu-24.04, sessao D-Bus privada)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ runner.os }}-cargo-cofre-linux-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-cofre-
+            ${{ runner.os }}-cargo-
+
+      - name: Instalar Secret Service (D-Bus + gnome-keyring)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus-x11 gnome-keyring
+
+      - name: Ida e volta no chaveiro real (sessao privada)
+        shell: bash
+        run: bash scripts/ci/cofre-real-linux.sh
 
   # Sondas reais de pacotes do sistema (#2094, S11).
   #
@@ -2232,7 +2273,7 @@ jobs:
     needs: [fmt, systemd-unit-verify, agent-frontmatter-lint, whatsapp-bridge, ledger-anchors, changelog,
             matriz-setup, dogfood-reprova-falha, installer-shellcheck, installer-powershell, clippy, cargo-deny,
             dependency-review, gitleaks, test, unit-tests, orphan-processes, auth-integration, coverage, build,
-            msrv, android, gateway-integration, e2e, playwright, security, cofre-real, pacotes-reais]
+            msrv, android, gateway-integration, e2e, playwright, security, cofre-real, cofre-real-linux, pacotes-reais]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
