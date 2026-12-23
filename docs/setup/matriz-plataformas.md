@@ -63,14 +63,22 @@ Regras da decisão (`preparo`), todas com teste:
   gerenciador em nomes presentes já está no módulo (`gerenciador_do_os_release`,
   `presentes_da_listagem`, `preparo_do_sistema`), junto do par programa/argumentos da consulta
   (`comando_de_listagem`, com o formato de uma linha por pacote — `Desconhecido` não tem comando,
-  então a casca não inventa `zypper`/`pacman`), então a casca só precisa ler o arquivo e rodar a
-  consulta declarada; falta a exposição por IPC.
+  então a casca não inventa `zypper`/`pacman`).
+- A leitura do sistema (`instalacao::pacotes_sonda`) junta as duas entradas e devolve **medido**
+  só quando mediu: `/etc/os-release` ilegível ou fora das famílias anunciadas, comando que não
+  rodou/saiu diferente de zero/estourou o prazo de 10 s, ou listagem em branco viram
+  `NaoMedido` com motivo próprio (`GerenciadorNaoIdentificado`, `ListagemFalhou`, `ListagemVazia`).
+  Nenhum desses estados vira "faltam pacotes": mandar instalar o que já está instalado é pior que
+  dizer que a leitura não concluiu. O programa e os argumentos vêm de `comando_de_listagem`, sem
+  shell, sem interpolação de texto e sem `sudo`; sonda `#[ignore]` executa a consulta no host real
+  e reprova coleta vazia.
 - `.AppImage` sem FUSE não exige `sudo`: a alternativa `--appimage-extract-and-run`
   (`APPIMAGE_EXTRACT_AND_RUN=1`) abre o assistente sem montar o bundle. FUSE só bloqueia quando
   não há essa saída — e a UI precisa dizer as duas coisas.
 
 Ainda **não** existe a ligação com a casca do Desktop: nenhum comando IPC expõe `preparo` à tela,
-então esta seção declara a regra e o comando, não uma tela verificada (S11/#2094 segue aberta).
+então esta seção declara a regra, o comando e a leitura, não uma tela verificada (S11/#2094
+segue aberta).
 
 ## Pisos de sistema (versão mínima)
 
