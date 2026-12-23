@@ -76,9 +76,9 @@ Regras da decisão (`preparo`), todas com teste:
   (`APPIMAGE_EXTRACT_AND_RUN=1`) abre o assistente sem montar o bundle. FUSE só bloqueia quando
   não há essa saída — e a UI precisa dizer as duas coisas.
 
-Ainda **não** existe a ligação com a casca do Desktop: nenhum comando IPC expõe `preparo` à tela,
-então esta seção declara a regra, o comando e a leitura, não uma tela verificada (S11/#2094
-segue aberta).
+O comando IPC `setup_pacotes_preparo` já expõe a leitura à casca do Desktop, mas **nenhuma tela o
+chama ainda**: esta seção declara a regra, o comando e a leitura, não uma tela verificada
+(S11/#2094 segue aberta).
 
 ## Pisos de sistema (versão mínima)
 

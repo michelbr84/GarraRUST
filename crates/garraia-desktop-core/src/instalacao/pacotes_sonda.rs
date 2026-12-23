@@ -16,8 +16,10 @@
 //! - Execução tem prazo: um gerenciador travado (lock de outro `apt`) não pode
 //!   segurar a abertura da janela indefinidamente.
 
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use super::pacotes_linux::{
@@ -102,9 +104,20 @@ fn ler_arquivo(caminho: &Path) -> Option<String> {
 
 /// Executa o par declarado sem shell e devolve a saída quando sai em zero.
 ///
+/// O stdout é drenado por uma thread **enquanto** o filho roda: a listagem de
+/// um desktop passa do buffer do pipe (64 KiB no Linux), e ler só depois da
+/// saída travaria o filho na escrita até o prazo matá-lo.
+///
 /// `try_wait` em laço em vez de `wait`: o prazo precisa valer também para o
-/// processo que não termina, e `shell`/`sudo` nunca entram na linha.
-fn executar_com_prazo(programa: &str, argumentos: &[&str], prazo: Duration) -> Option<String> {
+/// processo que não termina, e `shell`/`sudo` nunca entram na linha. A thread
+/// não é aguardada com `join`: um neto que herdou o pipe o manteria aberto, e o
+/// prazo tem de valer também nesse caso.
+pub(super) fn executar_com_prazo(
+    programa: &str,
+    argumentos: &[&str],
+    prazo: Duration,
+) -> Option<String> {
+    let limite = Instant::now() + prazo;
     let mut filho = Command::new(programa)
         .args(argumentos)
         .stdin(Stdio::null())
@@ -112,7 +125,15 @@ fn executar_com_prazo(programa: &str, argumentos: &[&str], prazo: Duration) -> O
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let limite = Instant::now() + prazo;
+    let (envia, recebe) = mpsc::channel();
+    if let Some(mut stdout) = filho.stdout.take() {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let lido = stdout.read_to_end(&mut bytes).map(|_| bytes);
+            // Quem esperava pode ter desistido no prazo; não há o que fazer.
+            let _ = envia.send(lido);
+        });
+    }
     loop {
         match filho.try_wait() {
             Ok(Some(status)) => {
@@ -121,21 +142,17 @@ fn executar_com_prazo(programa: &str, argumentos: &[&str], prazo: Duration) -> O
                 }
                 break;
             }
-            Ok(None) => {
-                if Instant::now() >= limite {
-                    let _ = filho.kill();
-                    let _ = filho.wait();
-                    return None;
-                }
+            Ok(None) if Instant::now() < limite => {
                 std::thread::sleep(Duration::from_millis(25));
             }
-            Err(_) => {
+            Ok(None) | Err(_) => {
                 let _ = filho.kill();
                 let _ = filho.wait();
                 return None;
             }
         }
     }
-    let saida = filho.wait_with_output().ok()?;
-    String::from_utf8(saida.stdout).ok()
+    let resta = limite.saturating_duration_since(Instant::now());
+    let bytes = recebe.recv_timeout(resta).ok()?.ok()?;
+    String::from_utf8(bytes).ok()
 }

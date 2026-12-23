@@ -284,11 +284,16 @@ pub enum Preparo {
 /// O casamento é exato depois da normalização: `libgtk-3-dev` não é
 /// `libgtk-3-0`, e liberar a abertura por prefixo deixaria o usuário com uma
 /// janela que não abre.
+///
+/// Única variante aceita: o sufixo `t64` da transição de `time_t` de 64 bits do
+/// Debian 13/Ubuntu 24.04. `libgtk-3-0t64` declara `Provides: libgtk-3-0`, mas a
+/// listagem do `dpkg-query` só traz o nome real.
 fn presente(nome: &str, presentes: &[&str]) -> bool {
     let alvo = nome.trim().to_ascii_lowercase();
-    presentes
-        .iter()
-        .any(|p| p.trim().to_ascii_lowercase() == alvo)
+    presentes.iter().any(|p| {
+        let p = p.trim().to_ascii_lowercase();
+        p == alvo || p.strip_suffix("t64") == Some(alvo.as_str())
+    })
 }
 
 /// Monta o preparo: o que falta, o comando do gerenciador e a alternativa.

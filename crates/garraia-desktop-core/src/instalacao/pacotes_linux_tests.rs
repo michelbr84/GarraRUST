@@ -493,3 +493,33 @@ fn preparo_do_sistema_usa_a_distro_para_montar_o_comando() {
         outro => panic!("AppImage sem FUSE deve oferecer a alternativa: {outro:?}"),
     }
 }
+
+#[test]
+fn ubuntu_24_04_com_gtk_t64_nao_acusa_gtk_ausente() {
+    // A transicao de time_t de 64 bits (Ubuntu 24.04, Debian 13) renomeou o
+    // pacote para `libgtk-3-0t64`, que declara `Provides: libgtk-3-0`.
+    let p = preparo_do_sistema(
+        Alvo::Deb,
+        "ID=ubuntu\nVERSION_ID=\"24.04\"\nID_LIKE=debian\n",
+        "libgtk-3-0t64\nlibwebkit2gtk-4.1-0\nlibayatana-appindicator3-1\n",
+    );
+    assert_eq!(
+        p,
+        Preparo::Completo {
+            opcionais_faltando: Vec::new()
+        }
+    );
+}
+
+#[test]
+fn sufixo_t64_nao_abre_casamento_por_prefixo() {
+    for vizinho in ["libgtk-3-0t64-dbgsym", "libgtk-3-0t6", "libgtk-3-dev"] {
+        let listagem = format!("{vizinho}\nlibwebkit2gtk-4.1-0\n");
+        match preparo_do_sistema(Alvo::Deb, "ID=ubuntu\n", &listagem) {
+            Preparo::Bloqueado { faltando, .. } => {
+                assert_eq!(faltando, vec!["libgtk-3-0"], "vizinho {vizinho}");
+            }
+            outro => panic!("{vizinho} liberou a abertura: {outro:?}"),
+        }
+    }
+}

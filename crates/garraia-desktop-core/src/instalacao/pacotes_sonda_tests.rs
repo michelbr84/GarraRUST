@@ -6,7 +6,11 @@
 //! usuário instalar o que já tem.
 
 use super::pacotes_linux::{Alvo, Gerenciador, Preparo, comando_de_listagem};
+#[cfg(unix)]
+use super::pacotes_sonda::executar_com_prazo;
 use super::pacotes_sonda::{LeitorDePacotes, Leitura, MotivoNaoMedido, preparo_da_maquina};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 
 const OS_RELEASE_UBUNTU: &str = "NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n";
 const OS_RELEASE_FEDORA: &str = "NAME=\"Fedora Linux\"\nID=fedora\n";
@@ -125,6 +129,47 @@ fn comando_de_listagem_declarado_para_cada_gerenciador_conhecido() {
     assert!(comando_de_listagem(Gerenciador::Apt).is_some());
     assert!(comando_de_listagem(Gerenciador::Dnf).is_some());
     assert!(comando_de_listagem(Gerenciador::Desconhecido).is_none());
+}
+
+/// Listagem maior que o buffer do pipe (64 KiB no Linux) volta inteira.
+///
+/// Um desktop comum passa disso com ~3500 pacotes. Ler o stdout só depois de o
+/// filho sair trava os dois: ele bloqueia na escrita, o prazo o mata e a tela
+/// diria "listagem falhou" justamente na máquina com mais pacotes.
+#[cfg(unix)]
+#[test]
+fn listagem_maior_que_o_buffer_do_pipe_volta_inteira() {
+    let saida = executar_com_prazo("seq", &["1", "50000"], Duration::from_secs(10))
+        .expect("listagem grande nao pode estourar o prazo");
+
+    assert!(saida.len() > 64 * 1024, "a amostra precisa passar do pipe");
+    assert_eq!(saida.lines().count(), 50_000);
+    assert_eq!(saida.lines().last(), Some("50000"));
+}
+
+#[cfg(unix)]
+#[test]
+fn comando_que_nao_termina_e_encerrado_no_prazo() {
+    let inicio = Instant::now();
+
+    assert_eq!(
+        executar_com_prazo("sleep", &["30"], Duration::from_millis(200)),
+        None
+    );
+    assert!(
+        inicio.elapsed() < Duration::from_secs(10),
+        "o prazo tem de valer para o processo que nao termina"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn comando_que_falha_nao_devolve_a_saida_parcial() {
+    // Listagem parcial de um comando que saiu != 0 acusaria pacotes ausentes.
+    assert_eq!(
+        executar_com_prazo("sh", &["-c", "echo gtk3; exit 1"], Duration::from_secs(10)),
+        None
+    );
 }
 
 /// Sonda de host real: executa a consulta declarada nesta máquina.
