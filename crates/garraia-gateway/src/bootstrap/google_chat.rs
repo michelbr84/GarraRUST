@@ -193,6 +193,7 @@ pub fn build_google_chat_channels(
                             .exec_context_for_msg(&session_id, Some(&user_id), Some(&text))
                             .await,
                         "google_chat",
+                        &nome_do_canal,
                         &session_id,
                         &user_id,
                     );

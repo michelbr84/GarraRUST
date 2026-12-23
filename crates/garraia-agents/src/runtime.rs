@@ -469,7 +469,7 @@ pub struct AgentRuntime {
     /// `Always` (default) e o comportamento de antes.
     approval_level: garraia_common::ApprovalLevel,
     /// #1858 fatia 4: sob `session`, o que o humano ja aprovou em cada
-    /// `(canal, sessao, remetente)`. Mora ao lado das pendentes pela mesma
+    /// `(canal, instancia, sessao, remetente)`. Mora ao lado das pendentes pela mesma
     /// razao: o runtime e o unico ponto que gateway e CLI compartilham.
     session_approvals: crate::tools::session_approval::SessionApprovals,
     /// #1449: o workspace padrao das file tools, **escopado por sessao**.
@@ -3727,7 +3727,7 @@ impl AgentRuntime {
     /// #1858 fatia 4: sob `agent.approval: session` (e so com escopo — e o
     /// escopo que identifica quem aprovou), o "sim" de agora e lembrado e a
     /// aprovacao do turno passa a cobrir tambem o que esta
-    /// `(canal, sessao, remetente)` ja aprovou. Sem escopo, ou com escopo de
+    /// `(canal, instancia, sessao, remetente)` ja aprovou. Sem escopo, ou com escopo de
     /// outra sessao, nada e lembrado nem consultado.
     ///
     /// #1912: pendência e concessão lembrada também vinculam o diretório

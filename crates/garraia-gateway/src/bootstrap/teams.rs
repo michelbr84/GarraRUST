@@ -189,6 +189,7 @@ pub fn build_teams_channels(config: &AppConfig, state: &SharedState) -> Vec<Arc<
                             .exec_context_for_msg(&session_id, Some(&user_id), Some(&text))
                             .await,
                         "teams",
+                        &nome_do_canal,
                         &session_id,
                         &user_id,
                     );

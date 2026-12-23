@@ -2041,7 +2041,13 @@ impl GatewaySink {
         // mesmo que o default do canal seja `full`.
         exec.teto = teto_do_principal(&principal);
         exec.teto_da_superficie = teto_da_superficie_do_principal(&principal);
-        let exec = crate::approval_scope::com_escopo(exec, CONFIG_KEY, &sid, &remetente);
+        let exec = crate::approval_scope::com_escopo(
+            exec,
+            CONFIG_KEY,
+            crate::approval_scope::INSTANCIA_UNICA,
+            &sid,
+            &remetente,
+        );
 
         let resposta = state
             .agents

@@ -35,6 +35,7 @@ pub fn build_imessage_channels(
         let (allowlist, pairing) = channel_gates(state);
 
         let state_for_cb = Arc::clone(state);
+        let nome_do_canal: Arc<str> = Arc::from(name.as_str());
         let allowlist_for_cb = Arc::clone(&allowlist);
         let pairing_for_cb = Arc::clone(&pairing);
 
@@ -44,6 +45,7 @@ pub fn build_imessage_channels(
                   text: String,
                   _delta_tx: Option<tokio::sync::mpsc::Sender<String>>| {
                 let state = Arc::clone(&state_for_cb);
+                let nome_do_canal = Arc::clone(&nome_do_canal);
                 let allowlist = Arc::clone(&allowlist_for_cb);
                 let pairing = Arc::clone(&pairing_for_cb);
                 Box::pin(async move {
@@ -105,6 +107,7 @@ pub fn build_imessage_channels(
                             .exec_context_for_msg(&session_id, Some(&sender_id), Some(&text))
                             .await,
                         "imessage",
+                        &nome_do_canal,
                         &session_id,
                         &sender_id,
                     );

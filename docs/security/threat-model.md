@@ -1054,7 +1054,7 @@ conseguia aprovar.
 
 Desde a v0.4.5 o runtime guarda o pedido pausado em memória
 (`garraia_agents::tools::pending_approval::PendingApprovals`), um por
-`(canal, sessão)`, com o remetente que pode aprovar e a impressão digital
+`(canal, instância, sessão)`, com o remetente que pode aprovar e a impressão digital
 HMAC do pedido — nunca o assunto cru (o comando do `bash` pode ter segredo).
 Um turno só grava e só lê esse registro quando chega com
 `ExecContext::approval_scope`, montado pelo gateway em
@@ -1073,6 +1073,16 @@ consultado para aprovar.
 | `bootstrap/<canal>.rs` (11 canais) | nome do canal | id do usuário na plataforma, o mesmo que a allowlist confere |
 | `whatsapp_linked` | `whatsapp_linked` | remetente normalizado; em grupo a sessão é do grupo |
 | `garraia chat` | `cli` | `local-tty` — o processo é a fronteira de usuário |
+
+**A instância separa bots do mesmo canal (#1912).** `channels` aceita várias
+entradas do mesmo tipo (dois bots do Telegram, dois números do WhatsApp), e a
+sessão sai do id da plataforma, igual nas duas. O escopo leva o nome da
+entrada que recebeu a mensagem, então o "sim" dito a um bot não aprova o que
+o outro perguntou, nem reaproveita o que `agent.approval: session` lembrou
+para ele. Os caminhos que só existem uma vez no processo usam
+`INSTANCIA_UNICA`; a CLI (um processo, um usuário) fica sem instância. O
+histórico da sessão continua compartilhado entre as
+entradas; só a aprovação é separada.
 
 **Retomar exige a mesma sessão.** Em `/v1/chat/completions` a sessão é a
 `X-Session-Id` do cliente; sem ela, cada request ganha um UUID novo do
@@ -1099,6 +1109,7 @@ HTTP/WS); `registro` é `crates/garraia-agents/src/tools/pending_approval.rs`;
 | `Authorization` que não é UTF-8 (obs-text) contra um cliente sem header | não aprova: o hash é dos bytes, e não cai no remetente anônimo | e2e `openai_authorization_nao_utf8_nao_vira_o_anonimo`; unitário `approval_scope::tests::authorization_nao_utf8_nao_vira_o_anonimo` |
 | `/v1/chat/completions` sem `X-Session-Id` | não retoma: cada request é uma sessão nova | e2e `openai_sem_x_session_id_o_sim_nao_aprova` |
 | Outro membro do grupo | não aprova, e encerra o pedido (fail-closed) | `whatsapp_linked`: `no_grupo_o_sim_de_outro_membro_nao_aprova_o_pedido`, pela ponte falsa. Os 11 canais de `bootstrap/`: **não há teste ponta a ponta por canal** — o e2e `canal_dois_usuarios_na_mesma_sessao_nao_aprovam_o_pedido_um_do_outro` exercita o caminho comum (`com_escopo` + runtime, dois ids na mesma sessão), e `approval_scope_coverage.rs` prende, por arquivo, qual identificador vai como remetente (`REMETENTES`) |
+| "sim" do mesmo humano, na mesma sessão, a outro bot do mesmo canal | não alcança o pedido, que segue pendente na conversa em que foi mostrado | e2e `canal_sim_a_outro_bot_na_mesma_sessao_nao_aprova`; registro `sim_a_outra_instancia_nao_aprova_nem_consome`; `approval_scope_coverage.rs` prende a instância por arquivo |
 | "não" (qualquer mensagem que não seja palavra de aprovação) e depois "sim" | não aprova | e2e `ws_nao_depois_sim_nao_aprova`; runtime `recusado_e_depois_sim_nao_aprova`; registro `recusado_depois_sim_nao_aprova` |
 | Registro vencido (TTL 300 s) | não aprova | registro `pedido_vencido_nao_aprova` (relógio injetado; sem e2e, que teria de esperar 5 min) |
 | Marcador copiado ou forjado no histórico, com escopo | ignorado — só o registro conta | runtime `com_escopo_marcador_copiado_no_historico_nao_aprova` |

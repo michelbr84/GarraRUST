@@ -184,6 +184,7 @@ async fn handle_parrot_socket(socket: WebSocket, state: SharedState) {
         let exec = crate::approval_scope::com_escopo(
             state.exec_context_for(SESSION_ID, None).await,
             crate::approval_scope::CANAL_PARROT,
+            crate::approval_scope::INSTANCIA_UNICA,
             SESSION_ID,
             &conexao,
         );

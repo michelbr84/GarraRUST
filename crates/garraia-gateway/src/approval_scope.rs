@@ -16,6 +16,13 @@
 //! | `bootstrap/<canal>.rs` | nome do canal | id do usuario na plataforma |
 //! | `bootstrap/whatsapp_linked.rs` | `whatsapp_linked` | remetente normalizado |
 //!
+//! O escopo leva tambem a **instancia** do canal (#1912). A config aceita
+//! varias entradas do mesmo tipo (dois bots do Telegram, dois numeros do
+//! WhatsApp), e a sessao sai do id da plataforma, igual nas duas: sem a
+//! instancia, o "sim" dito a um bot aprovava o que o outro tinha perguntado.
+//! Os canais de `bootstrap/` passam o nome da entrada em `channels`; os
+//! caminhos que so existem uma vez no processo passam [`INSTANCIA_UNICA`].
+//!
 //! Os caminhos sem humano verificavel (a2a, openclaw, `POST
 //! /api/sessions/{id}/messages`, `rest_v1` com historico vazio, tarefa
 //! agendada via `process_heartbeat`) ficam **sem** escopo, e ali a pausa
@@ -41,17 +48,32 @@ pub const CANAL_OPENAI: &str = "openai";
 /// Canal do app mobile (`POST /chat`).
 pub const CANAL_MOBILE: &str = "mobile";
 
+/// Instancia dos caminhos que so existem uma vez no processo (`/ws`,
+/// `/ws/parrot`, API OpenAI, mobile, `whatsapp_linked`).
+pub const INSTANCIA_UNICA: &str = "unica";
+
 /// Devolve `exec` com o escopo de aprovacao deste turno.
+///
+/// `instancia` e o nome da entrada em `channels` que recebeu a mensagem, ou
+/// [`INSTANCIA_UNICA`]. Vazia deixa o turno sem escopo, como o remetente.
 ///
 /// `sessao` tem de ser o mesmo `session_id` que vai para o runtime: um
 /// escopo de outra sessao nao aprova nada (o runtime confere).
 pub fn com_escopo(
     mut exec: ExecContext,
     canal: &str,
+    instancia: &str,
     sessao: &str,
     remetente: &str,
 ) -> ExecContext {
-    exec.approval_scope = ApprovalScope::new(canal, sessao, remetente);
+    if instancia.trim().is_empty() {
+        tracing::warn!(
+            channel = %canal,
+            "canal sem nome na config: pedidos de confirmacao deste turno nao podem ser aprovados"
+        );
+    }
+    exec.approval_scope = ApprovalScope::new(canal, sessao, remetente)
+        .and_then(|escopo| escopo.in_instance(instancia));
     exec
 }
 
@@ -106,10 +128,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn com_escopo_preenche_canal_sessao_e_remetente() {
-        let exec = com_escopo(ExecContext::default(), "web", "s1", "conn-a");
+    fn com_escopo_preenche_canal_instancia_sessao_e_remetente() {
+        let exec = com_escopo(
+            ExecContext::default(),
+            "web",
+            INSTANCIA_UNICA,
+            "s1",
+            "conn-a",
+        );
         let escopo = exec.approval_scope.expect("escopo");
         assert_eq!(escopo.channel(), "web");
+        assert_eq!(escopo.instance(), INSTANCIA_UNICA);
         assert_eq!(escopo.session_id(), "s1");
         assert_eq!(escopo.sender(), "conn-a");
     }
@@ -117,7 +146,14 @@ mod tests {
     /// Remetente vazio nao vira identidade compartilhada: fica sem escopo.
     #[test]
     fn remetente_vazio_fica_sem_escopo() {
-        let exec = com_escopo(ExecContext::default(), "web", "s1", "  ");
+        let exec = com_escopo(ExecContext::default(), "web", INSTANCIA_UNICA, "s1", "  ");
+        assert!(exec.approval_scope.is_none());
+    }
+
+    /// #1912: sem saber qual bot recebeu, ninguem aprova.
+    #[test]
+    fn instancia_vazia_fica_sem_escopo() {
+        let exec = com_escopo(ExecContext::default(), "telegram", "", "s1", "u");
         assert!(exec.approval_scope.is_none());
     }
 
@@ -127,6 +163,7 @@ mod tests {
         let exec = com_escopo(
             ExecContext::with_mode(Some("search".into())),
             "web",
+            INSTANCIA_UNICA,
             "s1",
             "a",
         );

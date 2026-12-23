@@ -16,9 +16,9 @@
 //! - **Nao e padrao.** Aprovar `cargo test -p a` nao aprova `cargo test -p b`,
 //!   nem `cargo test -p a && curl ...`: a regra e a igualdade da impressao
 //!   digital, a mesma do [`ToolApproval::Granted`].
-//! - **Nao atravessa sessao, canal, remetente nem workspace efetivo.** A chave
-//!   soma o workspace ao [`ApprovalScope`] — `(canal, sessao, remetente)`, derivado pelo
-//!   servidor. O "sim" do dono num grupo nao aprova o pedido de outra pessoa
+//! - **Nao atravessa sessao, canal, instancia, remetente nem workspace
+//!   efetivo.** A chave soma o workspace ao [`ApprovalScope`] — `(canal,
+//!   instancia, sessao, remetente)`, derivado pelo servidor. O "sim" do dono num grupo nao aprova o pedido de outra pessoa
 //!   do mesmo grupo, e uma sessao nova comeca sem nada lembrado.
 //! - **Nao passa por cima de nada que decide antes do tier arriscado.** O
 //!   hard-deny (`safety_gate`), o modo e o teto da superficie rodam antes de
@@ -57,19 +57,14 @@ pub const SESSION_APPROVAL_IDLE_TTL: Duration = Duration::from_secs(60 * 60);
 /// Quantos pedidos aprovados um par (sessão, workspace) guarda por principal.
 pub const SESSION_APPROVAL_MAX_POR_SESSAO: usize = 64;
 
-/// Quantos escopos (canal, sessão, remetente, workspace) o processo acompanha.
+/// Quantos escopos (canal, instância, sessão, remetente, workspace) o processo acompanha.
 pub const SESSION_APPROVAL_CAPACITY: usize = 1024;
 
 /// Identidade do [`ApprovalScope`] mais o workspace efetivo do turno.
-type Chave = (String, String, String, Option<String>);
+type Chave = (ApprovalScope, Option<String>);
 
 fn chave(scope: &ApprovalScope, workspace: Option<&str>) -> Chave {
-    (
-        scope.channel().to_string(),
-        scope.session_id().to_string(),
-        scope.sender().to_string(),
-        workspace.map(str::to_string),
-    )
+    (scope.clone(), workspace.map(str::to_string))
 }
 
 /// O que uma sessao ja aprovou, na ordem em que aprovou.
@@ -78,8 +73,8 @@ struct Lembradas {
     ultimo_turno: Instant,
 }
 
-/// Aprovações por `(canal, sessão, remetente, workspace)`. Voltar a um
-/// workspace recupera suas concessões ainda válidas (até o TTL de inatividade).
+/// Aprovações por `(canal, instância, sessão, remetente, workspace)`. Voltar
+/// a um workspace recupera suas concessões ainda válidas (até o TTL de inatividade).
 ///
 /// `Debug` manual: a chave carrega o remetente (telefone no WhatsApp, id da
 /// plataforma nos outros canais — PII). O dump mostra so quantas sessoes ha.
@@ -250,9 +245,7 @@ impl SessionApprovals {
     /// Há concessão deste principal em algum workspace? Apenas uma sondagem:
     /// `compor_in_workspace` ainda valida workspace e TTL sob o próprio lock.
     pub fn has_remembered_for(&self, scope: &ApprovalScope) -> bool {
-        self.lock().keys().any(|(channel, session, sender, _)| {
-            channel == scope.channel() && session == scope.session_id() && sender == scope.sender()
-        })
+        self.lock().keys().any(|(escopo, _)| escopo == scope)
     }
 }
 
@@ -314,10 +307,10 @@ mod tests {
         assert_eq!(s.lembradas(&e, t0), 2);
     }
 
-    /// A chave e o trio inteiro: outra sessao, outro canal e outro remetente
-    /// (o grupo) nao herdam o que o dono aprovou.
+    /// A chave e o escopo inteiro: outra sessao, outro canal, outra instancia
+    /// (#1912) e outro remetente (o grupo) nao herdam o que o dono aprovou.
     #[test]
-    fn nao_atravessa_sessao_canal_nem_remetente() {
+    fn nao_atravessa_sessao_canal_instancia_nem_remetente() {
         let s = SessionApprovals::new();
         let t0 = Instant::now();
         s.compor(&escopo("telegram", "g1", "dono"), sim("bash", "x"), t0);
@@ -326,6 +319,9 @@ mod tests {
             escopo("telegram", "g2", "dono"),
             escopo("web", "g1", "dono"),
             escopo("telegram", "g1", "outra-pessoa"),
+            escopo("telegram", "g1", "dono")
+                .in_instance("bot-b")
+                .expect("instancia"),
         ] {
             let ap = s.compor(&outro, ToolApproval::None, t0);
             assert!(!ap.covers("bash", "x"), "{outro:?} herdou a aprovacao");

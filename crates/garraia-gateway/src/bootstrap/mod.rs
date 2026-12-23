@@ -1159,7 +1159,7 @@ pub fn build_agent_runtime(config: &AppConfig) -> AgentRuntime {
     bash_tool = bash_tool.com_auditoria_yolo(auditoria_yolo.clone());
     // #1858 fatia 4: o mesmo nivel chega ao runtime, que monta a aprovacao
     // do turno — sob `session` e ele quem lembra o "sim" de cada
-    // `(canal, sessao, remetente)`. `always` (default) nao muda nada.
+    // `(canal, instancia, sessao, remetente)`. `always` (default) nao muda nada.
     runtime.set_approval_level(config.agent.approval);
     // #1225: `agent.sandbox` finalmente chega ao tool. Aplicado DEPOIS da
     // allowlist de proposito — ordem de construcao inalterada, e a policy e

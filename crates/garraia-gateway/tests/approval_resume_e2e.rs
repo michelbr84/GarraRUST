@@ -722,14 +722,26 @@ async fn mobile_nao_recebe_pedido_de_escrita_nem_roda_para_nenhum_sub() {
 // ── Canais de chat (bootstrap) ──────────────────────────────────────────
 
 /// Um turno de canal pelo MESMO caminho dos 11 `bootstrap/<canal>.rs`:
-/// `crate::approval_scope::com_escopo(exec, canal, sessao, user_id)` e o
-/// runtime. A sessao e da conversa (num grupo, a mesma para todo membro);
+/// `crate::approval_scope::com_escopo(exec, canal, instancia, sessao, user_id)`
+/// e o runtime. A sessao e da conversa (num grupo, a mesma para todo membro);
 /// o remetente e quem falou. O historico vai vazio: com escopo ele nao
 /// decide aprovacao nenhuma.
 async fn turno_de_canal(rt: &AgentRuntime, sessao: &str, usuario: &str, texto: &str) -> String {
+    turno_na_instancia(rt, "discord", sessao, usuario, texto).await
+}
+
+/// O mesmo turno, recebido por uma entrada especifica de `channels`.
+async fn turno_na_instancia(
+    rt: &AgentRuntime,
+    instancia: &str,
+    sessao: &str,
+    usuario: &str,
+    texto: &str,
+) -> String {
     let exec = garraia_gateway::approval_scope::com_escopo(
         garraia_agents::exec_context::ExecContext::default(),
         "discord",
+        instancia,
         sessao,
         usuario,
     );
@@ -806,4 +818,31 @@ async fn canal_dois_usuarios_na_mesma_sessao_nao_aprovam_o_pedido_um_do_outro() 
         0,
         "A nao aprova o pedido de B"
     );
+}
+
+/// #1912: dois bots do mesmo canal na config. A sessao sai do id da
+/// plataforma, entao a mesma pessoa cai na mesma sessao nos dois. O "sim" dito
+/// ao bot B nao aprova o que o bot A perguntou, e o pedido de A continua de pe
+/// para quem o leu.
+#[tokio::test]
+async fn canal_sim_a_outro_bot_na_mesma_sessao_nao_aprova() {
+    let (rt, rodou) = runtime_de_roteiro();
+    let s = "discord-conversa-1912";
+
+    assert!(e_pedido(
+        &turno_na_instancia(&rt, "bot-a", s, "dono", "apaga o arquivo").await
+    ));
+    assert!(e_pedido(
+        &turno_na_instancia(&rt, "bot-b", s, "dono", "sim").await
+    ));
+    assert_eq!(
+        rodou.load(Ordering::SeqCst),
+        0,
+        "o sim foi dito a outro bot"
+    );
+
+    assert!(!e_pedido(
+        &turno_na_instancia(&rt, "bot-a", s, "dono", "sim").await
+    ));
+    assert_eq!(rodou.load(Ordering::SeqCst), 1);
 }

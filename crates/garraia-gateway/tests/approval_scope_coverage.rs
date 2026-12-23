@@ -98,46 +98,116 @@ const SEM_ESCOPO: &[(&str, &str, &str, usize, &str)] = &[
     ),
 ];
 
-/// Quem aprova, por arquivo: `(arquivo, canal, remetente)`, como texto do
-/// argumento de `com_escopo` (sem espacos e sem o `&` da frente). Conferido
+/// Quem aprova, por arquivo: `(arquivo, canal, instancia, remetente)`, como
+/// texto do argumento de `com_escopo` (sem espacos e sem o `&` da frente). Conferido
 /// contra o codigo: o remetente e o id que a allowlist do canal confere (ou
-/// o nonce de conexao, o `sub` do JWT, o dono + hash do `Authorization`).
-const REMETENTES: &[(&str, &str, &str)] = &[
-    ("bootstrap/discord.rs", "\"discord\"", "user_id"),
-    ("bootstrap/google_chat.rs", "\"google_chat\"", "user_id"),
-    ("bootstrap/imessage.rs", "\"imessage\"", "sender_id"),
-    ("bootstrap/irc.rs", "\"irc\"", "nick"),
-    ("bootstrap/line.rs", "\"line\"", "user_id"),
-    ("bootstrap/matrix.rs", "\"matrix\"", "user_id"),
-    ("bootstrap/signal.rs", "\"signal\"", "source_number"),
-    ("bootstrap/slack.rs", "\"slack\"", "user_id"),
-    ("bootstrap/teams.rs", "\"teams\"", "user_id"),
-    ("bootstrap/telegram.rs", "\"telegram\"", "user_id"),
-    ("bootstrap/whatsapp.rs", "\"whatsapp\"", "from_number"),
-    ("bootstrap/whatsapp_linked.rs", "CONFIG_KEY", "remetente"),
+/// o nonce de conexao, o `sub` do JWT, o dono + hash do `Authorization`), e a
+/// instancia e o nome da entrada em `channels` (#1912): trocada por um valor
+/// fixo, o "sim" a um bot voltaria a aprovar o pedido de outro.
+const REMETENTES: &[(&str, &str, &str, &str)] = &[
+    (
+        "bootstrap/discord.rs",
+        "\"discord\"",
+        "nome_do_canal",
+        "user_id",
+    ),
+    (
+        "bootstrap/google_chat.rs",
+        "\"google_chat\"",
+        "nome_do_canal",
+        "user_id",
+    ),
+    (
+        "bootstrap/imessage.rs",
+        "\"imessage\"",
+        "nome_do_canal",
+        "sender_id",
+    ),
+    ("bootstrap/irc.rs", "\"irc\"", "conexao", "nick"),
+    ("bootstrap/line.rs", "\"line\"", "nome_do_canal", "user_id"),
+    (
+        "bootstrap/matrix.rs",
+        "\"matrix\"",
+        "nome_do_canal",
+        "user_id",
+    ),
+    (
+        "bootstrap/signal.rs",
+        "\"signal\"",
+        "nome_do_canal",
+        "source_number",
+    ),
+    (
+        "bootstrap/slack.rs",
+        "\"slack\"",
+        "nome_do_canal",
+        "user_id",
+    ),
+    (
+        "bootstrap/teams.rs",
+        "\"teams\"",
+        "nome_do_canal",
+        "user_id",
+    ),
+    (
+        "bootstrap/telegram.rs",
+        "\"telegram\"",
+        "nome_do_canal",
+        "user_id",
+    ),
+    (
+        "bootstrap/whatsapp.rs",
+        "\"whatsapp\"",
+        "nome_do_canal",
+        "from_number",
+    ),
+    (
+        "bootstrap/whatsapp_linked.rs",
+        "CONFIG_KEY",
+        "crate::approval_scope::INSTANCIA_UNICA",
+        "remetente",
+    ),
     (
         "mobile_chat.rs",
         "crate::approval_scope::CANAL_MOBILE",
+        "crate::approval_scope::INSTANCIA_UNICA",
         "user_id",
     ),
     (
         "openai_api.rs",
         "crate::approval_scope::CANAL_OPENAI",
+        "crate::approval_scope::INSTANCIA_UNICA",
         "aprovador.as_deref().unwrap_or(\"\")",
     ),
     (
         "parrot_ws.rs",
         "crate::approval_scope::CANAL_PARROT",
+        "crate::approval_scope::INSTANCIA_UNICA",
         "conexao",
     ),
-    ("ws.rs", "crate::approval_scope::CANAL_WEB", "conexao"),
+    (
+        "ws.rs",
+        "crate::approval_scope::CANAL_WEB",
+        "crate::approval_scope::INSTANCIA_UNICA",
+        "conexao",
+    ),
+];
+
+/// Os unicos arquivos que existem uma vez so no processo. Qualquer outro
+/// canal pode ter varias entradas na config e passa o nome da entrada.
+const COM_INSTANCIA_UNICA: &[&str] = &[
+    "bootstrap/whatsapp_linked.rs",
+    "mobile_chat.rs",
+    "openai_api.rs",
+    "parrot_ws.rs",
+    "ws.rs",
 ];
 
 /// Os erros de remetente de uma construcao de escopo, contra a tabela.
 fn erros_de_remetente(
     arq: &str,
     c: &varredura_de_escopo::Construcao,
-    esperado: Option<&(&str, &str, &str)>,
+    esperado: Option<&(&str, &str, &str, &str)>,
 ) -> Vec<String> {
     let onde = format!("{arq}:{} (`{}`)", c.linha, c.funcao);
     let mut erros = Vec::new();
@@ -147,9 +217,10 @@ fn erros_de_remetente(
             c.caminho, CONSTRUTOR.caminhos[0]
         ));
     }
-    let [_, canal, sessao, remetente] = c.args.as_slice() else {
+    let [_, canal, instancia, sessao, remetente] = c.args.as_slice() else {
         erros.push(format!(
-            "{onde}: `com_escopo` com {} argumentos; o guarda espera (exec, canal, sessao, remetente)",
+            "{onde}: `com_escopo` com {} argumentos; o guarda espera (exec, canal, \
+             instancia, sessao, remetente)",
             c.args.len()
         ));
         return erros;
@@ -158,6 +229,14 @@ fn erros_de_remetente(
         erros.push(format!(
             "{onde}: remetente literal `{remetente}` — seria o mesmo para todo mundo, e \
              o \"sim\" de qualquer um aprovaria"
+        ));
+    }
+    if e_literal(instancia)
+        || (instancia.ends_with("INSTANCIA_UNICA") && !COM_INSTANCIA_UNICA.contains(&arq))
+    {
+        erros.push(format!(
+            "{onde}: instancia fixa `{instancia}` — duas entradas deste canal na config \
+             dividiriam a aprovacao; passe o nome da entrada"
         ));
     }
     if remetente == sessao {
@@ -171,9 +250,10 @@ fn erros_de_remetente(
             "{onde}: `com_escopo` num arquivo fora de REMETENTES (canal `{canal}`, remetente \
              `{remetente}`). Confira que o remetente e derivado pelo servidor e acrescente a linha."
         )),
-        Some((_, c_esp, r_esp)) if canal != c_esp || remetente != r_esp => erros.push(format!(
-            "{onde}: canal `{canal}` / remetente `{remetente}`, a tabela diz `{c_esp}` / \
-             `{r_esp}`. Mudar quem aprova e decisao: atualize REMETENTES junto."
+        Some((_, c_esp, i_esp, r_esp))
+            if canal != c_esp || instancia != i_esp || remetente != r_esp => erros.push(format!(
+            "{onde}: canal `{canal}` / instancia `{instancia}` / remetente `{remetente}`, a \
+             tabela diz `{c_esp}` / `{i_esp}` / `{r_esp}`. Mudar quem aprova e decisao: atualize REMETENTES junto."
         )),
         Some(_) => {}
     }
@@ -252,7 +332,7 @@ fn toda_chamada_do_runtime_no_gateway_decidiu_quem_aprova() {
         if !feitas.is_empty() {
             com_construcao.push(arq.clone());
         }
-        let esperado = REMETENTES.iter().find(|(a, _, _)| a == arq);
+        let esperado = REMETENTES.iter().find(|(a, _, _, _)| a == arq);
         for c in &feitas {
             erros.extend(erros_de_remetente(arq, c, esperado));
         }
@@ -268,7 +348,7 @@ fn toda_chamada_do_runtime_no_gateway_decidiu_quem_aprova() {
     );
 
     erros.extend(comparar_sem_escopo(&sem_escopo, SEM_ESCOPO));
-    for (arq, _, _) in REMETENTES {
+    for (arq, _, _, _) in REMETENTES {
         if !com_construcao.iter().any(|a| a == arq) {
             erros.push(format!(
                 "{arq}: esta em REMETENTES mas nao monta escopo nenhum; tire da lista."
@@ -486,18 +566,20 @@ fn entrada_desconhecida_ou_referencia_de_metodo_reprova() {
 fn remetente_literal_igual_a_sessao_ou_trocado_reprova() {
     let fonte = r#"
         fn f() {
-            let a = crate::approval_scope::com_escopo(e, "discord", &session_id, "dono");
-            let b = crate::approval_scope::com_escopo(e, "discord", &session_id, &session_id);
-            let c = crate::approval_scope::com_escopo(e, "discord", &session_id, &channel_id);
-            let d = crate::approval_scope::com_escopo(e, "discord", &session_id, &user_id);
+            let a = crate::approval_scope::com_escopo(e, "discord", &nome_do_canal, &session_id, "dono");
+            let b = crate::approval_scope::com_escopo(e, "discord", &nome_do_canal, &session_id, &session_id);
+            let c = crate::approval_scope::com_escopo(e, "discord", &nome_do_canal, &session_id, &channel_id);
+            let d = crate::approval_scope::com_escopo(e, "discord", &nome_do_canal, &session_id, &user_id);
+            let f = crate::approval_scope::com_escopo(e, "discord", "fixa", &session_id, &user_id);
+            let g = crate::approval_scope::com_escopo(e, "discord", crate::approval_scope::INSTANCIA_UNICA, &session_id, &user_id);
         }
     "#;
     let f = Fonte::nova(fonte);
     let feitas = construcoes(&f, &CONSTRUTOR);
-    assert_eq!(feitas.len(), 4);
+    assert_eq!(feitas.len(), 6);
     let esperado = REMETENTES
         .iter()
-        .find(|(a, _, _)| *a == "bootstrap/discord.rs");
+        .find(|(a, _, _, _)| *a == "bootstrap/discord.rs");
     let erros: Vec<Vec<String>> = feitas
         .iter()
         .map(|c| erros_de_remetente("bootstrap/discord.rs", c, esperado))
@@ -518,6 +600,16 @@ fn remetente_literal_igual_a_sessao_ou_trocado_reprova() {
         erros[2]
     );
     assert!(erros[3].is_empty(), "{:?}", erros[3]);
+    assert!(
+        erros[4].iter().any(|e| e.contains("instancia fixa")),
+        "{:?}",
+        erros[4]
+    );
+    assert!(
+        erros[5].iter().any(|e| e.contains("instancia fixa")),
+        "{:?}",
+        erros[5]
+    );
 }
 
 /// #1343 A3: a lista prende cada chamada sem escopo pela `fn` e pela

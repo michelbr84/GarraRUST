@@ -60,6 +60,7 @@ pub fn build_slack_channels(
         let (allowlist, pairing) = channel_gates(state);
 
         let state_for_cb = Arc::clone(state);
+        let nome_do_canal: Arc<str> = Arc::from(name.as_str());
         let allowlist_for_cb = Arc::clone(&allowlist);
         let pairing_for_cb = Arc::clone(&pairing);
 
@@ -70,6 +71,7 @@ pub fn build_slack_channels(
                   text: String,
                   delta_tx: Option<tokio::sync::mpsc::Sender<String>>| {
                 let state = Arc::clone(&state_for_cb);
+                let nome_do_canal = Arc::clone(&nome_do_canal);
                 let allowlist = Arc::clone(&allowlist_for_cb);
                 let pairing = Arc::clone(&pairing_for_cb);
                 Box::pin(async move {
@@ -138,6 +140,7 @@ pub fn build_slack_channels(
                             .exec_context_for_msg(&session_id, Some(&user_id), Some(&text))
                             .await,
                         "slack",
+                        &nome_do_canal,
                         &session_id,
                         &user_id,
                     );
