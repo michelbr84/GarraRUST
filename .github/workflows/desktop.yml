@@ -39,6 +39,9 @@ on:
       # Idem para os scripts que os jobs do .rpm executam (#2094).
       - 'scripts/ci/smoke-rpm-dnf.sh'
       - 'scripts/ci/extract-rpm-payload.sh'
+      # E para o par Debian do mesmo criterio: o job do `.deb` roda este
+      # script, entao uma mudanca so nele precisa ser provada em PR.
+      - 'scripts/ci/smoke-deb-dpkg.sh'
       # #2095: o smoke que MONTA o DMG e confere conteudo/versao/arquitetura;
       # sem o glob, uma mudanca so nele nunca seria exercitada em PR.
       - 'scripts/ci/smoke-dmg-macos.sh'
@@ -1073,6 +1076,61 @@ jobs:
             bash /w/scripts/ci/smoke-rpm-dnf.sh \
             /w/bundles/garraia-desktop-linux-x86_64.rpm \
             /w/cli/garraia-linux-x86_64.rpm
+
+  # #2094 (S11), par Debian do job acima: o `smoke-linux` so extrai o .deb com
+  # `dpkg-deb -x`. Aqui o `apt` instala o pacote desta PR numa distro Debian
+  # descartavel, resolve o `Depends` nos repositorios, prova que os arquivos
+  # pertencem ao pacote (`dpkg -S`), que o .deb grafico substitui o .deb da CLI
+  # ja publicado (Conflicts + Replaces) e que a remocao preserva ~/.garraia.
+  # Nao abre janela: a primeira abertura numa sessao grafica Debian continua
+  # fora deste job.
+  smoke-deb-dpkg:
+    name: Smoke DEB (apt instala, substitui a CLI e remove, ubuntu ${{ matrix.ubuntu }})
+    needs: build-linux-bundles
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22.04 e a base do proprio build; 24.04 e a distro que a maioria dos
+        # usuarios novos instala. Revisar quando uma sair de suporte.
+        ubuntu: ['22.04', '24.04']
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download Linux bundles
+        uses: actions/download-artifact@v8
+        with:
+          name: garraia-desktop-linux-pr
+          path: bundles
+
+      # Versao fixa: o que se prova e a troca a partir de um pacote ja publicado.
+      - name: Baixa o .deb da CLI publicado (v0.5.5) e confere o SHA-256
+        run: |
+          set -euo pipefail
+          base="https://github.com/michelbr84/GarraRUST/releases/download/v0.5.5"
+          mkdir -p cli
+          cd cli
+          for f in garraia-linux-x86_64.deb garraia-linux-x86_64.deb.sha256; do
+            curl -fsSL --retry 3 -o "$f" "$base/$f"
+          done
+          sha256sum -c garraia-linux-x86_64.deb.sha256
+
+      - name: apt instala, substitui e remove num Ubuntu descartavel
+        env:
+          UBUNTU: ${{ matrix.ubuntu }}
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/w:ro" "ubuntu:${UBUNTU}" \
+            bash /w/scripts/ci/smoke-deb-dpkg.sh \
+            /w/bundles/garraia-desktop-linux-x86_64.deb \
+            /w/cli/garraia-linux-x86_64.deb
 
   # #1818: o mesmo smoke real do release, sobre o AppImage do desktop da PR —
   # abre o app sob Xvfb (nao so extrai), espera o sidecar, a ponte com o Node
