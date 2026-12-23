@@ -134,6 +134,27 @@ pub fn valor_do_blob(bytes: &[u8]) -> Result<String, Falha> {
     String::from_utf16(&unidades).map_err(|_| Falha::Recusado)
 }
 
+/// Codigos Win32 do Credential Manager que mudam a classificacao.
+///
+/// Sao valores fixos da API (`winerror.h`), repetidos aqui para a funcao pura
+/// compilar e ser testada em qualquer plataforma.
+pub const ERROR_ACCESS_DENIED: u32 = 5;
+pub const ERROR_NOT_FOUND: u32 = 1168;
+
+/// Classifica o codigo de erro do Credential Manager no contrato do cofre.
+///
+/// `ERROR_NOT_FOUND` e o unico "ausente" honesto. `ERROR_ACCESS_DENIED` (ACL da
+/// credencial do usuario, perfil trancado) e `SemPermissao`: a recuperacao e
+/// corrigir a permissao, nunca oferecer o cofre alternativo como se nao
+/// houvesse credencial. Qualquer outro codigo segue recusa comum.
+pub fn falha_de_codigo(codigo: u32) -> Falha {
+    match codigo {
+        ERROR_NOT_FOUND => Falha::Ausente,
+        ERROR_ACCESS_DENIED => Falha::SemPermissao,
+        _ => Falha::Recusado,
+    }
+}
+
 /// Itens do Credential Manager que casam os atributos, a partir do resultado
 /// da listagem.
 ///
@@ -171,7 +192,7 @@ mod win32 {
     use super::*;
     use std::ffi::c_void;
     use std::ptr;
-    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_NOT_FOUND, GetLastError};
+    use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::Security::Credentials::{
         CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredEnumerateW,
         CredFree, CredReadW, CredWriteW,
@@ -189,14 +210,10 @@ mod win32 {
         }
     }
 
-    /// Erro do Win32 para a classe do contrato. `ERROR_NOT_FOUND` e o unico
-    /// "ausente" honesto; o resto e recusa do backend.
+    /// Erro do Win32 para a classe do contrato; a tabela mora em
+    /// [`super::falha_de_codigo`], testada em todas as plataformas.
     fn falha(codigo: u32) -> Falha {
-        match codigo {
-            ERROR_NOT_FOUND => Falha::Ausente,
-            ERROR_ACCESS_DENIED => Falha::Recusado,
-            _ => Falha::Recusado,
-        }
+        super::falha_de_codigo(codigo)
     }
 
     fn ultimo_erro() -> Falha {

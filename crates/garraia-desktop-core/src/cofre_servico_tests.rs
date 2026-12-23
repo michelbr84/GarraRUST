@@ -955,3 +955,24 @@ fn sessao_do_usuario_continua_pedindo_dialogo_grafico() {
     assert_eq!(resposta.resultado, ResultadoDesbloqueio::Desbloqueado);
     assert_eq!(resposta.vista.codigo, "credencial_nao_configurada");
 }
+
+/// Windows: `ERROR_ACCESS_DENIED` (ACL da credencial do usuario) tem de ser
+/// `SemPermissao`, nao `Ausente`. O Credential Manager nao tem colecao
+/// trancavel, mas negar acesso e outro diagnostico: cai em `Recusado` ->
+/// `EstadoCofre::Ausente` -> a tela oferecia o cofre alternativo em vez de
+/// orientar a correcao de permissao (#2087).
+#[test]
+fn acesso_negado_no_credential_manager_e_sem_permissao() {
+    use crate::cofre_servico::credenciais_windows::falha_de_codigo;
+    assert_eq!(
+        falha_de_codigo(5),
+        Falha::SemPermissao,
+        "ERROR_ACCESS_DENIED pede correcao de permissao/ACL"
+    );
+    assert_eq!(falha_de_codigo(1168), Falha::Ausente, "ERROR_NOT_FOUND");
+    assert_eq!(
+        falha_de_codigo(87),
+        Falha::Recusado,
+        "ERROR_INVALID_PARAMETER segue recusa comum"
+    );
+}
