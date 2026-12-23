@@ -1,0 +1,106 @@
+"""Contrato do smoke real de DMG macOS (#2095, S12).
+
+Antes desta sonda o CI só provava que o `.dmg` existia e tinha tamanho > 0:
+nenhum job montava o disco, abria o `.app` ou conferia versão/arquitetura.
+Um DMG corrompido, com `.app` de outro productName ou sem o sidecar `garraia`
+passava verde. Estes testes reprovam quando o smoke some do workflow, roda
+antes do build, perde a montagem somente-leitura ou deixa de conferir os
+campos que sustentam o aceite (versão, arquitetura, sidecar, resources).
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve()
+RAIZ = SCRIPT.parents[3]
+SMOKE = RAIZ / "scripts" / "ci" / "smoke-dmg-macos.sh"
+WORKFLOWS = RAIZ / ".github" / "workflows"
+
+JOBS_DESKTOP = ("build-macos-bundles", "build-macos-intel-bundles")
+JOBS_RELEASE = ("build-macos-desktop", "build-macos-intel-desktop")
+
+CONVITE = "scripts/ci/smoke-dmg-macos.sh"
+
+
+def _workflow(nome: str) -> dict:
+    import yaml
+
+    return yaml.safe_load((WORKFLOWS / nome).read_text(encoding="utf-8"))
+
+
+def _indices(workflow: dict, job_id: str) -> tuple[int, int]:
+    """(índice do passo que faz o build, índice do passo que roda o smoke)."""
+
+    job = workflow.get("jobs", {}).get(job_id)
+    assert job, f"{job_id}: job ausente do workflow"
+    build = smoke = -1
+    for i, passo in enumerate(job.get("steps", []) or []):
+        run = str(passo.get("run", ""))
+        if "build-desktop-macos.sh" in run:
+            build = i
+        if CONVITE in run:
+            smoke = i
+    return build, smoke
+
+
+def test_o_script_do_smoke_existe_e_e_executavel() -> None:
+    assert SMOKE.is_file(), f"smoke ausente: {SMOKE}"
+    assert os.access(SMOKE, os.X_OK), "smoke de DMG sem bit de execução"
+
+
+def test_jobs_de_pr_montam_o_dmg_depois_do_build() -> None:
+    workflow = _workflow("desktop.yml")
+    for job_id in JOBS_DESKTOP:
+        build, smoke = _indices(workflow, job_id)
+        assert build >= 0, f"{job_id}: passo de build do DMG sumiu"
+        assert smoke > build, f"{job_id}: smoke precisa rodar DEPOIS do build"
+
+
+def test_jobs_de_release_montam_o_dmg_depois_do_build() -> None:
+    workflow = _workflow("release.yml")
+    for job_id in JOBS_RELEASE:
+        build, smoke = _indices(workflow, job_id)
+        assert build >= 0, f"{job_id}: passo de build do DMG sumiu"
+        assert smoke > build, f"{job_id}: smoke precisa rodar DEPOIS do build"
+
+
+def test_desktop_yml_dispara_quando_o_smoke_muda() -> None:
+    workflow = _workflow("desktop.yml")
+    # `on:` é lido como True pelo YAML 1.1 — pega o primeiro gatilho por push/PR.
+    gatilhos = workflow.get(True) or workflow.get("on") or {}
+    paths = str(gatilhos)
+    assert CONVITE in paths, "mudanca no smoke nao dispara o Desktop Installer"
+
+
+def test_o_smoke_confere_conteudo_e_nao_so_tamanho() -> None:
+    texto = SMOKE.read_text(encoding="utf-8")
+    for marcador in (
+        "hdiutil attach",
+        "-readonly",
+        "hdiutil detach",
+        "CFBundleShortVersionString",
+        "Contents/MacOS/garraia",
+        "Contents/Resources/node/bin/node",
+        "lipo -archs",
+    ):
+        assert marcador in texto, f"smoke nao confere {marcador!r}"
+
+
+def test_contrato_de_ambiente_incompleto_fora_do_macos() -> None:
+    """Sem hdiutil (Linux) o smoke tem de sair 2 — nunca 0 nem 1."""
+
+    if shutil.which("hdiutil"):
+        # em macOS o caminho real é exercitado pelo workflow
+        return
+    proc = subprocess.run(
+        ["bash", str(SMOKE), "/naoexiste/garraia-desktop-macos-aarch64.dmg"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 2, f"rc={proc.returncode} fora do contrato: {proc.stderr}"
+    assert "hdiutil" in (proc.stdout + proc.stderr).lower()
