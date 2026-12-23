@@ -284,11 +284,40 @@ pub enum Preparo {
 /// O casamento é exato depois da normalização: `libgtk-3-dev` não é
 /// `libgtk-3-0`, e liberar a abertura por prefixo deixaria o usuário com uma
 /// janela que não abre.
+///
+/// Única variante aceita: o sufixo `t64` da transição de `time_t` de 64 bits do
+/// Debian 13/Ubuntu 24.04. `libgtk-3-0t64` declara `Provides: libgtk-3-0`, mas a
+/// listagem do `dpkg-query` só traz o nome real.
 fn presente(nome: &str, presentes: &[&str]) -> bool {
     let alvo = nome.trim().to_ascii_lowercase();
-    presentes
-        .iter()
-        .any(|p| p.trim().to_ascii_lowercase() == alvo)
+    presentes.iter().any(|p| {
+        let p = p.trim().to_ascii_lowercase();
+        p == alvo || p.strip_suffix("t64") == Some(alvo.as_str())
+    })
+}
+
+/// Nome da dependência no gerenciador da máquina.
+///
+/// O `.deb` e o `.rpm` já declaram os nomes da própria família. O AppImage roda
+/// nas duas e declara os do Debian: no `dnf` o WebKit tem outro nome.
+fn nome_no_gerenciador(alvo: Alvo, nome: &'static str, gerenciador: Gerenciador) -> &'static str {
+    match (alvo, gerenciador, nome) {
+        (Alvo::AppImage, Gerenciador::Dnf, "libwebkit2gtk-4.1-0") => "webkit2gtk4.1",
+        _ => nome,
+    }
+}
+
+/// A dependência está instalada, com o nome próprio ou com um que a substitui?
+///
+/// O runtime do AppImage carrega `libfuse.so.2`: no Ubuntu 22.04+ ela vem de
+/// `libfuse2` (`libfuse2t64` no 24.04) e no Fedora de `fuse-libs`, sem o pacote
+/// `fuse`.
+fn satisfeita(nome: &str, presentes: &[&str]) -> bool {
+    presente(nome, presentes)
+        || (nome == "fuse"
+            && ["libfuse2", "fuse-libs"]
+                .iter()
+                .any(|lib| presente(lib, presentes)))
 }
 
 /// Monta o preparo: o que falta, o comando do gerenciador e a alternativa.
@@ -300,13 +329,14 @@ pub fn preparo(alvo: Alvo, presentes: &[&str], gerenciador: Gerenciador) -> Prep
     let mut faltando = Vec::new();
     let mut opcionais_faltando = Vec::new();
     for dep in &deps {
-        if presente(dep.nome, presentes) {
+        let nome = nome_no_gerenciador(alvo, dep.nome, gerenciador);
+        if satisfeita(nome, presentes) {
             continue;
         }
         if dep.ausente_bloqueia() {
-            faltando.push(dep.nome);
+            faltando.push(nome);
         } else {
-            opcionais_faltando.push(dep.nome);
+            opcionais_faltando.push(nome);
         }
     }
 
@@ -330,7 +360,16 @@ pub fn preparo(alvo: Alvo, presentes: &[&str], gerenciador: Gerenciador) -> Prep
         };
     }
 
-    let lista = faltando.join(" ");
+    // `fuse` nunca entra no comando: no Ubuntu 24.04 `fuse3` declara
+    // `Breaks: fuse`, e instalar o antigo com `-y` remove `fuse3`, `gvfs-fuse` e
+    // `xdg-desktop-portal`. A alternativa por extracao so aparece quando falta
+    // apenas o FUSE: com o WebKit ausente ela abriria um assistente que falha.
+    let lista = faltando
+        .iter()
+        .copied()
+        .filter(|n| *n != "fuse")
+        .collect::<Vec<_>>()
+        .join(" ");
     let comando = match gerenciador {
         Gerenciador::Apt => format!("sudo apt-get install -y {lista}"),
         Gerenciador::Dnf => format!("sudo dnf install -y {lista}"),
@@ -343,5 +382,144 @@ pub fn preparo(alvo: Alvo, presentes: &[&str], gerenciador: Gerenciador) -> Prep
         faltando,
         comando,
         alternativa: None,
+    }
+}
+
+/// Famílias cujo gerenciador é o `apt` (Debian e derivados).
+const FAMILIA_APT: [&str; 8] = [
+    "debian",
+    "ubuntu",
+    "linuxmint",
+    "pop",
+    "elementary",
+    "zorin",
+    "kali",
+    "raspbian",
+];
+
+/// Famílias cujo gerenciador é o `dnf` (Fedora/RHEL e derivados).
+///
+/// Só entram as que **de fato** usam `dnf`. `centos` antigo, `opensuse`/`suse`
+/// (zypper) e `amzn` (yum/dnf dependendo da versão) ficam de fora de propósito:
+/// um comando errado é pior que o texto neutro, porque o usuário o copia.
+const FAMILIA_DNF: [&str; 6] = ["fedora", "rhel", "centos", "rocky", "almalinux", "ol"];
+
+/// Lê `ID`/`ID_LIKE` de um `/etc/os-release` e devolve o gerenciador.
+///
+/// O módulo não adivinha a distro: distro fora das famílias conhecidas, texto
+/// vazio ou arquivo ilegível devolvem [`Gerenciador::Desconhecido`]. `ID` manda;
+/// `ID_LIKE` só é consultado quando o `ID` não está em nenhuma família (é o
+/// caso de derivados como Mint e Rocky).
+pub fn gerenciador_do_os_release(texto: &str) -> Gerenciador {
+    let mut id = String::new();
+    let mut id_like = String::new();
+    for linha in texto.lines() {
+        let Some((chave, valor)) = linha.split_once('=') else {
+            continue;
+        };
+        let valor = valor.trim().trim_matches('"').trim_matches('\'').trim();
+        match chave.trim() {
+            "ID" => id = valor.to_ascii_lowercase(),
+            "ID_LIKE" => id_like = valor.to_ascii_lowercase(),
+            _ => {}
+        }
+    }
+
+    let classificar = |nome: &str| {
+        if FAMILIA_APT.contains(&nome) {
+            Some(Gerenciador::Apt)
+        } else if FAMILIA_DNF.contains(&nome) {
+            Some(Gerenciador::Dnf)
+        } else {
+            None
+        }
+    };
+
+    if let Some(g) = classificar(id.as_str()) {
+        return g;
+    }
+    // `ID_LIKE` pode listar mais de uma família ("ubuntu debian"); a primeira
+    // reconhecida decide, na ordem em que o arquivo declara.
+    for token in id_like.split_whitespace() {
+        if let Some(g) = classificar(token) {
+            return g;
+        }
+    }
+    Gerenciador::Desconhecido
+}
+
+/// Converte a listagem do gerenciador em nomes de pacote presentes.
+///
+/// A fonte é uma saída **de um nome por linha, sem versão** — é o que a casca
+/// obtém com `dpkg-query -W -f='${Package}\t${db:Status-Status}\n'` (só entra o
+/// `installed`) ou `rpm -qa --qf '%{NAME}\n'`. Linha vazia é descartada e
+/// repetição é removida preservando a ordem; nada é
+/// inferido de linhas com versão colada (`nome-1.2.3`), porque [`presente`]
+/// compara exato e liberar a abertura por prefixo abriria uma janela quebrada.
+pub fn presentes_da_listagem(saida: &str) -> Vec<String> {
+    let mut vistos: Vec<String> = Vec::new();
+    for linha in saida.lines() {
+        // Formato com status (`nome<TAB>status`, o do dpkg-query): só conta o
+        // pacote em `installed`. Sem isso, uma entrada `config-files` — pacote
+        // removido com resto de configuração, comum depois de um upgrade —
+        // aparecia como instalada e liberava a abertura com o app quebrado.
+        let (nome, status) = match linha.split_once('\t') {
+            Some((nome, status)) => (nome.trim(), Some(status.trim())),
+            None => (linha.trim(), None),
+        };
+        if nome.is_empty() {
+            continue;
+        }
+        if status.is_some_and(|s| s != "installed") {
+            continue;
+        }
+        if !vistos.iter().any(|v| v == nome) {
+            vistos.push(nome.to_string());
+        }
+    }
+    vistos
+}
+
+/// Preparo completo a partir das duas leituras do sistema.
+///
+/// Junta o que a casca consegue ler sem privilégio — conteúdo de
+/// `/etc/os-release` e a listagem do gerenciador — na decisão de [`preparo`].
+/// Continua sem executar nada: a UI mostra o comando, o usuário decide.
+pub fn preparo_do_sistema(alvo: Alvo, os_release: &str, listagem: &str) -> Preparo {
+    let gerenciador = gerenciador_do_os_release(os_release);
+    let presentes = presentes_da_listagem(listagem);
+    let refs: Vec<&str> = presentes.iter().map(String::as_str).collect();
+    preparo(alvo, &refs, gerenciador)
+}
+
+/// Programa e argumentos que listam os pacotes instalados, um nome por linha.
+///
+/// O par viaja junto com o parser ([`presentes_da_listagem`]) porque é ele que
+/// depende do formato: a casca só executa o que está aqui. O formato termina na
+/// escape de nova linha — sem ela o gerenciador devolveria tudo numa linha só e
+/// o parser leria um nome que não existe.
+///
+/// `Desconhecido` devolve `None`: não há comando declarado, e a casca não pode
+/// inventar um (`zypper`/`pacman` não são anunciados nesta entrega).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ComandoDeListagem {
+    pub programa: &'static str,
+    pub argumentos: &'static [&'static str],
+}
+
+pub fn comando_de_listagem(gerenciador: Gerenciador) -> Option<ComandoDeListagem> {
+    match gerenciador {
+        Gerenciador::Apt => Some(ComandoDeListagem {
+            programa: "dpkg-query",
+            // `-W` sozinho lista toda entrada do status do dpkg, inclusive
+            // `config-files` (pacote removido). O status viaja junto e
+            // [`presentes_da_listagem`] descarta o que não está instalado.
+            argumentos: &["-W", "-f=${Package}\\t${db:Status-Status}\\n"],
+        }),
+        Gerenciador::Dnf => Some(ComandoDeListagem {
+            programa: "rpm",
+            argumentos: &["-qa", "--qf", "%{NAME}\\n"],
+        }),
+        Gerenciador::Desconhecido => None,
     }
 }

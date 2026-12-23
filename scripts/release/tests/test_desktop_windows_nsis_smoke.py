@@ -278,6 +278,44 @@ class InstalaEDesinstalaOExe(unittest.TestCase):
             "a espera do uninstaller nao tem teto explicito",
         )
 
+    def test_uninstall_wait_covers_the_uninstall_registry_entry(self) -> None:
+        """A espera tem de cobrir a entrada de desinstalacao, nao so o diretorio.
+
+        Medido no run 51230783870 (job 158268979881, head a8601dc3): 2 s depois
+        de `uninstall.exe /S` o diretorio inteiro ja nao existia (as tres
+        assercoes de arquivo passaram), mas a chave
+        `...\\Uninstall\\garraia-desktop` ainda estava no registro e a assercao
+        reprovou como "entrada de desinstalacao orfa". O uninstaller do NSIS
+        apaga o registro DEPOIS dos arquivos; julgar a chave no instante em que
+        o diretorio some mede o meio da limpeza. O mesmo laco limitado tem de
+        aguardar as entradas sumirem antes da assercao.
+        """
+        corpo = str(
+            _step_containing("garraia-desktop-windows-x86_64-setup.exe").get("run") or ""
+        )
+        trecho = corpo[corpo.find('Fase "desinstalar (uninstall.exe') :]
+        self.assertTrue(trecho, "nao achei a fase de desinstalacao NSIS")
+        antes = trecho[: trecho.find("ainda presente apos desinstalar (NSIS)")]
+        linhas = [l.strip() for l in antes.splitlines() if l.strip()]
+        laco = [l for l in linhas if l.startswith("while") or l.startswith("for")]
+        self.assertTrue(laco, "a fase de desinstalacao NSIS nao tem laco de espera")
+        condicao = laco[-1]
+        self.assertIn(
+            "EntradasDesinstalacao",
+            condicao,
+            "o laco de espera do uninstaller nao aguarda a entrada de desinstalacao sumir",
+        )
+        self.assertIn(
+            "HKCU:",
+            antes,
+            "a espera da entrada de desinstalacao nao procura em HKCU",
+        )
+        self.assertIn(
+            "HKLM:",
+            antes,
+            "a espera da entrada de desinstalacao nao procura em HKLM",
+        )
+
     def test_tem_teto_proprio_por_passo(self) -> None:
         executores = [
             s

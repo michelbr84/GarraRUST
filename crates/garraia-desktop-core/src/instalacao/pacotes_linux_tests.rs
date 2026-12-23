@@ -8,8 +8,9 @@
 
 use super::pacotes_linux::{
     Alvo, Classe, Conflito, Dependencia, Formato, Gerenciador, Integracao, Preparo,
-    arquitetura_anunciada, conflitos, dependencias, integracao, pacote_grafico, preparo,
-    proprietario, requer_remocao_previa,
+    arquitetura_anunciada, conflitos, dependencias, gerenciador_do_os_release, integracao,
+    pacote_grafico, preparo, preparo_do_sistema, presentes_da_listagem, proprietario,
+    requer_remocao_previa,
 };
 
 fn todos() -> [Alvo; 3] {
@@ -353,4 +354,275 @@ fn nome_parecido_nao_conta_como_dependencia_presente() {
         }
         outro => panic!("nome parecido liberou a abertura: {outro:?}"),
     }
+}
+
+// ---- S11/#2094: a distro e a listagem do gerenciador viram dados do preparo ----
+
+#[test]
+fn gerenciador_do_os_release_das_familias_reais() {
+    // Debian/Ubuntu e derivados (ID ou ID_LIKE) -> apt.
+    for texto in [
+        "NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"22.04\"\n",
+        "NAME=\"Debian GNU/Linux\"\nID=debian\n",
+        "NAME=\"Linux Mint\"\nID=linuxmint\nID_LIKE=\"ubuntu debian\"\n",
+        "NAME=\"Pop!_OS\"\nID=pop\nID_LIKE=\"ubuntu debian\"\n",
+    ] {
+        assert_eq!(
+            gerenciador_do_os_release(texto),
+            Gerenciador::Apt,
+            "texto: {texto}"
+        );
+    }
+    // Fedora/RHEL e derivados -> dnf.
+    for texto in [
+        "NAME=\"Fedora Linux\"\nID=fedora\n",
+        "NAME=\"Red Hat Enterprise Linux\"\nID=\"rhel\"\n",
+        "NAME=\"CentOS Stream\"\nID=\"centos\"\nID_LIKE=\"rhel fedora\"\n",
+        "NAME=\"Rocky Linux\"\nID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n",
+    ] {
+        assert_eq!(
+            gerenciador_do_os_release(texto),
+            Gerenciador::Dnf,
+            "texto: {texto}"
+        );
+    }
+}
+
+#[test]
+fn gerenciador_desconhecido_nao_adivinha_apt() {
+    // openSUSE usa zypper: tratar como apt/dnf daria um comando que falha.
+    assert_eq!(
+        gerenciador_do_os_release(
+            "NAME=\"openSUSE Leap\"\nID=\"opensuse-leap\"\nID_LIKE=\"suse opensuse\"\n"
+        ),
+        Gerenciador::Desconhecido
+    );
+    // Gentoo/Arch/Alpine também não têm apt nem dnf.
+    assert_eq!(
+        gerenciador_do_os_release("NAME=Arch\nID=arch\n"),
+        Gerenciador::Desconhecido
+    );
+    // Texto ausente/ilegível não vira suposição.
+    assert_eq!(gerenciador_do_os_release(""), Gerenciador::Desconhecido);
+    assert_eq!(
+        gerenciador_do_os_release("isto nao e os-release\n"),
+        Gerenciador::Desconhecido
+    );
+}
+
+#[test]
+fn pacote_removido_com_resto_de_configuracao_nao_conta_como_instalado() {
+    // `dpkg-query -W` lista TODA entrada do status do dpkg — inclusive as de
+    // status `config-files` (pacote removido, resto de configuração). Medido
+    // neste host Ubuntu 24.04: 36 entradas nesse estado. Sem a coluna de
+    // status, um pacote removido aparecia como presente e o preparo dizia
+    // "completo" para um sistema onde o app não abre (libfuse/libwebkit).
+    let saida =
+        "libgtk-3-0\tinstalled\nlibwebkit2gtk-4.1-0\tconfig-files\nxf86-video-foo\tnot-installed\n";
+    assert_eq!(presentes_da_listagem(saida), vec!["libgtk-3-0".to_string()]);
+    let p = preparo_do_sistema(Alvo::Deb, "ID=ubuntu\n", saida);
+    match p {
+        Preparo::Bloqueado { faltando, .. } => {
+            assert_eq!(faltando, vec!["libwebkit2gtk-4.1-0"]);
+        }
+        outro => panic!("removido com configuração não pode liberar o preparo: {outro:?}"),
+    }
+}
+
+#[test]
+fn listagem_vira_presentes_sem_linhas_vazias_nem_repeticao() {
+    // Saída de `dpkg-query -W -f='${Package}\n'` / `rpm -qa --qf '%{NAME}\n'`:
+    // um nome por linha, sem versão.
+    let saida = "libgtk-3-0\nlibwebkit2gtk-4.1-0\n\n  libgtk-3-0  \nxdg-utils\n";
+    let lista = presentes_da_listagem(saida);
+    assert_eq!(
+        lista,
+        vec![
+            "libgtk-3-0".to_string(),
+            "libwebkit2gtk-4.1-0".to_string(),
+            "xdg-utils".to_string()
+        ]
+    );
+    assert!(presentes_da_listagem("").is_empty());
+    // Linha com versão colada não é nome de pacote: `presente()` compara exato,
+    // então o preparo bloqueia em vez de liberar a abertura por prefixo.
+    let com_versao = "webkit2gtk4.1-2.44.3-1.fc41.x86_64\n";
+    let p = preparo_do_sistema(Alvo::Rpm, "ID=fedora\n", com_versao);
+    match p {
+        Preparo::Bloqueado {
+            faltando, comando, ..
+        } => {
+            assert!(faltando.contains(&"webkit2gtk4.1"));
+            assert!(comando.starts_with("sudo dnf install -y "));
+        }
+        outro => panic!("versão colada não pode liberar o preparo: {outro:?}"),
+    }
+}
+
+#[test]
+fn preparo_do_sistema_usa_a_distro_para_montar_o_comando() {
+    // Ubuntu sem o runtime webkit: bloqueia com o comando do apt.
+    let p = preparo_do_sistema(Alvo::Deb, "ID=ubuntu\nID_LIKE=debian\n", "libgtk-3-0\n");
+    match p {
+        Preparo::Bloqueado {
+            faltando,
+            comando,
+            alternativa,
+        } => {
+            assert_eq!(faltando, vec!["libwebkit2gtk-4.1-0"]);
+            assert_eq!(comando, "sudo apt-get install -y libwebkit2gtk-4.1-0");
+            assert!(alternativa.is_none());
+        }
+        outro => panic!("faltando o runtime deve bloquear: {outro:?}"),
+    }
+
+    // Distro desconhecida: texto neutro, sem prometer um comando executável.
+    let p = preparo_do_sistema(Alvo::Rpm, "ID=opensuse-leap\n", "gtk3\n");
+    match p {
+        Preparo::Bloqueado { comando, .. } => {
+            assert!(comando.contains("gerenciador da sua distribuicao"));
+            // O texto neutro cita os dois gerenciadores como exemplo; o que não
+            // pode existir é a forma executável (com sudo + install).
+            assert!(!comando.starts_with("sudo"));
+        }
+        outro => panic!("distro desconhecida deve bloquear com texto neutro: {outro:?}"),
+    }
+
+    // Com as obrigatórias presentes, o preparo fecha (opcionais só degradam).
+    let p = preparo_do_sistema(Alvo::Rpm, "ID=fedora\n", "webkit2gtk4.1\ngtk3\n");
+    assert_eq!(
+        p,
+        Preparo::Completo {
+            opcionais_faltando: vec!["libappindicator-gtk3"]
+        }
+    );
+
+    // AppImage sem FUSE na distro sem gerenciador reconhecido: a alternativa
+    // extract-and-run vale mesmo assim.
+    let p = preparo_do_sistema(Alvo::AppImage, "ID=arch\n", "libwebkit2gtk-4.1-0\n");
+    match p {
+        Preparo::Bloqueado {
+            comando,
+            alternativa,
+            ..
+        } => {
+            assert!(comando.contains("APPIMAGE_EXTRACT_AND_RUN=1"));
+            assert_eq!(alternativa, Some("--appimage-extract-and-run"));
+        }
+        outro => panic!("AppImage sem FUSE deve oferecer a alternativa: {outro:?}"),
+    }
+}
+
+#[test]
+fn ubuntu_24_04_com_gtk_t64_nao_acusa_gtk_ausente() {
+    // A transicao de time_t de 64 bits (Ubuntu 24.04, Debian 13) renomeou o
+    // pacote para `libgtk-3-0t64`, que declara `Provides: libgtk-3-0`.
+    let p = preparo_do_sistema(
+        Alvo::Deb,
+        "ID=ubuntu\nVERSION_ID=\"24.04\"\nID_LIKE=debian\n",
+        "libgtk-3-0t64\nlibwebkit2gtk-4.1-0\nlibayatana-appindicator3-1\n",
+    );
+    assert_eq!(
+        p,
+        Preparo::Completo {
+            opcionais_faltando: Vec::new()
+        }
+    );
+}
+
+#[test]
+fn sufixo_t64_nao_abre_casamento_por_prefixo() {
+    for vizinho in ["libgtk-3-0t64-dbgsym", "libgtk-3-0t6", "libgtk-3-dev"] {
+        let listagem = format!("{vizinho}\nlibwebkit2gtk-4.1-0\n");
+        match preparo_do_sistema(Alvo::Deb, "ID=ubuntu\n", &listagem) {
+            Preparo::Bloqueado { faltando, .. } => {
+                assert_eq!(faltando, vec!["libgtk-3-0"], "vizinho {vizinho}");
+            }
+            outro => panic!("{vizinho} liberou a abertura: {outro:?}"),
+        }
+    }
+}
+
+#[test]
+fn appimage_sem_fuse_nem_webkit_nao_manda_instalar_fuse() {
+    // No Ubuntu 24.04 `fuse3` declara `Breaks: fuse`: `apt-get install -y fuse`
+    // remove `fuse3`, `gvfs-fuse` e `xdg-desktop-portal` do desktop. O AppImage
+    // roda por extracao, entao o comando so pede o que nao tem alternativa.
+    for (gerenciador, inicio, webkit) in [
+        (
+            Gerenciador::Apt,
+            "sudo apt-get install -y ",
+            "libwebkit2gtk-4.1-0",
+        ),
+        (Gerenciador::Dnf, "sudo dnf install -y ", "webkit2gtk4.1"),
+        (Gerenciador::Desconhecido, "instale ", "libwebkit2gtk-4.1-0"),
+    ] {
+        match preparo(Alvo::AppImage, &[], gerenciador) {
+            Preparo::Bloqueado {
+                faltando,
+                comando,
+                alternativa,
+            } => {
+                assert_eq!(faltando, vec!["fuse", webkit]);
+                assert!(comando.starts_with(inicio), "{comando}");
+                assert!(comando.contains(webkit), "{comando}");
+                assert!(!comando.contains("fuse"), "{comando}");
+                // Extrair nao resolve o WebKit ausente: oferecer a alternativa
+                // aqui mandaria abrir um assistente que nao abre.
+                assert_eq!(alternativa, None);
+            }
+            outro => panic!("esperava Bloqueado, veio {outro:?}"),
+        }
+    }
+}
+
+#[test]
+fn appimage_no_fedora_reconhece_o_webkit_pelo_nome_do_rpm() {
+    let p = preparo_do_sistema(
+        Alvo::AppImage,
+        "ID=fedora\n",
+        "fuse\nwebkit2gtk4.1\nxdg-utils\n",
+    );
+    assert_eq!(
+        p,
+        Preparo::Completo {
+            opcionais_faltando: Vec::new()
+        }
+    );
+}
+
+#[test]
+fn appimage_aceita_a_libfuse2_como_fuse_presente() {
+    // O runtime do AppImage carrega `libfuse.so.2`; no Ubuntu 22.04+ ela vem de
+    // `libfuse2`/`libfuse2t64`, ao lado do `fuse3`, sem o pacote `fuse`.
+    for lib in ["libfuse2", "libfuse2t64"] {
+        let listagem = format!("{lib}\nfuse3\nlibwebkit2gtk-4.1-0\nxdg-utils\n");
+        assert_eq!(
+            preparo_do_sistema(Alvo::AppImage, "ID=ubuntu\n", &listagem),
+            Preparo::Completo {
+                opcionais_faltando: Vec::new()
+            },
+            "{lib}"
+        );
+    }
+    // No Fedora a mesma biblioteca vem de `fuse-libs`.
+    assert_eq!(
+        preparo_do_sistema(
+            Alvo::AppImage,
+            "ID=fedora\n",
+            "fuse-libs\nwebkit2gtk4.1\nxdg-utils\n"
+        ),
+        Preparo::Completo {
+            opcionais_faltando: Vec::new()
+        }
+    );
+    // `fuse3` sozinho nao traz a `libfuse.so.2`.
+    assert!(matches!(
+        preparo_do_sistema(
+            Alvo::AppImage,
+            "ID=ubuntu\n",
+            "fuse3\nlibwebkit2gtk-4.1-0\n"
+        ),
+        Preparo::Bloqueado { .. }
+    ));
 }

@@ -549,7 +549,13 @@ mod oauth_tests;
 #[cfg(test)]
 mod ollama_tests;
 #[cfg(test)]
+mod pacotes_linux_listagem_tests;
+#[cfg(test)]
 mod pacotes_linux_tests;
+#[cfg(test)]
+mod pacotes_sonda_tests;
+#[cfg(test)]
+mod pacotes_vista_tests;
 #[cfg(test)]
 mod passo_elevacao_tests;
 #[cfg(test)]
@@ -677,6 +683,8 @@ pub mod nuvem_vista;
 pub mod oauth;
 pub mod ollama;
 pub mod pacotes_linux;
+pub mod pacotes_sonda;
+pub mod pacotes_vista;
 pub mod passo_elevacao;
 pub mod passo_execucao;
 pub mod passo_instalacao;

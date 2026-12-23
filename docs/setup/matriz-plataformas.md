@@ -59,12 +59,33 @@ Regras da decisão (`preparo`), todas com teste:
   exibe o texto e **nunca executa `sudo`** (critério S02/#2085 mantém a elevação fora da UI).
 - O gerenciador é dado de entrada (`Gerenciador`), lido da distro pela casca: `.deb` com `apt-get`,
   `.rpm` com `dnf`. Gerenciador desconhecido devolve texto neutro em vez de assumir uma distro.
+  A tradução de `/etc/os-release` (campos `ID`/`ID_LIKE`) em `Gerenciador` e da listagem do
+  gerenciador em nomes presentes já está no módulo (`gerenciador_do_os_release`,
+  `presentes_da_listagem`, `preparo_do_sistema`), junto do par programa/argumentos da consulta
+  (`comando_de_listagem`, com o formato de uma linha por pacote — `Desconhecido` não tem comando,
+  então a casca não inventa `zypper`/`pacman`).
+- A leitura do sistema (`instalacao::pacotes_sonda`) junta as duas entradas e devolve **medido**
+  só quando mediu: `/etc/os-release` ilegível ou fora das famílias anunciadas, comando que não
+  rodou/saiu diferente de zero/estourou o prazo de 10 s, ou listagem em branco viram
+  `NaoMedido` com motivo próprio (`GerenciadorNaoIdentificado`, `ListagemFalhou`, `ListagemVazia`).
+  Nenhum desses estados vira "faltam pacotes": mandar instalar o que já está instalado é pior que
+  dizer que a leitura não concluiu. O programa e os argumentos vêm de `comando_de_listagem`, sem
+  shell, sem interpolação de texto e sem `sudo`; sonda `#[ignore]` executa a consulta no host real
+  e reprova coleta vazia.
 - `.AppImage` sem FUSE não exige `sudo`: a alternativa `--appimage-extract-and-run`
   (`APPIMAGE_EXTRACT_AND_RUN=1`) abre o assistente sem montar o bundle. FUSE só bloqueia quando
   não há essa saída — e a UI precisa dizer as duas coisas.
+  O comando sugerido nunca inclui `fuse`: no Ubuntu 24.04 `fuse3` declara `Breaks: fuse`, e
+  `apt-get install -y fuse` removeria `fuse3`, `gvfs-fuse` e `xdg-desktop-portal`.
 
-Ainda **não** existe a ligação com a casca do Desktop: nenhum comando IPC expõe `preparo` à tela,
-então esta seção declara a regra e o comando, não uma tela verificada (S11/#2094 segue aberta).
+O comando IPC `setup_pacotes_preparo` já expõe a leitura à casca do Desktop, e a tela do Setup
+tem o bloco **Dependências do pacote** (`ui/setup.html`, `ui/setup.js`): ela pede o formato ao
+plano (`formato_pacote`, derivado do asset resolvido — DMG/MSI/NSIS/binário não têm preparo e
+aparecem como "não se aplica") e desenha a vista `completo`/`bloqueado`/`nao_medido`. A tela
+mostra o comando como texto e **não executa** nada: instalar pacote do sistema continua sendo
+decisão da pessoa, no terminal. O teste `tests/setup-deps-pacotes.spec.ts` prova que
+`nao_medido` não vira lista nem comando mesmo com payload preenchido, e que nenhum comando de
+execução é chamado no clique.
 
 ## Pisos de sistema (versão mínima)
 

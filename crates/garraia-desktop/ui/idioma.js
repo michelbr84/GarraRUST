@@ -102,6 +102,45 @@
     passo_instalar_pacote_nativo: 'Instalar o pacote nativo',
     passo_substituir_binario: 'Copiar o binário para o destino',
     passo_criar_atalho: 'Criar o atalho',
+    deps_titulo: 'Dependências do pacote',
+    deps_intro:
+      'O pacote nativo precisa de bibliotecas do sistema. Esta etapa mede o que ' +
+      'falta para o formato que a release publica — e só mostra o comando; quem ' +
+      'executa é você, no terminal.',
+    btn_deps: 'Conferir dependências',
+    deps_status: 'Medindo as dependências do sistema…',
+    deps_estado_rotulo: 'Estado do preparo',
+    deps_estado_completo: 'Tudo pronto para este formato',
+    deps_estado_bloqueado: 'Faltam pacotes do sistema',
+    deps_estado_nao_medido: 'Não foi possível medir este sistema',
+    deps_estado_nao_se_aplica: 'Este pacote não usa o preparo de dependências',
+    deps_nao_se_aplica:
+      'O artefato desta plataforma não é .deb, .rpm nem AppImage, então não há ' +
+      'dependências de gerenciador a medir. Nada a instalar aqui.',
+    deps_faltando_rotulo: 'Faltam para este formato',
+    deps_opcionais_rotulo: 'Opcionais: degradam recurso, não bloqueiam',
+    deps_comando_rotulo: 'Comando para você rodar',
+    deps_comando_aviso:
+      'Esta tela não executa o comando: instalar pacote do sistema pede ' +
+      'administrador, e quem decide isso é você.',
+    deps_alternativa_rotulo: 'Alternativa sem instalar pacote',
+    deps_resumo_completo: 'Nada falta: as dependências obrigatórias estão presentes.',
+    deps_resumo_completo_opcionais:
+      'Nada bloqueia a instalação. Opcionais ausentes: {itens}.',
+    deps_resumo_bloqueado:
+      'Faltam {quantos} pacote(s): {itens}. Rode o comando acima e confira de novo.',
+    deps_resumo_nao_medido:
+      'Não foi possível ler os pacotes deste sistema; isto não quer dizer que ' +
+      'falte algum. Confira com o gerenciador da sua distribuição antes de instalar.',
+    deps_resumo_desconhecido: 'Estado não reconhecido pela tela: {estado}',
+    deps_motivo_gerenciador_nao_identificado:
+      'O gerenciador de pacotes desta distribuição não foi identificado.',
+    deps_motivo_listagem_falhou: 'A leitura dos pacotes instalados não terminou.',
+    deps_motivo_listagem_vazia: 'O gerenciador respondeu sem lista de pacotes.',
+    deps_motivo_outro: 'Motivo informado pelo aplicativo: {codigo}',
+    erro_deps:
+      'Não foi possível conferir as dependências: {msg}. Nada foi instalado; ' +
+      'tente de novo.',
     erro_preparar:
       'Não foi possível preparar a atualização: {msg}. Tente de novo; se continuar, ' +
       'use o Garra da linha de comando.',
@@ -497,6 +536,44 @@
     passo_instalar_pacote_nativo: 'Install the native package',
     passo_substituir_binario: 'Copy the binary to the destination',
     passo_criar_atalho: 'Create the shortcut',
+    deps_titulo: 'Package dependencies',
+    deps_intro:
+      'The native package needs system libraries. This step measures what is ' +
+      'missing for the format the release publishes — and only shows the ' +
+      'command; you run it in the terminal.',
+    btn_deps: 'Check dependencies',
+    deps_status: 'Measuring system dependencies…',
+    deps_estado_rotulo: 'Preparation status',
+    deps_estado_completo: 'Everything is ready for this format',
+    deps_estado_bloqueado: 'System packages are missing',
+    deps_estado_nao_medido: 'This system could not be measured',
+    deps_estado_nao_se_aplica: 'This package does not use the dependency preparation',
+    deps_nao_se_aplica:
+      'The artifact for this platform is not .deb, .rpm or AppImage, so there ' +
+      'are no package-manager dependencies to measure. Nothing to install here.',
+    deps_faltando_rotulo: 'Missing for this format',
+    deps_opcionais_rotulo: 'Optional: degrade a feature, do not block',
+    deps_comando_rotulo: 'Command for you to run',
+    deps_comando_aviso:
+      'This screen does not run the command: installing a system package needs ' +
+      'administrator rights, and that decision is yours.',
+    deps_alternativa_rotulo: 'Alternative without installing a package',
+    deps_resumo_completo: 'Nothing missing: the required dependencies are present.',
+    deps_resumo_completo_opcionais:
+      'Nothing blocks the install. Optional packages missing: {itens}.',
+    deps_resumo_bloqueado:
+      '{quantos} package(s) missing: {itens}. Run the command above and check again.',
+    deps_resumo_nao_medido:
+      'The packages on this system could not be read; that does not mean any ' +
+      'are missing. Check with your distribution package manager before installing.',
+    deps_resumo_desconhecido: 'State not recognised by the screen: {estado}',
+    deps_motivo_gerenciador_nao_identificado:
+      'The package manager of this distribution was not identified.',
+    deps_motivo_listagem_falhou: 'Reading the installed packages did not finish.',
+    deps_motivo_listagem_vazia: 'The package manager answered without a package list.',
+    deps_motivo_outro: 'Reason reported by the application: {codigo}',
+    erro_deps:
+      'Dependencies could not be checked: {msg}. Nothing was installed; try again.',
     erro_preparar:
       'The update could not be prepared: {msg}. Try again; if it persists, ' +
       'use Garra from the command line.',
@@ -892,6 +969,45 @@
     passo_instalar_pacote_nativo: 'Instalar el paquete nativo',
     passo_substituir_binario: 'Copiar el binario al destino',
     passo_criar_atalho: 'Crear el acceso directo',
+    deps_titulo: 'Dependencias del paquete',
+    deps_intro:
+      'El paquete nativo necesita bibliotecas del sistema. Este paso mide lo que ' +
+      'falta para el formato que publica la release — y solo muestra el comando; ' +
+      'lo ejecutas tú, en la terminal.',
+    btn_deps: 'Verificar dependencias',
+    deps_status: 'Midiendo las dependencias del sistema…',
+    deps_estado_rotulo: 'Estado de la preparación',
+    deps_estado_completo: 'Todo listo para este formato',
+    deps_estado_bloqueado: 'Faltan paquetes del sistema',
+    deps_estado_nao_medido: 'No se pudo medir este sistema',
+    deps_estado_nao_se_aplica: 'Este paquete no usa la preparación de dependencias',
+    deps_nao_se_aplica:
+      'El artefacto de esta plataforma no es .deb, .rpm ni AppImage, así que no ' +
+      'hay dependencias del gestor que medir. Nada que instalar aquí.',
+    deps_faltando_rotulo: 'Falta para este formato',
+    deps_opcionais_rotulo: 'Opcionales: degradan una función, no bloquean',
+    deps_comando_rotulo: 'Comando para que lo ejecutes',
+    deps_comando_aviso:
+      'Esta pantalla no ejecuta el comando: instalar un paquete del sistema ' +
+      'requiere administrador, y esa decisión es tuya.',
+    deps_alternativa_rotulo: 'Alternativa sin instalar paquete',
+    deps_resumo_completo: 'No falta nada: las dependencias obligatorias están presentes.',
+    deps_resumo_completo_opcionais:
+      'Nada bloquea la instalación. Opcionales ausentes: {itens}.',
+    deps_resumo_bloqueado:
+      'Faltan {quantos} paquete(s): {itens}. Ejecuta el comando de arriba y verifica de nuevo.',
+    deps_resumo_nao_medido:
+      'No se pudieron leer los paquetes de este sistema; eso no significa que ' +
+      'falte alguno. Verifica con el gestor de tu distribución antes de instalar.',
+    deps_resumo_desconhecido: 'Estado no reconocido por la pantalla: {estado}',
+    deps_motivo_gerenciador_nao_identificado:
+      'No se identificó el gestor de paquetes de esta distribución.',
+    deps_motivo_listagem_falhou: 'La lectura de los paquetes instalados no terminó.',
+    deps_motivo_listagem_vazia: 'El gestor respondió sin lista de paquetes.',
+    deps_motivo_outro: 'Motivo informado por la aplicación: {codigo}',
+    erro_deps:
+      'No se pudieron verificar las dependencias: {msg}. Nada se instaló; ' +
+      'inténtalo de nuevo.',
     erro_preparar:
       'No fue posible preparar la actualización: {msg}. Inténtalo de nuevo; si persiste, ' +
       'usa Garra desde la línea de comandos.',
@@ -1287,6 +1403,48 @@
     passo_instalar_pacote_nativo: 'Installer le paquet natif',
     passo_substituir_binario: 'Copier le binaire vers la destination',
     passo_criar_atalho: 'Créer le raccourci',
+    deps_titulo: 'Dépendances du paquet',
+    deps_intro:
+      'Le paquet natif a besoin de bibliothèques système. Cette étape mesure ce ' +
+      'qui manque pour le format publié par la release — et affiche seulement la ' +
+      'commande ; c\'est vous qui l\'exécutez dans le terminal.',
+    btn_deps: 'Vérifier les dépendances',
+    deps_status: 'Mesure des dépendances système…',
+    deps_estado_rotulo: 'État de la préparation',
+    deps_estado_completo: 'Tout est prêt pour ce format',
+    deps_estado_bloqueado: 'Des paquets système manquent',
+    deps_estado_nao_medido: 'Impossible de mesurer ce système',
+    deps_estado_nao_se_aplica: 'Ce paquet n\'utilise pas la préparation des dépendances',
+    deps_nao_se_aplica:
+      'L\'artefact de cette plateforme n\'est ni .deb, ni .rpm, ni AppImage : ' +
+      'il n\'y a donc aucune dépendance de gestionnaire à mesurer. Rien à ' +
+      'installer ici.',
+    deps_faltando_rotulo: 'Manque pour ce format',
+    deps_opcionais_rotulo: 'Optionnels : dégradent une fonction, ne bloquent pas',
+    deps_comando_rotulo: 'Commande à exécuter vous-même',
+    deps_comando_aviso:
+      'Cet écran n\'exécute pas la commande : installer un paquet système ' +
+      'demande les droits d\'administrateur, et cette décision vous revient.',
+    deps_alternativa_rotulo: 'Alternative sans installer de paquet',
+    deps_resumo_completo: 'Rien ne manque : les dépendances obligatoires sont présentes.',
+    deps_resumo_completo_opcionais:
+      'Rien ne bloque l\'installation. Optionnels absents : {itens}.',
+    deps_resumo_bloqueado:
+      '{quantos} paquet(s) manquant(s) : {itens}. Exécutez la commande ci-dessus ' +
+      'et vérifiez de nouveau.',
+    deps_resumo_nao_medido:
+      'Les paquets de ce système n\'ont pas pu être lus ; cela ne signifie pas ' +
+      'qu\'il en manque. Vérifiez avec le gestionnaire de votre distribution ' +
+      'avant d\'installer.',
+    deps_resumo_desconhecido: 'État non reconnu par l\'écran : {estado}',
+    deps_motivo_gerenciador_nao_identificado:
+      'Le gestionnaire de paquets de cette distribution n\'a pas été identifié.',
+    deps_motivo_listagem_falhou: 'La lecture des paquets installés n\'a pas abouti.',
+    deps_motivo_listagem_vazia: 'Le gestionnaire a répondu sans liste de paquets.',
+    deps_motivo_outro: 'Motif transmis par l\'application : {codigo}',
+    erro_deps:
+      'Impossible de vérifier les dépendances : {msg}. Rien n\'a été installé ; ' +
+      'réessayez.',
     erro_preparar:
       'Impossible de préparer la mise à jour : {msg}. Réessayez ; si le problème persiste, ' +
       'utilisez Garra en ligne de commande.',
