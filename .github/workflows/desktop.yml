@@ -1082,8 +1082,8 @@ jobs:
   # descartavel, resolve o `Depends` nos repositorios, prova que os arquivos
   # pertencem ao pacote (`dpkg -S`), que o .deb grafico substitui o .deb da CLI
   # ja publicado (Conflicts + Replaces) e que a remocao preserva ~/.garraia.
-  # Nao abre janela: a primeira abertura numa sessao grafica Debian continua
-  # fora deste job.
+  # Abre o app pelo `Exec=` do `.desktop` instalado, como usuario comum numa
+  # sessao Xvfb, e exige `/api/health` do pacote — a jornada do gerenciador.
   smoke-deb-dpkg:
     name: Smoke DEB (apt instala, substitui a CLI e remove, ubuntu ${{ matrix.ubuntu }})
     needs: build-linux-bundles

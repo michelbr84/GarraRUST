@@ -43,6 +43,7 @@ APP=/usr/bin/garraia-desktop
 SIDECAR=/usr/bin/garraia
 LIB=/usr/lib/garraia-desktop
 NODE="$LIB/node/bin/node"
+LAUNCHER=/usr/share/applications/garraia-desktop.desktop
 MARCADOR="$HOME/.garraia/whatsapp/smoke-marker.txt"
 
 apt-get update -q
@@ -66,11 +67,100 @@ confere_marcador() {
     || falha "dado do usuario perdido: $1"
 }
 
+# A entrada do menu de aplicativos: e por ela que o usuario abre o app depois
+# de instalar. Um .desktop ausente, com `Exec=` que nao resolve ou `Icon=` sem
+# arquivo instalado nao e "abre pelo gerenciador" — instala e some do menu.
+confere_launcher() {
+  local tipo exec_ cmd icone
+  [ -f "$LAUNCHER" ] || falha "o pacote nao instalou $LAUNCHER (app fora do menu)"
+  [ "$(dpkg -S "$LAUNCHER" 2>/dev/null | cut -d: -f1)" = "garraia-desktop" ] \
+    || falha "$LAUNCHER nao pertence ao pacote garraia-desktop"
+  tipo="$(sed -n 's/^Type=//p' "$LAUNCHER" | head -1)"
+  [ "$tipo" = "Application" ] || falha "launcher sem Type=Application (lido: '$tipo')"
+  exec_="$(sed -n 's/^Exec=//p' "$LAUNCHER" | head -1)"
+  cmd="${exec_%% *}"
+  [ -n "$cmd" ] || falha "launcher sem Exec="
+  case "$cmd" in
+    /*) [ -x "$cmd" ] || falha "Exec do launcher nao e executavel: $cmd" ;;
+    *) command -v "$cmd" >/dev/null 2>&1 || falha "Exec do launcher nao resolve no PATH: $cmd" ;;
+  esac
+  icone="$(sed -n 's/^Icon=//p' "$LAUNCHER" | head -1)"
+  [ -n "$icone" ] || falha "launcher sem Icon="
+  case "$icone" in
+    /*) [ -s "$icone" ] || falha "Icon do launcher aponta para arquivo ausente: $icone" ;;
+    *)
+      find /usr/share/icons -type f -name "$icone.*" | grep -q . \
+        || falha "Icon do launcher '$icone' nao tem arquivo instalado em /usr/share/icons"
+      ;;
+  esac
+}
+
+# Jornada do gerenciador: pessoa comum clica no icone -> o gerenciador executa
+# o `Exec=` do .desktop numa sessao grafica -> o app sobe com o sidecar.
+# Nao usa root: root e outra jornada. Xvfb da o display; usuario `tester` com
+# HOME propria isola o dado.
+abre_pelo_launcher() {
+  local exec_ cmd versao_pacote vgw saude app_pid xvfb
+  apt-get install -y -qq --no-install-recommends xvfb dbus-x11 curl >/dev/null \
+    || falha "nao foi possivel instalar xvfb/dbus-x11/curl para a jornada grafica"
+  id tester >/dev/null 2>&1 || useradd -m -s /bin/bash tester
+  install -d -o tester -g tester /tmp/smoke-home
+  exec_="$(sed -n 's/^Exec=//p' "$LAUNCHER" | head -1)"
+  cmd="${exec_%% *}"
+  versao_pacote="$(dpkg-query -W -f='${Version}' garraia-desktop)"
+  versao_pacote="${versao_pacote%%-*}"
+
+  Xvfb :99 -screen 0 1280x800x24 >/tmp/smoke-xvfb.log 2>&1 &
+  xvfb=$!
+  for _ in $(seq 1 30); do
+    [ -S /tmp/.X11-unix/X99 ] && break
+    kill -0 "$xvfb" 2>/dev/null || break
+    sleep 0.5
+  done
+  [ -S /tmp/.X11-unix/X99 ] || falha "Xvfb nao abriu :99: $(tail -3 /tmp/smoke-xvfb.log 2>/dev/null | tr '\n' ' ')"
+
+  su - tester -c "export DISPLAY=:99 HOME=/tmp/smoke-home; \
+    export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; \
+    eval \"\$(dbus-launch --sh-syntax)\"; \
+    $cmd >/tmp/smoke-desk.out 2>/tmp/smoke-desk.err & echo \$! >/tmp/smoke-desk.pid"
+  app_pid="$(cat /tmp/smoke-desk.pid 2>/dev/null || true)"
+
+  saude=""
+  for _ in $(seq 1 90); do
+    saude="$(curl -fsS -m 2 http://127.0.0.1:3888/api/health 2>/dev/null || true)"
+    [ -n "$saude" ] && break
+    sleep 1
+  done
+  vgw="$(printf '%s' "$saude" | "$NODE" -e '
+    let s = "";
+    process.stdin.on("data", (d) => (s += d)).on("end", () => {
+      try { console.log(String(JSON.parse(s).version ?? "")); } catch { console.log(""); }
+    });
+  ' 2>/dev/null || true)"
+  [ "$vgw" = "$versao_pacote" ] \
+    || falha "app aberto pelo launcher sem /api/health do pacote (esperado '$versao_pacote', lido '$vgw'); stderr: $(tail -3 /tmp/smoke-desk.err 2>/dev/null | tr '\n' ' ')"
+
+  # Fecha como o usuario faria e exige que nada do app fique rodando.
+  [ -n "$app_pid" ] && kill "$app_pid" 2>/dev/null || true
+  pkill -TERM -u tester -f garraia-desktop 2>/dev/null || true
+  pkill -TERM -u tester -f 'garraia start' 2>/dev/null || true
+  for _ in $(seq 1 20); do
+    pgrep -u tester -f 'garraia-desktop|garraia start' >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+  if pgrep -u tester -f 'garraia-desktop|garraia start' >/dev/null 2>&1; then
+    falha "processo do app ficou vivo depois de fechar o launcher"
+  fi
+  kill "$xvfb" 2>/dev/null || true
+  wait "$xvfb" 2>/dev/null || true
+}
+
 confere_instalado() {
   local ligacoes dono saida
   instalado garraia-desktop || falha "garraia-desktop nao consta como instalado no dpkg"
   # Tamanho, digest e modo de cada arquivo contra o manifesto do pacote.
   dpkg -V garraia-desktop || falha "dpkg -V achou diferenca entre o pacote e o disco"
+  confere_launcher
 
   for f in "$APP" "$SIDECAR" "$NODE"; do
     [ -x "$f" ] || falha "$f ausente ou sem permissao de execucao"
@@ -120,6 +210,7 @@ echo "sessao-vinculada" >"$MARCADOR"
 echo "== 1. instalacao limpa"
 instala "$desktop"
 confere_instalado
+abre_pelo_launcher
 confere_marcador "instalacao"
 remove_e_confere
 confere_marcador "remocao"

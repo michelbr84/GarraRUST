@@ -124,3 +124,39 @@ def test_script_confere_que_o_dado_do_usuario_sobrevive() -> None:
     texto = SCRIPT_CI.read_text(encoding="utf-8")
     assert ".garraia" in texto, "script nao confere o dado do usuario em ~/.garraia"
     assert "sessao-vinculada" in texto, "script sem marcador positivo do dado preservado"
+
+
+def test_script_exige_o_launcher_instalado_pelo_pacote() -> None:
+    """Sem a entrada .desktop o app instalado nao aparece no menu de aplicativos.
+
+    O `dpkg -V`/`dpkg -S` do binario nao cobrem a entrada do menu: um pacote que
+    perde `/usr/share/applications/garraia-desktop.desktop`, ou cujo `Exec=`/
+    `Icon=` aponta para algo que nao existe, instala e some do gerenciador.
+    """
+    executaveis = "\n".join(_linhas_executaveis())
+    assert "/usr/share/applications/garraia-desktop.desktop" in executaveis, (
+        "script nao confere a entrada .desktop que o gerenciador de aplicativos le"
+    )
+    for campo in ("Type=Application", "Exec=", "Icon="):
+        assert campo in executaveis, f"script nao valida o campo {campo!r} do launcher"
+    assert 'dpkg -S "$LAUNCHER"' in executaveis or "dpkg -S \"$LAUNCHER\"" in executaveis, (
+        "a entrada .desktop tem de pertencer ao pacote garraia-desktop"
+    )
+
+
+def test_script_abre_o_app_pelo_exec_do_launcher_em_sessao_grafica() -> None:
+    """A jornada real do gerenciador: clicar no icone = rodar o `Exec=` do .desktop.
+
+    Extrair o .deb ou checar o arquivo nao prova que o app ABRE por ali: o
+    comando do launcher precisa subir o app numa sessao grafica de verdade (Xvfb,
+    usuario comum, sem root) e o sidecar responder `/api/health`.
+    """
+    executaveis = "\n".join(_linhas_executaveis())
+    assert "Xvfb" in executaveis, "script nao abre uma sessao grafica real para o launcher"
+    assert "/api/health" in executaveis, "script nao prova que o app do launcher subiu"
+    assert "useradd" in executaveis, (
+        "abrir como root nao e a jornada do usuario do desktop"
+    )
+    assert "sed -n 's/^Exec=//p'" in executaveis or "Exec=" in executaveis, (
+        "script tem de ler o comando do proprio .desktop, nao chamar o binario direto"
+    )
