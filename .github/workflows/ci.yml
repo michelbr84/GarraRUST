@@ -1276,6 +1276,63 @@ jobs:
           cargo test -p garraia-desktop-core --lib integracao_chaveiro_real \
             -- --ignored --nocapture --test-threads=1
 
+  # Sondas reais de pacotes do sistema (#2094, S11).
+  #
+  # As duas sondas de `instalacao::pacotes_*` sao `#[ignore]` porque executam o
+  # gerenciador do host. Antes deste job nenhum workflow as executava: o par
+  # programa/argumentos de `dpkg-query`/`rpm -qa` e a leitura de
+  # `/etc/os-release` eram validados apenas por dublês, e um `#[ignore]` sem
+  # executor e um teste que nao existe (mesma classe do job `cofre-real`).
+  #
+  # Aqui o caminho real roda no Apt do runner. dnf/RPM nao entra na matriz por
+  # falta de runner rpm: aquele lado segue coberto por testes unitarios com
+  # saida de `rpm -qa` gravada e pela validacao local em Fedora documentada na
+  # issue #2094 — o job nao afirma dnf executado.
+  #
+  # As invocacoes sao por nome de teste de proposito: um `--ignored` amplo
+  # arrastaria `integracao_chaveiro_real`, que exige chaveiro do SO.
+  pacotes-reais:
+    name: "Pacotes do sistema (sonda real, ${{ matrix.os }})"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ runner.os }}-cargo-pacotes-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-pacotes-
+            ${{ runner.os }}-cargo-
+
+      - name: "Sonda real: listagem do gerenciador alimenta o preparo"
+        run: |
+          set -euo pipefail
+          cargo test -p garraia-desktop-core --lib listagem_real_do_host_alimenta_o_preparo \
+            -- --ignored --nocapture --test-threads=1
+
+      - name: "Sonda real: pacotes do host viram Medido (nunca faltam todas)"
+        run: |
+          set -euo pipefail
+          cargo test -p garraia-desktop-core --lib sonda_real_le_pacotes_deste_host \
+            -- --ignored --nocapture --test-threads=1
+
   # Integração garraia-auth com test-support (plan 0354).
   #
   # Os 15 binários de teste de integração do garraia-auth (extractor, matriz
@@ -2175,7 +2232,7 @@ jobs:
     needs: [fmt, systemd-unit-verify, agent-frontmatter-lint, whatsapp-bridge, ledger-anchors, changelog,
             matriz-setup, dogfood-reprova-falha, installer-shellcheck, installer-powershell, clippy, cargo-deny,
             dependency-review, gitleaks, test, unit-tests, orphan-processes, auth-integration, coverage, build,
-            msrv, android, gateway-integration, e2e, playwright, security, cofre-real]
+            msrv, android, gateway-integration, e2e, playwright, security, cofre-real, pacotes-reais]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
