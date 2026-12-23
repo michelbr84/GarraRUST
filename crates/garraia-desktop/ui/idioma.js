@@ -376,6 +376,7 @@
     nuvem_conta_diferente: 'Outra conta conectada',
     nuvem_outra_instancia: 'Conta em outra instância',
     nuvem_logout_nao_persistido: 'Logout só neste aplicativo',
+    nuvem_conectada_nao_persistida: 'Conectado, mas não salvo',
     nuvem_desconhecido: 'Estado desconhecido',
     credenciais_titulo: 'Credencial protegida',
     credenciais_intro:
@@ -809,6 +810,7 @@
     nuvem_conta_diferente: 'Another account connected',
     nuvem_outra_instancia: 'Account on another instance',
     nuvem_logout_nao_persistido: 'Logout only in this app',
+    nuvem_conectada_nao_persistida: 'Connected, but not saved',
     nuvem_desconhecido: 'Unknown state',
     credenciais_titulo: 'Protected credential',
     credenciais_intro:
@@ -1243,6 +1245,7 @@
     nuvem_conta_diferente: 'Otra cuenta conectada',
     nuvem_outra_instancia: 'Cuenta en otra instancia',
     nuvem_logout_nao_persistido: 'Cierre de sesión solo en esta app',
+    nuvem_conectada_nao_persistida: 'Conectado, pero no guardado',
     nuvem_desconhecido: 'Estado desconocido',
     credenciais_titulo: 'Credencial protegida',
     credenciais_intro:
@@ -1684,6 +1687,7 @@
     nuvem_conta_diferente: 'Autre compte connecté',
     nuvem_outra_instancia: 'Compte sur une autre instance',
     nuvem_logout_nao_persistido: 'Déconnexion dans cette app seulement',
+    nuvem_conectada_nao_persistida: 'Connecté, mais non enregistré',
     nuvem_desconhecido: 'État inconnu',
     credenciais_titulo: 'Credential protégé',
     credenciais_intro:

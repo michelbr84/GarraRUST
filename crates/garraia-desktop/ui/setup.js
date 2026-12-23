@@ -275,6 +275,10 @@
         // O logout valeu neste aplicativo, mas a copia no cofre ficou la:
         // reabrir o app restauraria a sessao. Nao pode ler como "sem conexao".
         return t('nuvem_logout_nao_persistido');
+      case 'conectada_nao_persistida':
+        // A sessao VALE neste aplicativo, mas nao esta no cofre: fechar o app
+        // a perde. "Estado desconhecido" esconderia uma sessao viva (#2090).
+        return t('nuvem_conectada_nao_persistida');
       default:
         return t('nuvem_desconhecido');
     }
@@ -291,7 +295,7 @@
     texto($('nuvem-mensagem'), v.mensagem || '');
     const card = $('nuvem-card');
     card.classList.toggle('estado-ok', codigo === 'conectada');
-    card.classList.toggle('estado-insuficiente', codigo === 'contrato_incompativel' || codigo === 'indisponivel' || codigo === 'logout_nao_persistido');
+    card.classList.toggle('estado-insuficiente', codigo === 'contrato_incompativel' || codigo === 'indisponivel' || codigo === 'logout_nao_persistido' || codigo === 'conectada_nao_persistida');
     card.classList.toggle('estado-ausente', codigo === 'desconectado' || codigo === 'cancelada');
     mostrar($('nuvem-atualizar'), v.acao === 'atualizar_aplicativo');
     // "Desconectar / trocar de conta" so faz sentido com uma conta conectada:
@@ -325,7 +329,13 @@
     // provar a sessão (#2090, S106): é o gesto que o core pede com
     // `acao: concluir_conexao`. Sem ele a conta ficava `AguardandoConta` para
     // sempre — a tela não tinha como pedir a conclusão.
-    mostrar($('btn-nuvem-concluir'), v.acao === 'concluir_conexao');
+    // `conectada_nao_persistida` (#2090, S111): a sessão vale mas não está no
+    // cofre; concluir de novo prova e grava assim que o cofre abrir — é o
+    // gesto que atende o "libere o cofre e conecte de novo" da mensagem.
+    mostrar(
+      $('btn-nuvem-concluir'),
+      v.acao === 'concluir_conexao' || codigo === 'conectada_nao_persistida',
+    );
     // O que sera confirmado (#2090, S107): o core manda a conta, a instancia e
     // os modelos que o servico autorizou. Sem isso a etapa pedia para
     // confirmar o que o usuario nao via. Sem dado, o bloco fica oculto — a
