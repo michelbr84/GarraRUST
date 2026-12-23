@@ -11,6 +11,7 @@ campos que sustentam o aceite (versão, arquitetura, sidecar, resources).
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -104,3 +105,39 @@ def test_contrato_de_ambiente_incompleto_fora_do_macos() -> None:
     )
     assert proc.returncode == 2, f"rc={proc.returncode} fora do contrato: {proc.stderr}"
     assert "hdiutil" in (proc.stdout + proc.stderr).lower()
+
+
+def test_registro_da_assinatura_traz_o_valor_e_vale_no_sed_do_macos() -> None:
+    """O log da assinatura tem de sair preenchido no runner macOS.
+
+    `\\|` em regex basica e extensao GNU: no sed BSD a expressao nao casa e a
+    linha some sem erro. O filtro e extraido do script e executado de verdade
+    sobre uma saida de `codesign -dv`.
+    """
+
+    texto = SMOKE.read_text(encoding="utf-8")
+    achado = re.search(r"codesign -dv [^|]*\|\s*sed (-\S+) '([^']+)'", texto)
+    assert achado, "filtro da saida de `codesign -dv` sumiu do smoke"
+    opcoes, expressao = achado.groups()
+    assert "E" in opcoes, "use `sed -E`: alternancia em regex basica nao vale no BSD"
+    assert "\\|" not in expressao, "`\\|` e extensao GNU, nao casa no sed do macOS"
+
+    amostra = (
+        "Identifier=org.garraia.desktop\n"
+        "Signature=adhoc\n"
+        "Authority=Developer ID Application: Exemplo\n"
+        "TeamIdentifier=not set\n"
+    )
+    proc = subprocess.run(
+        ["sed", opcoes, expressao],
+        input=amostra,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    assert [linha.strip() for linha in proc.stdout.splitlines()] == [
+        "Signature=adhoc",
+        "Authority=Developer ID Application: Exemplo",
+        "TeamIdentifier=not set",
+    ]

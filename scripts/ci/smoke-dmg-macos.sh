@@ -134,7 +134,10 @@ else
   assinatura="sem-assinatura-valida"
 fi
 echo "    codesign --verify: $assinatura"
-codesign -dv --verbose=2 "$app" 2>&1 | sed -n 's/^\(Authority\|TeamIdentifier\|Signature\).*/    \1/p' || true
+# `sed -E`: o sed do macOS (BSD) nao entende `\|` em regex basica, e a linha saia
+# vazia sem erro. O valor vai junto do campo — so o nome nao e evidencia.
+codesign -dv --verbose=2 "$app" 2>&1 \
+  | sed -nE 's/^((Authority|TeamIdentifier|Signature)=.*)$/    \1/p' || true
 
 echo "SMOKE DMG OK"
 echo "   dmg=$dmg"
