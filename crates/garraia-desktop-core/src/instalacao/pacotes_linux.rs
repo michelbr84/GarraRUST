@@ -446,15 +446,26 @@ pub fn gerenciador_do_os_release(texto: &str) -> Gerenciador {
 /// Converte a listagem do gerenciador em nomes de pacote presentes.
 ///
 /// A fonte é uma saída **de um nome por linha, sem versão** — é o que a casca
-/// obtém com `dpkg-query -W -f='${Package}\n'` ou `rpm -qa --qf '%{NAME}\n'`.
-/// Linha vazia é descartada e repetição é removida preservando a ordem; nada é
+/// obtém com `dpkg-query -W -f='${Package}\t${db:Status-Status}\n'` (só entra o
+/// `installed`) ou `rpm -qa --qf '%{NAME}\n'`. Linha vazia é descartada e
+/// repetição é removida preservando a ordem; nada é
 /// inferido de linhas com versão colada (`nome-1.2.3`), porque [`presente`]
 /// compara exato e liberar a abertura por prefixo abriria uma janela quebrada.
 pub fn presentes_da_listagem(saida: &str) -> Vec<String> {
     let mut vistos: Vec<String> = Vec::new();
     for linha in saida.lines() {
-        let nome = linha.trim();
+        // Formato com status (`nome<TAB>status`, o do dpkg-query): só conta o
+        // pacote em `installed`. Sem isso, uma entrada `config-files` — pacote
+        // removido com resto de configuração, comum depois de um upgrade —
+        // aparecia como instalada e liberava a abertura com o app quebrado.
+        let (nome, status) = match linha.split_once('\t') {
+            Some((nome, status)) => (nome.trim(), Some(status.trim())),
+            None => (linha.trim(), None),
+        };
         if nome.is_empty() {
+            continue;
+        }
+        if status.is_some_and(|s| s != "installed") {
             continue;
         }
         if !vistos.iter().any(|v| v == nome) {
@@ -495,7 +506,10 @@ pub fn comando_de_listagem(gerenciador: Gerenciador) -> Option<ComandoDeListagem
     match gerenciador {
         Gerenciador::Apt => Some(ComandoDeListagem {
             programa: "dpkg-query",
-            argumentos: &["-W", "-f=${Package}\\n"],
+            // `-W` sozinho lista toda entrada do status do dpkg, inclusive
+            // `config-files` (pacote removido). O status viaja junto e
+            // [`presentes_da_listagem`] descarta o que não está instalado.
+            argumentos: &["-W", "-f=${Package}\\t${db:Status-Status}\\n"],
         }),
         Gerenciador::Dnf => Some(ComandoDeListagem {
             programa: "rpm",

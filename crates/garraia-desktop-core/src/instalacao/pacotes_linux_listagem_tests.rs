@@ -16,7 +16,7 @@ fn comando_de_listagem_acompanha_o_parser_da_listagem() {
         .iter()
         .find(|a| a.starts_with("-f="))
         .expect("formato do dpkg-query");
-    assert_eq!(*fmt_apt, "-f=${Package}\\n");
+    assert_eq!(*fmt_apt, "-f=${Package}\\t${db:Status-Status}\\n");
 
     let dnf = comando_de_listagem(Gerenciador::Dnf).expect("dnf tem listagem");
     assert_eq!(dnf.programa, "rpm");
@@ -84,6 +84,20 @@ fn listagem_real_do_host_alimenta_o_preparo() {
         presentes.iter().all(|p| !p.contains(' ')),
         "nome com espaco"
     );
+    // Ponto real do defeito: entrada `config-files` do dpkg não pode aparecer
+    // como instalada. Mede no host, não na fixture.
+    if let Some((nome, status)) = texto
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .find(|(_, s)| s.trim() != "installed")
+    {
+        assert!(
+            !presentes.iter().any(|p| p == nome.trim()),
+            "{} ({}) apareceu como instalado",
+            nome.trim(),
+            status.trim()
+        );
+    }
     let refs: Vec<&str> = presentes.iter().map(String::as_str).collect();
     let p = preparo(Alvo::Deb, &refs, g);
     match p {

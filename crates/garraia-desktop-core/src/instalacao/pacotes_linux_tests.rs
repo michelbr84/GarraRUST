@@ -411,6 +411,25 @@ fn gerenciador_desconhecido_nao_adivinha_apt() {
 }
 
 #[test]
+fn pacote_removido_com_resto_de_configuracao_nao_conta_como_instalado() {
+    // `dpkg-query -W` lista TODA entrada do status do dpkg — inclusive as de
+    // status `config-files` (pacote removido, resto de configuração). Medido
+    // neste host Ubuntu 24.04: 36 entradas nesse estado. Sem a coluna de
+    // status, um pacote removido aparecia como presente e o preparo dizia
+    // "completo" para um sistema onde o app não abre (libfuse/libwebkit).
+    let saida =
+        "libgtk-3-0\tinstalled\nlibwebkit2gtk-4.1-0\tconfig-files\nxf86-video-foo\tnot-installed\n";
+    assert_eq!(presentes_da_listagem(saida), vec!["libgtk-3-0".to_string()]);
+    let p = preparo_do_sistema(Alvo::Deb, "ID=ubuntu\n", saida);
+    match p {
+        Preparo::Bloqueado { faltando, .. } => {
+            assert_eq!(faltando, vec!["libwebkit2gtk-4.1-0"]);
+        }
+        outro => panic!("removido com configuração não pode liberar o preparo: {outro:?}"),
+    }
+}
+
+#[test]
 fn listagem_vira_presentes_sem_linhas_vazias_nem_repeticao() {
     // Saída de `dpkg-query -W -f='${Package}\n'` / `rpm -qa --qf '%{NAME}\n'`:
     // um nome por linha, sem versão.
