@@ -14,18 +14,22 @@ use super::config::{channel_gates, resolve_api_key};
 // #1905/#1910: a regra "dono pareado em chat privado" e o escopo por turno
 // que a carrega ate o `garra_status` moram em `crate::prova_do_dono`.
 
-pub fn build_telegram_voice_handler(state: &SharedState) -> Option<OnVoiceFn> {
+/// `nome` e a entrada em `channels` do bot que recebe a voz: o "sim" falado so
+/// aprova o que ESTE bot perguntou (#1912).
+pub fn build_telegram_voice_handler(state: &SharedState, nome: &str) -> Option<OnVoiceFn> {
     // Check if voice clients are available
     let stt_client = state.stt_client.clone()?;
     let voice_client = state.voice_client.clone()?;
 
     let state_for_handler = Arc::clone(state);
+    let nome_do_canal: Arc<str> = Arc::from(nome);
 
     Some(Arc::new(
         move |bot: teloxide::Bot, msg: teloxide::types::Message| {
             let stt = Arc::clone(&stt_client);
             let tts = Arc::clone(&voice_client);
             let state = Arc::clone(&state_for_handler);
+            let nome_do_canal = Arc::clone(&nome_do_canal);
 
             Box::pin(async move {
                 // Extract required data from message
@@ -137,6 +141,7 @@ pub fn build_telegram_voice_handler(state: &SharedState) -> Option<OnVoiceFn> {
                                         )
                                         .await,
                                     "telegram",
+                                    &nome_do_canal,
                                     &session_id,
                                     &user_id,
                                 ),
@@ -251,6 +256,7 @@ pub fn build_telegram_channels(
         let (allowlist, pairing) = channel_gates(state);
 
         let state_for_cb = Arc::clone(state);
+        let nome_do_canal: Arc<str> = Arc::from(name.as_str());
         let allowlist_for_cb = Arc::clone(&allowlist);
         let pairing_for_cb = Arc::clone(&pairing);
 
@@ -261,6 +267,7 @@ pub fn build_telegram_channels(
                   text: String,
                   delta_tx: Option<tokio::sync::mpsc::Sender<String>>| {
                 let state = Arc::clone(&state_for_cb);
+                let nome_do_canal = Arc::clone(&nome_do_canal);
                 let allowlist = Arc::clone(&allowlist_for_cb);
                 let pairing = Arc::clone(&pairing_for_cb);
                 Box::pin(async move {
@@ -363,6 +370,7 @@ pub fn build_telegram_channels(
                                                 )
                                                 .await,
                                             "telegram",
+                                            &nome_do_canal,
                                             &session_id,
                                             &user_id,
                                         ),
@@ -390,6 +398,7 @@ pub fn build_telegram_channels(
                                                 )
                                                 .await,
                                             "telegram",
+                                            &nome_do_canal,
                                             &session_id,
                                             &user_id,
                                         ),
@@ -419,7 +428,7 @@ pub fn build_telegram_channels(
         let channel = TelegramChannel::new(bot_token, on_message);
 
         // Add voice handler if voice mode is enabled
-        let voice_handler = build_telegram_voice_handler(state);
+        let voice_handler = build_telegram_voice_handler(state, name);
         let channel = if let Some(handler) = voice_handler {
             info!("telegram: voice handler enabled for channel {}", name);
             channel.with_voice_handler(handler)

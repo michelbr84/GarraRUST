@@ -15,7 +15,7 @@
 //! # O que passa a valer
 //!
 //! Quando o turno pausa, o runtime grava aqui um registro por `(canal,
-//! sessao)`: quem pode aprovar (`sender`), a impressao digital HMAC do pedido
+//! instancia, sessao)`: quem pode aprovar (`sender`), a impressao digital HMAC do pedido
 //! e ate quando vale. No turno seguinte, o registro e **retirado** sob um
 //! unico lock e so vira aprovacao quando tudo bate:
 //!
@@ -86,9 +86,13 @@ pub fn is_approval_word(user_text: &str) -> bool {
 /// O `Debug` nao mostra o remetente: ele e um telefone no WhatsApp e no
 /// Signal, um user id nas outras plataformas (PII, regra absoluta 6), e o
 /// `ExecContext` que carrega o escopo tambem e `Debug`.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct ApprovalScope {
     channel: String,
+    /// Qual conexao do canal recebeu a mensagem (#1912): dois bots do mesmo
+    /// tipo na config dividem a sessao, mas nao a conversa que o humano le.
+    /// Vazio = o chamador nao tem instancias.
+    instance: String,
     session_id: String,
     sender: String,
 }
@@ -107,6 +111,7 @@ impl std::fmt::Debug for ApprovalScope {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ApprovalScope")
             .field("channel", &self.channel)
+            .field("instance", &self.instance)
             // Em WhatsApp, Signal e LINE o id de sessao carrega o remetente
             // (`whatsapp-<telefone>`); passa pela mesma mascara do log.
             .field(
@@ -132,13 +137,32 @@ impl ApprovalScope {
         }
         Some(Self {
             channel: channel.to_string(),
+            instance: String::new(),
             session_id: session_id.to_string(),
             sender: sender.to_string(),
         })
     }
 
+    /// O mesmo escopo, preso a uma instancia do canal (#1912): o nome da
+    /// entrada em `channels` na config, unico por processo. Instancia vazia
+    /// devolve `None` — ela se confundiria com o escopo sem instancia, e o
+    /// lado certo para errar e a pausa terminal.
+    pub fn in_instance(mut self, instance: &str) -> Option<Self> {
+        let instance = instance.trim();
+        if instance.is_empty() {
+            return None;
+        }
+        self.instance = instance.to_string();
+        Some(self)
+    }
+
     pub fn channel(&self) -> &str {
         &self.channel
+    }
+
+    /// A instancia do canal; vazio quando o chamador nao tem instancias.
+    pub fn instance(&self) -> &str {
+        &self.instance
     }
 
     pub fn session_id(&self) -> &str {
@@ -149,10 +173,17 @@ impl ApprovalScope {
         &self.sender
     }
 
-    fn key(&self) -> (String, String) {
-        (self.channel.clone(), self.session_id.clone())
+    fn key(&self) -> Chave {
+        (
+            self.channel.clone(),
+            self.instance.clone(),
+            self.session_id.clone(),
+        )
     }
 }
+
+/// `(canal, instancia, sessao)`: a conversa em que o pedido foi mostrado.
+type Chave = (String, String, String);
 
 /// Um pedido pausado esperando aprovacao. `Debug` manual pelo mesmo motivo
 /// do [`ApprovalScope`]: o remetente nao aparece.
@@ -178,12 +209,13 @@ impl std::fmt::Debug for PendingApproval {
     }
 }
 
-/// Os pedidos pausados do processo, no maximo um por `(canal, sessao)`.
+/// Os pedidos pausados do processo, no maximo um por `(canal, instancia,
+/// sessao)`.
 ///
-/// `Debug` manual: a chave do mapa e `(canal, sessao)`, e a sessao pode
+/// `Debug` manual: a chave do mapa carrega a sessao, e a sessao pode
 /// carregar o telefone do remetente. O dump mostra so quantos pedidos ha.
 pub struct PendingApprovals {
-    inner: Mutex<HashMap<(String, String), PendingApproval>>,
+    inner: Mutex<HashMap<Chave, PendingApproval>>,
     ttl: Duration,
     capacity: usize,
 }
@@ -226,7 +258,7 @@ impl PendingApprovals {
     /// O lock sem panico. Se uma thread morreu segurando o lock, o mapa pode
     /// estar pela metade: descarta todos os pedidos (cada humano e
     /// perguntado de novo) em vez de confiar no que sobrou.
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(String, String), PendingApproval>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Chave, PendingApproval>> {
         match self.inner.lock() {
             Ok(guard) => guard,
             Err(poisoned) => {
@@ -239,7 +271,7 @@ impl PendingApprovals {
     }
 
     /// Grava o pedido que acabou de pausar o turno. Um pedido novo na mesma
-    /// `(canal, sessao)` substitui o anterior: o "sim" responde ao ultimo,
+    /// `(canal, instancia, sessao)` substitui o anterior: o "sim" responde ao ultimo,
     /// que e o que o humano acabou de ler (#1339).
     pub fn register(
         &self,
@@ -292,7 +324,7 @@ impl PendingApprovals {
     }
 
     /// Resolve a mensagem de agora contra o pedido pendente desta
-    /// `(canal, sessao)`. O registro sai do mapa em TODO desfecho — por isso
+    /// `(canal, instancia, sessao)`. O registro sai do mapa em TODO desfecho — por isso
     /// um "sim" repetido nao aprova duas vezes, e uma mensagem humana
     /// qualquer encerra o pedido.
     pub fn resolve(&self, scope: &ApprovalScope, user_text: &str, now: Instant) -> ToolApproval {
@@ -399,6 +431,44 @@ mod tests {
         assert!(ApprovalScope::new("web", " ", "u").is_none());
         assert!(ApprovalScope::new("web", "s", "").is_none());
         assert!(ApprovalScope::new("web", "s", "u").is_some());
+    }
+
+    #[test]
+    fn instancia_vazia_nao_vira_escopo() {
+        assert!(escopo("telegram", "s", "u").in_instance(" ").is_none());
+        let e = escopo("telegram", "s", "u")
+            .in_instance("bot-a")
+            .expect("instancia");
+        assert_eq!(e.instance(), "bot-a");
+        assert_ne!(e, escopo("telegram", "s", "u"));
+    }
+
+    /// #1912: o "sim" dito a outro bot do mesmo canal, na mesma sessao e
+    /// pelo mesmo humano, nao aprova — e tambem nao mexe no pedido, que esta
+    /// em outra conversa. Quem le o pedido ainda pode aprova-lo.
+    #[test]
+    fn sim_a_outra_instancia_nao_aprova_nem_consome() {
+        let store = PendingApprovals::new();
+        let em = |i: &str| {
+            escopo("telegram", "s1", "dono")
+                .in_instance(i)
+                .expect("instancia")
+        };
+        let t0 = Instant::now();
+        store.register(&em("bot-a"), "bash", fp("rm x"), t0);
+
+        assert!(!store.has_pending_for(&em("bot-b")));
+        assert_eq!(store.resolve(&em("bot-b"), "sim", t0), ToolApproval::None);
+        assert_eq!(
+            store.resolve(&escopo("telegram", "s1", "dono"), "sim", t0),
+            ToolApproval::None,
+            "escopo sem instancia tambem nao alcanca"
+        );
+        assert!(
+            store
+                .resolve(&em("bot-a"), "sim", t0)
+                .covers("bash", "rm x")
+        );
     }
 
     #[test]

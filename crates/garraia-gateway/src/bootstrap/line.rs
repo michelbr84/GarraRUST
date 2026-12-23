@@ -181,6 +181,7 @@ pub fn build_line_channels(config: &AppConfig, state: &SharedState) -> Vec<Arc<L
                             .exec_context_for_msg(&session_id, Some(&user_id), Some(&text))
                             .await,
                         "line",
+                        &nome_do_canal,
                         &session_id,
                         &user_id,
                     );

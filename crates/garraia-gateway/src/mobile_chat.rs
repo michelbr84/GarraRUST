@@ -162,6 +162,7 @@ pub async fn chat(
                     .exec_context_for_msg(&session_id, Some(&user_id), Some(&req.message))
                     .await,
                 crate::approval_scope::CANAL_MOBILE,
+                crate::approval_scope::INSTANCIA_UNICA,
                 &session_id,
                 &user_id,
             ),

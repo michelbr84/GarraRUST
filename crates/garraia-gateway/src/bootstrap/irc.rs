@@ -291,6 +291,7 @@ fn callback_irc(state: &SharedState, conexao: &str) -> garraia_channels::IrcOnMe
                         .exec_context_for_msg(&session_id, Some(&nick), Some(&text))
                         .await,
                     "irc",
+                    &conexao,
                     &session_id,
                     &nick,
                 );

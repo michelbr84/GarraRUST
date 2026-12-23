@@ -591,6 +591,7 @@ async fn process_text_message(
             .exec_context_for_msg(session_id, None, Some(&user_text))
             .await,
         crate::approval_scope::CANAL_WEB,
+        crate::approval_scope::INSTANCIA_UNICA,
         session_id,
         conexao,
     );

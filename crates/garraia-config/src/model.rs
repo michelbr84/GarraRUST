@@ -1310,7 +1310,8 @@ pub struct AgentConfig {
     ///
     /// `session` mantém o primeiro pedido de cada ação; o "sim" do humano
     /// passa a cobrir o MESMO pedido (igualdade da impressão digital) no
-    /// resto da sessão, só no `(canal, sessão, remetente)` que aprovou.
+    /// resto da sessão, só no `(canal, instância, sessão, remetente)` que
+    /// aprovou.
     ///
     /// `never-confirm` pula o **pedido** de confirmação onde existe canal de
     /// confirmação — é o que a flag `--yolo`/`--dangerously-skip-permissions`

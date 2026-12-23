@@ -715,6 +715,7 @@ async fn handle_streaming(
                         .exec_context_for(&session_id, user_id.as_deref())
                         .await,
                     crate::approval_scope::CANAL_OPENAI,
+                    crate::approval_scope::INSTANCIA_UNICA,
                     &session_id,
                     aprovador.as_deref().unwrap_or(""),
                 ),
@@ -990,6 +991,7 @@ async fn handle_non_streaming(
                     .exec_context_for(&session_id, user_id.as_deref())
                     .await,
                 crate::approval_scope::CANAL_OPENAI,
+                crate::approval_scope::INSTANCIA_UNICA,
                 &session_id,
                 aprovador.as_deref().unwrap_or(""),
             ),
