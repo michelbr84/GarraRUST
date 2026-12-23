@@ -310,9 +310,14 @@ fn nome_no_gerenciador(alvo: Alvo, nome: &'static str, gerenciador: Gerenciador)
 /// A dependência está instalada, com o nome próprio ou com um que a substitui?
 ///
 /// O runtime do AppImage carrega `libfuse.so.2`: no Ubuntu 22.04+ ela vem de
-/// `libfuse2` (`libfuse2t64` no 24.04), sem o pacote `fuse`.
+/// `libfuse2` (`libfuse2t64` no 24.04) e no Fedora de `fuse-libs`, sem o pacote
+/// `fuse`.
 fn satisfeita(nome: &str, presentes: &[&str]) -> bool {
-    presente(nome, presentes) || (nome == "fuse" && presente("libfuse2", presentes))
+    presente(nome, presentes)
+        || (nome == "fuse"
+            && ["libfuse2", "fuse-libs"]
+                .iter()
+                .any(|lib| presente(lib, presentes)))
 }
 
 /// Monta o preparo: o que falta, o comando do gerenciador e a alternativa.

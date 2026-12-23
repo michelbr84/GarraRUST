@@ -1584,6 +1584,7 @@
   //      terminal, porque instalar pacote do sistema pede administrador.
 
   let ultimaVistaDeps = null;
+  let depsNaoSeAplica = false;
   let ultimoErroDeps = null;
 
   function motivoDeps(codigo) {
@@ -1613,7 +1614,7 @@
     mostrar($('deps-motivo'), false);
     $('deps-faltando').replaceChildren();
     $('deps-opcionais').replaceChildren();
-    $('deps-estado').classList.remove('estado-insuficiente');
+    $('card-deps-estado').classList.remove('estado-insuficiente');
   }
 
   function listaDeps(el, itens) {
@@ -1643,7 +1644,7 @@
       nao_medido: t('deps_estado_nao_medido'),
     }[estado];
     texto($('deps-estado'), rotulo || String(estado));
-    $('deps-estado').classList.toggle('estado-insuficiente', estado === 'bloqueado');
+    $('card-deps-estado').classList.toggle('estado-insuficiente', estado === 'bloqueado');
 
     const temMotivo = naoMedido && Boolean(motivo);
     if (temMotivo) texto($('deps-motivo'), motivoDeps(motivo));
@@ -1680,9 +1681,9 @@
     mostrar($('deps'), true);
   }
 
-  function pintarDepsNaoSeAplica(alvo) {
+  function pintarDepsNaoSeAplica() {
     texto($('deps-estado'), t('deps_estado_nao_se_aplica'));
-    texto($('deps-resumo'), t('deps_nao_se_aplica', { alvo: alvo || '' }));
+    texto($('deps-resumo'), t('deps_nao_se_aplica'));
     mostrar($('deps'), true);
   }
 
@@ -1690,6 +1691,7 @@
     const botao = $('btn-deps');
     limparDeps();
     ultimaVistaDeps = null;
+    depsNaoSeAplica = false;
     botao.disabled = true;
     mostrar($('deps-status'), true);
     try {
@@ -1704,7 +1706,8 @@
         formato = ultimoPlano.formato_pacote;
       }
       if (!formato) {
-        pintarDepsNaoSeAplica('');
+        depsNaoSeAplica = true;
+        pintarDepsNaoSeAplica();
         return;
       }
       const vista = await invoke('setup_pacotes_preparo', { alvo: formato });
@@ -2694,6 +2697,7 @@
     }
     if (ultimoRelatorio) pintarRelatorio(ultimoRelatorio);
     if (ultimaVistaDeps) pintarDeps(ultimaVistaDeps);
+    if (depsNaoSeAplica) pintarDepsNaoSeAplica();
     if (ultimoErroDeps) {
       texto($('deps-erro'), t('erro_deps', { msg: ultimoErroDeps }));
       mostrar($('deps-erro'), true);

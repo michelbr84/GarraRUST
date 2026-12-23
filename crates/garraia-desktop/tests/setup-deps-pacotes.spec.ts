@@ -114,6 +114,8 @@ test('bloqueado mostra os pacotes e o comando do core, sem executar nada', async
   await expect(page.getByTestId('deps')).toBeVisible();
   await expect(page.getByTestId('deps-estado')).toHaveText('Faltam pacotes do sistema');
   await expect(page.getByTestId('card-deps-faltando')).toBeVisible();
+  // A cor de alerta vem de `.estado-insuficiente .valor`: a classe e do card.
+  await expect(page.getByTestId('card-deps-estado')).toHaveClass(/estado-insuficiente/);
   await expect(page.getByTestId('deps-faltando').locator('li')).toHaveCount(2);
   await expect(page.getByTestId('deps-faltando')).toContainText('libwebkit2gtk-4.1-0');
   await expect(page.getByTestId('card-deps-comando')).toBeVisible();
@@ -239,4 +241,20 @@ test('trocar de idioma repinta o preparo ja exibido', async ({ page }) => {
   await page.locator('#setup-idioma').selectOption('en');
   await expect(page.getByTestId('deps-estado')).toHaveText('System packages are missing');
   await expect(page.getByTestId('deps-faltando')).toContainText('libwebkit2gtk-4.1-0');
+});
+
+test('trocar de idioma repinta tambem o nao se aplica', async ({ page }) => {
+  await instalarTauriFalso(page, { plano: [plano(undefined)] });
+  await page.goto(PAGE_URL);
+  await page.getByTestId('btn-deps').click();
+  await expect(page.getByTestId('deps-estado')).toHaveText(
+    'Este pacote não usa o preparo de dependências',
+  );
+  const antes = await page.getByTestId('deps-resumo').innerText();
+
+  await page.locator('#setup-idioma').selectOption('en');
+  await expect(page.getByTestId('deps-estado')).not.toHaveText(
+    'Este pacote não usa o preparo de dependências',
+  );
+  await expect(page.getByTestId('deps-resumo')).not.toHaveText(antes);
 });

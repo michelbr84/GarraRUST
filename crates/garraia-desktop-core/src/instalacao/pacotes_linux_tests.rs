@@ -605,6 +605,17 @@ fn appimage_aceita_a_libfuse2_como_fuse_presente() {
             "{lib}"
         );
     }
+    // No Fedora a mesma biblioteca vem de `fuse-libs`.
+    assert_eq!(
+        preparo_do_sistema(
+            Alvo::AppImage,
+            "ID=fedora\n",
+            "fuse-libs\nwebkit2gtk4.1\nxdg-utils\n"
+        ),
+        Preparo::Completo {
+            opcionais_faltando: Vec::new()
+        }
+    );
     // `fuse3` sozinho nao traz a `libfuse.so.2`.
     assert!(matches!(
         preparo_do_sistema(
