@@ -20,6 +20,13 @@
 
   const PT_BR = {
     marca: 'Garra · Setup',
+    retomada_titulo: 'Retomar instalação interrompida',
+    retomada_retomar_de: 'Retomar a partir de: {etapa}',
+    retomada_estado_validado: 'validada',
+    retomada_estado_aguardando_acao: 'aguardando ação',
+    retomada_estado_em_andamento: 'em andamento',
+    retomada_estado_falhou: 'falhou',
+    retomada_estado_cancelado: 'cancelada',
     idioma_rotulo: 'Idioma',
     erro_sem_ponte: 'interface sem a ponte do aplicativo',
     etapa_idioma: 'Idioma',
@@ -454,6 +461,13 @@
 
   const EN = {
     marca: 'Garra · Setup',
+    retomada_titulo: 'Resume interrupted installation',
+    retomada_retomar_de: 'Resume from: {etapa}',
+    retomada_estado_validado: 'validated',
+    retomada_estado_aguardando_acao: 'waiting for action',
+    retomada_estado_em_andamento: 'in progress',
+    retomada_estado_falhou: 'failed',
+    retomada_estado_cancelado: 'cancelled',
     idioma_rotulo: 'Language',
     erro_sem_ponte: 'interface without the app bridge',
     etapa_idioma: 'Language',
@@ -887,6 +901,13 @@
 
   const ES = {
     marca: 'Garra · Setup',
+    retomada_titulo: 'Retomar instalación interrumpida',
+    retomada_retomar_de: 'Retomar desde: {etapa}',
+    retomada_estado_validado: 'validada',
+    retomada_estado_aguardando_acao: 'esperando acción',
+    retomada_estado_em_andamento: 'en curso',
+    retomada_estado_falhou: 'falló',
+    retomada_estado_cancelado: 'cancelada',
     idioma_rotulo: 'Idioma',
     erro_sem_ponte: 'interfaz sin el puente de la aplicación',
     etapa_idioma: 'Idioma',
@@ -1321,6 +1342,13 @@
 
   const FR = {
     marca: 'Garra · Setup',
+    retomada_titulo: 'Reprendre l’installation interrompue',
+    retomada_retomar_de: 'Reprendre à partir de : {etapa}',
+    retomada_estado_validado: 'validée',
+    retomada_estado_aguardando_acao: 'en attente d’action',
+    retomada_estado_em_andamento: 'en cours',
+    retomada_estado_falhou: 'a échoué',
+    retomada_estado_cancelado: 'annulée',
     idioma_rotulo: 'Langue',
     erro_sem_ponte: 'interface sans la passerelle de l’application',
     etapa_idioma: 'Langue',

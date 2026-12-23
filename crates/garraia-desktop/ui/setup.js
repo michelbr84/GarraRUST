@@ -1394,6 +1394,95 @@
     }
   }
 
+  // ---- Retomada da instalação interrompida (#2084, S01) -------------------
+  // O core persiste `setup-checkpoint.json`; sem lê-lo ao abrir, fechar o
+  // Setup no meio da jornada perde o que já foi validado e a pessoa recomeça
+  // do zero. A tela só lê: quem grava é a casca, jamais a webview.
+
+  let ultimoCheckpoint = null;
+
+  function rotuloEstadoEtapa(estado) {
+    switch (estado) {
+      case 'validado':
+        return t('retomada_estado_validado');
+      case 'aguardando_acao':
+        return t('retomada_estado_aguardando_acao');
+      case 'em_andamento':
+        return t('retomada_estado_em_andamento');
+      case 'falhou':
+        return t('retomada_estado_falhou');
+      case 'cancelado':
+        return t('retomada_estado_cancelado');
+      default:
+        return estado ? String(estado) : '';
+    }
+  }
+
+  const ETAPAS_DA_RETOMADA = [
+    'idioma',
+    'destino',
+    'preparacao',
+    'inteligencia',
+    'identidade',
+    'canal',
+    'teste_conversa',
+  ];
+
+  function pintarRetomada(checkpoint) {
+    const painel = $('retomada');
+    if (!painel) return;
+    const etapas = checkpoint && checkpoint.etapas ? checkpoint.etapas : null;
+    // Instalação concluída não tem o que retomar; checkpoint ilegível também
+    // não pode virar um painel com estado inventado.
+    if (!etapas || checkpoint.concluido === true) {
+      mostrar(painel, false);
+      return;
+    }
+    const lista = $('retomada-etapas');
+    lista.replaceChildren();
+    let proximo = null;
+    for (const etapa of ETAPAS_DA_RETOMADA) {
+      const estado = etapas[etapa];
+      if (estado && estado !== 'nao_iniciado' && estado !== 'nao_selecionado') {
+        const li = document.createElement('li');
+        li.setAttribute('data-testid', 'retomada-etapa-' + etapa);
+        li.setAttribute('data-etapa', etapa);
+        li.textContent = rotuloEtapa(etapa) + ' — ' + rotuloEstadoEtapa(estado);
+        lista.appendChild(li);
+      }
+      if (proximo === null && estado && estado !== 'validado' && estado !== 'nao_selecionado') {
+        proximo = etapa;
+      }
+    }
+    if (lista.children.length === 0) {
+      mostrar(painel, false);
+      return;
+    }
+    // Sem etapa pendente listada, o próximo passo é a que ainda não começou.
+    if (proximo === null) {
+      proximo = ETAPAS_DA_RETOMADA.find((e) => etapas[e] !== 'validado') || null;
+    }
+    if (proximo) {
+      texto($('retomada-proximo'), t('retomada_retomar_de', { etapa: rotuloEtapa(proximo) }));
+      mostrar($('retomada-proximo'), true);
+    } else {
+      texto($('retomada-proximo'), '');
+      mostrar($('retomada-proximo'), false);
+    }
+    mostrar(painel, true);
+  }
+
+  async function lerCheckpoint() {
+    try {
+      const invoke = ponte();
+      ultimoCheckpoint = await invoke('setup_checkpoint_ler');
+    } catch (_) {
+      // Checkpoint ilegível ou casca ausente não pode travar a tela.
+      ultimoCheckpoint = null;
+    }
+    pintarRetomada(ultimoCheckpoint);
+  }
+
   function textoDivergencia(d) {
     const tipo = d && d.tipo;
     if (tipo === 'versao_diferente') {
@@ -2696,6 +2785,7 @@
       renderizarCatalogo(ultimoCatalogo, $('provedor-servico').value, $('provedor-metodo').value);
     }
     if (ultimoRelatorio) pintarRelatorio(ultimoRelatorio);
+    pintarRetomada(ultimoCheckpoint);
     if (ultimaVistaDeps) pintarDeps(ultimaVistaDeps);
     if (depsNaoSeAplica) pintarDepsNaoSeAplica();
     if (ultimoErroDeps) {
@@ -2759,6 +2849,7 @@
     $('btn-teste-validar').addEventListener('click', validarConversa);
     habilitarTeste();
     lerIdiomaDoCore();
+    lerCheckpoint();
     lerNuvem();
     // Migração do legado primeiro: é ela que enche o cofre que o estado lê.
     migrarLegado().finally(lerCredenciais);
