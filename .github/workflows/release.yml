@@ -721,6 +721,14 @@ jobs:
           echo "DMG size: $(stat -f%z "${dmgs[0]}") bytes"
           ls -l "${RUNNER_TEMP}/bundles/"
 
+      # #2095/S12: monta o DMG e confere conteudo/versao/arquitetura. Um
+      # release com .app sem sidecar ou com versao divergente falha AQUI, antes
+      # de publicar — nao depois, no updater.
+      - name: Smoke DMG (monta e confere conteudo, Apple Silicon)
+        env:
+          EXPECTED_ARCH: aarch64
+        run: bash scripts/ci/smoke-dmg-macos.sh
+
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -765,6 +773,12 @@ jobs:
           fi
           echo "DMG Intel size: $(stat -f%z "$dmg") bytes"
           ls -l "${RUNNER_TEMP}/bundles/"
+
+      - name: Smoke DMG (monta e confere conteudo, Intel)
+        env:
+          DMG: ${{ runner.temp }}/bundles/garraia-desktop-macos-x86_64.dmg
+          EXPECTED_ARCH: x86_64
+        run: bash scripts/ci/smoke-dmg-macos.sh
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

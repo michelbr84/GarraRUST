@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# smoke-dmg-macos.sh — monta o .dmg do Garra Desktop e confere o CONTEUDO.
+#
+# Antes desta sonda o CI só provava tamanho > 0 (#2095/S12): um DMG com `.app`
+# de outro productName, sem o sidecar `garraia`, sem o runtime Node ou com
+# versão errada no Info.plist passava verde. Aqui o disco é montado
+# somente-leitura, o `.app` é localizado, e os campos que sustentam o aceite da
+# matriz são conferidos: nome do bundle, executável principal, sidecar,
+# resources (Node privado + bridge do WhatsApp), versão do Info.plist,
+# arquitetura dos binários e presença de assinatura de código.
+#
+# Uso:
+#   ./scripts/ci/smoke-dmg-macos.sh [caminho.dmg]
+#   DMG=... EXPECTED_ARCH=x86_64 ./scripts/ci/smoke-dmg-macos.sh
+#
+# Entradas (env, com default):
+#   DMG            caminho do .dmg (ou 1o argumento)
+#   EXPECTED_APP   default: garraia-desktop (productName do tauri.conf.json)
+#   EXPECTED_ARCH  opcional: aarch64|x86_64; sem valor, apenas imprime
+#   EXPECTED_VERSION opcional: default lido do Cargo.toml do workspace
+#
+# Contrato de saida: 0 = DMG valido; 1 = conteudo reprovado; 2 = ambiente
+# incompleto (sem hdiutil — este script so roda em macOS).
+#
+# Nao abre a GUI: lancar janela/primeira abertura em Mac fisico esta declarado
+# como NAO executado (decisao do dono de 22/12/2026, sem teste de execucao em
+# Mac). O que o CI pode provar, ele prova aqui.
+
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+dmg="${DMG:-${1:-}}"
+expected_app="${EXPECTED_APP:-garraia-desktop}"
+expected_arch="${EXPECTED_ARCH:-}"
+
+fail() {
+  echo "SMOKE DMG FALHOU: $*" >&2
+  exit 1
+}
+
+if ! command -v hdiutil >/dev/null 2>&1; then
+  echo "SMOKE DMG INCOMPLETO: hdiutil ausente (este smoke roda em macOS)" >&2
+  exit 2
+fi
+
+if [ -z "$dmg" ] && [ -d "${RUNNER_TEMP:-}/bundles" ]; then
+  shopt -s nullglob
+  candidatos=("${RUNNER_TEMP}"/bundles/*.dmg)
+  shopt -u nullglob
+  if [ ${#candidatos[@]} -eq 1 ]; then
+    dmg="${candidatos[0]}"
+  elif [ ${#candidatos[@]} -gt 1 ]; then
+    # Mais de um DMG sem escolha explicita e ambiguo: reprova em vez de
+    # adivinhar qual arquitetura foi construida.
+    fail "varios DMGs em ${RUNNER_TEMP}/bundles e nenhum DMG= informado: ${candidatos[*]}"
+  fi
+fi
+
+[ -n "$dmg" ] || fail "nenhum .dmg informado (env DMG ou 1o argumento)"
+[ -s "$dmg" ] || fail "DMG ausente ou vazio: $dmg"
+
+expected_version="${EXPECTED_VERSION:-}"
+if [ -z "$expected_version" ]; then
+  expected_version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)"
+fi
+[ -n "$expected_version" ] || fail "versao esperada desconhecida (Cargo.toml do workspace)"
+
+mount_point="$(mktemp -d "${RUNNER_TEMP:-/tmp}/dmg-mount.XXXXXX")"
+montado=0
+limpar() {
+  if [ "$montado" = "1" ]; then
+    hdiutil detach "$mount_point" -force >/dev/null 2>&1 || true
+  fi
+  rmdir "$mount_point" 2>/dev/null || true
+}
+trap limpar EXIT
+
+echo "==> Montando $dmg somente-leitura"
+hdiutil attach "$dmg" -readonly -nobrowse -noautoopen -mountpoint "$mount_point" >/dev/null \
+  || fail "hdiutil attach falhou (DMG corrompido?)"
+montado=1
+
+shopt -s nullglob
+apps=("$mount_point"/*.app)
+shopt -u nullglob
+[ ${#apps[@]} -eq 1 ] || fail "esperado exatamente 1 .app no DMG, encontrados ${#apps[@]}"
+app="${apps[0]}"
+app_nome="$(basename "$app" .app)"
+[ "$app_nome" = "$expected_app" ] || fail "productName divergente: '$app_nome' != '$expected_app'"
+
+exe="$app/Contents/MacOS/$expected_app"
+[ -x "$exe" ] || fail "executavel principal ausente: $exe"
+
+sidecar="$app/Contents/MacOS/garraia"
+[ -x "$sidecar" ] || fail "sidecar 'garraia' ausente em Contents/MacOS (externalBin)"
+
+node="$app/Contents/Resources/node/bin/node"
+[ -x "$node" ] || fail "runtime Node privado ausente: Contents/Resources/node/bin/node"
+
+bridge="$app/Contents/Resources/bridge-whatsapp/package.json"
+[ -f "$bridge" ] || fail "bridge do WhatsApp ausente: Contents/Resources/bridge-whatsapp/package.json"
+
+config="$app/Contents/Resources/resources/config.default.yml"
+[ -f "$config" ] || fail "config default ausente: Contents/Resources/resources/config.default.yml"
+
+plist="$app/Contents/Info.plist"
+[ -f "$plist" ] || fail "Info.plist ausente no bundle"
+versao="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" \
+  || fail "CFBundleShortVersionString ilegivel"
+[ "$versao" = "$expected_version" ] || fail "versao do bundle '$versao' != workspace '$expected_version'"
+bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" \
+  || fail "CFBundleIdentifier ilegivel"
+[ -n "$bundle_id" ] || fail "CFBundleIdentifier vazio"
+
+for bin in "$exe" "$sidecar" "$node"; do
+  archs="$(lipo -archs "$bin" 2>/dev/null || file "$bin")"
+  echo "    $(basename "$bin"): $archs"
+  if [ -n "$expected_arch" ]; then
+    case "$expected_arch" in
+      aarch64|arm64) echo "$archs" | grep -Eq 'arm64' || fail "$bin sem arm64 ($archs)" ;;
+      x86_64|amd64)  echo "$archs" | grep -Eq 'x86_64' || fail "$bin sem x86_64 ($archs)" ;;
+      *) fail "EXPECTED_ARCH desconhecida: $expected_arch" ;;
+    esac
+  fi
+done
+
+# Assinatura: presenca e integridade. Developer ID/hardened runtime/notarizacao
+# sao criterio de DISTRIBUICAO (release com environment `release`), nao deste
+# smoke de PR — o job de PR usa chave de updater efemera e build local.
+if codesign --verify --strict "$app" >/dev/null 2>&1; then
+  assinatura="ok"
+else
+  assinatura="sem-assinatura-valida"
+fi
+echo "    codesign --verify: $assinatura"
+codesign -dv --verbose=2 "$app" 2>&1 | sed -n 's/^\(Authority\|TeamIdentifier\|Signature\).*/    \1/p' || true
+
+echo "SMOKE DMG OK"
+echo "   dmg=$dmg"
+echo "   app=$app_nome bundle_id=$bundle_id versao=$versao"
+echo "   assinatura=$assinatura arch_esperada=${expected_arch:-<nao exigida>}"
