@@ -805,14 +805,21 @@ jobs:
           # foi o que reprovou o run 51037156900 (bridge-whatsapp presente 3 s
           # depois do /S, com um processo `Un...` orfao no cleanup do runner).
           # Aqui a espera cobre o diretorio inteiro, com teto de 180 s.
+          # A chave `...\Uninstall\garraia-desktop` e apagada DEPOIS dos
+          # arquivos: no run 51230783870 o diretorio ja tinha sumido 2 s apos o
+          # /S e a entrada ainda estava la (reprovado como "orfa"). O MESMO
+          # laco espera a entrada sumir, com teto proprio, e imprime quanto
+          # levou — se ela nunca sumir, a mensagem diz que foi o produto.
           $limiteUninstall = (Get-Date).AddSeconds(180)
-          while ((Get-Date) -lt $limiteUninstall -and ((Test-Path "$dirExe\garraia.exe") -or (Test-Path "$dirExe\uninstall.exe") -or (Test-Path "$dirExe\node") -or (Test-Path "$dirExe\bridge-whatsapp"))) { Start-Sleep -Seconds 2 }
+          $esperaInicio = Get-Date
+          while ((Get-Date) -lt $limiteUninstall -and ((Test-Path "$dirExe\garraia.exe") -or (Test-Path "$dirExe\uninstall.exe") -or (Test-Path "$dirExe\node") -or (Test-Path "$dirExe\bridge-whatsapp") -or (@(EntradasDesinstalacao 'HKCU:').Count -gt 0) -or (@(EntradasDesinstalacao 'HKLM:').Count -gt 0))) { Start-Sleep -Seconds 2 }
+          $restantes = @(EntradasDesinstalacao 'HKCU:') + @(EntradasDesinstalacao 'HKLM:')
+          Write-Host "espera pos-uninstall: $([int]((Get-Date) - $esperaInicio).TotalSeconds) s, entradas restantes: $($restantes.Count)"
           if (Test-Path "$dirExe\garraia.exe") { throw "garraia.exe ainda presente apos desinstalar (NSIS)" }
           if (Test-Path "$dirExe\node\node.exe") { throw "node\node.exe ainda presente apos desinstalar (NSIS)" }
           if (Test-Path "$dirExe\bridge-whatsapp") { throw "bridge-whatsapp ainda presente apos desinstalar (NSIS)" }
           if (-not (Test-Path (Join-Path $userData "smoke-marker.txt"))) { throw "dado do usuario (~/.garraia/whatsapp) foi removido pela desinstalacao NSIS" }
-          $restantes = @(EntradasDesinstalacao 'HKCU:') + @(EntradasDesinstalacao 'HKLM:')
-          if ($restantes.Count -gt 0) { throw "o NSIS deixou entrada de desinstalacao orfa: $($restantes[0].DisplayName)" }
+          if ($restantes.Count -gt 0) { throw "o NSIS deixou entrada de desinstalacao orfa apos 180 s de espera: $($restantes[0].DisplayName)" }
           Write-Host "UNINSTALL OK: node/ e bridge-whatsapp/ removidos, ~/.garraia/whatsapp preservado"
 
           # ---- Fase de UPGRADE (#2093, criterio "atualizar de uma versao
