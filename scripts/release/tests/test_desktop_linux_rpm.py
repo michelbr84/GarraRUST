@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -150,6 +151,62 @@ class SmokeLinuxExecutaRpm(unittest.TestCase):
         corpo = "\n".join(instalacoes)
         self.assertRegex(corpo, r"(?m)\brpm\b", "falta o pacote rpm (rpm2cpio)")
         self.assertRegex(corpo, r"(?m)\bcpio\b", "falta o cpio")
+
+
+class SmokeInstalaRpmComDnf(unittest.TestCase):
+    """O `.rpm` precisa ser INSTALADO pelo `dnf`, nao so extraido.
+
+    A extracao nao resolve `Requires` nem exercita `Obsoletes`/`Conflicts`
+    contra o pacote da CLI. Estes testes seguram a ligacao do job; quem prova o
+    pacote e o `scripts/ci/smoke-rpm-dnf.sh` rodando no conteiner.
+    """
+
+    SCRIPT_DNF = REPO_ROOT / "scripts" / "ci" / "smoke-rpm-dnf.sh"
+
+    def setUp(self) -> None:
+        dados = yaml.safe_load(DESKTOP_WF.read_text(encoding="utf-8"))
+        self.job = (dados.get("jobs") or {}).get("smoke-rpm-dnf") or {}
+        self.assertTrue(self.job, "desktop.yml perdeu o job smoke-rpm-dnf")
+        # `on:` sem aspas vira a chave True no YAML 1.1.
+        self.gatilhos = dados.get("on") or dados.get(True) or {}
+
+    def test_roda_o_script_num_fedora_com_o_rpm_da_propria_pr(self):
+        self.assertEqual(self.job.get("needs"), "build-linux-bundles")
+        baixados = [
+            (s.get("with") or {}).get("name")
+            for s in self.job["steps"]
+            if str(s.get("uses") or "").startswith("actions/download-artifact@")
+        ]
+        self.assertEqual(baixados, ["garraia-desktop-linux-pr"])
+        passos = [r for r in _runs(self.job["steps"]) if "smoke-rpm-dnf.sh" in r]
+        self.assertEqual(len(passos), 1, "esperado um unico passo com o smoke do dnf")
+        self.assertRegex(passos[0], r"docker run [^\n]*\"fedora:")
+        self.assertIn("bundles/garraia-desktop-linux-x86_64.rpm", passos[0])
+        self.assertIn("cli/garraia-linux-x86_64.rpm", passos[0])
+        self.assertTrue(self.job["strategy"]["matrix"]["fedora"], "matriz vazia")
+
+    def test_rpm_da_cli_tem_o_sha256_conferido(self):
+        corpo = "\n".join(_runs(self.job["steps"]))
+        self.assertIn("sha256sum -c garraia-linux-x86_64.rpm.sha256", corpo)
+
+    def test_falha_do_job_nao_e_engolida(self):
+        self.assertNotIn("continue-on-error", self.job)
+        for passo in self.job["steps"]:
+            self.assertNotIn("continue-on-error", passo)
+            self.assertNotIn("|| true", str(passo.get("run") or ""))
+
+    def test_mudar_so_o_script_dispara_o_workflow(self):
+        self.assertIn(
+            "scripts/ci/smoke-rpm-dnf.sh", self.gatilhos["pull_request"]["paths"]
+        )
+
+    def test_script_recusa_uso_incompleto(self):
+        # rc 2, antes de qualquer dnf: rodar os testes nunca mexe no host.
+        for args in ([], ["/nao/existe.rpm", "/nao/existe.rpm"]):
+            proc = subprocess.run(
+                ["bash", str(self.SCRIPT_DNF), *args], capture_output=True, text=True
+            )
+            self.assertEqual(proc.returncode, 2, proc.stderr)
 
 
 class ReconciliaComCli(unittest.TestCase):

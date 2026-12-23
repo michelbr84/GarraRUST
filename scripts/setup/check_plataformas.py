@@ -66,6 +66,7 @@ def main() -> int:
         # Chave do job no workflow, nao o nome de exibicao: renomear o job para
         # citar o `.rpm` (S11) nao pode quebrar a matriz.
         ("job desktop linux smoke", "\n  smoke-linux:", desktop, True),
+        ("job desktop rpm via dnf", "\n  smoke-rpm-dnf:", desktop, True),
         ("job desktop appimage real", "Smoke real do AppImage do desktop", desktop, True),
         ("job desktop macos dmg", "Build macOS .dmg (macos-latest)", desktop, True),
         ("job desktop macos smoke", "Smoke macOS", desktop, True),
