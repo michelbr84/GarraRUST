@@ -523,3 +523,30 @@ fn sufixo_t64_nao_abre_casamento_por_prefixo() {
         }
     }
 }
+
+#[test]
+fn appimage_sem_fuse_nem_webkit_nao_manda_instalar_fuse() {
+    // No Ubuntu 24.04 `fuse3` declara `Breaks: fuse`: `apt-get install -y fuse`
+    // remove `fuse3`, `gvfs-fuse` e `xdg-desktop-portal` do desktop. O AppImage
+    // roda por extracao, entao o comando so pede o que nao tem alternativa.
+    for (gerenciador, inicio) in [
+        (Gerenciador::Apt, "sudo apt-get install -y "),
+        (Gerenciador::Dnf, "sudo dnf install -y "),
+        (Gerenciador::Desconhecido, "instale "),
+    ] {
+        match preparo(Alvo::AppImage, &[], gerenciador) {
+            Preparo::Bloqueado {
+                faltando,
+                comando,
+                alternativa,
+            } => {
+                assert_eq!(faltando, vec!["fuse", "libwebkit2gtk-4.1-0"]);
+                assert!(comando.starts_with(inicio), "{comando}");
+                assert!(comando.contains("libwebkit2gtk-4.1-0"), "{comando}");
+                assert!(!comando.contains("fuse"), "{comando}");
+                assert_eq!(alternativa, Some("--appimage-extract-and-run"));
+            }
+            outro => panic!("esperava Bloqueado, veio {outro:?}"),
+        }
+    }
+}

@@ -335,7 +335,15 @@ pub fn preparo(alvo: Alvo, presentes: &[&str], gerenciador: Gerenciador) -> Prep
         };
     }
 
-    let lista = faltando.join(" ");
+    // `fuse` nunca entra no comando: no Ubuntu 24.04 `fuse3` declara
+    // `Breaks: fuse`, e instalar o antigo com `-y` remove `fuse3`, `gvfs-fuse` e
+    // `xdg-desktop-portal`. A extracao ja dispensa o FUSE.
+    let lista = faltando
+        .iter()
+        .copied()
+        .filter(|n| *n != "fuse")
+        .collect::<Vec<_>>()
+        .join(" ");
     let comando = match gerenciador {
         Gerenciador::Apt => format!("sudo apt-get install -y {lista}"),
         Gerenciador::Dnf => format!("sudo dnf install -y {lista}"),
@@ -347,7 +355,7 @@ pub fn preparo(alvo: Alvo, presentes: &[&str], gerenciador: Gerenciador) -> Prep
     Preparo::Bloqueado {
         faltando,
         comando,
-        alternativa: None,
+        alternativa: sem_fuse.then_some("--appimage-extract-and-run"),
     }
 }
 

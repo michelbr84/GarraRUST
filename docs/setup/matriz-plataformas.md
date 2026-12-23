@@ -75,6 +75,8 @@ Regras da decisão (`preparo`), todas com teste:
 - `.AppImage` sem FUSE não exige `sudo`: a alternativa `--appimage-extract-and-run`
   (`APPIMAGE_EXTRACT_AND_RUN=1`) abre o assistente sem montar o bundle. FUSE só bloqueia quando
   não há essa saída — e a UI precisa dizer as duas coisas.
+  O comando sugerido nunca inclui `fuse`: no Ubuntu 24.04 `fuse3` declara `Breaks: fuse`, e
+  `apt-get install -y fuse` removeria `fuse3`, `gvfs-fuse` e `xdg-desktop-portal`.
 
 O comando IPC `setup_pacotes_preparo` já expõe a leitura à casca do Desktop, mas **nenhuma tela o
 chama ainda**: esta seção declara a regra, o comando e a leitura, não uma tela verificada
