@@ -150,10 +150,7 @@ fn alvo_do_asset_traduz_o_formato_que_a_release_publica() {
     // O nome do asset da release é a única fonte do formato: a tela não pode
     // adivinhar `deb` num host rpm nem medir dependências do pacote errado.
     assert_eq!(alvo_do_asset("garraia_0.6.0_amd64.deb"), Some(Alvo::Deb));
-    assert_eq!(
-        alvo_do_asset("GARRAIA-0.6.0-1.x86_64.rpm"),
-        Some(Alvo::Rpm)
-    );
+    assert_eq!(alvo_do_asset("GARRAIA-0.6.0-1.x86_64.rpm"), Some(Alvo::Rpm));
     assert_eq!(
         alvo_do_asset("garraia-0.6.0-x86_64.AppImage"),
         Some(Alvo::AppImage)

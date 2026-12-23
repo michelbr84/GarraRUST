@@ -296,6 +296,25 @@ fn presente(nome: &str, presentes: &[&str]) -> bool {
     })
 }
 
+/// Nome da dependência no gerenciador da máquina.
+///
+/// O `.deb` e o `.rpm` já declaram os nomes da própria família. O AppImage roda
+/// nas duas e declara os do Debian: no `dnf` o WebKit tem outro nome.
+fn nome_no_gerenciador(alvo: Alvo, nome: &'static str, gerenciador: Gerenciador) -> &'static str {
+    match (alvo, gerenciador, nome) {
+        (Alvo::AppImage, Gerenciador::Dnf, "libwebkit2gtk-4.1-0") => "webkit2gtk4.1",
+        _ => nome,
+    }
+}
+
+/// A dependência está instalada, com o nome próprio ou com um que a substitui?
+///
+/// O runtime do AppImage carrega `libfuse.so.2`: no Ubuntu 22.04+ ela vem de
+/// `libfuse2` (`libfuse2t64` no 24.04), sem o pacote `fuse`.
+fn satisfeita(nome: &str, presentes: &[&str]) -> bool {
+    presente(nome, presentes) || (nome == "fuse" && presente("libfuse2", presentes))
+}
+
 /// Monta o preparo: o que falta, o comando do gerenciador e a alternativa.
 ///
 /// A ordem do relatório é a ordem da declaração em [`dependencias`], para o
@@ -305,13 +324,14 @@ pub fn preparo(alvo: Alvo, presentes: &[&str], gerenciador: Gerenciador) -> Prep
     let mut faltando = Vec::new();
     let mut opcionais_faltando = Vec::new();
     for dep in &deps {
-        if presente(dep.nome, presentes) {
+        let nome = nome_no_gerenciador(alvo, dep.nome, gerenciador);
+        if satisfeita(nome, presentes) {
             continue;
         }
         if dep.ausente_bloqueia() {
-            faltando.push(dep.nome);
+            faltando.push(nome);
         } else {
-            opcionais_faltando.push(dep.nome);
+            opcionais_faltando.push(nome);
         }
     }
 
@@ -337,7 +357,8 @@ pub fn preparo(alvo: Alvo, presentes: &[&str], gerenciador: Gerenciador) -> Prep
 
     // `fuse` nunca entra no comando: no Ubuntu 24.04 `fuse3` declara
     // `Breaks: fuse`, e instalar o antigo com `-y` remove `fuse3`, `gvfs-fuse` e
-    // `xdg-desktop-portal`. A extracao ja dispensa o FUSE.
+    // `xdg-desktop-portal`. A alternativa por extracao so aparece quando falta
+    // apenas o FUSE: com o WebKit ausente ela abriria um assistente que falha.
     let lista = faltando
         .iter()
         .copied()
@@ -355,7 +376,7 @@ pub fn preparo(alvo: Alvo, presentes: &[&str], gerenciador: Gerenciador) -> Prep
     Preparo::Bloqueado {
         faltando,
         comando,
-        alternativa: sem_fuse.then_some("--appimage-extract-and-run"),
+        alternativa: None,
     }
 }
 

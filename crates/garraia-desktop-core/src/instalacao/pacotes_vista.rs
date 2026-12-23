@@ -21,10 +21,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::Origem;
 use super::pacotes_linux::{Alvo, Preparo};
 use super::pacotes_sonda::{Leitura, MotivoNaoMedido};
 use super::passo_instalacao;
-use super::Origem;
 
 /// Estado do preparo como a tela o exibe.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

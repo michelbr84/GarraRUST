@@ -529,10 +529,14 @@ fn appimage_sem_fuse_nem_webkit_nao_manda_instalar_fuse() {
     // No Ubuntu 24.04 `fuse3` declara `Breaks: fuse`: `apt-get install -y fuse`
     // remove `fuse3`, `gvfs-fuse` e `xdg-desktop-portal` do desktop. O AppImage
     // roda por extracao, entao o comando so pede o que nao tem alternativa.
-    for (gerenciador, inicio) in [
-        (Gerenciador::Apt, "sudo apt-get install -y "),
-        (Gerenciador::Dnf, "sudo dnf install -y "),
-        (Gerenciador::Desconhecido, "instale "),
+    for (gerenciador, inicio, webkit) in [
+        (
+            Gerenciador::Apt,
+            "sudo apt-get install -y ",
+            "libwebkit2gtk-4.1-0",
+        ),
+        (Gerenciador::Dnf, "sudo dnf install -y ", "webkit2gtk4.1"),
+        (Gerenciador::Desconhecido, "instale ", "libwebkit2gtk-4.1-0"),
     ] {
         match preparo(Alvo::AppImage, &[], gerenciador) {
             Preparo::Bloqueado {
@@ -540,13 +544,55 @@ fn appimage_sem_fuse_nem_webkit_nao_manda_instalar_fuse() {
                 comando,
                 alternativa,
             } => {
-                assert_eq!(faltando, vec!["fuse", "libwebkit2gtk-4.1-0"]);
+                assert_eq!(faltando, vec!["fuse", webkit]);
                 assert!(comando.starts_with(inicio), "{comando}");
-                assert!(comando.contains("libwebkit2gtk-4.1-0"), "{comando}");
+                assert!(comando.contains(webkit), "{comando}");
                 assert!(!comando.contains("fuse"), "{comando}");
-                assert_eq!(alternativa, Some("--appimage-extract-and-run"));
+                // Extrair nao resolve o WebKit ausente: oferecer a alternativa
+                // aqui mandaria abrir um assistente que nao abre.
+                assert_eq!(alternativa, None);
             }
             outro => panic!("esperava Bloqueado, veio {outro:?}"),
         }
     }
+}
+
+#[test]
+fn appimage_no_fedora_reconhece_o_webkit_pelo_nome_do_rpm() {
+    let p = preparo_do_sistema(
+        Alvo::AppImage,
+        "ID=fedora\n",
+        "fuse\nwebkit2gtk4.1\nxdg-utils\n",
+    );
+    assert_eq!(
+        p,
+        Preparo::Completo {
+            opcionais_faltando: Vec::new()
+        }
+    );
+}
+
+#[test]
+fn appimage_aceita_a_libfuse2_como_fuse_presente() {
+    // O runtime do AppImage carrega `libfuse.so.2`; no Ubuntu 22.04+ ela vem de
+    // `libfuse2`/`libfuse2t64`, ao lado do `fuse3`, sem o pacote `fuse`.
+    for lib in ["libfuse2", "libfuse2t64"] {
+        let listagem = format!("{lib}\nfuse3\nlibwebkit2gtk-4.1-0\nxdg-utils\n");
+        assert_eq!(
+            preparo_do_sistema(Alvo::AppImage, "ID=ubuntu\n", &listagem),
+            Preparo::Completo {
+                opcionais_faltando: Vec::new()
+            },
+            "{lib}"
+        );
+    }
+    // `fuse3` sozinho nao traz a `libfuse.so.2`.
+    assert!(matches!(
+        preparo_do_sistema(
+            Alvo::AppImage,
+            "ID=ubuntu\n",
+            "fuse3\nlibwebkit2gtk-4.1-0\n"
+        ),
+        Preparo::Bloqueado { .. }
+    ));
 }
