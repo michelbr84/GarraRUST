@@ -36,6 +36,9 @@ on:
       # O job "Smoke real do AppImage do desktop" roda este script; sem o glob,
       # uma mudanca so nele nunca era provada em PR (#2280).
       - 'scripts/release/smoke-appimages-linux.sh'
+      # Idem para os scripts que os jobs do .rpm executam (#2094).
+      - 'scripts/ci/smoke-rpm-dnf.sh'
+      - 'scripts/ci/extract-rpm-payload.sh'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
 
@@ -1001,6 +1004,57 @@ jobs:
           assert_selftest "$rpm_sidecar"
 
           echo "SMOKE LINUX OK (.deb + .rpm + AppImage): origin=privado, self_test=ok, caminho com espaco"
+
+  # #2094 (S11): o `smoke-linux` so extrai o .rpm. Aqui o `dnf` instala o pacote
+  # desta PR num Fedora descartavel, resolve o `Requires` nos repositorios da
+  # distro, troca o .rpm da CLI ja publicado e remove. Nao abre janela: a
+  # primeira abertura numa sessao grafica Fedora continua fora deste job.
+  smoke-rpm-dnf:
+    name: Smoke RPM (dnf instala, troca a CLI e remove, fedora ${{ matrix.fedora }})
+    needs: build-linux-bundles
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # As duas versoes com suporte do Fedora; revisar quando uma sair de suporte.
+        fedora: [44, 45]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download Linux bundles
+        uses: actions/download-artifact@v8
+        with:
+          name: garraia-desktop-linux-pr
+          path: bundles
+
+      # Versao fixa: o que se prova e a troca a partir de um pacote ja publicado.
+      - name: Baixa o .rpm da CLI publicado (v0.5.5) e confere o SHA-256
+        run: |
+          set -euo pipefail
+          base="https://github.com/michelbr84/GarraRUST/releases/download/v0.5.5"
+          mkdir -p cli
+          cd cli
+          for f in garraia-linux-x86_64.rpm garraia-linux-x86_64.rpm.sha256; do
+            curl -fsSL --retry 3 -o "$f" "$base/$f"
+          done
+          sha256sum -c garraia-linux-x86_64.rpm.sha256
+
+      - name: dnf instala, troca e remove num Fedora descartavel
+        env:
+          FEDORA: ${{ matrix.fedora }}
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/w:ro" "fedora:${FEDORA}" \
+            bash /w/scripts/ci/smoke-rpm-dnf.sh \
+            /w/bundles/garraia-desktop-linux-x86_64.rpm \
+            /w/cli/garraia-linux-x86_64.rpm
 
   # #1818: o mesmo smoke real do release, sobre o AppImage do desktop da PR —
   # abre o app sob Xvfb (nao so extrai), espera o sidecar, a ponte com o Node
