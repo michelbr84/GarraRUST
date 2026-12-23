@@ -58,6 +58,8 @@ use garraia_desktop_core::instalacao::nuvem_persistencia;
 use garraia_desktop_core::instalacao::nuvem_restauracao::RestauracaoDoBoot;
 use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
 use garraia_desktop_core::instalacao::nuvem_vista::Vista;
+use garraia_desktop_core::instalacao::pacotes_sonda;
+use garraia_desktop_core::instalacao::pacotes_vista;
 use garraia_desktop_core::instalacao::passo_elevacao;
 use garraia_desktop_core::instalacao::passo_execucao::{self, Executado};
 use garraia_desktop_core::instalacao::passo_instalacao;
@@ -447,6 +449,34 @@ pub async fn setup_verificar_computador() -> Result<Diagnostico, String> {
         Ok(Ok(diagnostico)) => Ok(diagnostico),
         Ok(Err(e)) => Err(format!("sondar o host: {e}")),
         Err(_) => Ok(diagnostico_sem_sonda()),
+    }
+}
+
+// ── Preparo de pacotes do sistema (#2094, S11) ──────────────────────────────
+/// Comando da tela: mede as dependências nativas do formato escolhido.
+///
+/// O formato chega como código estável (`deb`/`rpm`/`appimage`); código
+/// desconhecido é recusado **antes** de qualquer leitura, em vez de cair em
+/// `Deb` e medir dependências de outro pacote. A leitura roda fora da thread da
+/// interface e com prazo — um gerenciador travado segura o limite, não a janela.
+/// Em sistema sem `/etc/os-release` (macOS/Windows) a resposta é `nao_medido`
+/// com motivo, nunca "faltam pacotes".
+#[tauri::command]
+pub async fn setup_pacotes_preparo(alvo: String) -> Result<pacotes_vista::VistaDoPreparo, String> {
+    let formato = pacotes_vista::alvo_de_codigo(&alvo)
+        .ok_or_else(|| format!("formato de pacote desconhecido: {alvo}"))?;
+    let tarefa = tauri::async_runtime::spawn_blocking(move || {
+        pacotes_sonda::preparo_da_maquina(formato, &pacotes_sonda::LeitorReal)
+    });
+    // Prazo externo maior que o da listagem: o teto aqui cobre a espera de um
+    // worker ocupado, e o resultado que não voltou é não-medido, não "vazio".
+    match tokio::time::timeout(std::time::Duration::from_secs(16), tarefa).await {
+        Ok(Ok(leitura)) => Ok(pacotes_vista::vista_do_preparo(formato, &leitura)),
+        Ok(Err(e)) => Err(format!("ler os pacotes do sistema: {e}")),
+        Err(_) => Ok(pacotes_vista::vista_do_preparo(
+            formato,
+            &pacotes_sonda::Leitura::NaoMedido(pacotes_sonda::MotivoNaoMedido::ListagemFalhou),
+        )),
     }
 }
 
