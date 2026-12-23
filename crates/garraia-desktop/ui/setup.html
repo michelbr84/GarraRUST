@@ -293,6 +293,52 @@
 
     <div class="erro hidden" id="plano-erro" data-testid="plano-erro" role="alert"></div>
 
+    <h2 data-i18n="deps_titulo">Dependências do pacote</h2>
+    <p data-i18n="deps_intro">
+      O pacote nativo precisa de bibliotecas do sistema. Esta etapa mede o que
+      falta para o formato que a release publica — e só mostra o comando; quem
+      executa é você, no terminal.
+    </p>
+
+    <button class="btn-primario" id="btn-deps" data-testid="btn-deps" data-i18n="btn_deps">
+      Conferir dependências
+    </button>
+
+    <div class="status hidden" id="deps-status" data-testid="deps-status" role="status">
+      <span data-i18n="deps_status">Medindo as dependências do sistema…</span>
+    </div>
+
+    <div class="cards hidden" id="deps" data-testid="deps" aria-live="polite">
+      <div class="card" id="card-deps-estado" data-testid="card-deps-estado">
+        <span class="rotulo" data-i18n="deps_estado_rotulo">Estado do preparo</span>
+        <span class="valor" id="deps-estado" data-testid="deps-estado"></span>
+        <span class="detalhe hidden" id="deps-motivo" data-testid="deps-motivo"></span>
+      </div>
+      <div class="card hidden" id="card-deps-faltando" data-testid="card-deps-faltando">
+        <span class="rotulo" data-i18n="deps_faltando_rotulo">Faltam para este formato</span>
+        <ul class="faltando" id="deps-faltando" data-testid="deps-faltando"></ul>
+      </div>
+      <div class="card hidden" id="card-deps-opcionais" data-testid="card-deps-opcionais">
+        <span class="rotulo" data-i18n="deps_opcionais_rotulo">Opcionais: degradam recurso, não bloqueiam</span>
+        <ul class="faltando" id="deps-opcionais" data-testid="deps-opcionais"></ul>
+      </div>
+      <div class="card hidden" id="card-deps-comando" data-testid="card-deps-comando">
+        <span class="rotulo" data-i18n="deps_comando_rotulo">Comando para você rodar</span>
+        <code class="detalhe" id="deps-comando" data-testid="deps-comando"></code>
+        <span class="detalhe" data-i18n="deps_comando_aviso">
+          Esta tela não executa o comando: instalar pacote do sistema pede
+          administrador, e quem decide isso é você.
+        </span>
+      </div>
+      <div class="card hidden" id="card-deps-alternativa" data-testid="card-deps-alternativa">
+        <span class="rotulo" data-i18n="deps_alternativa_rotulo">Alternativa sem instalar pacote</span>
+        <span class="detalhe" id="deps-alternativa" data-testid="deps-alternativa"></span>
+      </div>
+      <p class="resumo" id="deps-resumo" data-testid="deps-resumo"></p>
+    </div>
+
+    <div class="erro hidden" id="deps-erro" data-testid="deps-erro" role="alert"></div>
+
     <h2 data-i18n="dl_titulo">Baixar e instalar</h2>
     <p data-i18n="dl_intro">
       O download pode ser retomado e cancelado; o que já veio fica guardado

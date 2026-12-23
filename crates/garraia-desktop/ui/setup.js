@@ -1572,6 +1572,154 @@
     }
   }
 
+  // ---- Dependências do pacote nativo (#2094, S11) -------------------------
+  // A tela não mede nem instala nada: chama `setup_pacotes_preparo` com o
+  // formato que o asset resolvido declarou e desenha a `VistaDoPreparo` do
+  // core. Três regras que os testes travam:
+  //   1. `nao_medido` nunca vira lista de pacotes nem comando — ausência de
+  //      medida não é evidência de ausência de biblioteca;
+  //   2. formato que este preparo não mede (DMG, MSI, NSIS, binário por cópia)
+  //      aparece como "não se aplica", nunca como `deb` por omissão;
+  //   3. nada aqui executa o comando: ele é texto para a pessoa rodar no
+  //      terminal, porque instalar pacote do sistema pede administrador.
+
+  let ultimaVistaDeps = null;
+  let ultimoErroDeps = null;
+
+  function motivoDeps(codigo) {
+    switch (codigo) {
+      case 'gerenciador_nao_identificado':
+        return t('deps_motivo_gerenciador_nao_identificado');
+      case 'listagem_falhou':
+        return t('deps_motivo_listagem_falhou');
+      case 'listagem_vazia':
+        return t('deps_motivo_listagem_vazia');
+      default:
+        // Motivo novo do core aparece pelo código estável, nunca em branco.
+        return codigo ? t('deps_motivo_outro', { codigo: String(codigo) }) : '';
+    }
+  }
+
+  function limparDeps() {
+    ultimoErroDeps = null;
+    mostrar($('deps'), false);
+    mostrar($('deps-erro'), false);
+    texto($('deps-erro'), '');
+    mostrar($('deps-status'), false);
+    mostrar($('card-deps-faltando'), false);
+    mostrar($('card-deps-opcionais'), false);
+    mostrar($('card-deps-comando'), false);
+    mostrar($('card-deps-alternativa'), false);
+    mostrar($('deps-motivo'), false);
+    $('deps-faltando').replaceChildren();
+    $('deps-opcionais').replaceChildren();
+    $('deps-estado').classList.remove('estado-insuficiente');
+  }
+
+  function listaDeps(el, itens) {
+    el.replaceChildren();
+    for (const item of itens) {
+      const li = document.createElement('li');
+      li.textContent = String(item);
+      el.appendChild(li);
+    }
+  }
+
+  function pintarDeps(vista) {
+    const estado = (vista && vista.estado) || 'nao_medido';
+    const naoMedido = estado === 'nao_medido';
+    // Defesa em profundidade: mesmo que uma casca antiga mande lista ou
+    // comando junto de `nao_medido`, a tela não mostra — não medido não é
+    // bloqueado.
+    const faltando = naoMedido ? [] : (vista && vista.faltando) || [];
+    const opcionais = naoMedido ? [] : (vista && vista.opcionais_faltando) || [];
+    const comando = naoMedido ? null : vista && vista.comando;
+    const alternativa = naoMedido ? null : vista && vista.alternativa;
+    const motivo = vista && vista.motivo;
+
+    const rotulo = {
+      completo: t('deps_estado_completo'),
+      bloqueado: t('deps_estado_bloqueado'),
+      nao_medido: t('deps_estado_nao_medido'),
+    }[estado];
+    texto($('deps-estado'), rotulo || String(estado));
+    $('deps-estado').classList.toggle('estado-insuficiente', estado === 'bloqueado');
+
+    const temMotivo = naoMedido && Boolean(motivo);
+    if (temMotivo) texto($('deps-motivo'), motivoDeps(motivo));
+    mostrar($('deps-motivo'), temMotivo);
+
+    listaDeps($('deps-faltando'), faltando);
+    mostrar($('card-deps-faltando'), faltando.length > 0);
+
+    listaDeps($('deps-opcionais'), opcionais);
+    mostrar($('card-deps-opcionais'), opcionais.length > 0);
+
+    if (comando) texto($('deps-comando'), comando);
+    mostrar($('card-deps-comando'), Boolean(comando));
+
+    if (alternativa) texto($('deps-alternativa'), alternativa);
+    mostrar($('card-deps-alternativa'), Boolean(alternativa));
+
+    let resumo;
+    if (estado === 'completo') {
+      resumo = opcionais.length > 0
+        ? t('deps_resumo_completo_opcionais', { itens: opcionais.join(', ') })
+        : t('deps_resumo_completo');
+    } else if (estado === 'bloqueado') {
+      resumo = t('deps_resumo_bloqueado', {
+        itens: faltando.join(', '),
+        quantos: faltando.length,
+      });
+    } else if (naoMedido) {
+      resumo = t('deps_resumo_nao_medido');
+    } else {
+      resumo = t('deps_resumo_desconhecido', { estado: String(estado) });
+    }
+    texto($('deps-resumo'), resumo);
+    mostrar($('deps'), true);
+  }
+
+  function pintarDepsNaoSeAplica(alvo) {
+    texto($('deps-estado'), t('deps_estado_nao_se_aplica'));
+    texto($('deps-resumo'), t('deps_nao_se_aplica', { alvo: alvo || '' }));
+    mostrar($('deps'), true);
+  }
+
+  async function conferirDeps() {
+    const botao = $('btn-deps');
+    limparDeps();
+    ultimaVistaDeps = null;
+    botao.disabled = true;
+    mostrar($('deps-status'), true);
+    try {
+      const invoke = ponte();
+      // O formato vem do asset que a release publica — a mesma fonte do plano.
+      // Sem isso a tela não sabe se mede apt, dnf ou AppImage.
+      let formato = ultimoPlano && ultimoPlano.formato_pacote;
+      if (!formato) {
+        const plano = await invoke('setup_plano_vista');
+        ultimoPlano = plano || {};
+        pintarPlano(ultimoPlano);
+        formato = ultimoPlano.formato_pacote;
+      }
+      if (!formato) {
+        pintarDepsNaoSeAplica('');
+        return;
+      }
+      const vista = await invoke('setup_pacotes_preparo', { alvo: formato });
+      ultimaVistaDeps = vista || {};
+      pintarDeps(ultimaVistaDeps);
+    } catch (erro) {
+      ultimoErroDeps = mensagem(erro);
+      texto($('deps-erro'), t('erro_deps', { msg: mensagem(erro) }));
+      mostrar($('deps-erro'), true);
+    } finally {
+      mostrar($('deps-status'), false);
+      botao.disabled = false;
+    }
+  }
+
   async function preparar() {
     const botao = $('btn-preparar');
     const status = $('preparar-status');
@@ -2545,6 +2693,11 @@
       renderizarCatalogo(ultimoCatalogo, $('provedor-servico').value, $('provedor-metodo').value);
     }
     if (ultimoRelatorio) pintarRelatorio(ultimoRelatorio);
+    if (ultimaVistaDeps) pintarDeps(ultimaVistaDeps);
+    if (ultimoErroDeps) {
+      texto($('deps-erro'), t('erro_deps', { msg: ultimoErroDeps }));
+      mostrar($('deps-erro'), true);
+    }
     if (ultimoConvite) pintarConvite(ultimoConvite);
     if (ultimoErroTeste) {
       texto($('teste-erro'), ultimoErroTeste);
@@ -2570,6 +2723,7 @@
     $('btn-verificar').addEventListener('click', verificar);
     $('btn-preparar').addEventListener('click', preparar);
     $('btn-plano').addEventListener('click', conferirPlano);
+    $('btn-deps').addEventListener('click', conferirDeps);
     $('btn-canais-resumo').addEventListener('click', resumoDosCanais);
     $('btn-canais-telegram-verificar').addEventListener('click', verificarBotDoTelegram);
     $('btn-canais-telegram-parear').addEventListener('click', parearBotDoTelegram);

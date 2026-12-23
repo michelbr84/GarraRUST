@@ -491,6 +491,15 @@ pub async fn setup_pacotes_preparo(alvo: String) -> Result<pacotes_vista::VistaD
 pub struct VistaDaTela {
     pub vista: garraia_desktop_core::instalacao::plano_vista::VistaDoPlano,
     pub instalado_estimado: bool,
+    /// Formato de pacote que o asset resolvido declara (`deb`/`rpm`/`appimage`).
+    ///
+    /// `None` quando o asset é DMG, MSI, NSIS ou o binário por cópia: o preparo
+    /// de dependências nativas não se aplica e a tela diz isso, em vez de
+    /// herdar `deb` e mandar instalar pacote de outra plataforma. A tradução é
+    /// do core ([`pacotes_vista::alvo_do_asset`]) para a tela não ter uma
+    /// segunda tabela de extensões.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub formato_pacote: Option<String>,
 }
 
 /// Monta o plano concreto da instalação/atualização para a tela exibir antes
@@ -573,6 +582,8 @@ pub fn setup_plano_vista() -> Result<VistaDaTela, String> {
     Ok(VistaDaTela {
         vista: plano_vista::vista(&plano, disponivel, dados),
         instalado_estimado: custos.instalado_estimado,
+        formato_pacote: pacotes_vista::alvo_do_asset(&pedido.asset)
+            .map(|alvo| pacotes_vista::codigo_de_alvo(alvo).to_string()),
     })
 }
 

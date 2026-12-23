@@ -7,7 +7,7 @@
 
 use super::pacotes_linux::{Alvo, Gerenciador, Preparo};
 use super::pacotes_sonda::{Leitura, MotivoNaoMedido};
-use super::pacotes_vista::{alvo_de_codigo, codigo_de_alvo, vista_do_preparo};
+use super::pacotes_vista::{alvo_de_codigo, alvo_do_asset, codigo_de_alvo, vista_do_preparo};
 
 fn bloqueado() -> Preparo {
     Preparo::Bloqueado {
@@ -143,4 +143,31 @@ impl super::pacotes_sonda::LeitorDePacotes for LeitorVazio {
     fn listagem(&self, _gerenciador: &Gerenciador) -> Option<String> {
         Some("qualquer-coisa\n".to_string())
     }
+}
+
+#[test]
+fn alvo_do_asset_traduz_o_formato_que_a_release_publica() {
+    // O nome do asset da release é a única fonte do formato: a tela não pode
+    // adivinhar `deb` num host rpm nem medir dependências do pacote errado.
+    assert_eq!(alvo_do_asset("garraia_0.6.0_amd64.deb"), Some(Alvo::Deb));
+    assert_eq!(
+        alvo_do_asset("GARRAIA-0.6.0-1.x86_64.rpm"),
+        Some(Alvo::Rpm)
+    );
+    assert_eq!(
+        alvo_do_asset("garraia-0.6.0-x86_64.AppImage"),
+        Some(Alvo::AppImage)
+    );
+}
+
+#[test]
+fn alvo_do_asset_de_formato_sem_preparo_e_none_em_vez_de_deb() {
+    // DMG, MSI, NSIS e o binário por cópia não têm dependências medidas por
+    // este preparo. Devolver `Deb` por omissão mandaria instalar pacote de
+    // outra plataforma.
+    assert_eq!(alvo_do_asset("garraia_0.6.0_x64-setup.exe"), None);
+    assert_eq!(alvo_do_asset("garraia_0.6.0_x64.msi"), None);
+    assert_eq!(alvo_do_asset("garraia_0.6.0_amd64.dmg"), None);
+    assert_eq!(alvo_do_asset("garraia-linux-x86_64"), None);
+    assert_eq!(alvo_do_asset(""), None);
 }

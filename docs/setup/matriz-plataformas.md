@@ -78,9 +78,14 @@ Regras da decisão (`preparo`), todas com teste:
   O comando sugerido nunca inclui `fuse`: no Ubuntu 24.04 `fuse3` declara `Breaks: fuse`, e
   `apt-get install -y fuse` removeria `fuse3`, `gvfs-fuse` e `xdg-desktop-portal`.
 
-O comando IPC `setup_pacotes_preparo` já expõe a leitura à casca do Desktop, mas **nenhuma tela o
-chama ainda**: esta seção declara a regra, o comando e a leitura, não uma tela verificada
-(S11/#2094 segue aberta).
+O comando IPC `setup_pacotes_preparo` já expõe a leitura à casca do Desktop, e a tela do Setup
+tem o bloco **Dependências do pacote** (`ui/setup.html`, `ui/setup.js`): ela pede o formato ao
+plano (`formato_pacote`, derivado do asset resolvido — DMG/MSI/NSIS/binário não têm preparo e
+aparecem como "não se aplica") e desenha a vista `completo`/`bloqueado`/`nao_medido`. A tela
+mostra o comando como texto e **não executa** nada: instalar pacote do sistema continua sendo
+decisão da pessoa, no terminal. O teste `tests/setup-deps-pacotes.spec.ts` prova que
+`nao_medido` não vira lista nem comando mesmo com payload preenchido, e que nenhum comando de
+execução é chamado no clique.
 
 ## Pisos de sistema (versão mínima)
 

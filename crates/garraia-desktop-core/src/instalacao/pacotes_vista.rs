@@ -23,6 +23,8 @@ use serde::{Deserialize, Serialize};
 
 use super::pacotes_linux::{Alvo, Preparo};
 use super::pacotes_sonda::{Leitura, MotivoNaoMedido};
+use super::passo_instalacao;
+use super::Origem;
 
 /// Estado do preparo como a tela o exibe.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +64,21 @@ pub fn alvo_de_codigo(codigo: &str) -> Option<Alvo> {
         "deb" => Some(Alvo::Deb),
         "rpm" => Some(Alvo::Rpm),
         "appimage" => Some(Alvo::AppImage),
+        _ => None,
+    }
+}
+
+/// Formato de pacote que o nome do asset da release declara.
+///
+/// O nome do asset é a única fonte do formato antes do download: a tela não
+/// escolhe `deb` num host rpm. Formato que este preparo não mede (DMG, MSI,
+/// NSIS, binário por cópia) devolve `None` — a tela diz que o preparo não se
+/// aplica em vez de herdar `Deb`.
+pub fn alvo_do_asset(asset: &str) -> Option<Alvo> {
+    match passo_instalacao::origem_do_asset(asset) {
+        Ok(Origem::Deb) => Some(Alvo::Deb),
+        Ok(Origem::Rpm) => Some(Alvo::Rpm),
+        Ok(Origem::AppImage) => Some(Alvo::AppImage),
         _ => None,
     }
 }
