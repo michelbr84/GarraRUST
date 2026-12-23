@@ -441,3 +441,32 @@ pub fn preparo_do_sistema(alvo: Alvo, os_release: &str, listagem: &str) -> Prepa
     let refs: Vec<&str> = presentes.iter().map(String::as_str).collect();
     preparo(alvo, &refs, gerenciador)
 }
+
+/// Programa e argumentos que listam os pacotes instalados, um nome por linha.
+///
+/// O par viaja junto com o parser ([`presentes_da_listagem`]) porque é ele que
+/// depende do formato: a casca só executa o que está aqui. O formato termina na
+/// escape de nova linha — sem ela o gerenciador devolveria tudo numa linha só e
+/// o parser leria um nome que não existe.
+///
+/// `Desconhecido` devolve `None`: não há comando declarado, e a casca não pode
+/// inventar um (`zypper`/`pacman` não são anunciados nesta entrega).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ComandoDeListagem {
+    pub programa: &'static str,
+    pub argumentos: &'static [&'static str],
+}
+
+pub fn comando_de_listagem(gerenciador: Gerenciador) -> Option<ComandoDeListagem> {
+    match gerenciador {
+        Gerenciador::Apt => Some(ComandoDeListagem {
+            programa: "dpkg-query",
+            argumentos: &["-W", "-f=${Package}\\n"],
+        }),
+        Gerenciador::Dnf => Some(ComandoDeListagem {
+            programa: "rpm",
+            argumentos: &["-qa", "--qf", "%{NAME}\\n"],
+        }),
+        Gerenciador::Desconhecido => None,
+    }
+}

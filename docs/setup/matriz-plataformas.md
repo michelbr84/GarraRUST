@@ -61,8 +61,10 @@ Regras da decisão (`preparo`), todas com teste:
   `.rpm` com `dnf`. Gerenciador desconhecido devolve texto neutro em vez de assumir uma distro.
   A tradução de `/etc/os-release` (campos `ID`/`ID_LIKE`) em `Gerenciador` e da listagem do
   gerenciador em nomes presentes já está no módulo (`gerenciador_do_os_release`,
-  `presentes_da_listagem`, `preparo_do_sistema`), então a casca só precisa ler o arquivo e rodar a
-  consulta de leitura; falta a exposição por IPC.
+  `presentes_da_listagem`, `preparo_do_sistema`), junto do par programa/argumentos da consulta
+  (`comando_de_listagem`, com o formato de uma linha por pacote — `Desconhecido` não tem comando,
+  então a casca não inventa `zypper`/`pacman`), então a casca só precisa ler o arquivo e rodar a
+  consulta declarada; falta a exposição por IPC.
 - `.AppImage` sem FUSE não exige `sudo`: a alternativa `--appimage-extract-and-run`
   (`APPIMAGE_EXTRACT_AND_RUN=1`) abre o assistente sem montar o bundle. FUSE só bloqueia quando
   não há essa saída — e a UI precisa dizer as duas coisas.

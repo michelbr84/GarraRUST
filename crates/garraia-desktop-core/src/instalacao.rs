@@ -549,6 +549,8 @@ mod oauth_tests;
 #[cfg(test)]
 mod ollama_tests;
 #[cfg(test)]
+mod pacotes_linux_listagem_tests;
+#[cfg(test)]
 mod pacotes_linux_tests;
 #[cfg(test)]
 mod passo_elevacao_tests;
