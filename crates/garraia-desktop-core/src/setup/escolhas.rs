@@ -679,6 +679,80 @@ fn gravar_escolhas_com(
     Ok(())
 }
 
+/// Falha ao gravar as escolhas e invalidar a evidencia do checkpoint.
+#[derive(Debug, thiserror::Error)]
+pub enum ErroEscolhasInvalidacao {
+    /// Escolhas recusadas pelo contrato ou nao gravadas.
+    #[error(transparent)]
+    Escolhas(#[from] ErroEscolhasDisco),
+    /// Checkpoint recusado ou nao gravado.
+    #[error("checkpoint do setup: {0}")]
+    Checkpoint(#[from] super::ErroCheckpoint),
+}
+
+/// Grava as escolhas e derruba a evidencia que elas invalidaram (#2084).
+///
+/// E o caminho da casca quando a pessoa muda uma escolha: `gravar_escolhas`
+/// sozinho deixava o checkpoint afirmando `validado` — e o `concluido` — para
+/// uma configuracao que nao e mais a escolhida, contra o criterio de que
+/// mudanca de configuracao invalida a evidencia afetada. As etapas reabertas
+/// sao as de [`Escolhas::aplicar`]: a afetada e quem depende dela.
+///
+/// Ordem conservadora: o checkpoint e gravado **antes** das escolhas. Se a
+/// gravacao das escolhas falhar depois, o pior desfecho e reabrir etapas que
+/// continuavam validas (a pessoa refaz); o inverso manteria evidencia valida
+/// para escolhas que mudaram.
+///
+/// Checkpoint ausente, ilegivel ou de outra versao nao afirma nada validado
+/// (mesma leitura de `gravar_checkpoint_da_tela`): so grava as escolhas.
+/// Escolhas anteriores ilegiveis nao permitem saber o que mudou: todas as
+/// mudancas sao aplicadas, em vez de aceitar que nada mudou.
+pub fn gravar_escolhas_invalidando(
+    config_dir: &Path,
+    novas: &Escolhas,
+) -> Result<Vec<Etapa>, ErroEscolhasInvalidacao> {
+    const MUDANCAS: [Mudanca; 7] = [
+        Mudanca::Diretorio,
+        Mudanca::Provedor,
+        Mudanca::Modelo,
+        Mudanca::CredencialDoProvedor,
+        Mudanca::Identidade,
+        Mudanca::Canal,
+        Mudanca::CredencialDoCanal,
+    ];
+    novas.validar().map_err(ErroEscolhasDisco::Invalido)?;
+    let (anterior, anterior_ilegivel) = match ler_escolhas(config_dir) {
+        Ok(e) => (e, false),
+        Err(_) => (None, true),
+    };
+    let mut reabertas = Vec::new();
+    if let Some(cp) = super::ler_checkpoint(config_dir).ok().flatten()
+        && let Ok(mut setup) = Setup::retomar(cp)
+    {
+        reabertas = if anterior_ilegivel {
+            let mut vistas = Vec::new();
+            for m in MUDANCAS {
+                for e in setup.invalidar(m) {
+                    if !vistas.contains(&e) {
+                        vistas.push(e);
+                    }
+                }
+            }
+            vistas
+        } else {
+            match &anterior {
+                Some(anterior) => novas.aplicar(anterior, &mut setup),
+                None => Vec::new(),
+            }
+        };
+        if !reabertas.is_empty() {
+            super::gravar_checkpoint(config_dir, &setup.checkpoint())?;
+        }
+    }
+    gravar_escolhas(config_dir, novas)?;
+    Ok(reabertas)
+}
+
 /// Le as escolhas de `config_dir`. `Ok(None)` quando ainda nao existem (a casca
 /// entao decide migrar do `onboarding.json` com [`Escolhas::do_onboarding`]).
 ///

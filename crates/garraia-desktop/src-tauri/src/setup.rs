@@ -100,9 +100,13 @@ pub fn escolhas_ler_em(dir: &Path) -> Result<Option<Escolhas>, String> {
 }
 
 /// Grava as escolhas do Setup de forma atômica, validando antes de tocar no
-/// disco (o core recusa destino relativo, modelo vazio, etc.).
-pub fn escolhas_gravar_em(dir: &Path, escolhas: &Escolhas) -> Result<(), String> {
-    setup::gravar_escolhas(dir, escolhas).map_err(|e| format!("gravar escolhas do Setup: {e}"))
+/// disco (o core recusa destino relativo, modelo vazio, etc.) e reabrindo no
+/// checkpoint as etapas cuja evidência a mudança derruba (#2084). Devolve as
+/// etapas reabertas, em ordem topológica; lista vazia = nada perdeu evidência
+/// (trocar só o idioma, por exemplo).
+pub fn escolhas_gravar_em(dir: &Path, escolhas: &Escolhas) -> Result<Vec<Etapa>, String> {
+    setup::gravar_escolhas_invalidando(dir, escolhas)
+        .map_err(|e| format!("gravar escolhas do Setup: {e}"))
 }
 
 /// Lê o checkpoint de execução (estados por etapa). Ausente = ainda não há.
@@ -173,7 +177,7 @@ pub fn setup_escolhas_ler() -> Result<Option<Escolhas>, String> {
 }
 
 #[tauri::command]
-pub fn setup_escolhas_gravar(escolhas: Escolhas) -> Result<(), String> {
+pub fn setup_escolhas_gravar(escolhas: Escolhas) -> Result<Vec<Etapa>, String> {
     escolhas_gravar_em(&dir_do_produto(), &escolhas)
 }
 

@@ -771,3 +771,142 @@ fn consumir_restauracao_nao_e_mudanca_de_identidade() {
     // Consumir o pedido nao reabre a etapa de identidade.
     assert!(consumido.divergencias(&pedido).is_empty());
 }
+
+/// Jornada inteira validada e aceite final gravado (para provar que uma
+/// escolha nova derruba a evidencia que ela afeta).
+fn setup_concluido() -> Setup {
+    let mut s = Setup::novo(Intencao::Instalar);
+    for etapa in Etapa::TODAS {
+        s.iniciar(etapa).unwrap();
+        if etapa == Etapa::Preparacao {
+            let pre_voo =
+                crate::instalacao::PreVoo::new(vec![crate::instalacao::verificar_espaco(10, 10)]);
+            s.validar_preparacao(&pre_voo).unwrap();
+        } else if etapa == Etapa::TesteConversa {
+            let (ev, ctx) = super::tests::conversa_ok();
+            s.validar_teste_conversa(&ev, &ctx).unwrap();
+        } else {
+            s.validar(etapa).unwrap();
+        }
+    }
+    s.concluir().unwrap();
+    s
+}
+
+fn escolhas_online(modelo: &str) -> Escolhas {
+    let mut e = base();
+    e.backend = Backend::online(modelo).unwrap();
+    e
+}
+
+#[test]
+fn gravar_escolhas_invalidando_troca_de_modelo_derruba_inteligencia_e_teste() {
+    let dir = tempfile::tempdir().unwrap();
+    let anterior = escolhas_online("modelo-a");
+    gravar_escolhas(dir.path(), &anterior).unwrap();
+    let s = setup_concluido();
+    gravar_checkpoint(dir.path(), &s.checkpoint()).unwrap();
+
+    let mut novas = anterior.clone();
+    novas.backend = Backend::online("modelo-b").unwrap();
+    let reabertas = gravar_escolhas_invalidando(dir.path(), &novas).unwrap();
+
+    assert_eq!(reabertas, vec![Etapa::Inteligencia, Etapa::TesteConversa]);
+    let lido = ler_checkpoint(dir.path()).unwrap().unwrap();
+    assert_eq!(
+        lido.etapas.get(&Etapa::Inteligencia),
+        Some(&EstadoEtapa::NaoIniciado)
+    );
+    assert_eq!(
+        lido.etapas.get(&Etapa::TesteConversa),
+        Some(&EstadoEtapa::NaoIniciado)
+    );
+    assert_eq!(
+        lido.etapas.get(&Etapa::Destino),
+        Some(&EstadoEtapa::Validado)
+    );
+    assert!(!lido.concluido, "aceite final cai quando a evidencia cai");
+    assert_eq!(ler_escolhas(dir.path()).unwrap(), Some(novas));
+}
+
+#[test]
+fn gravar_escolhas_invalidando_idioma_nao_toca_no_checkpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let anterior = base();
+    gravar_escolhas(dir.path(), &anterior).unwrap();
+    let s = setup_concluido();
+    gravar_checkpoint(dir.path(), &s.checkpoint()).unwrap();
+    let antes = std::fs::read(arquivo_checkpoint(dir.path())).unwrap();
+
+    let mut novas = anterior.clone();
+    novas.idioma = Idioma::En;
+    let reabertas = gravar_escolhas_invalidando(dir.path(), &novas).unwrap();
+
+    assert!(reabertas.is_empty(), "{reabertas:?}");
+    let depois = std::fs::read(arquivo_checkpoint(dir.path())).unwrap();
+    assert_eq!(antes, depois, "trocar idioma nao pode mexer no checkpoint");
+    assert_eq!(ler_escolhas(dir.path()).unwrap(), Some(novas));
+}
+
+#[test]
+fn gravar_escolhas_invalidando_sem_checkpoint_so_grava_as_escolhas() {
+    let dir = tempfile::tempdir().unwrap();
+    let novas = base();
+    let reabertas = gravar_escolhas_invalidando(dir.path(), &novas).unwrap();
+    assert!(reabertas.is_empty(), "{reabertas:?}");
+    assert!(ler_checkpoint(dir.path()).unwrap().is_none());
+    assert_eq!(ler_escolhas(dir.path()).unwrap(), Some(novas));
+}
+
+#[test]
+fn gravar_escolhas_invalidando_recusa_documento_invalido_sem_tocar_em_nada() {
+    let dir = tempfile::tempdir().unwrap();
+    let anterior = escolhas_online("modelo-a");
+    gravar_escolhas(dir.path(), &anterior).unwrap();
+    let s = setup_concluido();
+    gravar_checkpoint(dir.path(), &s.checkpoint()).unwrap();
+    let escolhas_antes = std::fs::read(arquivo_escolhas(dir.path())).unwrap();
+    let checkpoint_antes = std::fs::read(arquivo_checkpoint(dir.path())).unwrap();
+
+    let mut invalidas = anterior.clone();
+    invalidas.backend = Backend::online("modelo-b").unwrap();
+    invalidas.versao = 99;
+    let erro = gravar_escolhas_invalidando(dir.path(), &invalidas).unwrap_err();
+    assert!(
+        matches!(
+            erro,
+            ErroEscolhasInvalidacao::Escolhas(ErroEscolhasDisco::Invalido(
+                ErroEscolha::VersaoIncompativel { .. }
+            ))
+        ),
+        "{erro:?}"
+    );
+    assert_eq!(
+        std::fs::read(arquivo_escolhas(dir.path())).unwrap(),
+        escolhas_antes
+    );
+    assert_eq!(
+        std::fs::read(arquivo_checkpoint(dir.path())).unwrap(),
+        checkpoint_antes
+    );
+}
+
+#[test]
+fn gravar_escolhas_invalidando_anterior_ilegivel_nao_preserva_evidencia() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(arquivo_escolhas(dir.path()), b"{ nao e json").unwrap();
+    let s = setup_concluido();
+    gravar_checkpoint(dir.path(), &s.checkpoint()).unwrap();
+
+    let novas = base();
+    let reabertas = gravar_escolhas_invalidando(dir.path(), &novas).unwrap();
+
+    assert!(reabertas.contains(&Etapa::TesteConversa), "{reabertas:?}");
+    let lido = ler_checkpoint(dir.path()).unwrap().unwrap();
+    assert!(!lido.concluido);
+    assert_ne!(
+        lido.etapas.get(&Etapa::TesteConversa),
+        Some(&EstadoEtapa::Validado)
+    );
+    assert_eq!(ler_escolhas(dir.path()).unwrap(), Some(novas));
+}
