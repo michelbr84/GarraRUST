@@ -63,7 +63,7 @@ async function instalarTauriFalso(page: Page) {
                 } else {
                   resolve(proxima);
                 }
-              }, Number(cfg().delayMs || 0));
+              }, Number((proxima as { __atrasoMs?: number } | undefined)?.__atrasoMs ?? cfg().delayMs ?? 0));
             });
           }
           if (cmd !== 'setup_verificar_computador') {
@@ -1192,6 +1192,140 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     // A recusa pede uma confirmação explícita: se a tela não desenha o gesto,
     // o usuário fica preso num aviso que não tem como atender.
     await expect(page.getByTestId('btn-nuvem-confirmar-instancia')).toBeVisible();
+  });
+
+  test('navegador indisponível mostra o link da conexão para abrir à mão e deixa reconectar', async ({
+    page,
+  }) => {
+    // O core manda `acao: abrir_link` quando o navegador do sistema não abriu.
+    // A mensagem pede "abra o link da conexão você mesmo": a tela precisa ter o
+    // link para mostrar/copiar, senão a instrução fica impossível de cumprir.
+    const url =
+      'https://garra.cloud/oauth/authorize?state=estado-de-teste&code_challenge=desafio123&redirect_uri=http%3A%2F%2F127.0.0.1%3A5555%2Fcallback';
+    await comVista(page, {
+      estado: 'desconectado',
+      codigo: 'navegador_indisponivel',
+      mensagem:
+        'Não foi possível abrir o navegador neste computador. Abra o link da conexão você mesmo.',
+      acao: 'abrir_link',
+      contrato_cliente: 1,
+      url_abrir: url,
+    });
+
+    await expect(page.getByTestId('nuvem-mensagem')).toContainText('Abra o link');
+    const link = page.getByTestId('nuvem-link');
+    await expect(link).toBeVisible();
+    await expect(link).toHaveValue(url);
+    // Tela reaberta no meio da espera: reconectar troca o login pendente.
+    await expect(page.getByTestId('btn-nuvem-conectar')).toBeVisible();
+  });
+
+  test('login em espera mostra o link quando o navegador não abre e conclui com o retorno', async ({
+    page,
+  }) => {
+    // `setup_nuvem_login` só responde quando o navegador volta: durante a espera
+    // o link vem de `setup_nuvem_estado`, com a porta de retorno ainda aberta.
+    const url = 'https://garra.cloud/oauth/authorize?state=em-espera&code_challenge=desafio123';
+    await instalarTauriFalso(page);
+    await page.addInitScript((u) => {
+      const vista = (codigo: string, acao: string | null, extra = {}) => ({
+        estado: 'desconectado',
+        codigo,
+        mensagem: codigo,
+        acao,
+        contrato_cliente: 1,
+        ...extra,
+      });
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            vista('desconectado', 'conectar'),
+            vista('aguardando_navegador', null),
+            vista('navegador_indisponivel', 'abrir_link', { url_abrir: u }),
+          ],
+          setup_nuvem_login: [vista('aguardando_conta', 'concluir_conexao', { __atrasoMs: 5000 })],
+        },
+      };
+    }, url);
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('btn-nuvem-conectar').click();
+    await expect(page.getByTestId('nuvem-link')).toHaveValue(url);
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Aguardando o navegador');
+    await expect(page.getByTestId('nuvem-erro')).toBeHidden();
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Aguardando confirmação da conta', {
+      timeout: 10_000,
+    });
+    await expect(page.getByTestId('nuvem-link')).toBeHidden();
+    await expect(page.getByTestId('nuvem-link')).toHaveValue('');
+  });
+
+  test('com o link na tela, conectar de novo troca o login e o antigo não pinta por cima', async ({
+    page,
+  }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      const vista = (codigo: string, acao: string | null, extra = {}) => ({
+        estado: 'desconectado',
+        codigo,
+        mensagem: codigo,
+        acao,
+        contrato_cliente: 1,
+        ...extra,
+      });
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            vista('desconectado', 'conectar'),
+            vista('navegador_indisponivel', 'abrir_link', { url_abrir: 'https://garra.cloud/a' }),
+          ],
+          setup_nuvem_login: [
+            { __rejeitarCom: vista('expirado', 'recomecar'), __atrasoMs: 3000 },
+            vista('aguardando_conta', 'concluir_conexao'),
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    const conectar = page.getByTestId('btn-nuvem-conectar');
+    await conectar.click();
+    await expect(page.getByTestId('nuvem-link')).toBeVisible();
+    await expect(conectar).toBeEnabled();
+    await conectar.click();
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Aguardando confirmação da conta');
+
+    // Passa do instante em que o primeiro login responde.
+    await page.waitForTimeout(3200);
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Aguardando confirmação da conta');
+    await expect(page.getByTestId('nuvem-erro')).toBeHidden();
+  });
+
+  test('link de abrir à mão só aparece com a ação abrir_link e URL não vazia', async ({
+    page,
+  }) => {
+    await comVista(page, {
+      estado: 'desconectado',
+      codigo: 'navegador_indisponivel',
+      mensagem: 'Abra o link da conexão você mesmo.',
+      acao: 'abrir_link',
+      contrato_cliente: 1,
+    });
+
+    await expect(page.getByTestId('nuvem-link')).toBeHidden();
+
+    // URL presente sem a ação: o campo é exclusivo de `abrir_link`.
+    await comVista(page, {
+      estado: 'desconectado',
+      codigo: 'desconectado',
+      mensagem: 'Sem conexão com o Garra Cloud.',
+      acao: 'conectar',
+      contrato_cliente: 1,
+      url_abrir: 'https://garra.cloud/oauth/authorize?state=velho',
+    });
+
+    await expect(page.getByTestId('nuvem-link')).toBeHidden();
   });
 
   test('confirmar outra instância chama o comando uma vez e desenha a conexão aceita', async ({ page }) => {

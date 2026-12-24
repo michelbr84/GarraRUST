@@ -53,7 +53,7 @@ use garraia_desktop_core::instalacao::executor_sistema;
 use garraia_desktop_core::instalacao::hardware::{
     self, CatalogoModelos, Diagnostico, SistemaObservado,
 };
-use garraia_desktop_core::instalacao::nuvem::{self, Autorizacao};
+use garraia_desktop_core::instalacao::nuvem;
 use garraia_desktop_core::instalacao::nuvem_persistencia;
 use garraia_desktop_core::instalacao::nuvem_restauracao::RestauracaoDoBoot;
 use garraia_desktop_core::instalacao::nuvem_sessao::Sessao;
@@ -1367,34 +1367,6 @@ pub fn setup_diretorios_vista() -> Result<diretorios_vista::Vista, String> {
     Ok(diretorios_vista::vista(origem, dirs.as_ref()))
 }
 
-#[tauri::command]
-pub fn setup_nuvem_iniciar(base: String, state: String, desafio: String) -> Result<String, Vista> {
-    let agora = agora_segundos();
-    com_sessao(|sessao| sessao.iniciar(&base, &state, &desafio, agora))
-}
-
-#[tauri::command]
-pub fn setup_nuvem_retorno(consulta: String) -> Result<Vista, Vista> {
-    let agora = agora_segundos();
-    com_sessao(|sessao| sessao.retorno(&consulta, agora))
-}
-
-#[tauri::command]
-pub fn setup_nuvem_vincular(
-    contrato: u32,
-    conta: String,
-    instancia: String,
-    modelos: Vec<String>,
-) -> Result<Vista, Vista> {
-    let autorizacao = Autorizacao {
-        contrato,
-        conta,
-        instancia,
-        modelos,
-    };
-    com_sessao(|sessao| sessao.vincular(autorizacao))
-}
-
 /// Confirma a troca para outra instância da mesma conta usando a autorização
 /// que a sessão guardou quando o vínculo foi recusado por
 /// `outra_instancia_exige_confirmacao` (#2090). A tela não precisa reenviar
@@ -1440,11 +1412,6 @@ pub fn setup_nuvem_renovar() -> Result<Vista, String> {
             },
         )
     })
-}
-
-#[tauri::command]
-pub fn setup_nuvem_cancelar() -> Vista {
-    com_sessao(|sessao| sessao.cancelar())
 }
 
 /// Logout / troca de conta do Garra Cloud (#2090, #2087 S04-l).
@@ -1527,7 +1494,10 @@ pub async fn setup_nuvem_login(
     // ficaria "aguardando navegador" para sempre depois de uma falha.
     let reserva = com_sessao(|sessao| sessao.reservar_login());
     let espera = tauri::async_runtime::spawn_blocking(move || {
-        nuvem_login::abrir_no_navegador(fluxo, abrir_navegador, PRAZO_LOGIN)
+        // Navegador que não abre não encerra o login: a tela lê o link por
+        // `setup_nuvem_estado` enquanto a porta de retorno segue aberta.
+        let ao_falhar = |vista| com_sessao(|sessao| sessao.oferecer_link(reserva, vista));
+        nuvem_login::abrir_no_navegador(fluxo, abrir_navegador, ao_falhar, PRAZO_LOGIN)
     })
     .await;
     let conexao = match espera {

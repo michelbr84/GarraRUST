@@ -14,6 +14,14 @@ use super::nuvem_persistencia::{
 use super::nuvem_vista::Vista;
 use crate::credenciais::{Cofre, ErroCofre, EstadoCofre};
 
+/// Login reservado que ainda espera o navegador.
+struct LoginPendente {
+    geracao: u64,
+    /// Vista com o link para abrir à mão, quando o navegador não abriu. Mora
+    /// aqui para sair da memória junto com o login, seja qual for o fim dele.
+    link: Option<Vista>,
+}
+
 /// Uma conexão Cloud por vez.
 #[derive(Default)]
 pub struct Sessao {
@@ -29,7 +37,7 @@ pub struct Sessao {
     /// Geração do login reservado que ainda espera o navegador. Enquanto
     /// existir, a tela vê "aguardando navegador" e "cancelar" vira
     /// `Cancelada` — não `Desconectado`, como se nada tivesse sido pedido.
-    pendente: Option<u64>,
+    pendente: Option<LoginPendente>,
     /// Último gesto foi cancelar um login que ainda não tinha conexão: a tela
     /// que reabre continua vendo "cancelada" até um login novo começar.
     cancelado_sem_conexao: bool,
@@ -176,7 +184,10 @@ impl Sessao {
     /// adotado.
     pub fn reservar_login(&mut self) -> ReservaLogin {
         self.geracao = self.geracao.wrapping_add(1);
-        self.pendente = Some(self.geracao);
+        self.pendente = Some(LoginPendente {
+            geracao: self.geracao,
+            link: None,
+        });
         self.cancelado_sem_conexao = false;
         self.confirmacao_pendente = None;
         ReservaLogin(self.geracao)
@@ -188,8 +199,25 @@ impl Sessao {
     /// Só libera se a reserva ainda é a pendente: um login mais novo em
     /// andamento continua aparecendo como tal.
     pub fn liberar_reserva(&mut self, reserva: ReservaLogin) {
-        if self.pendente == Some(reserva.0) {
+        if self
+            .pendente
+            .as_ref()
+            .is_some_and(|p| p.geracao == reserva.0)
+        {
             self.pendente = None;
+        }
+    }
+
+    /// O navegador do login reservado não abriu: enquanto ele esperar, a tela
+    /// vê `vista` (com o link) em vez de "aguardando navegador".
+    ///
+    /// Ignorado se a reserva já não é a pendente: o link de um pedido
+    /// cancelado ou substituído não pode voltar à tela.
+    pub fn oferecer_link(&mut self, reserva: ReservaLogin, vista: Vista) {
+        if let Some(pendente) = self.pendente.as_mut()
+            && pendente.geracao == reserva.0
+        {
+            pendente.link = Some(vista);
         }
     }
 
@@ -358,8 +386,11 @@ impl Sessao {
 
     /// Estado atual para a tela abrir já sabendo onde parou.
     pub fn vista(&self) -> Vista {
-        if self.pendente.is_some() {
-            return Vista::de(Estado::Iniciada, None);
+        if let Some(pendente) = &self.pendente {
+            return pendente
+                .link
+                .clone()
+                .unwrap_or_else(|| Vista::de(Estado::Iniciada, None));
         }
         if self.atual.is_none() && self.cancelado_sem_conexao {
             return Vista::de(Estado::Cancelada, None);
