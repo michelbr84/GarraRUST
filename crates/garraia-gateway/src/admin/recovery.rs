@@ -8,12 +8,10 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Extension, Request, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Router, middleware as axum_mw};
@@ -21,7 +19,7 @@ use axum::{Router, middleware as axum_mw};
 use super::middleware::extract_ip;
 use super::shared::AdminState;
 use super::store::AdminStore;
-use crate::rate_limiter::RateLimiter;
+use crate::rate_limiter::{IpRateLimitState, RateLimiter, rate_limit_layer_by_ip};
 
 /// Name of the handoff file, inside the resolved data dir. Public so
 /// `garraia-cli` reads the exact path the gateway writes — two independent
@@ -50,36 +48,12 @@ pub fn recovery_router(admin_state: AdminState) -> Router {
         // Rate limiting is the only thing standing between a 256-bit code and
         // a hostile caller, so it wraps the handlers as a layer rather than
         // living inside them — easy to forget otherwise.
-        .layer(axum_mw::from_fn(recovery_rate_limit))
-        .layer(Extension(RateLimiter::auth_limiter()))
+        // 10/min per client IP.
+        .layer(axum_mw::from_fn_with_state(
+            IpRateLimitState::from_env(RateLimiter::auth_limiter()),
+            rate_limit_layer_by_ip,
+        ))
         .with_state(admin_state)
-}
-
-/// Per-IP sliding window, reusing the gateway's auth limiter (10/min).
-async fn recovery_rate_limit(
-    Extension(limiter): Extension<Arc<RateLimiter>>,
-    headers: HeaderMap,
-    request: Request,
-    next: Next,
-) -> Response {
-    // TODO(plan-0023+): `extract_ip` trusts `X-Forwarded-For` without checking
-    // whether the peer is an allowlisted proxy, so a spoofed header buys a
-    // fresh bucket per fake IP. Same known gap as the rest of the admin
-    // surface; lifting `real_client_ip` there fixes it here too.
-    let key = format!(
-        "admin-recovery:{}",
-        extract_ip(&headers, None).unwrap_or_else(|| "unknown".to_string())
-    );
-
-    if !limiter.check(&key).allowed {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(serde_json::json!({"error": "too many requests"})),
-        )
-            .into_response();
-    }
-
-    next.run(request).await
 }
 
 #[derive(serde::Deserialize)]

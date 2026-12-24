@@ -1,0 +1,124 @@
+//! O limite por IP das rotas pre-login (`/auth/*` e `/admin/api/recovery/*`)
+//! nao pode ser contornado trocando um cabecalho.
+//!
+//! O limitador antigo escolhia o balde por `X-Api-Key`, pelo prefixo do
+//! `Authorization` ou pelo `X-Forwarded-For`, todos escritos pelo proprio
+//! cliente e nenhum verificado: um valor novo por pedido dava um balde novo por
+//! pedido, e o teto de 10/min nunca chegava. Aqui o `build_router` de verdade e
+//! exercitado, com o mesmo par TCP em todos os pedidos.
+//!
+//! O outro lado do defeito: sem cabecalho nenhum, todos caiam em `ip:unknown`,
+//! entao um cliente sozinho trancava o login de todos.
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{Request, StatusCode};
+use garraia_agents::AgentRuntime;
+use garraia_channels::ChannelRegistry;
+use garraia_config::AppConfig;
+use garraia_gateway::admin::store::AdminStore;
+use garraia_gateway::push_channels::PushChannelStates;
+use garraia_gateway::router::build_router;
+use tokio::sync::Mutex;
+use tower::ServiceExt;
+
+mod config_dir_descartavel;
+
+/// Teto por minuto de `RateLimitConfig::auth()`.
+const TETO: usize = 10;
+
+/// Resposta do handler a um POST sem corpo JSON: prova que o pedido passou pelo
+/// limitador e chegou a rota (um 404 de rota renomeada nao conta).
+const SEM_CORPO: StatusCode = StatusCode::UNSUPPORTED_MEDIA_TYPE;
+
+const ATACANTE: &str = "198.51.100.7";
+const VIZINHO: &str = "198.51.100.8";
+
+const ROTAS: &[&str] = &["/auth/login", "/admin/api/recovery/start"];
+
+fn router() -> Router {
+    let state = Arc::new(config_dir_descartavel::app_state(
+        AppConfig::default(),
+        Arc::new(AgentRuntime::new()),
+        ChannelRegistry::new(),
+    ));
+    let admin_store = Arc::new(Mutex::new(
+        AdminStore::in_memory().expect("in-memory admin store"),
+    ));
+    build_router(
+        state,
+        PushChannelStates::empty(),
+        admin_store,
+        Arc::new(vec![0u8; 32]),
+    )
+}
+
+async fn status(router: &Router, rota: &str, ip: &str, header: Option<(&str, &str)>) -> StatusCode {
+    let mut builder = Request::builder()
+        .method("POST")
+        .uri(rota)
+        .header("host", "127.0.0.1:3888");
+    if let Some((nome, valor)) = header {
+        builder = builder.header(nome, valor);
+    }
+    let mut req = builder.body(Body::empty()).expect("request");
+    let ip: IpAddr = ip.parse().expect("ip");
+    req.extensions_mut()
+        .insert(ConnectInfo(SocketAddr::new(ip, 40404)));
+    router
+        .clone()
+        .oneshot(req)
+        .await
+        .expect("resposta")
+        .status()
+}
+
+#[tokio::test]
+async fn trocar_de_cabecalho_nao_compra_balde_novo() {
+    for rota in ROTAS {
+        for nome in ["x-forwarded-for", "x-api-key", "authorization"] {
+            let router = router();
+            for i in 0..=TETO {
+                let valor = match nome {
+                    "x-forwarded-for" => format!("203.0.113.{i}"),
+                    "x-api-key" => format!("chave-{i:04}"),
+                    _ => format!("Bearer t{i:04}xyz"),
+                };
+                let s = status(&router, rota, ATACANTE, Some((nome, &valor))).await;
+                if i < TETO {
+                    assert_eq!(s, SEM_CORPO, "{rota}: pedido {i} ainda cabe no teto");
+                } else {
+                    assert_eq!(
+                        s,
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "{rota}: `{nome}` diferente a cada pedido furou o limite"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn um_cliente_nao_tranca_o_login_dos_outros() {
+    for rota in ROTAS {
+        let router = router();
+        for _ in 0..TETO {
+            status(&router, rota, ATACANTE, None).await;
+        }
+        assert_eq!(
+            status(&router, rota, ATACANTE, None).await,
+            StatusCode::TOO_MANY_REQUESTS,
+            "{rota}: controle, o atacante esgotou o proprio balde"
+        );
+        assert_eq!(
+            status(&router, rota, VIZINHO, None).await,
+            SEM_CORPO,
+            "{rota}: outro IP pagou pelo balde do atacante"
+        );
+    }
+}

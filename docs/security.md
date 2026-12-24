@@ -281,6 +281,29 @@ security:
       messages_per_minute: 30
 ```
 
+The mobile login routes (`/auth/*`) and admin password recovery
+(`/admin/api/recovery/*`) have a stricter limit of 10 requests per minute and 50
+per hour, counted per client IP. No request header changes which bucket a caller
+falls into.
+
+Behind a reverse proxy or tunnel, the gateway sees the proxy's address for
+everyone, so all clients would share one bucket. List the proxy in
+`GARRAIA_TRUSTED_PROXIES` (comma-separated IPs or CIDRs) to have the gateway read
+the client address from `X-Forwarded-For`:
+
+```bash
+GARRAIA_TRUSTED_PROXIES=127.0.0.1,10.0.0.5
+```
+
+The header is read from right to left, and the first address that is not a listed
+proxy counts as the client. The header is ignored when the connection does not
+come from a listed proxy. List only the proxies themselves, not a range that also
+contains clients: a client inside a listed range can choose its own address. `/v1/auth/*` and `/admin/api/login` do not have this stricter
+limit; only the general per-IP limit covers them.
+
+The IP recorded in the admin audit log is a separate matter: it still comes from
+`X-Forwarded-For` as sent, so do not treat it as evidence.
+
 ### WASM Sandbox
 
 Plugins run in isolated sandbox:
