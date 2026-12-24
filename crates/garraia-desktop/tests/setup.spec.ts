@@ -3945,3 +3945,65 @@ test.describe('#2087 S04-y — desbloqueio gráfico do chaveiro do SO na tela', 
     await expect(page.getByTestId('btn-credenciais-restaurar')).toBeHidden();
   });
 });
+
+// ---- Retomada da instalação interrompida (#2084, S01) ----------------------
+// O core persiste `setup-checkpoint.json` (o comando `setup_checkpoint_ler`
+// existe e está registrado na casca). Sem a tela ler esse checkpoint ao abrir,
+// fechar o Setup no meio da jornada perde o que já foi validado e a pessoa
+// recomeça do zero — a retomada que o S01 exige nunca chega ao usuário.
+test.describe('retomada de instalação interrompida (#2084, S01)', () => {
+  const checkpoint = {
+    versao: 1,
+    intencao: 'instalar',
+    etapas: {
+      idioma: 'validado',
+      destino: 'validado',
+      preparacao: 'aguardando_acao',
+      inteligencia: 'nao_iniciado',
+    },
+    concluido: false,
+    versao_programa: null,
+  };
+
+  async function comCheckpoint(page: Page, resposta: unknown) {
+    await instalarTauriFalso(page);
+    await page.addInitScript((cp) => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: { setup_checkpoint_ler: [cp] },
+      };
+    }, resposta);
+    await page.goto(PAGE_URL);
+  }
+
+  test('reabrir mostra as etapas registradas e de onde retomar', async ({ page }) => {
+    await comCheckpoint(page, checkpoint);
+
+    await expect(page.getByTestId('retomada')).toBeVisible();
+    await expect(page.getByTestId('retomada-etapa-idioma')).toContainText('Idioma');
+    await expect(page.getByTestId('retomada-etapa-idioma')).toContainText('validada');
+    await expect(page.getByTestId('retomada-etapa-destino')).toContainText('validada');
+    await expect(page.getByTestId('retomada-etapa-preparacao')).toContainText(
+      'aguardando ação',
+    );
+    // Etapa `nao_iniciado` não é progresso: não entra na lista.
+    await expect(page.getByTestId('retomada-etapa-inteligencia')).toHaveCount(0);
+    await expect(page.getByTestId('retomada-proximo')).toContainText('Preparação');
+  });
+
+  test('sem checkpoint legível a tela não mostra retomada e segue utilizável', async ({ page }) => {
+    await comCheckpoint(page, { __rejeitar: 'checkpoint ilegivel' });
+
+    await expect(page.getByTestId('retomada')).toBeHidden();
+    await expect(page.getByTestId('btn-verificar')).toBeEnabled();
+  });
+
+  test('instalação concluída não oferece retomar', async ({ page }) => {
+    await comCheckpoint(page, {
+      ...checkpoint,
+      etapas: { idioma: 'validado', destino: 'validado', teste_conversa: 'validado' },
+      concluido: true,
+    });
+
+    await expect(page.getByTestId('retomada')).toBeHidden();
+  });
+});
