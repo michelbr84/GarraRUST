@@ -143,6 +143,13 @@
         <option value="fr">Français</option>
       </select>
     </label>
+    <!-- Retomada (#2084, S01): o checkpoint persistido pelo core aparece
+         quando a jornada foi interrompida; etapa `nao_iniciado` nao entra. -->
+    <div class="cards hidden" id="retomada" data-testid="retomada" aria-live="polite">
+      <span class="rotulo" data-i18n="retomada_titulo">Retomar instalação interrompida</span>
+      <ul class="resumo" id="retomada-etapas" data-testid="retomada-etapas"></ul>
+      <span class="detalhe" id="retomada-proximo" data-testid="retomada-proximo"></span>
+    </div>
     <h1 data-i18n="verificar_titulo">Verificar meu computador</h1>
     <p data-i18n="verificar_intro">
       Vamos ler memória, placa de vídeo e disco livre deste computador e dizer

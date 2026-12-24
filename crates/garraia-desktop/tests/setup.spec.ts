@@ -1116,6 +1116,53 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     expect(invokes.filter((i) => i.cmd === 'setup_nuvem_desconectar')).toHaveLength(2);
   });
 
+  test('sessao conectada mas nao persistida nomeia o estado e oferece concluir de novo', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'conectada',
+              codigo: 'conectada_nao_persistida',
+              mensagem:
+                'O Garra Cloud está conectado neste aplicativo, mas a sessão não pôde ser guardada no cofre (cofre bloqueado). Libere o cofre e conecte de novo para que o vínculo sobreviva ao reinício.',
+              acao: 'desbloquear_cofre',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_concluir: [
+            {
+              estado: 'conectada',
+              codigo: 'conectada',
+              mensagem: 'Conta e modelo autorizados.',
+              acao: null,
+              contrato_cliente: 1,
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    // "Estado desconhecido" nao pode ser o texto de uma sessao que VALE agora:
+    // o vinculo so nao sobrevive ao reinicio enquanto o cofre nao abrir.
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Conectado, mas não salvo');
+    // A mensagem manda "libere o cofre e conecte de novo": sem gesto na tela o
+    // pedido fica impossivel de atender e a sessao some ao fechar o app.
+    const concluir = page.getByTestId('btn-nuvem-concluir');
+    await expect(concluir).toBeVisible();
+    await concluir.click();
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Conectado');
+    await expect(concluir).toBeHidden();
+    const invokes: Array<{ cmd: string }> = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> }).__invokes,
+    );
+    expect(invokes.filter((i) => i.cmd === 'setup_nuvem_concluir')).toHaveLength(1);
+  });
+
   test('conta diferente nomeia o estado e oferece desconectar para trocar de conta', async ({ page }) => {
     await comVista(page, {
       estado: 'conectada',
@@ -3995,5 +4042,67 @@ test.describe('#2087 S04-y — desbloqueio gráfico do chaveiro do SO na tela', 
     await expect(page.getByTestId('btn-credenciais-desbloquear-so')).toBeHidden();
     await expect(page.getByTestId('credenciais-alternativa')).toBeHidden();
     await expect(page.getByTestId('btn-credenciais-restaurar')).toBeHidden();
+  });
+});
+
+// ---- Retomada da instalação interrompida (#2084, S01) ----------------------
+// O core persiste `setup-checkpoint.json` (o comando `setup_checkpoint_ler`
+// existe e está registrado na casca). Sem a tela ler esse checkpoint ao abrir,
+// fechar o Setup no meio da jornada perde o que já foi validado e a pessoa
+// recomeça do zero — a retomada que o S01 exige nunca chega ao usuário.
+test.describe('retomada de instalação interrompida (#2084, S01)', () => {
+  const checkpoint = {
+    versao: 1,
+    intencao: 'instalar',
+    etapas: {
+      idioma: 'validado',
+      destino: 'validado',
+      preparacao: 'aguardando_acao',
+      inteligencia: 'nao_iniciado',
+    },
+    concluido: false,
+    versao_programa: null,
+  };
+
+  async function comCheckpoint(page: Page, resposta: unknown) {
+    await instalarTauriFalso(page);
+    await page.addInitScript((cp) => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: { setup_checkpoint_ler: [cp] },
+      };
+    }, resposta);
+    await page.goto(PAGE_URL);
+  }
+
+  test('reabrir mostra as etapas registradas e de onde retomar', async ({ page }) => {
+    await comCheckpoint(page, checkpoint);
+
+    await expect(page.getByTestId('retomada')).toBeVisible();
+    await expect(page.getByTestId('retomada-etapa-idioma')).toContainText('Idioma');
+    await expect(page.getByTestId('retomada-etapa-idioma')).toContainText('validada');
+    await expect(page.getByTestId('retomada-etapa-destino')).toContainText('validada');
+    await expect(page.getByTestId('retomada-etapa-preparacao')).toContainText(
+      'aguardando ação',
+    );
+    // Etapa `nao_iniciado` não é progresso: não entra na lista.
+    await expect(page.getByTestId('retomada-etapa-inteligencia')).toHaveCount(0);
+    await expect(page.getByTestId('retomada-proximo')).toContainText('Preparação');
+  });
+
+  test('sem checkpoint legível a tela não mostra retomada e segue utilizável', async ({ page }) => {
+    await comCheckpoint(page, { __rejeitar: 'checkpoint ilegivel' });
+
+    await expect(page.getByTestId('retomada')).toBeHidden();
+    await expect(page.getByTestId('btn-verificar')).toBeEnabled();
+  });
+
+  test('instalação concluída não oferece retomar', async ({ page }) => {
+    await comCheckpoint(page, {
+      ...checkpoint,
+      etapas: { idioma: 'validado', destino: 'validado', teste_conversa: 'validado' },
+      concluido: true,
+    });
+
+    await expect(page.getByTestId('retomada')).toBeHidden();
   });
 });
