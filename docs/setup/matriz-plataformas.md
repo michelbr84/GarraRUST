@@ -94,7 +94,7 @@ execução é chamado no clique.
 | --- | --- | --- |
 | Linux | glibc ≥ 2.35 (Ubuntu 22.04+, Debian 12+) | `install.sh` `MIN_GLIBC="2.35"`; runners `ubuntu-22.04` — o binário linka contra o que existe no runner |
 | Windows | Windows 10 1803+ com WebView2 | Tauri 2 usa WebView2 (evergreen); o app não embute motor próprio |
-| macOS | macOS 11 (Big Sur) | piso dos binários oficiais do Node 22 embutidos no bundle — **declarado, a confirmar com `LSMinimumSystemVersion` do DMG publicado** (S12) |
+| macOS | macOS 13.5 (Ventura) | **Medido** em 24/12/2026 no DMG da release `garraia-desktop_0.5.5_aarch64.dmg` (sha256 conferido): o `Info.plist` desse artefato declara `LSMinimumSystemVersion = 10.13` — default do Tauri, não o piso real — enquanto o Node **v24.22.1** embutido em `Contents/Resources/node/bin/node` tem `LC_BUILD_VERSION` `minos 13.5.0` (o binário do app tem `minos 11.0.0`); o `BUILDING.md` do Node 24 confirma macOS ≥ 13.5 e binários compilados com `-mmacosx-version-min=13.5`. Desde este PR o bundle declara `bundle.macOS.minimumSystemVersion = "13.5"` (o instalador recusa macOS anterior em vez de abrir um app cujo sidecar não carrega) e o `check_plataformas.py` reprova quando esta linha e o bundle divergem (S12/#2095) |
 | Android (Termux) | API 21+ (bionic) | `install.sh` baixa `garraia-android-aarch64` |
 
 ## Limites dos empacotadores
