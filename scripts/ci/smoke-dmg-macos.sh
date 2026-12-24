@@ -113,6 +113,24 @@ bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" \
   || fail "CFBundleIdentifier ilegivel"
 [ -n "$bundle_id" ] || fail "CFBundleIdentifier vazio"
 
+# Piso de macOS (#2095): o default do Tauri e 10.13, mas o Node embutido carrega
+# so em 13.5+ (medido no DMG da v0.5.5: `minos 13.5.0`). O bundle tem de declarar
+# o mesmo piso do `tauri.conf.json`; o valor esperado e lido da fonte, nunca
+# repetido aqui — assim mudar o config e conferido pelo artefato.
+tauri_conf="$root/crates/garraia-desktop/src-tauri/tauri.conf.json"
+esperado_piso="${EXPECTED_MACOS_MIN:-}"
+if [ -z "$esperado_piso" ]; then
+  esperado_piso="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["bundle"]["macOS"]["minimumSystemVersion"])' "$tauri_conf")" \
+    || fail "bundle.macOS.minimumSystemVersion ilegivel em $tauri_conf"
+fi
+[ -n "$esperado_piso" ] || fail "bundle.macOS.minimumSystemVersion ausente em $tauri_conf"
+piso="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")" \
+  || fail "LSMinimumSystemVersion ilegivel no Info.plist"
+[ "$piso" = "$esperado_piso" ] \
+  || fail "piso macOS do bundle '$piso' != '$esperado_piso' (tauri.conf.json minimumSystemVersion)"
+echo "    LSMinimumSystemVersion=$piso"
+
+
 for bin in "$exe" "$sidecar" "$node"; do
   archs="$(lipo -archs "$bin" 2>/dev/null || file "$bin")"
   echo "    $(basename "$bin"): $archs"
