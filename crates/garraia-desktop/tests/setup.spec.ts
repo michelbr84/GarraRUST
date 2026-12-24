@@ -1261,6 +1261,47 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     await expect(page.getByTestId('nuvem-link')).toHaveValue('');
   });
 
+  test('com o link na tela, conectar de novo troca o login e o antigo não pinta por cima', async ({
+    page,
+  }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      const vista = (codigo: string, acao: string | null, extra = {}) => ({
+        estado: 'desconectado',
+        codigo,
+        mensagem: codigo,
+        acao,
+        contrato_cliente: 1,
+        ...extra,
+      });
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            vista('desconectado', 'conectar'),
+            vista('navegador_indisponivel', 'abrir_link', { url_abrir: 'https://garra.cloud/a' }),
+          ],
+          setup_nuvem_login: [
+            { __rejeitarCom: vista('expirado', 'recomecar'), __atrasoMs: 3000 },
+            vista('aguardando_conta', 'concluir_conexao'),
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    const conectar = page.getByTestId('btn-nuvem-conectar');
+    await conectar.click();
+    await expect(page.getByTestId('nuvem-link')).toBeVisible();
+    await expect(conectar).toBeEnabled();
+    await conectar.click();
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Aguardando confirmação da conta');
+
+    // Passa do instante em que o primeiro login responde.
+    await page.waitForTimeout(3200);
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Aguardando confirmação da conta');
+    await expect(page.getByTestId('nuvem-erro')).toBeHidden();
+  });
+
   test('link de abrir à mão só aparece com a ação abrir_link e URL não vazia', async ({
     page,
   }) => {
