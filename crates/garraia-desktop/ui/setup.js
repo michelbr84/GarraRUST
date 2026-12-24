@@ -254,6 +254,8 @@
       case 'desconectado':
         return t('nuvem_desconectado');
       case 'aguardando_navegador':
+      case 'navegador_indisponivel':
+        // O login continua esperando; so quem abre o link mudou (#2090).
         return t('nuvem_aguardando_navegador');
       case 'aguardando_conta':
         return t('nuvem_aguardando_conta');
@@ -316,8 +318,8 @@
     // "Conectar ao Garra Cloud" aparece quando o core pede a abertura do login
     // (desconectado/expirado/cancelado/recusado com "recomecar"). Incompatível
     // pede atualizar o aplicativo, não reconectar: tentar de novo não resolve.
-    // `abrir_link` também deixa reconectar: o fluxo anterior morreu sem sessão,
-    // e um novo clique abre um login novo (outra porta/estado).
+    // `abrir_link` também deixa reconectar (tela reaberta no meio da espera):
+    // um novo clique troca o login pendente por outro (outra porta/estado).
     mostrar(
       $('btn-nuvem-conectar'),
       v.acao === 'abrir_link' ||
@@ -776,6 +778,30 @@
     return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
   }
 
+  // `setup_nuvem_login` só responde quando o navegador volta. Se ele nem abriu,
+  // o link para abrir à mão está no estado da sessão, com a porta de retorno
+  // ainda aberta: a tela pergunta até o link aparecer ou o login terminar.
+  // Pinta uma vez só: repintar a cada volta desfaria a seleção do campo.
+  const ESPERA_LINK_MS = 1000;
+
+  async function mostrarLinkEnquantoEspera(emEspera) {
+    while (emEspera()) {
+      await new Promise((r) => setTimeout(r, ESPERA_LINK_MS));
+      if (!emEspera()) return;
+      let vista;
+      try {
+        vista = await ponte()('setup_nuvem_estado');
+      } catch (_) {
+        continue; // o erro que importa ao usuario e o do proprio login
+      }
+      if (emEspera() && vista && vista.acao === 'abrir_link') {
+        ultimaNuvem = vista;
+        pintarNuvem(ultimaNuvem);
+        return;
+      }
+    }
+  }
+
   // Abre o login do Garra Cloud no navegador do sistema (#2090, S07). O core
   // reserva a espera fora da trava, abre a porta de retorno e só devolve
   // `aguardando_conta` depois do retorno aceito — nunca "conectado" aqui.
@@ -784,16 +810,21 @@
     mostrar($('nuvem-erro'), false);
     texto($('nuvem-erro'), '');
     botao.disabled = true;
+    let esperando = true;
     try {
       const invoke = ponte();
-      const vista = await invoke('setup_nuvem_login', {
+      const login = invoke('setup_nuvem_login', {
         base: NUVEM_BASE,
         state: hexAleatorio(16),
         verifier: hexAleatorio(32),
       });
+      mostrarLinkEnquantoEspera(() => esperando);
+      const vista = await login;
+      esperando = false;
       ultimaNuvem = vista || {};
       pintarNuvem(ultimaNuvem);
     } catch (erro) {
+      esperando = false;
       // `setup_nuvem_login` é `Result<Vista, Vista>`: a recusa do core chega
       // como a Vista serializada (com `codigo`/`mensagem`/`acao`), não como
       // `Error`. Ela é o estado que o core conhece — desenhá-la mantém a

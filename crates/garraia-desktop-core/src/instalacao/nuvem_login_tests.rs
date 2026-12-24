@@ -163,14 +163,26 @@ fn abrir_no_navegador_espera_o_retorno_pelo_socket_real() {
         Ok(())
     };
 
-    let conexao = abrir_no_navegador(fluxo, abrir, Duration::from_secs(5)).expect("retorno aceito");
+    let conexao = abrir_no_navegador(
+        fluxo,
+        abrir,
+        |_| panic!("navegador abriu"),
+        Duration::from_secs(5),
+    )
+    .expect("retorno aceito");
 
     assert_eq!(conexao.estado(), Estado::AguardandoConta);
 }
 
+/// Navegador que não abre: a sessão mostra o link e o login continua. Quem abre
+/// o link à mão volta para a mesma porta e o retorno é adotado — antes o fluxo
+/// era solto junto com a porta, e o link mostrado não levava a lugar nenhum.
 #[test]
-fn navegador_que_nao_abre_vira_acao_de_abrir_o_link_sem_esperar_prazo() {
+fn navegador_que_nao_abre_mostra_o_link_e_o_retorno_a_mao_e_aceito() {
+    let mut sessao = Sessao::nova();
+    let reserva = sessao.reservar_login();
     let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let porta = fluxo.porta();
     let url = fluxo.url().to_string();
     let abrir = |_: &str| -> std::io::Result<()> {
         Err(std::io::Error::new(
@@ -178,22 +190,68 @@ fn navegador_que_nao_abre_vira_acao_de_abrir_o_link_sem_esperar_prazo() {
             "sem gerenciador de janelas",
         ))
     };
+    let mut na_tela = None;
 
-    let vista =
-        abrir_no_navegador(fluxo, abrir, Duration::from_secs(30)).expect_err("navegador nao abriu");
+    let conexao = abrir_no_navegador(
+        fluxo,
+        abrir,
+        |vista| {
+            sessao.oferecer_link(reserva, vista);
+            na_tela = Some(sessao.vista());
+            navegador_volta(porta, &format!("code=abc123&state={STATE}"));
+        },
+        Duration::from_secs(5),
+    )
+    .expect("retorno do link aberto a mao");
 
+    let vista = na_tela.expect("vista durante a espera");
     assert_eq!(vista.codigo, "navegador_indisponivel", "vista: {vista:?}");
     assert_eq!(vista.acao, Some("abrir_link"));
     assert!(!vista.conectada());
-    // A mensagem pede "abra o link da conexão você mesmo": sem a URL na vista
-    // a instrução não tem como ser cumprida — a tela não conhece o fluxo.
     assert_eq!(vista.url_abrir.as_deref(), Some(url.as_str()));
-    let url = vista.url_abrir.expect("url para abrir a mao");
     assert!(url.starts_with("https://"), "url: {url}");
     assert!(url.contains(&format!("state={STATE}")), "url: {url}");
     assert!(url.contains("code_challenge="), "url: {url}");
     // Só o desafio vai para a URL; o verifier do PKCE continua no core.
     assert!(!url.contains(VERIFIER), "verifier vazou na url: {url}");
+    // O `state` correlaciona o pedido: vai para a tela, não para o log.
+    assert!(!format!("{vista:?}").contains(STATE), "state no Debug");
+
+    let vista = sessao
+        .adotar_reservado(reserva, conexao)
+        .expect("reserva valida");
+    assert_eq!(vista.codigo, "aguardando_conta");
+    assert!(sessao.vista().url_abrir.is_none(), "link sobrou na sessao");
+}
+
+/// O link é do login que está esperando: cancelar, falhar ou começar outro o
+/// tira da tela, e um aviso atrasado do pedido antigo não o traz de volta.
+#[test]
+fn link_a_mao_some_com_o_login_que_o_criou() {
+    let link = || {
+        let mut vista = vista_de_erro_fluxo(&ErroFluxo::Navegador(std::io::Error::other("x")));
+        vista.url_abrir = Some("https://garra.cloud/oauth/authorize?state=velho".into());
+        vista
+    };
+    let mut sessao = Sessao::nova();
+    let antiga = sessao.reservar_login();
+    sessao.oferecer_link(antiga, link());
+    assert!(sessao.vista().url_abrir.is_some());
+
+    let nova = sessao.reservar_login();
+    assert_eq!(sessao.vista().codigo, "aguardando_navegador");
+    sessao.oferecer_link(antiga, link());
+    assert_eq!(sessao.vista().codigo, "aguardando_navegador");
+
+    sessao.oferecer_link(nova, link());
+    sessao.liberar_reserva(nova);
+    assert_eq!(sessao.vista().codigo, "desconectado");
+
+    let reserva = sessao.reservar_login();
+    sessao.oferecer_link(reserva, link());
+    sessao.cancelar();
+    assert_eq!(sessao.vista().codigo, "cancelada");
+    assert!(sessao.vista().url_abrir.is_none());
 }
 
 /// Vista que não é a falha do navegador não carrega link nenhum: o campo é

@@ -30,6 +30,10 @@ pub struct Sessao {
     /// existir, a tela vê "aguardando navegador" e "cancelar" vira
     /// `Cancelada` — não `Desconectado`, como se nada tivesse sido pedido.
     pendente: Option<u64>,
+    /// Vista com o link para abrir à mão, quando o navegador do login pendente
+    /// não abriu. Vale só para a geração guardada: login novo, cancelamento ou
+    /// retorno tiram o link da tela sem precisar limpar este campo.
+    link_manual: Option<(u64, Vista)>,
     /// Último gesto foi cancelar um login que ainda não tinha conexão: a tela
     /// que reabre continua vendo "cancelada" até um login novo começar.
     cancelado_sem_conexao: bool,
@@ -190,6 +194,17 @@ impl Sessao {
     pub fn liberar_reserva(&mut self, reserva: ReservaLogin) {
         if self.pendente == Some(reserva.0) {
             self.pendente = None;
+        }
+    }
+
+    /// O navegador do login reservado não abriu: enquanto ele esperar, a tela
+    /// vê `vista` (com o link) em vez de "aguardando navegador".
+    ///
+    /// Ignorado se a reserva já não é a pendente: o link de um pedido
+    /// cancelado ou substituído não pode voltar à tela.
+    pub fn oferecer_link(&mut self, reserva: ReservaLogin, vista: Vista) {
+        if self.pendente == Some(reserva.0) {
+            self.link_manual = Some((reserva.0, vista));
         }
     }
 
@@ -358,8 +373,11 @@ impl Sessao {
 
     /// Estado atual para a tela abrir já sabendo onde parou.
     pub fn vista(&self) -> Vista {
-        if self.pendente.is_some() {
-            return Vista::de(Estado::Iniciada, None);
+        if let Some(geracao) = self.pendente {
+            return match &self.link_manual {
+                Some((dona, vista)) if *dona == geracao => vista.clone(),
+                _ => Vista::de(Estado::Iniciada, None),
+            };
         }
         if self.atual.is_none() && self.cancelado_sem_conexao {
             return Vista::de(Estado::Cancelada, None);

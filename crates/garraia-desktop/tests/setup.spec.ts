@@ -63,7 +63,7 @@ async function instalarTauriFalso(page: Page) {
                 } else {
                   resolve(proxima);
                 }
-              }, Number(cfg().delayMs || 0));
+              }, Number((proxima as { __atrasoMs?: number } | undefined)?.__atrasoMs ?? cfg().delayMs ?? 0));
             });
           }
           if (cmd !== 'setup_verificar_computador') {
@@ -1216,8 +1216,49 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     const link = page.getByTestId('nuvem-link');
     await expect(link).toBeVisible();
     await expect(link).toHaveValue(url);
-    // Sem estado pendente, reconectar também é possível (novo fluxo, novo link).
+    // Tela reaberta no meio da espera: reconectar troca o login pendente.
     await expect(page.getByTestId('btn-nuvem-conectar')).toBeVisible();
+  });
+
+  test('login em espera mostra o link quando o navegador não abre e conclui com o retorno', async ({
+    page,
+  }) => {
+    // `setup_nuvem_login` só responde quando o navegador volta: durante a espera
+    // o link vem de `setup_nuvem_estado`, com a porta de retorno ainda aberta.
+    const url = 'https://garra.cloud/oauth/authorize?state=em-espera&code_challenge=desafio123';
+    await instalarTauriFalso(page);
+    await page.addInitScript((u) => {
+      const vista = (codigo: string, acao: string | null, extra = {}) => ({
+        estado: 'desconectado',
+        codigo,
+        mensagem: codigo,
+        acao,
+        contrato_cliente: 1,
+        ...extra,
+      });
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            vista('desconectado', 'conectar'),
+            vista('aguardando_navegador', null),
+            vista('navegador_indisponivel', 'abrir_link', { url_abrir: u }),
+          ],
+          setup_nuvem_login: [vista('aguardando_conta', 'concluir_conexao', { __atrasoMs: 5000 })],
+        },
+      };
+    }, url);
+    await page.goto(PAGE_URL);
+
+    await page.getByTestId('btn-nuvem-conectar').click();
+    await expect(page.getByTestId('nuvem-link')).toHaveValue(url);
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Aguardando o navegador');
+    await expect(page.getByTestId('nuvem-erro')).toBeHidden();
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Aguardando confirmação da conta', {
+      timeout: 10_000,
+    });
+    await expect(page.getByTestId('nuvem-link')).toBeHidden();
+    await expect(page.getByTestId('nuvem-link')).toHaveValue('');
   });
 
   test('link de abrir à mão só aparece com a ação abrir_link e URL não vazia', async ({
