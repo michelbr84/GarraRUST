@@ -46,7 +46,7 @@ impl fmt::Debug for Confirmacao {
 }
 
 /// O que a interface desenha para a etapa Cloud.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Vista {
     pub estado: Estado,
     /// Código estável em `snake_case`; a tela escolhe o texto por ele.
@@ -70,7 +70,34 @@ pub struct Vista {
     /// vista com o prazo novo — antes disso a tela não tinha como avisar que a
     /// conexão estava perto de vencer, só descobria quando já tinha expirado.
     pub expira_em: Option<u64>,
+    /// Link de autorização para abrir à mão quando o navegador do sistema não
+    /// abriu (`acao: abrir_link`). Só a falha do navegador preenche este campo;
+    /// é a mesma URL que iria ao navegador (state + desafio PKCE, nunca o
+    /// verifier), e nenhuma outra vista carrega link.
+    pub url_abrir: Option<String>,
 }
+
+/// `url_abrir` carrega o `state` do pedido, que o `Debug` do `Fluxo` também
+/// esconde: a tela recebe o valor por `Serialize`, o log não.
+impl fmt::Debug for Vista {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Vista")
+            .field("estado", &self.estado)
+            .field("codigo", &self.codigo)
+            .field("mensagem", &self.mensagem)
+            .field("acao", &self.acao)
+            .field("contrato_cliente", &self.contrato_cliente)
+            .field("confirmacao", &self.confirmacao)
+            .field("expira_em", &self.expira_em)
+            .field("url_abrir", &self.url_abrir.as_ref().map(|_| "<redigido>"))
+            .finish()
+    }
+}
+
+/// Ação exibida quando o navegador do sistema não abriu: a tela mostra a URL
+/// de autorização para o usuário abrir/copiar. Sem a URL na vista, a mensagem
+/// que pede "abra o link" não tem como ser cumprida.
+pub const ACAO_ABRIR_LINK: &str = "abrir_link";
 
 /// Ação exibida quando o serviço fala outro contrato.
 pub const ACAO_ATUALIZAR: &str = "atualizar_aplicativo";
@@ -220,6 +247,7 @@ impl Vista {
             contrato_cliente: CONTRATO,
             confirmacao: None,
             expira_em: None,
+            url_abrir: None,
         }
     }
 
@@ -274,6 +302,7 @@ impl Vista {
             contrato_cliente: CONTRATO,
             confirmacao: None,
             expira_em: None,
+            url_abrir: None,
         }
     }
 
@@ -294,6 +323,7 @@ impl Vista {
             contrato_cliente: CONTRATO,
             confirmacao: None,
             expira_em: None,
+            url_abrir: None,
         }
     }
 }

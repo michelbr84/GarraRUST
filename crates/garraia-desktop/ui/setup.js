@@ -254,6 +254,8 @@
       case 'desconectado':
         return t('nuvem_desconectado');
       case 'aguardando_navegador':
+      case 'navegador_indisponivel':
+        // O login continua esperando; so quem abre o link mudou (#2090).
         return t('nuvem_aguardando_navegador');
       case 'aguardando_conta':
         return t('nuvem_aguardando_conta');
@@ -316,10 +318,24 @@
     // "Conectar ao Garra Cloud" aparece quando o core pede a abertura do login
     // (desconectado/expirado/cancelado/recusado com "recomecar"). Incompatível
     // pede atualizar o aplicativo, não reconectar: tentar de novo não resolve.
+    // `abrir_link` também deixa reconectar: um novo clique troca o login pendente por outro (outra porta/estado).
     mostrar(
       $('btn-nuvem-conectar'),
-      v.acao === 'conectar' || v.acao === 'recomecar' || v.acao === 'tentar_de_novo',
+      v.acao === 'abrir_link' ||
+        v.acao === 'conectar' ||
+        v.acao === 'recomecar' ||
+        v.acao === 'tentar_de_novo',
     );
+    // Falha do navegador (#2090): o core manda `acao: abrir_link` e a mensagem
+    // pede "abra o link da conexão você mesmo". O link é o mesmo que iria ao
+    // navegador; sem mostrá-lo, a instrução não tem como ser cumprida. O campo
+    // é exclusivo desta ação e some quando a vista não é dela (não fica link
+    // velho na tela).
+    const urlAbrir = typeof v.url_abrir === 'string' && v.url_abrir !== '' ? v.url_abrir : '';
+    const pedirLink = v.acao === 'abrir_link' && urlAbrir !== '';
+    mostrar($('nuvem-link-bloco'), pedirLink);
+    mostrar($('nuvem-link'), pedirLink);
+    $('nuvem-link').value = pedirLink ? urlAbrir : '';
     // A recusa `outra_instancia_exige_confirmacao` pede um gesto explícito: o
     // core guardou a autorização recusada, e este botão confirma exatamente
     // ela (`setup_nuvem_confirmar`). Sem o gesto, o aviso não tem como ser
@@ -761,6 +777,36 @@
     return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
   }
 
+  // `setup_nuvem_login` só responde quando o navegador volta. Se ele nem abriu,
+  // o link para abrir à mão está no estado da sessão, com a porta de retorno
+  // ainda aberta. A falha de abertura é imediata, então bastam poucas leituras:
+  // cada uma consulta o cofre do sistema, e a espera pode durar minutos.
+  const ESPERAS_LINK_MS = [1000, 1000, 2000];
+
+  async function mostrarLinkEnquantoEspera(emEspera) {
+    for (const espera of ESPERAS_LINK_MS) {
+      await new Promise((r) => setTimeout(r, espera));
+      if (!emEspera()) return;
+      let vista;
+      try {
+        vista = await ponte()('setup_nuvem_estado');
+      } catch (_) {
+        continue; // o erro que importa ao usuario e o do proprio login
+      }
+      if (emEspera() && vista && vista.acao === 'abrir_link') {
+        ultimaNuvem = vista;
+        pintarNuvem(ultimaNuvem);
+        // Quem nao consegue abrir o link pode trocar este login por outro.
+        $('btn-nuvem-conectar').disabled = false;
+        return;
+      }
+    }
+  }
+
+  // Login mais recente pedido pela tela: a resposta de um anterior (trocado por
+  // outro clique) nao pode desenhar por cima dele. O core ja a descarta.
+  let loginNuvem = 0;
+
   // Abre o login do Garra Cloud no navegador do sistema (#2090, S07). O core
   // reserva a espera fora da trava, abre a porta de retorno e só devolve
   // `aguardando_conta` depois do retorno aceito — nunca "conectado" aqui.
@@ -769,16 +815,24 @@
     mostrar($('nuvem-erro'), false);
     texto($('nuvem-erro'), '');
     botao.disabled = true;
+    const este = ++loginNuvem;
+    let esperando = true;
     try {
       const invoke = ponte();
-      const vista = await invoke('setup_nuvem_login', {
+      const login = invoke('setup_nuvem_login', {
         base: NUVEM_BASE,
         state: hexAleatorio(16),
         verifier: hexAleatorio(32),
       });
+      mostrarLinkEnquantoEspera(() => esperando && este === loginNuvem);
+      const vista = await login;
+      esperando = false;
+      if (este !== loginNuvem) return;
       ultimaNuvem = vista || {};
       pintarNuvem(ultimaNuvem);
     } catch (erro) {
+      esperando = false;
+      if (este !== loginNuvem) return;
       // `setup_nuvem_login` é `Result<Vista, Vista>`: a recusa do core chega
       // como a Vista serializada (com `codigo`/`mensagem`/`acao`), não como
       // `Error`. Ela é o estado que o core conhece — desenhá-la mantém a
@@ -792,7 +846,7 @@
       texto($('nuvem-erro'), t('erro_nuvem_conectar', { msg }));
       mostrar($('nuvem-erro'), true);
     } finally {
-      botao.disabled = false;
+      if (este === loginNuvem) botao.disabled = false;
     }
   }
 

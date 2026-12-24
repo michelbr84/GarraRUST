@@ -27,16 +27,22 @@ pub fn aguardar(fluxo: Fluxo, prazo: Duration) -> Result<Conexao, Vista> {
 /// Abre a URL no navegador do sistema e espera o retorno.
 ///
 /// A abertura é injetada (`abrir`) porque só a casca sabe qual processo abre
-/// navegador em cada SO; aqui a ordem fica testável: se o navegador não abrir,
-/// o pedido termina com ação própria em vez de esperar um prazo longo por um
-/// retorno que ninguém pode dar.
+/// navegador em cada SO. Se o navegador não abrir, `ao_falhar` recebe a vista
+/// com o link para abrir à mão e a espera **continua**: a URL aponta para a
+/// porta loopback deste [`Fluxo`], então soltá-lo aqui entregaria um link cujo
+/// retorno não tem quem escute. O prazo é o mesmo dos dois caminhos.
 pub fn abrir_no_navegador(
     fluxo: Fluxo,
     abrir: impl FnOnce(&str) -> std::io::Result<()>,
+    ao_falhar: impl FnOnce(Vista),
     prazo: Duration,
 ) -> Result<Conexao, Vista> {
     if let Err(erro) = abrir(fluxo.url()) {
-        return Err(vista_de_erro_fluxo(&ErroFluxo::Navegador(erro)));
+        let mut vista = vista_de_erro_fluxo(&ErroFluxo::Navegador(erro));
+        // A mesma URL que iria ao navegador (state + desafio; o verifier fica
+        // no core), para a tela poder mostrar/copiar.
+        vista.url_abrir = Some(fluxo.url().to_string());
+        ao_falhar(vista);
     }
     aguardar(fluxo, prazo)
 }
@@ -73,16 +79,19 @@ pub fn vista_de_erro_fluxo(erro: &ErroFluxo) -> Vista {
             contrato_cliente: super::nuvem::CONTRATO,
             confirmacao: None,
             expira_em: None,
+            url_abrir: None,
         },
         ErroFluxo::SemRetorno(_) => Vista::de(Estado::Expirada, None),
+        // O pedido continua vivo, à espera de quem abrir o link à mão.
         ErroFluxo::Navegador(_) => Vista {
-            estado: Estado::Desconectado,
+            estado: Estado::Iniciada,
             codigo: "navegador_indisponivel",
             mensagem: "Não foi possível abrir o navegador neste computador. Abra o link da conexão você mesmo.".to_string(),
-            acao: Some("abrir_link"),
+            acao: Some(super::nuvem_vista::ACAO_ABRIR_LINK),
             contrato_cliente: super::nuvem::CONTRATO,
             confirmacao: None,
             expira_em: None,
+            url_abrir: None,
         },
         ErroFluxo::Contrato(erro) => {
             let estado = match erro {

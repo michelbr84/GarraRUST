@@ -1543,7 +1543,10 @@ pub async fn setup_nuvem_login(
     // ficaria "aguardando navegador" para sempre depois de uma falha.
     let reserva = com_sessao(|sessao| sessao.reservar_login());
     let espera = tauri::async_runtime::spawn_blocking(move || {
-        nuvem_login::abrir_no_navegador(fluxo, abrir_navegador, PRAZO_LOGIN)
+        // Navegador que não abre não encerra o login: a tela lê o link por
+        // `setup_nuvem_estado` enquanto a porta de retorno segue aberta.
+        let ao_falhar = |vista| com_sessao(|sessao| sessao.oferecer_link(reserva, vista));
+        nuvem_login::abrir_no_navegador(fluxo, abrir_navegador, ao_falhar, PRAZO_LOGIN)
     })
     .await;
     let conexao = match espera {

@@ -385,6 +385,7 @@
     nuvem_logout_nao_persistido: 'Logout só neste aplicativo',
     nuvem_conectada_nao_persistida: 'Conectado, mas não salvo',
     nuvem_desconhecido: 'Estado desconhecido',
+    nuvem_link_rotulo: 'Link de conexão (abra no navegador)',
     credenciais_titulo: 'Credencial protegida',
     credenciais_intro:
       'A credencial do Garra Cloud mora no chaveiro do sistema, nunca em texto ' +
@@ -826,6 +827,7 @@
     nuvem_logout_nao_persistido: 'Logout only in this app',
     nuvem_conectada_nao_persistida: 'Connected, but not saved',
     nuvem_desconhecido: 'Unknown state',
+    nuvem_link_rotulo: 'Connection link (open it in your browser)',
     credenciais_titulo: 'Protected credential',
     credenciais_intro:
       'The Garra Cloud credential lives in the system keyring, never in plain ' +
@@ -1268,6 +1270,7 @@
     nuvem_logout_nao_persistido: 'Cierre de sesión solo en esta app',
     nuvem_conectada_nao_persistida: 'Conectado, pero no guardado',
     nuvem_desconhecido: 'Estado desconocido',
+    nuvem_link_rotulo: 'Enlace de conexión (ábrelo en el navegador)',
     credenciais_titulo: 'Credencial protegida',
     credenciais_intro:
       'La credencial de Garra Cloud vive en el llavero del sistema, nunca en ' +
@@ -1717,6 +1720,7 @@
     nuvem_logout_nao_persistido: 'Déconnexion dans cette app seulement',
     nuvem_conectada_nao_persistida: 'Connecté, mais non enregistré',
     nuvem_desconhecido: 'État inconnu',
+    nuvem_link_rotulo: 'Lien de connexion (à ouvrir dans le navigateur)',
     credenciais_titulo: 'Credential protégé',
     credenciais_intro:
       'Le credential Garra Cloud réside dans le coffre du système, jamais en ' +
