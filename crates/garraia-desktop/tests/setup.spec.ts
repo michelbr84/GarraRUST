@@ -1116,6 +1116,53 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     expect(invokes.filter((i) => i.cmd === 'setup_nuvem_desconectar')).toHaveLength(2);
   });
 
+  test('sessao conectada mas nao persistida nomeia o estado e oferece concluir de novo', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.addInitScript(() => {
+      (window as unknown as { __cfg: unknown }).__cfg = {
+        porComando: {
+          setup_nuvem_estado: [
+            {
+              estado: 'conectada',
+              codigo: 'conectada_nao_persistida',
+              mensagem:
+                'O Garra Cloud está conectado neste aplicativo, mas a sessão não pôde ser guardada no cofre (cofre bloqueado). Libere o cofre e conecte de novo para que o vínculo sobreviva ao reinício.',
+              acao: 'desbloquear_cofre',
+              contrato_cliente: 1,
+            },
+          ],
+          setup_nuvem_concluir: [
+            {
+              estado: 'conectada',
+              codigo: 'conectada',
+              mensagem: 'Conta e modelo autorizados.',
+              acao: null,
+              contrato_cliente: 1,
+            },
+          ],
+        },
+      };
+    });
+    await page.goto(PAGE_URL);
+
+    // "Estado desconhecido" nao pode ser o texto de uma sessao que VALE agora:
+    // o vinculo so nao sobrevive ao reinicio enquanto o cofre nao abrir.
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Conectado, mas não salvo');
+    // A mensagem manda "libere o cofre e conecte de novo": sem gesto na tela o
+    // pedido fica impossivel de atender e a sessao some ao fechar o app.
+    const concluir = page.getByTestId('btn-nuvem-concluir');
+    await expect(concluir).toBeVisible();
+    await concluir.click();
+
+    await expect(page.getByTestId('nuvem-valor')).toHaveText('Conectado');
+    await expect(concluir).toBeHidden();
+    const invokes: Array<{ cmd: string }> = await page.evaluate(
+      () =>
+        (window as unknown as { __invokes: Array<{ cmd: string; args: unknown }> }).__invokes,
+    );
+    expect(invokes.filter((i) => i.cmd === 'setup_nuvem_concluir')).toHaveLength(1);
+  });
+
   test('conta diferente nomeia o estado e oferece desconectar para trocar de conta', async ({ page }) => {
     await comVista(page, {
       estado: 'conectada',
