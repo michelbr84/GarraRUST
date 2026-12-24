@@ -171,6 +171,25 @@ class ColetaVaziaTest(unittest.TestCase):
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
 
 
+def _handler_do_lib() -> str:
+    """Registro real do `invoke_handler` em lib.rs, sem comentarios."""
+    lib = (RAIZ_REPO / "crates/garraia-desktop/src-tauri/src/lib.rs").read_text(
+        encoding="utf-8"
+    )
+    pos = lib.find("generate_handler!")
+    if pos < 0:
+        raise AssertionError("lib.rs sem generate_handler!")
+    abre = lib.find("[", pos)
+    fecha = lib.find("]", abre)
+    if not (0 <= abre < fecha):
+        raise AssertionError("bloco generate_handler! ilegivel")
+    bloco = lib[abre + 1 : fecha]
+    # Comentarios nao registram comando; remover evita falso positivo de
+    # uma linha comentada explicando a remocao.
+    linhas = [l.split("//", 1)[0] for l in bloco.splitlines()]
+    return "\n".join(linhas)
+
+
 class ComandosNuvemLegadosTest(unittest.TestCase):
     """O fluxo Cloud antigo nao volta ao `invoke_handler` (#2090).
 
@@ -190,19 +209,7 @@ class ComandosNuvemLegadosTest(unittest.TestCase):
     )
 
     def _handler_real(self) -> str:
-        lib = (RAIZ_REPO / "crates/garraia-desktop/src-tauri/src/lib.rs").read_text(
-            encoding="utf-8"
-        )
-        pos = lib.find("generate_handler!")
-        self.assertGreaterEqual(pos, 0, "lib.rs sem generate_handler!")
-        abre = lib.find("[", pos)
-        fecha = lib.find("]", abre)
-        self.assertTrue(0 <= abre < fecha, "bloco generate_handler! ilegivel")
-        bloco = lib[abre + 1 : fecha]
-        # Comentarios nao registram comando; remover evita falso positivo de
-        # uma linha comentada explicando a remocao.
-        linhas = [l.split("//", 1)[0] for l in bloco.splitlines()]
-        return "\n".join(linhas)
+        return _handler_do_lib()
 
     def test_comandos_legados_ausentes_do_handler(self) -> None:
         handler = self._handler_real()
@@ -214,6 +221,31 @@ class ComandosNuvemLegadosTest(unittest.TestCase):
         # ele a ausencia dos legados seria verdadeira por leitura vazia.
         handler = self._handler_real()
         self.assertIn("::setup_nuvem_login,", handler)
+
+
+class ComandosSemChamadorDaTelaTest(unittest.TestCase):
+    """`setup_checkpoint_gravar` nao volta ao `invoke_handler` (#2084/#2092).
+
+    O comando deixava a webview gravar `setup-checkpoint.json` inteiro (so
+    bloqueando promocao a `validado`/`concluido`). Nenhuma tela o chamava:
+    quem grava o checkpoint e a casca, nos comandos que conferem evidencia
+    (`conversa_validar`, `preparar_atualizacao`, `escolhas_gravar`). Expor
+    escrita de checkpoint a pagina sem uso legitimo e superficie a mais; foi
+    removido como `setup_nuvem_vincular_confirmada` (#2267) e os legados
+    Cloud (#2379). Este teste le o handler real e reprova se voltar.
+    """
+
+    def _handler_real(self) -> str:
+        return _handler_do_lib()
+
+    def test_checkpoint_gravar_da_tela_ausente_do_handler(self) -> None:
+        handler = self._handler_real()
+        self.assertNotIn("::setup_checkpoint_gravar,", handler)
+        self.assertNotIn("::setup_checkpoint_gravar ", handler)
+
+    def test_handler_real_ainda_le_o_checkpoint(self) -> None:
+        # Controle positivo: a leitura continua registrada (retomada na tela).
+        self.assertIn("::setup_checkpoint_ler,", self._handler_real())
 
 
 if __name__ == "__main__":

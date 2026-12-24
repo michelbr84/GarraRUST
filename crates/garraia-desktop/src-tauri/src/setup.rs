@@ -186,22 +186,6 @@ pub fn setup_checkpoint_ler() -> Result<Option<CheckpointSetup>, String> {
     checkpoint_ler_em(&dir_do_produto())
 }
 
-/// Grava o checkpoint que a **tela** mandou.
-///
-/// O documento vem da webview e nao e confiavel: passa por
-/// `setup::gravar_checkpoint_da_tela`, que recusa etapa promovida a `validado`
-/// e aceite final que o disco nao tem. Validacao so entra pelos comandos que
-/// conferem evidencia no Rust (#2092).
-pub fn checkpoint_da_tela_gravar_em(dir: &Path, cp: &CheckpointSetup) -> Result<(), String> {
-    setup::gravar_checkpoint_da_tela(dir, cp)
-        .map_err(|e| format!("gravar checkpoint do Setup: {e}"))
-}
-
-#[tauri::command]
-pub fn setup_checkpoint_gravar(checkpoint: CheckpointSetup) -> Result<(), String> {
-    checkpoint_da_tela_gravar_em(&dir_do_produto(), &checkpoint)
-}
-
 /// Canais que a tela pode oferecer (#2091, S08).
 ///
 /// Lista do contrato do core; a tela nunca inventa canal. O chat do app vem
