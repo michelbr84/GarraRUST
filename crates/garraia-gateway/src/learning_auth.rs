@@ -336,15 +336,10 @@ mod tests {
 
     #[tokio::test]
     async fn mutante_atras_de_proxy_sem_chave_da_503() {
-        for (nome, valor) in [
-            ("x-forwarded-for", "203.0.113.9"),
-            ("x-real-ip", "203.0.113.9"),
-            ("forwarded", "for=203.0.113.9"),
-            ("x-forwarded-host", "garraia.example"),
-        ] {
+        for nome in crate::auth_common::CABECALHOS_DE_PROXY {
             for (metodo, uri) in MUTANTES {
                 for peer in [LOOPBACK, LOOPBACK6] {
-                    let req = request(metodo.clone(), uri, Some(peer), &[(nome, valor)]);
+                    let req = request(metodo.clone(), uri, Some(peer), &[(nome, "203.0.113.9")]);
                     let (status, corpo) = status_corpo(router(estado_com(None)), req).await;
                     assert_eq!(
                         status,

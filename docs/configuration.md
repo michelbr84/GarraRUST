@@ -682,8 +682,8 @@ Access is stricter than the rest of `/api/*`:
   `503 runs: auth not configured`; a loopback peer behind another `Host` name
   (DNS rebinding) gets `403`.
 - Behind a reverse proxy, set `gateway.api_key`. Without it, a request that
-  carries `X-Forwarded-For`, `X-Real-IP`, `Forwarded` or `X-Forwarded-Host`
-  gets `503 runs: auth not configured` even from a loopback peer: the peer is
+  carries `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `X-Forwarded-Host`,
+  `X-Forwarded-Proto`, `CF-Connecting-IP` or `Via` gets `503 runs: auth not configured` even from a loopback peer: the peer is
   the proxy, not the owner's own client, and a proxy that rewrites `Host` to
   its upstream would otherwise pass the loopback checks.
 

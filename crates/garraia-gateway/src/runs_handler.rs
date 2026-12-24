@@ -342,6 +342,9 @@ mod tests {
             ("x-real-ip", "203.0.113.9"),
             ("forwarded", "for=203.0.113.9"),
             ("x-forwarded-host", "garraia.example"),
+            ("x-forwarded-proto", "https"),
+            ("cf-connecting-ip", "203.0.113.9"),
+            ("via", "1.1 proxy"),
         ] {
             let mut p = Pedir::local("/api/runs");
             p.headers.push((cabecalho, valor));

@@ -71,11 +71,14 @@ pub(crate) fn extract_raw_header_token<'a>(headers: &'a HeaderMap, nome: &str) -
 }
 
 /// Cabeçalhos que um proxy reverso ou túnel acrescenta ao repassar um pedido.
-const CABECALHOS_DE_PROXY: [&str; 4] = [
+pub(crate) const CABECALHOS_DE_PROXY: [&str; 7] = [
     "x-forwarded-for",
     "x-real-ip",
     "forwarded",
     "x-forwarded-host",
+    "x-forwarded-proto",
+    "cf-connecting-ip",
+    "via",
 ];
 
 /// `true` quando o pedido traz cabeçalho de proxy reverso.

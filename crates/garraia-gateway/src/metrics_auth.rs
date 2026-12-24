@@ -253,12 +253,7 @@ mod tests {
 
     #[tokio::test]
     async fn loopback_proxy_without_auth_returns_503() {
-        for name in [
-            "x-forwarded-for",
-            "x-real-ip",
-            "forwarded",
-            "x-forwarded-host",
-        ] {
+        for name in crate::auth_common::CABECALHOS_DE_PROXY {
             let cfg = MetricsAuthConfig::from_telemetry_raw(None, &[]);
             let mut req = request_with_peer(IpAddr::V4(Ipv4Addr::LOCALHOST), None);
             req.headers_mut()
