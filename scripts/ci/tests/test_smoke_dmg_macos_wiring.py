@@ -107,6 +107,44 @@ def test_contrato_de_ambiente_incompleto_fora_do_macos() -> None:
     assert "hdiutil" in (proc.stdout + proc.stderr).lower()
 
 
+def _confere_piso_no_smoke(texto: str) -> None:
+    for marcador in (
+        "LSMinimumSystemVersion",
+        'bundle"]["macOS"]["minimumSystemVersion',
+        "tauri.conf.json",
+        "EXPECTED_MACOS_MIN",
+    ):
+        assert marcador in texto, f"smoke não confere {marcador!r}"
+    assert (
+        '[ "$piso" = "$esperado_piso" ]' in texto
+    ), "smoke lê o piso mas não reprova quando diverge do tauri.conf"
+
+
+def test_o_smoke_confere_o_piso_macos_do_artefato() -> None:
+    """#2095: o Info.plist não pode sair com o default do Tauri (10.13).
+
+    O Node embutido carrega só em macOS 13.5+ (medido no DMG da v0.5.5), então
+    o smoke tem de comparar `LSMinimumSystemVersion` do `.app` montado com o
+    valor declarado em `tauri.conf.json` — e reprovar quando diverge.
+    """
+
+    _confere_piso_no_smoke(SMOKE.read_text(encoding="utf-8"))
+
+
+def test_mutante_sem_a_comparacao_do_piso_morre() -> None:
+    """Retirar a comparação do piso reprova este contrato (mutante)."""
+
+    texto = SMOKE.read_text(encoding="utf-8")
+    mutante = texto.replace('[ "$piso" = "$esperado_piso" ]', '[ "$piso" = "$piso" ]')
+    assert mutante != texto, "âncora da comparação do piso mudou: mutante não aplica"
+    try:
+        _confere_piso_no_smoke(mutante)
+    except AssertionError as erro:
+        assert "reprova quando diverge" in str(erro), f"mutante morreu por outro motivo: {erro}"
+    else:
+        raise AssertionError("mutante sem a comparação do piso passou no contrato")
+
+
 def test_registro_da_assinatura_traz_o_valor_e_vale_no_sed_do_macos() -> None:
     """O log da assinatura tem de sair preenchido no runner macOS.
 

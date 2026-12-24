@@ -46,6 +46,9 @@
         "language": "pt-BR"
       }
     },
+    "macOS": {
+      "minimumSystemVersion": "13.5"
+    },
     "linux": {
       "deb": {
         "provides": [

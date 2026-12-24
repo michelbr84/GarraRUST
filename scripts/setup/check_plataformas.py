@@ -103,6 +103,21 @@ def main() -> int:
         if not re.search(r"#20(8[4-9]|9[0-6])", linha):
             falhas.append(f"linha pendente sem issue dona: {linha.strip()[:80]}")
 
+    # #2095: o piso de macOS é o maior entre o app e o Node embutido. O DMG da
+    # `v0.5.5` declara `LSMinimumSystemVersion = 10.13` (default do Tauri) e traz
+    # Node v24.22.1 com `minos 13.5.0`. Matriz e bundle têm de declarar o mesmo
+    # piso; um valor menor que 13.5 promete instalação onde o sidecar não carrega.
+    piso_doc = re.search(r"^\| macOS \| macOS (\d+(?:\.\d+)*)", doc, flags=re.MULTILINE)
+    piso_bundle = tauri.get("bundle", {}).get("macOS", {}).get("minimumSystemVersion")
+    if piso_doc is None:
+        falhas.append("piso macOS: linha '| macOS | macOS <versao>' ausente da matriz")
+    if not piso_bundle:
+        falhas.append("piso macOS: bundle.macOS.minimumSystemVersion ausente do tauri.conf")
+    elif piso_doc is not None and piso_doc.group(1) != piso_bundle:
+        falhas.append(
+            f"piso macOS: matriz diz {piso_doc.group(1)} e o bundle declara {piso_bundle}"
+        )
+
     # Denominador: as ancoras obrigatorias precisam ter sido coletadas de verdade.
     coletadas = sum(1 for _, a, c, o in checagens if o and a in c)
     obrigatorias = sum(1 for _, _, _, o in checagens if o)
