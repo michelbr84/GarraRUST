@@ -29,7 +29,9 @@
 //! 2. **Fail-closed sem credencial.** Com o gate de `gateway.api_key`
 //!    **desligado**, só peer loopback passa; peer de LAN/internet recebe
 //!    `503 learning: auth not configured` — o mesmo precedente do
-//!    `/metrics` (`crate::metrics_auth`). No caso loopback, pedido de
+//!    `/metrics` (`crate::metrics_auth`). Peer loopback com cabeçalho de proxy
+//!    reverso (`crate::auth_common::veio_de_proxy`) recebe o mesmo 503: ali o
+//!    peer é o cloudflared/nginx da máquina, não o dono. No caso loopback, pedido de
 //!    navegador (com `Origin`) só entra com `Host` de **nome de loopback**
 //!    (`127.0.0.1`/`localhost`/`[::1]`) — a âncora anti-DNS-rebinding:
 //!    um domínio do atacante re-resolvido para `127.0.0.1` faz o
@@ -72,6 +74,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use tracing::warn;
 
+use crate::auth_common::veio_de_proxy;
 use crate::gateway_auth::ApiKeyGate;
 // #1182: a gramática de authority e a decisão de "cross-origin" saíram daqui
 // para `origin_guard`, que é onde a guarda **genérica** das rotas mutantes do
@@ -158,6 +161,16 @@ pub async fn learning_mutations_guard(
                 "learning: peer address unavailable (no ConnectInfo)"
             );
             deny(StatusCode::SERVICE_UNAVAILABLE, CORPO_SEM_PEER)
+        }
+        // O peer é o proxy da própria máquina; o cliente real pode estar na
+        // internet, e sem `Origin` nada mais abaixo o recusaria.
+        Some(ip) if ip.is_loopback() && veio_de_proxy(req.headers()) => {
+            warn!(
+                path = %req.uri().path(),
+                method = %method,
+                "learning: loopback peer carrying proxy headers with no auth configured"
+            );
+            deny(StatusCode::SERVICE_UNAVAILABLE, CORPO_SEM_AUTH)
         }
         Some(ip) if ip.is_loopback() => {
             // Anti-DNS-rebinding (#1093): o navegador da vítima pode
@@ -317,6 +330,47 @@ mod tests {
         let (status, corpo) = status_corpo(router(estado_com(None)), req).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(corpo, "learning: auth not configured");
+    }
+
+    // ── 2b. loopback, mas atrás de proxy reverso, sem chave → 503 ─────────
+
+    #[tokio::test]
+    async fn mutante_atras_de_proxy_sem_chave_da_503() {
+        for (nome, valor) in [
+            ("x-forwarded-for", "203.0.113.9"),
+            ("x-real-ip", "203.0.113.9"),
+            ("forwarded", "for=203.0.113.9"),
+            ("x-forwarded-host", "garraia.example"),
+        ] {
+            for (metodo, uri) in MUTANTES {
+                for peer in [LOOPBACK, LOOPBACK6] {
+                    let req = request(metodo.clone(), uri, Some(peer), &[(nome, valor)]);
+                    let (status, corpo) = status_corpo(router(estado_com(None)), req).await;
+                    assert_eq!(
+                        status,
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "{metodo} de {peer} com {nome}"
+                    );
+                    assert_eq!(corpo, CORPO_SEM_AUTH);
+                }
+            }
+        }
+    }
+
+    /// Com a chave, o proxy é o caminho suportado: o gate global já decidiu.
+    #[tokio::test]
+    async fn mutante_atras_de_proxy_com_chave_passa() {
+        let req = request(
+            Method::POST,
+            "/api/learning/skills/x/rollback",
+            Some(LOOPBACK),
+            &[
+                (header::AUTHORIZATION.as_str(), "Bearer k1"),
+                ("x-forwarded-for", "203.0.113.9"),
+            ],
+        );
+        let (status, _) = status_corpo(router(estado_com(Some("k1"))), req).await;
+        assert_eq!(status, StatusCode::OK);
     }
 
     // ── 3. Origin de outro host → 403, mesmo com peer loopback ────────────

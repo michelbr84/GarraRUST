@@ -23,6 +23,10 @@ monitorar o sistema.
 O GarraIA escuta em HTTP (padrão porta 3888). Em produção, **nunca exponha HTTP puro
 para a internet**. Use um dos métodos abaixo:
 
+Em qualquer um deles, defina também `gateway.api_key` no `config.yml`: sem ela, a
+maior parte de `/api/*` fica aberta a quem alcança o domínio. Para ler `/metrics` pelo
+proxy, defina `GARRAIA_METRICS_TOKEN`; sem ele a rota responde 503.
+
 ### 2.1 Cloudflare Tunnel (recomendado para VPS sem IP fixo)
 
 Sem necessidade de abrir portas no firewall:

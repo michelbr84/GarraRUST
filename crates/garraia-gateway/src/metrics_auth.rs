@@ -16,7 +16,8 @@
 //! ## Design invariants
 //!
 //! - Dev ergonomics preserved — loopback peer + no token + empty
-//!   allowlist ⇒ `200` without friction.
+//!   allowlist ⇒ `200` without friction. A loopback peer carrying
+//!   reverse-proxy headers is the proxy, not the owner ⇒ `503`.
 //! - Token comparison is constant-time via [`subtle::ConstantTimeEq`].
 //! - CIDR parsing is delegated to
 //!   [`crate::rate_limiter::parse_trusted_proxies`] so the two trust
@@ -34,7 +35,7 @@ use axum::response::{IntoResponse, Response};
 use ipnet::IpNet;
 use tracing::warn;
 
-use crate::auth_common::{constant_time_token_eq, extract_bearer};
+use crate::auth_common::{constant_time_token_eq, extract_bearer, veio_de_proxy};
 use crate::rate_limiter::parse_trusted_proxies;
 
 /// Runtime configuration consumed by [`metrics_auth_layer`].
@@ -105,7 +106,7 @@ impl MetricsAuthConfig {
 /// - **401** — token is configured and the request is missing it or
 ///   presents a bad value.
 /// - **403** — allowlist is configured and the peer IP is not in it.
-/// - **503** — peer is non-loopback and neither token nor allowlist is
+/// - **503** — peer is non-loopback (or a loopback reverse proxy) and neither token nor allowlist is
 ///   configured (safety net — the startup fail-closed check should
 ///   have already refused to bind this listener).
 pub async fn metrics_auth_layer(
@@ -124,8 +125,10 @@ pub async fn metrics_auth_layer(
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(sa)| sa.ip());
-    let is_loopback = peer_ip.is_some_and(|ip| ip.is_loopback());
     let headers = req.headers().clone();
+    // A same-host reverse proxy or tunnel also connects from loopback, but the
+    // real client may be anywhere: only a direct loopback peer is trusted.
+    let is_loopback = peer_ip.is_some_and(|ip| ip.is_loopback()) && !veio_de_proxy(&headers);
 
     // (a) Dev ergonomics: loopback peer AND no auth configured ⇒ allow.
     if is_loopback && cfg.is_unauthenticated() {
@@ -246,6 +249,41 @@ mod tests {
         let (status, body) = oneshot_status(router(cfg), req).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body, "metrics-body");
+    }
+
+    #[tokio::test]
+    async fn loopback_proxy_without_auth_returns_503() {
+        for name in [
+            "x-forwarded-for",
+            "x-real-ip",
+            "forwarded",
+            "x-forwarded-host",
+        ] {
+            let cfg = MetricsAuthConfig::from_telemetry_raw(None, &[]);
+            let mut req = request_with_peer(IpAddr::V4(Ipv4Addr::LOCALHOST), None);
+            req.headers_mut()
+                .insert(name, header::HeaderValue::from_static("203.0.113.9"));
+            let (status, body) = oneshot_status(router(cfg), req).await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{name}");
+            assert!(body.contains("auth not configured"));
+        }
+    }
+
+    /// Configured credentials keep working behind a proxy.
+    #[tokio::test]
+    async fn loopback_proxy_with_token_or_allowlist_is_allowed() {
+        for cfg in [
+            MetricsAuthConfig::from_telemetry_raw(Some("dev-token"), &[]),
+            MetricsAuthConfig::from_telemetry_raw(None, &["127.0.0.1/32".to_string()]),
+        ] {
+            let mut req = request_with_peer(IpAddr::V4(Ipv4Addr::LOCALHOST), Some("dev-token"));
+            req.headers_mut().insert(
+                "x-forwarded-for",
+                header::HeaderValue::from_static("203.0.113.9"),
+            );
+            let (status, _) = oneshot_status(router(cfg), req).await;
+            assert_eq!(status, StatusCode::OK);
+        }
     }
 
     #[tokio::test]

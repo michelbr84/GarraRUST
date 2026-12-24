@@ -306,6 +306,14 @@ the connection's address, or `X-Forwarded-For` when a listed proxy sent it.
 The IP recorded in the admin audit log is a separate matter: it still comes from
 `X-Forwarded-For` as sent, so do not treat it as evidence.
 
+Behind a reverse proxy or tunnel, also set `gateway.api_key` and
+`GARRAIA_METRICS_TOKEN`. Without them, `/api/runs`, `/metrics` and changes under
+`/api/learning/*` are only open to the local machine: a request that carries
+`X-Forwarded-For`, `X-Real-IP`, `Forwarded` or `X-Forwarded-Host` gets `503`, even
+when the proxy runs on the same host. A proxy that adds none of these headers
+cannot be told apart from a local client, and most of the other `/api/*` routes
+stay open without `gateway.api_key`.
+
 ### WASM Sandbox
 
 Plugins run in isolated sandbox:

@@ -62,7 +62,7 @@ use garraia_db::agent_runs::{iso8601_utc, parse_run_status, preview, sanitize_co
 use serde::Deserialize;
 use tracing::warn;
 
-use crate::auth_common::extract_bearer;
+use crate::auth_common::{extract_bearer, veio_de_proxy};
 use crate::gateway_auth::ApiKeyGate;
 use crate::origin_guard::{Pedido, cross_origin, esquema_efetivo, host_de_loopback};
 use crate::state::SharedState;
@@ -81,15 +81,6 @@ const CORPO_HOST: &str = "runs: loopback Host required without gateway.api_key";
 const CORPO_ORIGEM: &str = "runs: cross-origin request refused";
 const CORPO_QUERY: &str = "runs: invalid query (status must be one of running, done, error, cancelled, interrupted; limit must be a non-negative integer)";
 
-/// Cabecalhos que um proxy reverso acrescenta. Qualquer um deles num pedido
-/// de peer loopback sem `gateway.api_key` significa "o peer e um proxy", e o
-/// cliente real pode estar em qualquer lugar.
-const CABECALHOS_DE_PROXY: [&str; 4] = [
-    "x-forwarded-for",
-    "x-real-ip",
-    "forwarded",
-    "x-forwarded-host",
-];
 const CORPO_SEM_LEDGER: &str = "runs: ledger unavailable";
 const CORPO_FALHA: &str = "runs: ledger read failed";
 
@@ -123,10 +114,7 @@ fn recusa(state: &SharedState, req: &Request) -> Option<Response> {
             Some(negar(StatusCode::SERVICE_UNAVAILABLE, CORPO_SEM_PEER))
         }
         Some(ip) if ip.is_loopback() => {
-            if CABECALHOS_DE_PROXY
-                .iter()
-                .any(|h| req.headers().contains_key(*h))
-            {
+            if veio_de_proxy(req.headers()) {
                 warn!("runs: loopback peer carrying proxy headers with no auth configured");
                 return Some(negar(StatusCode::SERVICE_UNAVAILABLE, CORPO_SEM_AUTH));
             }
