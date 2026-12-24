@@ -18,11 +18,13 @@ Estes testes leem o `release.yml` e reprovam quando:
 - o job deixa de baixar o artefato `garraia-desktop-linux` (o pacote que vai ser
   publicado, nao o da PR) ou o pacote da CLI publicado com SHA-256 conferido;
 - o job deixa de rodar num conteiner descartavel com `apt`/`dnf`;
-- o job `release` deixa de exigir os dois smokes (falha vira publicacao).
+- o job `release` publica um pacote que os smokes reprovaram, ou passa a travar
+  quando o build best-effort do desktop nem gerou pacote.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
@@ -120,17 +122,46 @@ def test_job_roda_num_conteiner_descartavel_da_distro_certa() -> None:
         )
 
 
+def _publica(if_release: str, **resultados: str) -> bool:
+    """Avalia o `if` do job `release` com os resultados dados (o resto e success)."""
+
+    def valor(m: re.Match[str]) -> str:
+        return repr(resultados.get(m.group(1).replace("-", "_"), "success"))
+
+    expr = re.sub(r"needs\.([\w-]+)\.result", valor, if_release)
+    expr = expr.replace("always()", "True").replace("&&", " and ").replace("||", " or ")
+    # Fonte fechada: o `if` do proprio release.yml, ja sem chamadas.
+    return bool(eval(" ".join(expr.split()), {"__builtins__": {}}))  # noqa: S307
+
+
 def test_release_exige_os_dois_smokes_antes_de_publicar() -> None:
     release = _workflow().get("jobs", {}).get("release", {})
     assert release, "job `release` ausente do release.yml"
     needs = release.get("needs", [])
     needs = [needs] if isinstance(needs, str) else list(needs)
     if_release = str(release.get("if", ""))
+    assert _publica(if_release), "com tudo verde a release tem de publicar"
     for nome in JOBS:
         assert nome in needs, f"release sem `{nome}` em `needs`: falha nao bloqueia a publicacao"
-        assert f"needs.{nome}.result == 'success'" in if_release, (
-            f"release nao exige `{nome}` com sucesso na condicao de publicacao"
-        )
+        for ruim in ("failure", "cancelled", "skipped"):
+            assert not _publica(if_release, **{nome.replace("-", "_"): ruim}), (
+                f"release publica com `{nome}` = {ruim}: o pacote saiu e nao foi provado"
+            )
+
+
+def test_build_do_desktop_que_falha_nao_segura_a_release() -> None:
+    """Best-effort do build (docs/releasing.md): sem pacote nao ha o que instalar."""
+    if_release = str(_workflow()["jobs"]["release"]["if"])
+    for ruim in ("failure", "cancelled"):
+        assert _publica(
+            if_release,
+            build_linux_desktop=ruim,
+            smoke_deb_dpkg_release="skipped",
+            smoke_rpm_dnf_release="skipped",
+        ), f"build do desktop = {ruim} travou a release da CLI"
+        assert not _publica(
+            if_release, build_linux_desktop=ruim, build_linux_x86_64="failure"
+        ), "o binario Linux da CLI continua obrigatorio"
 
 
 def test_artefato_do_desktop_do_release_e_o_mesmo_que_o_smoke_baixa() -> None:

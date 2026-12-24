@@ -1171,15 +1171,18 @@ jobs:
       - package-linux
       - smoke-appimages-linux
       # #2094: os pacotes graficos publicados passam pela instalacao real no
-      # release, nao so na PR — falha aqui bloqueia a publicacao.
+      # release, nao so na PR — pacote reprovado bloqueia a publicacao. O build
+      # deles continua best-effort (docs/releasing.md): sem pacote os smokes sao
+      # pulados e a release sai sem ele; na v0.6.0+ quem o exige e o gate S13.
       - smoke-deb-dpkg-release
       - smoke-rpm-dnf-release
     if: |
       always() &&
       needs.verify-release-commit.result == 'success' &&
       needs.smoke-appimages-linux.result == 'success' &&
-      needs.smoke-deb-dpkg-release.result == 'success' &&
-      needs.smoke-rpm-dnf-release.result == 'success' &&
+      (needs.build-linux-desktop.result != 'success' ||
+      (needs.smoke-deb-dpkg-release.result == 'success' &&
+      needs.smoke-rpm-dnf-release.result == 'success')) &&
       needs.build-linux-x86_64.result == 'success' &&
       needs.build-windows-x86_64.result == 'success'
     # Publicar exige a aprovacao do environment `release` (revisor
