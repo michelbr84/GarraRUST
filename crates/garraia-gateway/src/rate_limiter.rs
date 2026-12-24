@@ -356,56 +356,6 @@ pub fn rate_limit_response(decision: &RateLimitDecision) -> Response {
 
 // ── Axum middleware factory ───────────────────────────────────────────────────
 
-/// Extract the best available client identifier from a request.
-///
-/// **⚠️ DEPRECATED (plan 0022).** This function has two security issues
-/// inherited from pre-0022 code:
-///
-/// - Token-prefix keying (F-03) — all HS256 JWTs collide on the same
-///   header segment `eyJhbGci...`, so every authenticated caller
-///   shares one bucket.
-/// - `X-Forwarded-For` without trusted-proxy validation (F-02) —
-///   clients can forge the header to shift their bucket.
-///
-/// Prefer [`rate_limit_layer_authenticated`] + [`RateLimitLayerState`]
-/// for any NEW route. This function is kept only so the legacy
-/// unauthenticated `rate_limit_layer` (if still wired somewhere)
-/// continues to compile. Plan 0023+ is expected to remove it once
-/// the last unauthenticated route is migrated.
-#[deprecated(
-    since = "0.2.0",
-    note = "Plan 0022: collides HS256 JWTs on one bucket and trusts XFF \
-            unconditionally. Use rate_limit_layer_authenticated instead."
-)]
-pub fn extract_rate_limit_key(headers: &HeaderMap) -> String {
-    // Use API key prefix if present
-    if let Some(api_key) = headers.get("x-api-key").and_then(|v| v.to_str().ok()) {
-        let prefix = &api_key[..api_key.len().min(16)];
-        return format!("apikey:{prefix}");
-    }
-
-    // Token-prefix keying — see the function docstring's "Known
-    // limitations" for why this collides across HS256 JWTs.
-    if let Some(auth) = headers.get("authorization").and_then(|v| v.to_str().ok())
-        && let Some(token) = auth.strip_prefix("Bearer ")
-    {
-        let prefix = &token[..token.len().min(8)];
-        return format!("jwt:{prefix}");
-    }
-
-    // WARNING: X-Forwarded-For is client-controlled here (no
-    // trusted-proxy validation). Spoofable — see docstring for
-    // the plan 0022 follow-up. Left in place as a best-effort
-    // fallback until TRUSTED_PROXIES arrives.
-    if let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
-        && let Some(first_ip) = forwarded.split(',').next()
-    {
-        return format!("ip:{}", first_ip.trim());
-    }
-
-    "ip:unknown".to_string()
-}
-
 // ── Trusted-proxy handling (plan 0022 T2 / GAR-426) ───────────────────────────
 
 /// Environment variable that configures which upstream proxies are allowed to
@@ -460,9 +410,12 @@ pub fn parse_trusted_proxies(value: &str) -> Vec<IpNet> {
 /// 2. If `peer_addr` is NOT in any entry of `trusted_proxies` ⇒ return
 ///    `peer_addr`. The peer is not an authorized proxy, so its XFF header is
 ///    untrusted.
-/// 3. If `peer_addr` IS in `trusted_proxies` ⇒ try to parse the first IP from
-///    `X-Forwarded-For`. If present and valid ⇒ return that. If absent or
-///    malformed ⇒ fall back to `peer_addr`.
+/// 3. If `peer_addr` IS in `trusted_proxies` ⇒ read `X-Forwarded-For` from
+///    right to left and return the first hop that is not itself a trusted
+///    proxy. Proxies usually *append* the address they saw, so everything to
+///    the left of that hop was written by the client. When there is no such
+///    hop (absent or malformed entry, or a client inside the trusted range)
+///    ⇒ the rightmost hop, or `peer_addr` if that one is missing or invalid.
 ///
 /// **Consolidation status** (as of plan 0023 / GAR-427):
 /// * rate-limiter fallback key-extractor — ✅ migrated (plan 0022 T2)
@@ -477,74 +430,80 @@ pub fn real_client_ip(headers: &HeaderMap, peer_addr: IpAddr, trusted_proxies: &
     if !trusted_proxies.iter().any(|net| net.contains(&peer_addr)) {
         return peer_addr;
     }
-    // Peer is a trusted proxy — honor XFF.
-    headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split(',').next())
-        .and_then(|s| s.trim().parse::<IpAddr>().ok())
-        .unwrap_or(peer_addr)
+    // Peer is a trusted proxy: walk the chain from the nearest hop outwards.
+    // `nearest` is the only hop the peer itself vouches for, so it is the answer
+    // whenever the walk finds no untrusted hop.
+    let mut nearest = None;
+    for value in headers.get_all("x-forwarded-for").iter().rev() {
+        let Ok(value) = value.to_str() else {
+            return nearest.unwrap_or(peer_addr);
+        };
+        for hop in value.rsplit(',') {
+            let Ok(ip) = hop.trim().parse::<IpAddr>() else {
+                return nearest.unwrap_or(peer_addr);
+            };
+            if !trusted_proxies.iter().any(|net| net.contains(&ip)) {
+                return ip;
+            }
+            nearest.get_or_insert(ip);
+        }
+    }
+    nearest.unwrap_or(peer_addr)
 }
 
-/// Axum middleware that applies a shared `RateLimiter` to every request.
-///
-/// **⚠️ DEPRECATED (plan 0022).** Uses the legacy
-/// [`extract_rate_limit_key`] which suffers from the shared-bucket
-/// and XFF-spoofing issues. Kept public only to keep the old
-/// [`rate_limit_layer`] wrapper compiling. Use
-/// [`rate_limit_layer_authenticated`] instead for new routes.
-///
-/// On limit exceeded: returns 429 with X-RateLimit-* headers.
-/// On allowed: forwards the request and appends headers to the response.
-#[deprecated(
-    since = "0.2.0",
-    note = "Plan 0022: uses the deprecated extract_rate_limit_key. \
-            Use rate_limit_layer_authenticated instead."
-)]
-pub async fn rate_limit_middleware(
+/// State for [`rate_limit_layer_by_ip`]: the shared limiter and the
+/// proxies allowed to speak for a client.
+#[derive(Clone)]
+pub struct IpRateLimitState {
     limiter: Arc<RateLimiter>,
-    headers: HeaderMap,
+    trusted_proxies: Arc<[IpNet]>,
+}
+
+impl IpRateLimitState {
+    pub fn new(limiter: Arc<RateLimiter>, trusted_proxies: Vec<IpNet>) -> Self {
+        Self {
+            limiter,
+            trusted_proxies: trusted_proxies.into(),
+        }
+    }
+
+    /// Reads the allowlist from [`TRUSTED_PROXIES_ENV`]; unset trusts nobody.
+    pub fn from_env(limiter: Arc<RateLimiter>) -> Self {
+        let trusted = std::env::var(TRUSTED_PROXIES_ENV)
+            .map(|v| parse_trusted_proxies(&v))
+            .unwrap_or_default();
+        Self::new(limiter, trusted)
+    }
+}
+
+/// Axum middleware for routes that run **before** any credential is verified
+/// (login, register, password recovery): one bucket per client IP.
+///
+/// Only the IP counts. `X-Api-Key` and `Authorization` are not verified at this
+/// point, so keying on them would hand out a fresh bucket for every made-up
+/// value, and `X-Forwarded-For` is honored only through [`real_client_ip`].
+/// Without `ConnectInfo` every caller shares `ip:unknown`: limited, never
+/// exempt.
+pub async fn rate_limit_layer_by_ip(
+    axum::extract::State(state): axum::extract::State<IpRateLimitState>,
     req: Request,
     next: Next,
 ) -> Response {
-    #[allow(deprecated)]
-    let key = extract_rate_limit_key(&headers);
-    let decision = limiter.check(&key);
+    let key = req
+        .extensions()
+        .get::<ConnectInfo<std::net::SocketAddr>>()
+        .map(|ConnectInfo(sa)| real_client_ip(req.headers(), sa.ip(), &state.trusted_proxies))
+        .map_or_else(|| "ip:unknown".to_string(), |ip| format!("ip:{ip}"));
+    let decision = state.limiter.check(&key);
 
     if !decision.allowed {
-        warn!("rate limit exceeded for key={}", &key[..key.len().min(20)]);
+        warn!("rate limit exceeded for key={key}");
         return rate_limit_response(&decision);
     }
 
     let mut response = next.run(req).await;
     apply_rate_limit_headers(response.headers_mut(), &decision);
     response
-}
-
-/// Convenience: build an Axum middleware layer using a cloned `Arc<RateLimiter>`.
-///
-/// Usage:
-/// ```ignore
-/// let limiter = RateLimiter::auth_limiter();
-/// Router::new()
-///     .route("/auth/login", post(login_handler))
-///     .layer(axum::middleware::from_fn_with_state(limiter, rate_limit_layer))
-/// ```
-#[deprecated(
-    since = "0.2.0",
-    note = "Plan 0022: wraps the deprecated rate_limit_middleware \
-            (shared-bucket + XFF spoofable). Use \
-            rate_limit_layer_authenticated + RateLimitLayerState \
-            for new routes."
-)]
-pub async fn rate_limit_layer(
-    axum::extract::State(limiter): axum::extract::State<Arc<RateLimiter>>,
-    headers: HeaderMap,
-    req: Request,
-    next: Next,
-) -> Response {
-    #[allow(deprecated)]
-    rate_limit_middleware(limiter, headers, req, next).await
 }
 
 // ── Plan 0022 T3 (GAR-426): per-user authenticated rate-limit ────────────────
@@ -694,9 +653,6 @@ pub async fn rate_limit_layer_authenticated(
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
-#[allow(deprecated)] // Tests still exercise the legacy `extract_rate_limit_key`
-// for regression coverage; new routes must use
-// `rate_limit_layer_authenticated` per plan 0022 T3.
 mod tests {
     use super::*;
 
@@ -753,7 +709,7 @@ mod tests {
         assert_eq!(
             resolved.to_string(),
             "203.0.113.99",
-            "trusted proxy peer ⇒ XFF.first_hop wins"
+            "trusted proxy peer ⇒ the hop it reported wins"
         );
     }
 
@@ -805,6 +761,66 @@ mod tests {
         let headers = xff_header("not-an-ip");
         let resolved = real_client_ip(&headers, peer_v4(), &trusted);
         assert_eq!(resolved, peer_v4(), "malformed XFF ⇒ fallback to peer_addr");
+    }
+
+    #[test]
+    fn hops_forged_by_the_client_are_ignored_behind_an_appending_proxy() {
+        // nginx's `$proxy_add_x_forwarded_for` appends what it saw to whatever
+        // the client sent, so only the rightmost untrusted hop is evidence.
+        let trusted = parse_trusted_proxies("10.0.0.0/8");
+        for (xff, expected) in [
+            ("1.2.3.4, 203.0.113.99", "203.0.113.99"),
+            ("1.2.3.4, 203.0.113.99, 10.0.0.9", "203.0.113.99"),
+            ("lixo, 203.0.113.99", "203.0.113.99"),
+            ("203.0.113.99, lixo", "10.0.0.5"),
+            ("203.0.113.99, lixo, 10.0.0.9", "10.0.0.9"),
+            // Client inside the trusted range: the left hop is still forged.
+            ("10.9.9.9, 10.1.2.3", "10.1.2.3"),
+            ("lixo, 10.9.9.9, 10.1.2.3", "10.1.2.3"),
+        ] {
+            let resolved = real_client_ip(&xff_header(xff), peer_v4(), &trusted);
+            assert_eq!(resolved.to_string(), expected, "XFF: {xff}");
+        }
+    }
+
+    #[test]
+    fn repeated_xff_headers_are_read_as_one_chain() {
+        let trusted = parse_trusted_proxies("10.0.0.0/8");
+        let mut headers = xff_header("1.2.3.4");
+        headers.append("x-forwarded-for", HeaderValue::from_static("203.0.113.99"));
+        let resolved = real_client_ip(&headers, peer_v4(), &trusted);
+        assert_eq!(resolved.to_string(), "203.0.113.99");
+    }
+
+    #[tokio::test]
+    async fn by_ip_layer_separates_clients_behind_a_trusted_proxy() {
+        use tower::ServiceExt;
+
+        let state = IpRateLimitState::new(
+            Arc::new(strict_limiter(1)),
+            parse_trusted_proxies("10.0.0.0/8"),
+        );
+        let app = axum::Router::new()
+            .route("/", axum::routing::get(|| async { "ok" }))
+            .layer(axum::middleware::from_fn_with_state(
+                state,
+                rate_limit_layer_by_ip,
+            ));
+        for (xff, expected) in [
+            ("203.0.113.1", StatusCode::OK),
+            ("203.0.113.2", StatusCode::OK),
+            ("1.2.3.4, 203.0.113.1", StatusCode::TOO_MANY_REQUESTS),
+        ] {
+            let mut req = Request::builder()
+                .uri("/")
+                .header("x-forwarded-for", xff)
+                .body(Body::empty())
+                .unwrap();
+            req.extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::new(peer_v4(), 40404)));
+            let resp = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), expected, "XFF: {xff}");
+        }
     }
 
     // ── Plan 0022 review follow-up: cover `extract_authenticated_rate_limit_key`
@@ -991,36 +1007,6 @@ mod tests {
             headers.get("content-type").and_then(|v| v.to_str().ok()),
             Some("application/json")
         );
-    }
-
-    #[test]
-    fn extract_key_from_api_key_header() {
-        let mut headers = HeaderMap::new();
-        headers.insert("x-api-key", HeaderValue::from_static("sk-test-1234567890"));
-        let key = extract_rate_limit_key(&headers);
-        assert!(key.starts_with("apikey:"));
-    }
-
-    #[test]
-    fn extract_key_from_bearer_token() {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "authorization",
-            HeaderValue::from_static("Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"),
-        );
-        let key = extract_rate_limit_key(&headers);
-        assert!(key.starts_with("jwt:"));
-    }
-
-    #[test]
-    fn extract_key_fallback_to_forwarded_for() {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "x-forwarded-for",
-            HeaderValue::from_static("203.0.113.1, 10.0.0.1"),
-        );
-        let key = extract_rate_limit_key(&headers);
-        assert_eq!(key, "ip:203.0.113.1");
     }
 
     #[test]

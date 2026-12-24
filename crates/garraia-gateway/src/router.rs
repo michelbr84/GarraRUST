@@ -492,16 +492,12 @@ pub fn build_router(
         // GAR-335/339: Mobile Cloud Alpha — auth + chat endpoints
         // Auth routes with strict rate limiting (10 req/min, burst 3).
         //
-        // TODO(plan-0023+): migrate these routes from the deprecated
-        // `rate_limit_layer` to `rate_limit_layer_authenticated` once
-        // the `/auth/*` handlers reliably have a Bearer token on the
-        // request (register/login today don't — they MINT the token).
-        // For now the #[allow(deprecated)] is the compatibility shim.
+        // Por IP, e so por IP: aqui nenhuma credencial foi verificada ainda.
         .merge({
-            #[allow(deprecated)]
-            let auth_limiter = crate::rate_limiter::RateLimiter::auth_limiter();
-            #[allow(deprecated)]
-            let router = Router::new()
+            let limite = crate::rate_limiter::IpRateLimitState::from_env(
+                crate::rate_limiter::RateLimiter::auth_limiter(),
+            );
+            Router::new()
                 .route("/auth/register", post(mobile_auth::register))
                 .route("/auth/login", post(mobile_auth::login))
                 .route("/auth/oauth/providers", get(oauth::list_oauth_providers))
@@ -514,11 +510,10 @@ pub fn build_router(
                 .route("/auth/2fa/verify", post(totp::verify_2fa))
                 .route("/auth/2fa/disable", post(totp::disable_2fa))
                 .layer(axum::middleware::from_fn_with_state(
-                    auth_limiter,
-                    crate::rate_limiter::rate_limit_layer,
+                    limite,
+                    crate::rate_limiter::rate_limit_layer_by_ip,
                 ))
-                .with_state(state.clone());
-            router
+                .with_state(state.clone())
         })
         .route("/me", get(mobile_auth::me))
         .route("/chat", post(mobile_chat::chat))
