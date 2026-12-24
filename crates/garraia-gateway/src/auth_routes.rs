@@ -25,7 +25,7 @@
 //!
 //! Plan reference: `plans/0012-gar-391c-extractor-and-wiring.md` §3.4.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -36,11 +36,13 @@ use axum::routing::post;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use garraia_auth::{AuthError, Credential, RequestCtx, signup_user};
+use ipnet::IpNet;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::auth_metrics;
+use crate::rate_limiter::{real_client_ip, trusted_proxies_from_env};
 use crate::state::AppState;
 
 /// Build the `/v1/auth/*` subrouter against the global `AppState`.
@@ -131,13 +133,14 @@ pub struct SignupResponse {
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
 
-fn build_request_ctx(headers: &HeaderMap, addr: SocketAddr) -> RequestCtx {
-    let forwarded_ip = headers
-        .get("X-Forwarded-For")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split(',').next())
-        .and_then(|s| s.trim().parse::<IpAddr>().ok());
-    let ip = forwarded_ip.unwrap_or_else(|| addr.ip());
+/// Context for the login audit row. The IP goes through [`real_client_ip`]: a
+/// caller must not be able to sign its attempts with an address it made up.
+fn build_request_ctx(
+    headers: &HeaderMap,
+    addr: SocketAddr,
+    trusted_proxies: &[IpNet],
+) -> RequestCtx {
+    let ip = real_client_ip(headers, addr.ip(), trusted_proxies);
     let user_agent = headers
         .get("User-Agent")
         .and_then(|v| v.to_str().ok())
@@ -236,7 +239,7 @@ async fn login_handler(
         auth_metrics::record_login("failure_internal", started.elapsed().as_secs_f64());
         return service_unavailable();
     };
-    let ctx = build_request_ctx(&headers, addr);
+    let ctx = build_request_ctx(&headers, addr, &trusted_proxies_from_env());
 
     let credential = Credential::Internal {
         email: body.email.clone(),
@@ -432,5 +435,54 @@ async fn signup_handler(
             auth_metrics::record_signup("failure_internal");
             internal_error()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    const PEER: &str = "198.51.100.7:40404";
+    const FORGED: &str = "203.0.113.99";
+
+    fn audited_ip(xff: Option<&str>, trusted: &str) -> Option<String> {
+        let mut headers = HeaderMap::new();
+        if let Some(v) = xff {
+            headers.insert("x-forwarded-for", HeaderValue::from_str(v).unwrap());
+        }
+        let trusted = crate::rate_limiter::parse_trusted_proxies(trusted);
+        build_request_ctx(&headers, PEER.parse().unwrap(), &trusted)
+            .ip
+            .map(|ip| ip.to_string())
+    }
+
+    #[test]
+    fn forged_forwarded_for_does_not_reach_the_login_audit() {
+        // No proxy declared, and a proxy declared that is not the peer.
+        for trusted in ["", "10.0.0.5"] {
+            assert_eq!(
+                audited_ip(Some(FORGED), trusted).as_deref(),
+                Some("198.51.100.7"),
+                "trusted={trusted:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn behind_a_trusted_proxy_the_appended_hop_wins_over_the_client_prefix() {
+        let xff = format!("{FORGED}, 192.0.2.44");
+        assert_eq!(
+            audited_ip(Some(&xff), "198.51.100.7").as_deref(),
+            Some("192.0.2.44")
+        );
+    }
+
+    #[test]
+    fn without_the_header_the_peer_is_recorded() {
+        assert_eq!(
+            audited_ip(None, "198.51.100.7").as_deref(),
+            Some("198.51.100.7")
+        );
     }
 }

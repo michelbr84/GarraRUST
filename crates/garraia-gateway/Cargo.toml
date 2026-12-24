@@ -540,6 +540,13 @@ name = "router_de_teste_isola_o_master_key"
 path = "tests/router_de_teste_isola_o_master_key.rs"
 required-features = ["test-helpers"]
 
+# O IP da linha de auditoria do login (`/v1/auth/login`) vem da conexao, nao de
+# um `X-Forwarded-For` escrito pelo cliente. Gated: usa o `Harness` (Postgres).
+[[test]]
+name = "v1_auth_login_audit_ip"
+path = "tests/v1_auth_login_audit_ip.rs"
+required-features = ["test-helpers"]
+
 [dev-dependencies]
 # Plan 0024 T4 (GAR-412): metrics_exporter tests and the
 # metrics_auth_integration binary build a `PrometheusRecorder` directly

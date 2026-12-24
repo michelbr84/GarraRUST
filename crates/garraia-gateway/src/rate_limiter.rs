@@ -401,6 +401,13 @@ pub fn parse_trusted_proxies(value: &str) -> Vec<IpNet> {
         .collect()
 }
 
+/// The allowlist in [`TRUSTED_PROXIES_ENV`]; unset or empty trusts nobody.
+pub fn trusted_proxies_from_env() -> Vec<IpNet> {
+    std::env::var(TRUSTED_PROXIES_ENV)
+        .map(|v| parse_trusted_proxies(&v))
+        .unwrap_or_default()
+}
+
 /// Derive the real client IP, honoring `X-Forwarded-For` **only** when the
 /// immediate peer is in the `trusted_proxies` allowlist.
 ///
@@ -420,6 +427,7 @@ pub fn parse_trusted_proxies(value: &str) -> Vec<IpNet> {
 /// **Consolidation status** (as of plan 0023 / GAR-427):
 /// * rate-limiter fallback key-extractor — ✅ migrated (plan 0022 T2)
 /// * `api.rs::create_session` session-token IP stamp — ✅ migrated (plan 0023)
+/// * `auth_routes.rs::build_request_ctx` (login audit row) — ✅ migrated
 /// * `admin/middleware.rs::extract_ip` + ~20 `admin/handlers.rs` call sites
 ///   — deferred to plan 0024 (requires `connect_info` propagation + product
 ///   decision about admin audit-trail IP format change).
@@ -469,10 +477,7 @@ impl IpRateLimitState {
 
     /// Reads the allowlist from [`TRUSTED_PROXIES_ENV`]; unset trusts nobody.
     pub fn from_env(limiter: Arc<RateLimiter>) -> Self {
-        let trusted = std::env::var(TRUSTED_PROXIES_ENV)
-            .map(|v| parse_trusted_proxies(&v))
-            .unwrap_or_default();
-        Self::new(limiter, trusted)
+        Self::new(limiter, trusted_proxies_from_env())
     }
 }
 
