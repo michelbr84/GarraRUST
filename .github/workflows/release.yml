@@ -1033,6 +1033,119 @@ jobs:
           fi
           bash scripts/release/smoke-appimages-linux.sh pkgs/garraia-linux-x86_64.AppImage "$versao" $desk
 
+  # #2094 (S11): o par Debian do job acima para o `.deb` do DESKTOP que vai ser
+  # publicado. O `desktop.yml` ja instala o .deb da PR com `apt` num Ubuntu
+  # descartavel (smoke-deb-dpkg.sh), mas o `release.yml` so conferia que o
+  # arquivo existia: um .deb quebrado apenas no build da tag (Depends que mudou,
+  # arquivo que saiu do pacote, .desktop que deixou de pertencer ao pacote)
+  # chegava ao usuario. Aqui o mesmo script roda sobre o artefato
+  # `garraia-desktop-linux` do release, com o .deb da CLI publicado (v0.5.5)
+  # como insumo da troca.
+  smoke-deb-dpkg-release:
+    name: Smoke DEB do release (apt instala, substitui a CLI e remove, ubuntu ${{ matrix.ubuntu }})
+    needs: [verify-release-commit, build-linux-desktop]
+    if: |-
+      always() &&
+      needs.verify-release-commit.result == 'success' &&
+      needs.build-linux-desktop.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22.04 e a base do proprio build; 24.04 e a distro que a maioria dos
+        # usuarios novos instala.
+        ubuntu: ['22.04', '24.04']
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Download Linux desktop
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: garraia-desktop-linux
+          path: bundles
+
+      # Versao fixa: o que se prova e a troca a partir de um pacote ja publicado.
+      - name: Baixa o .deb da CLI publicado (v0.5.5) e confere o SHA-256
+        run: |
+          set -euo pipefail
+          base="https://github.com/michelbr84/GarraRUST/releases/download/v0.5.5"
+          mkdir -p cli
+          cd cli
+          for f in garraia-linux-x86_64.deb garraia-linux-x86_64.deb.sha256; do
+            curl -fsSL --retry 3 -o "$f" "$base/$f"
+          done
+          sha256sum -c garraia-linux-x86_64.deb.sha256
+
+      - name: apt instala, substitui e remove num Ubuntu descartavel
+        env:
+          UBUNTU: ${{ matrix.ubuntu }}
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/w:ro" "ubuntu:${UBUNTU}" \
+            bash /w/scripts/ci/smoke-deb-dpkg.sh \
+            /w/bundles/garraia-desktop-linux-x86_64.deb \
+            /w/cli/garraia-linux-x86_64.deb
+
+  # #2094 (S11): o par Fedora do job acima — `dnf` real sobre o `.rpm` do
+  # desktop que vai ser publicado, com o .rpm da CLI publicado como insumo.
+  smoke-rpm-dnf-release:
+    name: Smoke RPM do release (dnf instala, troca a CLI e remove, fedora ${{ matrix.fedora }})
+    needs: [verify-release-commit, build-linux-desktop]
+    if: |-
+      always() &&
+      needs.verify-release-commit.result == 'success' &&
+      needs.build-linux-desktop.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # As duas versoes com suporte do Fedora; revisar quando uma sair de suporte.
+        fedora: [44, 45]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Download Linux desktop
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: garraia-desktop-linux
+          path: bundles
+
+      # Versao fixa: o que se prova e a troca a partir de um pacote ja publicado.
+      - name: Baixa o .rpm da CLI publicado (v0.5.5) e confere o SHA-256
+        run: |
+          set -euo pipefail
+          base="https://github.com/michelbr84/GarraRUST/releases/download/v0.5.5"
+          mkdir -p cli
+          cd cli
+          for f in garraia-linux-x86_64.rpm garraia-linux-x86_64.rpm.sha256; do
+            curl -fsSL --retry 3 -o "$f" "$base/$f"
+          done
+          sha256sum -c garraia-linux-x86_64.rpm.sha256
+
+      - name: dnf instala, troca e remove num Fedora descartavel
+        env:
+          FEDORA: ${{ matrix.fedora }}
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/w:ro" "fedora:${FEDORA}" \
+            bash /w/scripts/ci/smoke-rpm-dnf.sh \
+            /w/bundles/garraia-desktop-linux-x86_64.rpm \
+            /w/cli/garraia-linux-x86_64.rpm
+
   # Create release
   release:
     name: Create Release
@@ -1057,10 +1170,16 @@ jobs:
       - build-macos-intel-desktop
       - package-linux
       - smoke-appimages-linux
+      # #2094: os pacotes graficos publicados passam pela instalacao real no
+      # release, nao so na PR — falha aqui bloqueia a publicacao.
+      - smoke-deb-dpkg-release
+      - smoke-rpm-dnf-release
     if: |
       always() &&
       needs.verify-release-commit.result == 'success' &&
       needs.smoke-appimages-linux.result == 'success' &&
+      needs.smoke-deb-dpkg-release.result == 'success' &&
+      needs.smoke-rpm-dnf-release.result == 'success' &&
       needs.build-linux-x86_64.result == 'success' &&
       needs.build-windows-x86_64.result == 'success'
     # Publicar exige a aprovacao do environment `release` (revisor
