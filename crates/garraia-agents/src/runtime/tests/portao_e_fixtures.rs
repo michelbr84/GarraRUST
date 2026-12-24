@@ -128,7 +128,7 @@ impl Tool for ToolQuePedeConfirmacao {
         i: serde_json::Value,
     ) -> garraia_common::Result<ToolOutput> {
         let alvo = Self::alvo(&i);
-        if c.approval.covers("precisa_confirmar", &alvo) {
+        if c.approval.claim("precisa_confirmar", &alvo) {
             self.rodou.lock().expect("lock").push(alvo.clone());
             return Ok(ToolOutput::success(format!("feito: {alvo}")));
         }

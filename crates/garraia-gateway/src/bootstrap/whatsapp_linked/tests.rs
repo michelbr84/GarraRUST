@@ -4110,7 +4110,7 @@ mod ponta_a_ponta {
             c: &garraia_agents::tools::ToolContext,
             _input: serde_json::Value,
         ) -> garraia_common::Result<garraia_agents::tools::ToolOutput> {
-            if c.approval.covers(PERIGOSA, ALVO_PERIGOSO) {
+            if c.approval.claim(PERIGOSA, ALVO_PERIGOSO) {
                 self.rodou.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 return Ok(garraia_agents::tools::ToolOutput::success("apagado"));
             }

@@ -26,6 +26,11 @@
 //! `run_tests`). A ferramenta so honra uma aprovacao cuja impressao digital
 //! bata com a do que ela esta prestes a fazer.
 //!
+//! E a honra **uma vez** (#1912): [`ToolApproval::claim`] gasta a aprovacao na
+//! chamada que ela cobriu. Sem isso, um "sim" valia para toda repeticao do
+//! mesmo pedido no turno — o modelo abria a mesma porta duas vezes com uma
+//! aprovacao so.
+//!
 //! Incluir o nome da ferramenta no hash importa: sem ele, um "ok" dado a um
 //! `run_tests` autorizaria um `bash` com o mesmo texto de assunto.
 //!
@@ -55,6 +60,8 @@
 
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -184,6 +191,66 @@ impl ApprovalFingerprint {
     }
 }
 
+/// A aprovacao de um pedido, valida para UMA chamada (#1912).
+///
+/// O runtime monta um [`ToolContext`] por chamada, com um clone da aprovacao
+/// do turno; o estado fica num `Arc` para que todos os clones vejam o mesmo
+/// gasto.
+///
+/// [`ToolContext`]: super::ToolContext
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ConcessaoUnica {
+    impressao: String,
+    #[serde(with = "estado_do_gasto")]
+    gasta: Arc<AtomicBool>,
+}
+
+impl ConcessaoUnica {
+    fn nova(impressao: String) -> Self {
+        Self {
+            impressao,
+            gasta: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// O hex da impressao digital aprovada.
+    pub fn impressao(&self) -> &str {
+        &self.impressao
+    }
+
+    fn foi_gasta(&self) -> bool {
+        self.gasta.load(Ordering::SeqCst)
+    }
+
+    /// `true` para exatamente um chamador, inclusive entre threads.
+    fn gastar(&self) -> bool {
+        !self.gasta.swap(true, Ordering::SeqCst)
+    }
+}
+
+impl PartialEq for ConcessaoUnica {
+    fn eq(&self, outra: &Self) -> bool {
+        self.impressao == outra.impressao && self.foi_gasta() == outra.foi_gasta()
+    }
+}
+
+impl Eq for ConcessaoUnica {}
+
+/// O gasto viaja no JSON junto com a impressao: uma concessao gasta que
+/// voltasse nova do serde seria um replay.
+mod estado_do_gasto {
+    use super::{Arc, AtomicBool, Ordering};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(gasta: &Arc<AtomicBool>, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bool(gasta.load(Ordering::SeqCst))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Arc<AtomicBool>, D::Error> {
+        bool::deserialize(d).map(|gasta| Arc::new(AtomicBool::new(gasta)))
+    }
+}
+
 /// O que o [`ToolContext`] carrega no lugar do `bool` antigo.
 ///
 /// [`ToolContext`]: super::ToolContext
@@ -193,26 +260,46 @@ pub enum ToolApproval {
     /// Nenhuma aprovacao pendente. O estado normal.
     #[default]
     None,
-    /// O usuario aprovou UM pedido, identificado por esta impressao digital.
-    Granted(String),
+    /// O usuario aprovou UM pedido, identificado por uma impressao digital, e
+    /// a aprovacao vale para uma chamada.
+    Granted(ConcessaoUnica),
     /// #1858 fatia 4 (`agent.approval: session`): os pedidos que o humano ja
     /// aprovou nesta sessao (o "sim" de agora incluso, quando houver). Cada
     /// entrada e uma impressao digital e vale a mesma regra de
-    /// [`Self::Granted`]: igualdade, nunca prefixo nem padrao. Quem monta e
+    /// [`Self::Granted`]: igualdade, nunca prefixo nem padrao. Ao contrario
+    /// dela, nao se gasta: repetir sem perguntar e o que o nivel promete. Quem monta e
     /// o runtime ([`super::session_approval::SessionApprovals`]); ferramenta
     /// nenhuma precisa saber de onde a aprovacao veio.
     GrantedMany(Vec<String>),
 }
 
 impl ToolApproval {
-    /// Esta aprovacao cobre este pedido?
+    /// Usa a aprovacao para executar este pedido agora: `true` se ela o cobre
+    /// e ainda nao foi gasta (#1912).
+    ///
+    /// E a unica pergunta que uma ferramenta pode fazer, e por isso a unica
+    /// publica: chamar uma vez por execucao, quando so falta a aprovacao para
+    /// rodar. Um pedido que ela nao cobre nao a gasta.
+    pub fn claim(&self, tool: &str, subject: &str) -> bool {
+        self.covers(tool, subject)
+            && match self {
+                Self::Granted(concessao) => concessao.gastar(),
+                Self::None | Self::GrantedMany(_) => true,
+            }
+    }
+
+    /// Esta aprovacao cobre este pedido? Consulta, sem gastar; quem vai
+    /// executar chama [`Self::claim`].
     ///
     /// Comparacao por igualdade e nao por presenca: e aqui que "aprovou o
     /// turno" virou "aprovou este comando".
-    pub fn covers(&self, tool: &str, subject: &str) -> bool {
+    pub(crate) fn covers(&self, tool: &str, subject: &str) -> bool {
         match self {
             Self::None => false,
-            Self::Granted(fp) => *fp == ApprovalFingerprint::of(tool, subject).0,
+            Self::Granted(concessao) => {
+                !concessao.foi_gasta()
+                    && concessao.impressao == ApprovalFingerprint::of(tool, subject).0
+            }
             Self::GrantedMany(fps) => {
                 let pedido = ApprovalFingerprint::of(tool, subject).0;
                 fps.contains(&pedido)
@@ -230,7 +317,12 @@ impl ToolApproval {
     /// marcador do historico com a palavra de aprovacao do usuario, e pelos
     /// testes que exercitam o caminho aprovado.
     pub fn granted(tool: &str, subject: &str) -> Self {
-        Self::Granted(ApprovalFingerprint::of(tool, subject).0)
+        Self::granted_for(&ApprovalFingerprint::of(tool, subject))
+    }
+
+    /// A aprovacao do pedido que tem esta impressao digital.
+    pub fn granted_for(fingerprint: &ApprovalFingerprint) -> Self {
+        Self::Granted(ConcessaoUnica::nova(fingerprint.0.clone()))
     }
 }
 
@@ -285,6 +377,58 @@ mod tests {
     fn espaco_em_branco_nas_pontas_nao_quebra_a_aprovacao() {
         let ap = ToolApproval::granted("bash", "ls -la");
         assert!(ap.covers("bash", "  ls -la  "));
+    }
+
+    /// #1912: a aprovacao pontual vale para uma chamada. Todo clone ve o
+    /// gasto (o runtime clona a do turno a cada chamada), outro pedido nao a
+    /// gasta, e o serde nao a ressuscita.
+    #[test]
+    fn aprovacao_pontual_e_gasta_na_primeira_chamada() {
+        let turno = ToolApproval::granted("bash", "ls -la");
+        assert!(!turno.clone().claim("bash", "pwd"));
+        assert!(!turno.clone().claim("run_tests", "ls -la"));
+        assert!(turno.clone().claim("bash", "ls -la"));
+        assert!(!turno.clone().claim("bash", "ls -la"));
+        assert!(!turno.covers("bash", "ls -la"));
+
+        let json = serde_json::to_string(&turno).expect("serializa");
+        let volta: ToolApproval = serde_json::from_str(&json).expect("desserializa");
+        assert!(!volta.claim("bash", "ls -la"));
+    }
+
+    /// Chamadas em paralelo com a mesma aprovacao: uma so passa.
+    #[test]
+    fn chamadas_concorrentes_gastam_uma_vez_so() {
+        for _ in 0..50 {
+            let turno = ToolApproval::granted("bash", "x");
+            let largada = std::sync::Barrier::new(8);
+            let passaram = std::thread::scope(|s| {
+                let threads: Vec<_> = (0..8)
+                    .map(|_| {
+                        let (minha, largada) = (turno.clone(), &largada);
+                        s.spawn(move || {
+                            largada.wait();
+                            minha.claim("bash", "x")
+                        })
+                    })
+                    .collect();
+                threads
+                    .into_iter()
+                    .map(|t| t.join().expect("thread"))
+                    .filter(|passou| *passou)
+                    .count()
+            });
+            assert_eq!(passaram, 1);
+        }
+    }
+
+    /// `agent.approval: session`: o mesmo pedido repete sem perguntar.
+    #[test]
+    fn aprovacao_da_sessao_nao_se_gasta() {
+        let ap = ToolApproval::GrantedMany(vec![ApprovalFingerprint::of("bash", "x").0]);
+        assert!(ap.claim("bash", "x"));
+        assert!(ap.claim("bash", "x"));
+        assert!(!ap.claim("bash", "y"));
     }
 
     #[test]

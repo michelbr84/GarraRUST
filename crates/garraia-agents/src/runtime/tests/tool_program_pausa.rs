@@ -218,7 +218,7 @@ pub(super) async fn tool_program_pausado_da_o_relatorio_ao_modelo_e_so_o_pedido_
     }];
     assert_eq!(
         detect_confirmation_approval(&historico, "sim"),
-        ToolApproval::Granted(pedido.as_str().to_string())
+        ToolApproval::granted_for(&pedido)
     );
 }
 

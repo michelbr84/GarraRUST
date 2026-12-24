@@ -69,7 +69,7 @@ impl Tool for ApagaArquivo {
         json!({"type": "object"})
     }
     async fn execute(&self, c: &ToolContext, _i: Value) -> garraia_common::Result<ToolOutput> {
-        if c.approval.covers(TOOL, ALVO) {
+        if c.approval.claim(TOOL, ALVO) {
             self.rodou.fetch_add(1, Ordering::SeqCst);
             return Ok(ToolOutput::success(format!("apagado: {ALVO}")));
         }

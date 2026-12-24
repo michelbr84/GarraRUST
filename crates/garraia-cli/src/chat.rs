@@ -5827,7 +5827,7 @@ mod aprovacao_tests {
             c: &ToolContext,
             _i: serde_json::Value,
         ) -> garraia_common::Result<ToolOutput> {
-            if c.approval.covers(TOOL, ALVO) {
+            if c.approval.claim(TOOL, ALVO) {
                 self.0.fetch_add(1, Ordering::SeqCst);
                 return Ok(ToolOutput::success("apagado"));
             }

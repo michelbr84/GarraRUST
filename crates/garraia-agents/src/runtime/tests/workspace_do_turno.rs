@@ -102,7 +102,7 @@ impl Tool for ToolQueAnotaCwd {
     ) -> garraia_common::Result<ToolOutput> {
         self.cwds.lock().expect("lock").push(c.working_dir.clone());
         let alvo = ToolQuePedeConfirmacao::alvo(&i);
-        if c.approval.covers("precisa_confirmar", &alvo) {
+        if c.approval.claim("precisa_confirmar", &alvo) {
             self.rodou.lock().expect("lock").push(alvo.clone());
             return Ok(ToolOutput::success(format!("feito: {alvo}")));
         }

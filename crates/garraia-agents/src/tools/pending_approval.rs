@@ -29,6 +29,10 @@
 //! (uma mensagem humana no meio encerra o pedido), aplicada aqui tambem a
 //! grupos: o "ok" de outra pessoa nao aprova e ainda cancela o pedido.
 //!
+//! A aprovacao que sai daqui vale para UMA chamada da ferramenta (#1912):
+//! [`ToolApproval::claim`] a gasta, e repetir o pedido no mesmo turno pausa de
+//! novo.
+//!
 //! # Por que em memoria, e nao no banco
 //!
 //! A impressao digital e um HMAC com chave aleatoria por processo
@@ -375,7 +379,7 @@ impl PendingApprovals {
             );
             return ToolApproval::None;
         }
-        ToolApproval::Granted(pending.fingerprint.as_str().to_string())
+        ToolApproval::granted_for(&pending.fingerprint)
     }
 
     /// Quantos pedidos estao guardados agora (vencidos inclusive, ate a

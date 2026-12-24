@@ -45,6 +45,8 @@ mod aprovacao_isolamento;
 /// Continuacao de [`aprovacao_entre_turnos`] (dividido pelo teto de 700 linhas do ratchet):
 /// a aprovacao retomada e o pedido do `bash` sem marcador.
 mod aprovacao_retomada;
+/// #1912: um "sim" vale para uma chamada, nao para o turno.
+mod aprovacao_uso_unico;
 mod aprovacao_vinculada;
 mod aprovacao_workspace;
 mod autoridade_da_tarefa;
