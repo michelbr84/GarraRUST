@@ -160,3 +160,23 @@ def test_script_abre_o_app_pelo_exec_do_launcher_em_sessao_grafica() -> None:
     assert "sed -n 's/^Exec=//p'" in executaveis or "Exec=" in executaveis, (
         "script tem de ler o comando do proprio .desktop, nao chamar o binario direto"
     )
+
+
+def test_script_prova_upgrade_de_versao_preservando_o_dado() -> None:
+    """O criterio pede instalacao, UPGRADE, recuperacao e remocao.
+
+    Instalar num sistema limpo e remover prova as pontas; a troca de pacote
+    feita pelo `apt-get install ./pkg.deb` no passo 2 prova o conflito com a
+    CLI, nao a atualizacao da versao anterior do pacote grafico. Sem esse
+    passo, um upgrade que perde o sidecar, o launcher ou o dado so aparece
+    na maquina do usuario.
+    """
+    executaveis = "\n".join(_linhas_executaveis())
+    assert "dpkg-deb -R" in executaveis and "dpkg-deb -b" in executaveis, (
+        "script precisa montar a versao anterior a partir do proprio .deb para ter o que atualizar"
+    )
+    assert "0.0.1-smoke" in executaveis, (
+        "script sem versao anterior distinta: o upgrade nao e exercitado"
+    )
+    assert "upgrade" in executaveis.lower(), "script sem passo de upgrade"
+

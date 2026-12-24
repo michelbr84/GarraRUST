@@ -12,7 +12,9 @@
 #
 # Uso: smoke-deb-dpkg.sh <garraia-desktop.deb> <garraia-cli.deb>
 #   1. sistema limpo: instala o pacote grafico, confere e remove;
-#   2. sistema com o .deb da CLI ja publicado: o grafico o substitui.
+#   2. sistema com o .deb da CLI ja publicado: o grafico o substitui;
+#   3. upgrade de versao: instala uma versao anterior montada do proprio .deb e
+#      atualiza para o .deb sob teste (o caminho de quem ja tem o pacote).
 # Saida: 0 = tudo conferido; 1 = pacote reprovado; 2 = uso/ambiente incompleto.
 set -euo pipefail
 
@@ -28,7 +30,7 @@ fi
 for f in "$1" "$2"; do
   [ -s "$f" ] || { echo "erro: .deb ausente ou vazio: $f" >&2; exit 2; }
 done
-for c in dpkg dpkg-query apt-get ldd; do
+for c in dpkg dpkg-deb dpkg-query apt-get ldd; do
   command -v "$c" >/dev/null 2>&1 || { echo "erro: $c ausente (rode num conteiner Debian/Ubuntu)" >&2; exit 2; }
 done
 [ "$(id -u)" -eq 0 ] || { echo "erro: precisa de root (rode num conteiner descartavel)" >&2; exit 2; }
@@ -204,6 +206,24 @@ remove_e_confere() {
   fi
 }
 
+# Monta uma versao ANTERIOR a partir do proprio .deb: o payload e o mesmo, so o
+# metadado `Version` muda. O passo 2 prova o conflito com o pacote da CLI, nao a
+# atualizacao do pacote grafico — sem esta versao anterior instalada antes, o
+# caminho `apt-get install ./novo.deb` sobre um sistema ja instalado nunca roda.
+monta_versao_anterior() {
+  local destino
+  destino="${TMPDIR:-/tmp}/smoke-deb-upgrade"
+  rm -rf "$destino"
+  mkdir -p "$destino"
+  dpkg-deb -R "$desktop" "$destino/pkg" \
+    || falha "dpkg-deb -R reprovou: sem versao anterior para atualizar"
+  sed -i 's/^Version: .*/Version: 0.0.1-smoke/' "$destino/pkg/DEBIAN/control" \
+    || falha "nao foi possivel marcar a versao anterior no control"
+  dpkg-deb -b "$destino/pkg" "$destino/garraia-desktop-anterior.deb" >/dev/null \
+    || falha "dpkg-deb -b reprovou: versao anterior nao montada"
+  printf '%s\n' "$destino/garraia-desktop-anterior.deb"
+}
+
 mkdir -p "$(dirname "$MARCADOR")"
 echo "sessao-vinculada" >"$MARCADOR"
 
@@ -233,4 +253,21 @@ confere_marcador "troca do pacote da CLI"
 remove_e_confere
 confere_marcador "remocao apos a troca"
 
-echo "SMOKE DEB OK: apt resolve Depends, dono unico de $SIDECAR, dado do usuario preservado"
+echo "== 3. upgrade de versao sobre a instalacao anterior"
+versao_real="$(dpkg-deb -f "$desktop" Version)"
+[ -n "$versao_real" ] || falha "nao foi possivel ler a Version do .deb sob teste"
+anterior="$(monta_versao_anterior)"
+instala "$anterior"
+[ "$(dpkg-query -W -f='${Version}' garraia-desktop 2>/dev/null)" = "0.0.1-smoke" ] \
+  || falha "a versao anterior de teste nao ficou instalada"
+confere_marcador "instalacao da versao anterior"
+# O caminho do usuario que atualiza: instala o .deb novo sobre o antigo.
+instala "$desktop"
+[ "$(dpkg-query -W -f='${Version}' garraia-desktop 2>/dev/null)" = "$versao_real" ] \
+  || falha "o upgrade nao trocou a versao instalada pela '$versao_real'"
+confere_instalado
+confere_marcador "upgrade de versao"
+remove_e_confere
+confere_marcador "remocao apos o upgrade"
+
+echo "SMOKE DEB OK: apt resolve Depends, dono unico de $SIDECAR, upgrade de versao e dado do usuario preservados"
