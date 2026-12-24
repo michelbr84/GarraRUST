@@ -70,6 +70,28 @@ pub(crate) fn extract_raw_header_token<'a>(headers: &'a HeaderMap, nome: &str) -
     }
 }
 
+/// Cabeçalhos que um proxy reverso ou túnel acrescenta ao repassar um pedido.
+pub(crate) const CABECALHOS_DE_PROXY: [&str; 7] = [
+    "x-forwarded-for",
+    "x-real-ip",
+    "forwarded",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "cf-connecting-ip",
+    "via",
+];
+
+/// `true` quando o pedido traz cabeçalho de proxy reverso.
+///
+/// Serve para os guardas que, sem credencial configurada, confiam no peer
+/// loopback: com um destes cabeçalhos o peer é o proxy (cloudflared ou nginx
+/// na mesma máquina), e o cliente real pode estar em qualquer lugar. Só
+/// **restringe**: a presença tira a confiança, o valor nunca é lido. Um proxy
+/// que não acrescenta nenhum deles continua indistinguível do dono.
+pub(crate) fn veio_de_proxy(headers: &HeaderMap) -> bool {
+    CABECALHOS_DE_PROXY.iter().any(|h| headers.contains_key(*h))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
