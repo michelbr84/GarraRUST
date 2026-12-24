@@ -292,13 +292,13 @@ everyone, so all clients would share one bucket. List the proxy in
 the client address from `X-Forwarded-For`:
 
 ```bash
-GARRAIA_TRUSTED_PROXIES=127.0.0.1,10.0.0.0/8
+GARRAIA_TRUSTED_PROXIES=127.0.0.1,10.0.0.5
 ```
 
 The header is read from right to left, and the first address that is not a listed
 proxy counts as the client. The header is ignored when the connection does not
 come from a listed proxy. List only the proxies themselves, not a range that also
-contains clients. `/v1/auth/*` and `/admin/api/login` do not have this stricter
+contains clients: a client inside a listed range can choose its own address. `/v1/auth/*` and `/admin/api/login` do not have this stricter
 limit; only the general per-IP limit covers them.
 
 The IP recorded in the admin audit log is a separate matter: it still comes from
