@@ -177,7 +177,8 @@ impl SessionApprovals {
         map.retain(|_, l| now.saturating_duration_since(l.ultimo_turno) < idle_ttl);
         let chave = chave(scope, workspace);
 
-        if let ToolApproval::Granted(impressao) = &deste_turno {
+        if let ToolApproval::Granted(concessao) = &deste_turno {
+            let impressao = concessao.impressao();
             if !map.contains_key(&chave) && map.len() >= self.capacity {
                 let mais_antiga = map
                     .iter()
@@ -192,7 +193,7 @@ impl SessionApprovals {
                 ultimo_turno: now,
             });
             if !lembradas.impressoes.iter().any(|i| i == impressao) {
-                lembradas.impressoes.push(impressao.clone());
+                lembradas.impressoes.push(impressao.to_string());
                 if lembradas.impressoes.len() > self.max_por_sessao {
                     lembradas.impressoes.remove(0);
                 }

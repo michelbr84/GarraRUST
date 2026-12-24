@@ -385,7 +385,7 @@ impl Tool for RunTestsTool {
         // rodar. Um "ok" dado para rodar os testes de um projeto nao
         // autoriza rodar os de outro, nem um `bash` qualquer.
         //
-        // #1909: o assunto — impressao digital, log de auditoria e `covers` —
+        // #1909: o assunto — impressao digital, log de auditoria e `claim` —
         // continua sendo o caminho REAL resolvido; e o que a aprovacao cobre.
         // So o TEXTO exibido no pedido de confirmacao passa pelo portao do
         // turno: num turno restrito o absoluto do host nao sai (relativo
@@ -415,8 +415,8 @@ impl Tool for RunTestsTool {
         // há canal — mesmo plano da aprovação por impressão digital, nunca
         // do gate fail-closed de canal ausente (abaixo).
         if self.confirmation_enabled
-            && !context.approval.covers(self.name(), &assunto)
             && !self.yolo_ativo()
+            && !context.approval.claim(self.name(), &assunto)
         {
             tracing::warn!(
                 dir = %working_dir.display(),
@@ -681,6 +681,27 @@ test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
         .await;
         assert!(out.requires_confirmation, "{}", out.content);
         assert!(out.content.contains(dir), "{}", out.content);
+    }
+
+    /// #1912: um "sim" roda a suite uma vez; a repeticao no turno pergunta. O
+    /// diretorio e vazio de proposito: basta passar do pedido de confirmacao.
+    #[tokio::test]
+    async fn aprovacao_vale_uma_execucao_da_suite() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let tool = RunTestsTool::new_with_confirmation(Some(5));
+        let turno = ctx(Some(dir.path().to_str().expect("utf8")), true);
+        let pediu = |ctx: ToolContext| {
+            let tool = &tool;
+            async move {
+                match tool.execute(&ctx, serde_json::json!({})).await {
+                    Ok(saida) => saida.requires_confirmation,
+                    // Sem suite no diretorio: passou do pedido e nao rodou.
+                    Err(_) => false,
+                }
+            }
+        };
+        assert!(!pediu(turno.clone()).await);
+        assert!(pediu(turno).await);
     }
 
     /// #1909: no turno restrito o pedido de confirmacao nao entrega o caminho

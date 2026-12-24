@@ -277,7 +277,7 @@ operador — nunca um default de fábrica:
 
 | Nível | Config / flag | O que muda |
 |---|---|---|
-| `always` (default) | nada, ou `agent.approval: always` | comportamento atual: comando arriscado pausa e pede "sim" |
+| `always` (default) | nada, ou `agent.approval: always` | comportamento atual: comando arriscado pausa e pede "sim"; cada "sim" vale para **uma** execução, e repetir o mesmo comando no mesmo turno pergunta de novo |
 | `session` | `agent.approval: session` no config | o **primeiro** pedido de cada comando continua pausando e pedindo "sim"; aprovado, o **mesmo** pedido não pergunta de novo até o fim da sessão |
 | `never-confirm` | `agent.approval: never-confirm` no config, **ou** `--yolo` / `--dangerously-skip-permissions` no `garra chat` | o **pedido** de confirmação é dispensado onde existe canal; o comando roda |
 

@@ -549,9 +549,10 @@ impl Tool for DeviceExecuteTool {
                 // canal — o mesmo plano da aprovação por impressão digital.
                 // Sem canal a tabela fail-closed não muda: nada roda só
                 // porque ninguém podia ser perguntado.
-                let aprovado = self.confirmation_enabled
-                    && context.approval.covers(self.name(), &assunto)
-                    || self.yolo_ativo();
+                // #1912: `claim` gasta a aprovação — acionar de novo no mesmo
+                // turno pergunta de novo.
+                let aprovado = self.yolo_ativo()
+                    || self.confirmation_enabled && context.approval.claim(self.name(), &assunto);
                 if aprovado {
                     if self.yolo_ativo() {
                         tracing::warn!(
@@ -1050,8 +1051,20 @@ mod tests {
             "device_execute",
             &DeviceExecuteTool::subject("risco-completo", "door_unlock", &args),
         );
-        let output = tool.execute(&ctx(certa), pedido).await.expect("executa");
+        let turno = ctx(certa);
+        let output = tool
+            .execute(&turno.clone(), pedido.clone())
+            .await
+            .expect("executa");
         assert!(!output.is_error, "{}", output.content);
+
+        // #1912: uma vez. Destrancar de novo no mesmo turno pergunta de novo.
+        let output = tool.execute(&turno, pedido).await.expect("executa");
+        assert!(
+            output.requires_confirmation,
+            "a aprovação já foi gasta: {}",
+            output.content
+        );
     }
 
     /// Fail-closed do #1075: sem canal de confirmação, R3 é **bloqueada** —

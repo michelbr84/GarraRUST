@@ -200,7 +200,7 @@ fn detect_confirmation_approval(history: &[ChatMessage], user_text: &str) -> Too
             if let ContentBlock::ToolResult { content, .. } = p
                 && let Some(fp) = ApprovalFingerprint::from_marker(content)
             {
-                return ToolApproval::Granted(fp.as_str().to_string());
+                return ToolApproval::granted_for(&fp);
             }
         }
         // #1340: esta era a ULTIMA mensagem do lado do usuario e ela nao e um

@@ -115,14 +115,14 @@ fn impressao_digital_de_outro_processo_nao_cobre_o_mesmo_pedido() {
     let fp_b = ApprovalFingerprint::of(TOOL, "x");
     assert_ne!(fp_a, fp_b, "a chave do marcador nao e por processo");
 
-    let uma = ToolApproval::Granted(fp_a.as_str().to_string());
+    let uma = ToolApproval::granted_for(&fp_a);
     assert!(!uma.covers(TOOL, "x"));
     let varias = ToolApproval::GrantedMany(vec![fp_a.as_str().to_string()]);
     assert!(!varias.covers(TOOL, "x"));
 
     // Controle: o que ESTE processo cunha continua valendo aqui. Sem isto, um
     // `covers` que negasse tudo passaria no teste.
-    assert!(ToolApproval::Granted(fp_b.as_str().to_string()).covers(TOOL, "x"));
+    assert!(ToolApproval::granted_for(&fp_b).covers(TOOL, "x"));
 
     let de_outro = marcador_de_outro_processo("x");
     assert_ne!(de_a, de_outro, "dois processos cunharam o mesmo marcador");
