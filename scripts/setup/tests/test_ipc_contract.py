@@ -171,5 +171,40 @@ class ColetaVaziaTest(unittest.TestCase):
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
 
 
+class ComandosSemChamadorDaTelaTest(unittest.TestCase):
+    """`setup_checkpoint_gravar` nao volta ao `invoke_handler` (#2084/#2092).
+
+    O comando deixava a webview gravar `setup-checkpoint.json` inteiro (so
+    bloqueando promocao a `validado`/`concluido`). Nenhuma tela o chamava:
+    quem grava o checkpoint e a casca, nos comandos que conferem evidencia
+    (`conversa_validar`, `preparar_atualizacao`, `escolhas_gravar`). Expor
+    escrita de checkpoint a pagina sem uso legitimo e superficie a mais; foi
+    removido como `setup_nuvem_vincular_confirmada` (#2267) e os legados
+    Cloud (#2379). Este teste le o handler real e reprova se voltar.
+    """
+
+    def _handler_real(self) -> str:
+        lib = (RAIZ_REPO / "crates/garraia-desktop/src-tauri/src/lib.rs").read_text(
+            encoding="utf-8"
+        )
+        pos = lib.find("generate_handler!")
+        self.assertGreaterEqual(pos, 0, "lib.rs sem generate_handler!")
+        abre = lib.find("[", pos)
+        fecha = lib.find("]", abre)
+        self.assertTrue(0 <= abre < fecha, "bloco generate_handler! ilegivel")
+        bloco = lib[abre + 1 : fecha]
+        linhas = [l.split("//", 1)[0] for l in bloco.splitlines()]
+        return "\n".join(linhas)
+
+    def test_checkpoint_gravar_da_tela_ausente_do_handler(self) -> None:
+        handler = self._handler_real()
+        self.assertNotIn("::setup_checkpoint_gravar,", handler)
+        self.assertNotIn("::setup_checkpoint_gravar ", handler)
+
+    def test_handler_real_ainda_le_o_checkpoint(self) -> None:
+        # Controle positivo: a leitura continua registrada (retomada na tela).
+        self.assertIn("::setup_checkpoint_ler,", self._handler_real())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
