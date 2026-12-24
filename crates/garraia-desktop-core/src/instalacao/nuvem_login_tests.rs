@@ -171,6 +171,7 @@ fn abrir_no_navegador_espera_o_retorno_pelo_socket_real() {
 #[test]
 fn navegador_que_nao_abre_vira_acao_de_abrir_o_link_sem_esperar_prazo() {
     let fluxo = preparar(BASE, STATE, VERIFIER, agora_unix()).expect("fluxo preparado");
+    let url = fluxo.url().to_string();
     let abrir = |_: &str| -> std::io::Result<()> {
         Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
@@ -184,6 +185,27 @@ fn navegador_que_nao_abre_vira_acao_de_abrir_o_link_sem_esperar_prazo() {
     assert_eq!(vista.codigo, "navegador_indisponivel", "vista: {vista:?}");
     assert_eq!(vista.acao, Some("abrir_link"));
     assert!(!vista.conectada());
+    // A mensagem pede "abra o link da conexão você mesmo": sem a URL na vista
+    // a instrução não tem como ser cumprida — a tela não conhece o fluxo.
+    assert_eq!(vista.url_abrir.as_deref(), Some(url.as_str()));
+    let url = vista.url_abrir.expect("url para abrir a mao");
+    assert!(url.starts_with("https://"), "url: {url}");
+    assert!(url.contains(&format!("state={STATE}")), "url: {url}");
+    assert!(url.contains("code_challenge="), "url: {url}");
+    // Só o desafio vai para a URL; o verifier do PKCE continua no core.
+    assert!(!url.contains(VERIFIER), "verifier vazou na url: {url}");
+}
+
+/// Vista que não é a falha do navegador não carrega link nenhum: o campo é
+/// exclusivo da ação `abrir_link`, e nenhuma outra falha ganha URL de login.
+#[test]
+fn outras_falhas_do_fluxo_nao_carregam_link() {
+    let porta = vista_de_erro_fluxo(&ErroFluxo::Porta(ErroCallback::Abrir(
+        std::io::Error::other("porta"),
+    )));
+    assert!(porta.url_abrir.is_none(), "vista: {porta:?}");
+    let sem_retorno = vista_de_erro_fluxo(&ErroFluxo::SemRetorno(ErroCallback::SemRetorno));
+    assert!(sem_retorno.url_abrir.is_none(), "vista: {sem_retorno:?}");
 }
 
 /// Cancelar durante a espera do navegador (fora da trava) vence: o retorno

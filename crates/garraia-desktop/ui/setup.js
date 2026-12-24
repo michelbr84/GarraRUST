@@ -312,10 +312,25 @@
     // "Conectar ao Garra Cloud" aparece quando o core pede a abertura do login
     // (desconectado/expirado/cancelado/recusado com "recomecar"). Incompatível
     // pede atualizar o aplicativo, não reconectar: tentar de novo não resolve.
+    // `abrir_link` também deixa reconectar: o fluxo anterior morreu sem sessão,
+    // e um novo clique abre um login novo (outra porta/estado).
     mostrar(
       $('btn-nuvem-conectar'),
-      v.acao === 'conectar' || v.acao === 'recomecar' || v.acao === 'tentar_de_novo',
+      v.acao === 'abrir_link' ||
+        v.acao === 'conectar' ||
+        v.acao === 'recomecar' ||
+        v.acao === 'tentar_de_novo',
     );
+    // Falha do navegador (#2090): o core manda `acao: abrir_link` e a mensagem
+    // pede "abra o link da conexão você mesmo". O link é o mesmo que iria ao
+    // navegador; sem mostrá-lo, a instrução não tem como ser cumprida. O campo
+    // é exclusivo desta ação e some quando a vista não é dela (não fica link
+    // velho na tela).
+    const urlAbrir = typeof v.url_abrir === 'string' && v.url_abrir !== '' ? v.url_abrir : '';
+    const pedirLink = v.acao === 'abrir_link' && urlAbrir !== '';
+    mostrar($('nuvem-link-bloco'), pedirLink);
+    mostrar($('nuvem-link'), pedirLink);
+    $('nuvem-link').value = pedirLink ? urlAbrir : '';
     // A recusa `outra_instancia_exige_confirmacao` pede um gesto explícito: o
     // core guardou a autorização recusada, e este botão confirma exatamente
     // ela (`setup_nuvem_confirmar`). Sem o gesto, o aviso não tem como ser

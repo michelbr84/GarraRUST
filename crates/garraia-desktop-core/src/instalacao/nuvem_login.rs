@@ -36,7 +36,12 @@ pub fn abrir_no_navegador(
     prazo: Duration,
 ) -> Result<Conexao, Vista> {
     if let Err(erro) = abrir(fluxo.url()) {
-        return Err(vista_de_erro_fluxo(&ErroFluxo::Navegador(erro)));
+        let mut vista = vista_de_erro_fluxo(&ErroFluxo::Navegador(erro));
+        // A vista pede "abra o link da conexão você mesmo": entrega a mesma URL
+        // que iria ao navegador (state + desafio; o verifier fica no core) para
+        // a tela poder mostrar/copiar.
+        vista.url_abrir = Some(fluxo.url().to_string());
+        return Err(vista);
     }
     aguardar(fluxo, prazo)
 }
@@ -73,16 +78,18 @@ pub fn vista_de_erro_fluxo(erro: &ErroFluxo) -> Vista {
             contrato_cliente: super::nuvem::CONTRATO,
             confirmacao: None,
             expira_em: None,
+            url_abrir: None,
         },
         ErroFluxo::SemRetorno(_) => Vista::de(Estado::Expirada, None),
         ErroFluxo::Navegador(_) => Vista {
             estado: Estado::Desconectado,
             codigo: "navegador_indisponivel",
             mensagem: "Não foi possível abrir o navegador neste computador. Abra o link da conexão você mesmo.".to_string(),
-            acao: Some("abrir_link"),
+            acao: Some(super::nuvem_vista::ACAO_ABRIR_LINK),
             contrato_cliente: super::nuvem::CONTRATO,
             confirmacao: None,
             expira_em: None,
+            url_abrir: None,
         },
         ErroFluxo::Contrato(erro) => {
             let estado = match erro {

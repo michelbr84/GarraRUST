@@ -1147,6 +1147,58 @@ test.describe('#2090 — conexão Cloud na tela', () => {
     await expect(page.getByTestId('btn-nuvem-confirmar-instancia')).toBeVisible();
   });
 
+  test('navegador indisponível mostra o link da conexão para abrir à mão e deixa reconectar', async ({
+    page,
+  }) => {
+    // O core manda `acao: abrir_link` quando o navegador do sistema não abriu.
+    // A mensagem pede "abra o link da conexão você mesmo": a tela precisa ter o
+    // link para mostrar/copiar, senão a instrução fica impossível de cumprir.
+    const url =
+      'https://garra.cloud/oauth/authorize?state=estado-de-teste&code_challenge=desafio123&redirect_uri=http%3A%2F%2F127.0.0.1%3A5555%2Fcallback';
+    await comVista(page, {
+      estado: 'desconectado',
+      codigo: 'navegador_indisponivel',
+      mensagem:
+        'Não foi possível abrir o navegador neste computador. Abra o link da conexão você mesmo.',
+      acao: 'abrir_link',
+      contrato_cliente: 1,
+      url_abrir: url,
+    });
+
+    await expect(page.getByTestId('nuvem-mensagem')).toContainText('Abra o link');
+    const link = page.getByTestId('nuvem-link');
+    await expect(link).toBeVisible();
+    await expect(link).toHaveValue(url);
+    // Sem estado pendente, reconectar também é possível (novo fluxo, novo link).
+    await expect(page.getByTestId('btn-nuvem-conectar')).toBeVisible();
+  });
+
+  test('link de abrir à mão só aparece com a ação abrir_link e URL não vazia', async ({
+    page,
+  }) => {
+    await comVista(page, {
+      estado: 'desconectado',
+      codigo: 'navegador_indisponivel',
+      mensagem: 'Abra o link da conexão você mesmo.',
+      acao: 'abrir_link',
+      contrato_cliente: 1,
+    });
+
+    await expect(page.getByTestId('nuvem-link')).toBeHidden();
+
+    // URL presente sem a ação: o campo é exclusivo de `abrir_link`.
+    await comVista(page, {
+      estado: 'desconectado',
+      codigo: 'desconectado',
+      mensagem: 'Sem conexão com o Garra Cloud.',
+      acao: 'conectar',
+      contrato_cliente: 1,
+      url_abrir: 'https://garra.cloud/oauth/authorize?state=velho',
+    });
+
+    await expect(page.getByTestId('nuvem-link')).toBeHidden();
+  });
+
   test('confirmar outra instância chama o comando uma vez e desenha a conexão aceita', async ({ page }) => {
     await instalarTauriFalso(page);
     await page.addInitScript(() => {

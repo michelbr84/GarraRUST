@@ -70,7 +70,17 @@ pub struct Vista {
     /// vista com o prazo novo — antes disso a tela não tinha como avisar que a
     /// conexão estava perto de vencer, só descobria quando já tinha expirado.
     pub expira_em: Option<u64>,
+    /// Link de autorização para abrir à mão quando o navegador do sistema não
+    /// abriu (`acao: abrir_link`). Só a falha do navegador preenche este campo;
+    /// é a mesma URL que iria ao navegador (state + desafio PKCE, nunca o
+    /// verifier), e nenhuma outra vista carrega link.
+    pub url_abrir: Option<String>,
 }
+
+/// Ação exibida quando o navegador do sistema não abriu: a tela mostra a URL
+/// de autorização para o usuário abrir/copiar. Sem a URL na vista, a mensagem
+/// que pede "abra o link" não tem como ser cumprida.
+pub const ACAO_ABRIR_LINK: &str = "abrir_link";
 
 /// Ação exibida quando o serviço fala outro contrato.
 pub const ACAO_ATUALIZAR: &str = "atualizar_aplicativo";
@@ -220,6 +230,7 @@ impl Vista {
             contrato_cliente: CONTRATO,
             confirmacao: None,
             expira_em: None,
+            url_abrir: None,
         }
     }
 
@@ -274,6 +285,7 @@ impl Vista {
             contrato_cliente: CONTRATO,
             confirmacao: None,
             expira_em: None,
+            url_abrir: None,
         }
     }
 
@@ -294,6 +306,7 @@ impl Vista {
             contrato_cliente: CONTRATO,
             confirmacao: None,
             expira_em: None,
+            url_abrir: None,
         }
     }
 }
