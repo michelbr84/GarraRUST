@@ -345,7 +345,8 @@ A assinatura de cada pacote é **medida**, nunca presumida: o passo
 *Verificar assinaturas do Setup* roda `scripts/release/setup_assinaturas.py`,
 que confere Authenticode (`osslsigncode`) no `.exe`/`.msi` e o ticket de
 notarização (`stapler validate`) no `.dmg` — este último medido no job macOS e
-entregue como relatório da plataforma —, escreve
+entregue como relatório da plataforma, que só vale para o `sha256` que declara
+(o nome do pacote no staging não tem versão) —, escreve
 `release-setup/assinaturas-<versao>.json` e recusa nomeando o formato quando não
 existe verificação no repositório (`.deb`, `.rpm`, `.AppImage`). Antes dele
 nada produzia esse arquivo: o manifesto o lia "se existir" e todo corte 0.6.0

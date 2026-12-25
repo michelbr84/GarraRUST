@@ -19,8 +19,8 @@ imprimem a saida das ferramentas de verdade) e contra um diretorio vazio.
 
 from __future__ import annotations
 
+import hashlib
 import json
-import os
 import subprocess
 import sys
 import unittest
@@ -159,6 +159,79 @@ class RecusaSemInventar(unittest.TestCase):
         rc, texto = self._rodar()
         self.assertEqual(rc, 2)
         self.assertIn("artefatos", texto)
+
+
+class LaudoAmarradoAosBytes(unittest.TestCase):
+    """O laudo `--extra` so vale para os bytes que a plataforma mediu.
+
+    O nome do staging nao tem versao (`garraia-desktop-macos-aarch64.dmg`): sem
+    o sha256, o laudo de um corte antigo aprovaria um DMG novo sem ticket.
+    """
+
+    NOME = "garraia-desktop-macos-aarch64.dmg"
+
+    def setUp(self):
+        import tempfile
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        self.artefatos = self.dir / "artefatos"
+        self.artefatos.mkdir()
+        self.dmg = _artefato(self.artefatos, self.NOME)
+        self.saida = self.dir / "assinaturas.json"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _rodar(self, entrada: object) -> tuple[int, str]:
+        laudo = self.dir / "macos.json"
+        laudo.write_text(json.dumps({self.NOME: entrada}), encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--artefatos", str(self.artefatos),
+             "--saida", str(self.saida), "--extra", str(laudo),
+             "--stapler", str(self.dir / "stapler-ausente")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return proc.returncode, proc.stdout + proc.stderr
+
+    def _laudo(self, **campos: object) -> dict:
+        digest = hashlib.sha256(self.dmg.read_bytes()).hexdigest()
+        return {"verificada": True, "notarizacao": "stapled", "sha256": digest, **campos}
+
+    def test_laudo_dos_mesmos_bytes_e_aceito(self):
+        rc, texto = self._rodar(self._laudo())
+        self.assertEqual(rc, 0, texto)
+        self.assertEqual(
+            json.loads(self.saida.read_text(encoding="utf-8")),
+            {self.NOME: {"verificada": True, "notarizacao": "stapled"}},
+        )
+
+    def test_laudo_de_outro_build_com_o_mesmo_nome_e_recusado(self):
+        laudo = self._laudo()
+        self.dmg.write_bytes(b"build novo, sem ticket")
+        rc, texto = self._rodar(laudo)
+        self.assertEqual(rc, 1, texto)
+        self.assertIn("sha256", texto)
+        self.assertFalse(self.saida.exists())
+
+    def test_laudo_sem_prova_completa_e_recusado(self):
+        sem_hash = self._laudo()
+        del sem_hash["sha256"]
+        casos = {
+            "sem sha256": sem_hash,
+            "nao verificada": self._laudo(verificada=False),
+            "verificada como texto": self._laudo(verificada="true"),
+            "sem notarizacao": self._laudo(notarizacao="ausente"),
+            "nao e objeto": True,
+        }
+        for nome, entrada in casos.items():
+            with self.subTest(nome):
+                rc, texto = self._rodar(entrada)
+                self.assertEqual(rc, 1, texto)
+                self.assertIn("recusa:", texto)
+                self.assertFalse(self.saida.exists())
 
 
 class LigacaoNoWorkflow(unittest.TestCase):
