@@ -71,14 +71,17 @@ ignore = [
     # Cargo.lock. advisory-not-detected in cargo deny. Removed from deny.toml.
     # NOTE: RUSTSEC-2024-0370 (proc-macro-error) REMOVIDO 2026-12-21: a crate saiu do
     # Cargo.lock e o ignore virava advisory-not-detected.
-    # RUSTSEC-2026-0173: proc-macro-error2 v2.0.1 unmaintained. Author confirmed no
-    # longer maintained (GnomedDev/proc-macro-error-2#17). No safe upgrade — both
-    # the original (RUSTSEC-2024-0370) and this fork are now abandoned.
-    # Pulled transitively via: aquamarine 0.6.0 → teloxide 0.17.0 → garraia-channels,
-    # and validator_derive 0.20.0 → validator 0.20.0 → garraia-auth/config/telemetry/workspace.
-    # Alternatives (manyhow, proc-macro2-diagnostics) require upstream crate updates.
-    # Owner: GAR-817. Expiry: 2026-12-31 (renovado 2026-10-30, #1667). Re-evaluate when teloxide/validator upgrade.
-    "RUSTSEC-2026-0173", # proc-macro-error2 (transitive via teloxide+validator, no fix)
+    # RUSTSEC-2026-0173: proc-macro-error2 v2.0.1, SOMENTE `unmaintained` (autor confirmou em
+    # GnomedDev/proc-macro-error-2#17); nao e vulnerabilidade nem unsound, e so roda em
+    # tempo de compilacao (proc-macro).
+    # Cadeia unica desde 2026-12-23: aquamarine 0.6.0 -> teloxide 0.17.0 -> garraia-channels/
+    # garraia-gateway. O outro caminho saiu no mesmo dia: validator_derive 0.20.1 trocou a
+    # crate por proc-macro-error3.
+    # REAVALIACAO 2026-12-23 (crates.io): teloxide 0.17.0 e aquamarine 0.6.0 seguem as mais
+    # novas, e o aquamarine e dependencia nao opcional do teloxide. Sair depende de release
+    # de um dos dois. Owner: GAR-817. O prazo antigo (2026-12-31) vivia so neste comentario;
+    # agora fica no `reason`, onde o check_deny_exceptions_expiry.py cobra.
+    { id = "RUSTSEC-2026-0173", reason = "proc-macro-error2 unmaintained; no vulnerability, build-time only. Chain: teloxide 0.17.0 -> aquamarine 0.6.0 (both latest, non-optional). EXPIRA 2027-03-31 (renovado 2026-12-23)" },
     # NOTE: RUSTSEC-2025-0052 (async-std unmaintained) CLOSED 2026-06-01.
     # Resolution: opentelemetry_sdk 0.26 → 0.32 (garraia-telemetry plan 0252 / GAR-711).
     # opentelemetry_sdk >= 0.28 dropped async-std entirely. Removed from deny.toml.

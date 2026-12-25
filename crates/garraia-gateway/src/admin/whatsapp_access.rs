@@ -18,14 +18,14 @@
 
 use axum::Json;
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use garraia_agents::modes::Nivel;
 use garraia_config::{AppConfig, ChannelConfig, ConfigLoader};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::middleware::{AuthenticatedAdmin, extract_ip};
+use super::middleware::{AuthenticatedAdmin, ClientIp};
 use super::rbac::{Action, Resource, check_permission};
 use super::shared::AdminState;
 use crate::bootstrap::whatsapp_linked_numero as numero;
@@ -370,7 +370,7 @@ pub async fn admin_whatsapp_access(
 /// `POST /admin/api/whatsapp/access` — uma mutacao (ou o seu `dry_run`).
 pub async fn admin_whatsapp_access_mutate(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     Json(req): Json<AccessMutationRequest>,
 ) -> impl IntoResponse {
@@ -496,7 +496,7 @@ pub async fn admin_whatsapp_access_mutate(
             "whatsapp_access",
             alvo.as_deref(),
             None,
-            extract_ip(&headers, None).as_deref(),
+            ip.as_deref(),
             "success",
         );
     }
@@ -561,7 +561,7 @@ pub async fn admin_whatsapp_access_audit(
 /// recusadas (#1422). Channels/Update; auditado no proprio admin.
 pub async fn admin_whatsapp_access_rejections_reset(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
 ) -> impl IntoResponse {
     if !check_permission(admin.role, Resource::Channels, Action::Update) {
@@ -577,7 +577,7 @@ pub async fn admin_whatsapp_access_rejections_reset(
             "whatsapp_access",
             None,
             Some(&format!("cleared={apagadas}")),
-            extract_ip(&headers, None).as_deref(),
+            ip.as_deref(),
             "success",
         );
     }

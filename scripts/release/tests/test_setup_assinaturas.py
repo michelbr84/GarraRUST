@@ -155,6 +155,89 @@ class RecusaSemInventar(unittest.TestCase):
         self.assertIn("GarraIA_0.6.0_amd64.deb", texto)
         self.assertFalse((self.dir / "assinaturas.json").exists())
 
+    def test_aceite_risco_emite_alternativa_para_linux_sem_esquema(self):
+        # Com o aceite explicito do dono, formato sem assinatura de SO recebe
+        # o criterio alternativo (hash + proveniencia + .sig do updater),
+        # sempre com tipo proprio e o id do aceite no arquivo.
+        _artefato(self.artefatos, "GarraIA_0.6.0_amd64.deb")
+        _artefato(self.artefatos, "GarraIA_0.6.0_amd64.AppImage")
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--artefatos", str(self.artefatos),
+             "--saida", str(self.dir / "assinaturas.json"),
+             "--aceite-risco", "s13-2026-12-25"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        dados = json.loads((self.dir / "assinaturas.json").read_text(encoding="utf-8"))
+        for nome in ("GarraIA_0.6.0_amd64.deb", "GarraIA_0.6.0_amd64.AppImage"):
+            self.assertEqual(dados[nome], {
+                "aceite": "s13-2026-12-25",
+                "tipo": "sha256-proveniencia-updater",
+                "verificada": True,
+            })
+
+    def _rodar_com_aceite(
+        self, nome: str, ferramenta: str, saida: str, rc: int
+    ) -> tuple[int, str]:
+        _artefato(self.artefatos, nome)
+        _ferramenta_falsa(self.dir, ferramenta, saida, rc)
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--artefatos", str(self.artefatos),
+             "--saida", str(self.dir / "assinaturas.json"),
+             f"--{ferramenta}", str(self.dir / ferramenta),
+             "--aceite-risco", "s13-2026-12-25"],
+            capture_output=True, text=True, check=False,
+        )
+        return proc.returncode, proc.stdout + proc.stderr
+
+    def test_aceite_risco_cobre_pacote_sem_assinatura(self):
+        # Mensagens do osslsigncode 2.8 num PE e num MSI sem assinatura, e do
+        # stapler num DMG sem ticket.
+        for nome, ferramenta, saida, codigo in (
+            ("GarraIA_0.6.0_x64-setup.exe", "osslsigncode", "No signature found", 1),
+            ("GarraIA_0.6.0_x64_en-US.msi", "osslsigncode", "MSI file has no signature", 1),
+            ("GarraIA_0.6.0_aarch64.dmg", "stapler",
+             "GarraIA.dmg does not have a ticket stapled to it.", 65),
+        ):
+            with self.subTest(nome=nome):
+                rc, texto = self._rodar_com_aceite(nome, ferramenta, saida, codigo)
+                self.assertEqual(rc, 0, texto)
+                entrada = json.loads(
+                    (self.dir / "assinaturas.json").read_text(encoding="utf-8")
+                )[nome]
+                self.assertEqual(entrada["tipo"], "sha256-proveniencia-updater")
+                self.assertIs(entrada["verificada"], True)
+            (self.artefatos / nome).unlink()
+
+    def test_aceite_risco_nao_cobre_assinatura_presente_e_invalida(self):
+        # Pacote adulterado depois de assinado, certificado nao confiavel ou
+        # saida desconhecida: nada disso e "ausencia de assinatura".
+        for nome, ferramenta, saida, codigo in (
+            ("GarraIA_0.6.0_x64-setup.exe", "osslsigncode",
+             "MISMATCH!!! Signature verification: failed", 1),
+            ("GarraIA_0.6.0_x64_en-US.msi", "osslsigncode",
+             "Error: self-signed certificate Signature verification: failed", 1),
+            ("GarraIA_0.6.0_x64-setup.exe", "osslsigncode",
+             "Initialization error or unsupported input file type.", 1),
+            ("GarraIA_0.6.0_aarch64.dmg", "stapler", "The validate action failed!", 65),
+        ):
+            with self.subTest(nome=nome, saida=saida):
+                rc, texto = self._rodar_com_aceite(nome, ferramenta, saida, codigo)
+                self.assertEqual(rc, 1, texto)
+                self.assertIn(nome, texto)
+                self.assertFalse((self.dir / "assinaturas.json").exists())
+            (self.artefatos / nome).unlink()
+
+    def test_sem_aceite_risco_continua_recusando(self):
+        _artefato(self.artefatos, "GarraIA_0.6.0_amd64.deb")
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--artefatos", str(self.artefatos),
+             "--saida", str(self.dir / "assinaturas.json")],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertFalse((self.dir / "assinaturas.json").exists())
+
     def test_ferramenta_ausente_e_ambiente_incompleto(self):
         # diretorio de artefatos vazio: nada medido, nada a escrever
         rc, texto = self._rodar()
@@ -184,13 +267,15 @@ class LaudoAmarradoAosBytes(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def _rodar(self, entrada: object) -> tuple[int, str]:
+    def _rodar(
+        self, entrada: object, extra_args: tuple[str, ...] = ()
+    ) -> tuple[int, str]:
         laudo = self.dir / "macos.json"
         laudo.write_text(json.dumps({self.NOME: entrada}), encoding="utf-8")
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), "--artefatos", str(self.artefatos),
              "--saida", str(self.saida), "--extra", str(laudo),
-             "--stapler", str(self.dir / "stapler-ausente")],
+             "--stapler", str(self.dir / "stapler-ausente"), *extra_args],
             capture_output=True,
             text=True,
             check=False,
@@ -213,6 +298,17 @@ class LaudoAmarradoAosBytes(unittest.TestCase):
         laudo = self._laudo()
         self.dmg.write_bytes(b"build novo, sem ticket")
         rc, texto = self._rodar(laudo)
+        self.assertEqual(rc, 1, texto)
+        self.assertIn("sha256", texto)
+        self.assertFalse(self.saida.exists())
+
+    def test_aceite_risco_nao_cobre_laudo_de_outro_build(self):
+        # O aceite de risco cobre ASSINATURA AUSENTE; um laudo que declara outro
+        # sha256 e erro de medicao e continua recusando mesmo com o aceite, para
+        # nao publicar um pacote que o relatorio da plataforma aponta como outro.
+        laudo = self._laudo()
+        self.dmg.write_bytes(b"build novo, sem ticket")
+        rc, texto = self._rodar(laudo, ("--aceite-risco", "s13-2026-12-25"))
         self.assertEqual(rc, 1, texto)
         self.assertIn("sha256", texto)
         self.assertFalse(self.saida.exists())
@@ -249,6 +345,7 @@ class LigacaoNoWorkflow(unittest.TestCase):
         self.assertLess(produtor[0], manifesto[0], "o manifesto le o arquivo; produzir depois nao adianta")
         corpo = corpos[produtor[0]]
         self.assertIn('--saida "release-setup/assinaturas-${VERSION}.json"', corpo)
+        self.assertIn("--aceite-risco", corpo, "a decisao S13 precisa chegar ao produtor")
         self.assertIn("0.6.0", corpo, "a serie 0.5.x mantem o processo atual")
 
     def test_produtor_citado_nao_e_o_consumidor(self):

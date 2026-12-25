@@ -10,12 +10,12 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use garraia_agents::{AgentRuntime, McpManager};
 use garraia_channels::ChannelRegistry;
 use garraia_config::{AppConfig, ChannelConfig, ConfigLoader};
-use garraia_gateway::admin::middleware::AuthenticatedAdmin;
+use garraia_gateway::admin::middleware::{AuthenticatedAdmin, ClientIp};
 use garraia_gateway::admin::rbac::Role;
 use garraia_gateway::admin::shared::AdminState;
 use garraia_gateway::admin::store::AdminStore;
@@ -140,7 +140,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, _) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Viewer),
             Json(pedido("open")),
         )
@@ -158,7 +158,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -218,7 +218,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -245,7 +245,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -268,7 +268,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -309,7 +309,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -329,7 +329,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -348,7 +348,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -405,7 +405,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -423,7 +423,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -451,7 +451,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
         let (status, doc) = corpo(
             admin_whatsapp_access_mutate(
                 State(admin_state.clone()),
-                HeaderMap::new(),
+                ClientIp(None),
                 admin(Role::Admin),
                 Json(req),
             )
@@ -471,7 +471,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -486,7 +486,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -518,7 +518,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -534,7 +534,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -550,7 +550,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(pedido("explodir")),
         )
@@ -564,7 +564,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, _) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(pedido("open")),
         )
@@ -578,7 +578,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, _) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -612,7 +612,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -629,7 +629,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(pedido("reset")),
         )
@@ -652,7 +652,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -669,7 +669,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -690,7 +690,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, _) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -704,7 +704,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -718,7 +718,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, _) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -733,7 +733,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, _) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )
@@ -747,7 +747,7 @@ async fn a_api_admin_le_muda_e_audita_pelo_mesmo_motor_da_cli() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
             Json(req),
         )

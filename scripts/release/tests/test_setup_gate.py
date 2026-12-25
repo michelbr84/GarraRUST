@@ -230,6 +230,68 @@ class PortaoSetupTest(unittest.TestCase):
         rel = avaliar(m)
         self.assertTrue(rel.ok, [f.codigo for f in rel.falhas])
 
+    def test_assinatura_alternativa_aceita_com_sha_proveniencia_e_updater(self):
+        # Decisao do dono (S13, 25/12/2026): sem certificado de SO, o pacote
+        # pode ser aceito pela cadeia hash medido + proveniencia + .sig do
+        # updater. A isencao e explicita no tipo; nao vale assinatura vazia.
+        m = manifesto_valido()
+        for a in m["artefatos"]:
+            a["assinatura"] = {
+                "verificada": True,
+                "tipo": "sha256-proveniencia-updater",
+                "aceite": "s13-2026-12-25",
+            }
+        latest = {
+            "version": "0.6.0",
+            "platforms": {
+                alvo: {"signature": "sig", "url": f"https://example/{alvo}"}
+                for alvo in m["atualizador"]["entradas"]
+            },
+        }
+        rel = avaliar(m, latest_candidato=latest)
+        self.assertTrue(rel.ok, [f.codigo for f in rel.falhas])
+
+    def test_assinatura_alternativa_sem_updater_assinado_bloqueia(self):
+        m = manifesto_valido()
+        for a in m["artefatos"]:
+            a["assinatura"] = {
+                "verificada": True,
+                "tipo": "sha256-proveniencia-updater",
+                "aceite": "s13-2026-12-25",
+            }
+        rel = avaliar(m)
+        self.assertFalse(rel.ok)
+        self.assertIn("ASSINATURA_NAO_VERIFICADA", codigos(rel))
+
+    def test_assinatura_alternativa_com_proveniencia_nao_verificada_bloqueia(self):
+        m = manifesto_valido()
+        for a in m["artefatos"]:
+            a["assinatura"] = {
+                "verificada": True,
+                "tipo": "sha256-proveniencia-updater",
+                "aceite": "s13-2026-12-25",
+            }
+            a["proveniencia"]["verificada"] = False
+        latest = {
+            "version": "0.6.0",
+            "platforms": {
+                alvo: {"signature": "sig", "url": f"https://example/{alvo}"}
+                for alvo in m["atualizador"]["entradas"]
+            },
+        }
+        rel = avaliar(m, latest_candidato=latest)
+        self.assertIn("PROVENIENCIA_NAO_VERIFICADA", codigos(rel))
+        self.assertIn("ASSINATURA_NAO_VERIFICADA", codigos(rel))
+
+    def test_tipo_de_assinatura_desconhecido_nao_vira_isencao(self):
+        m = manifesto_valido()
+        m["artefatos"][0]["assinatura"] = {
+            "verificada": True,
+            "tipo": "assinatura-inventada",
+        }
+        rel = avaliar(m)
+        self.assertIn("ASSINATURA_NAO_VERIFICADA", codigos(rel))
+
     def test_dmg_sem_notarizacao_bloqueia(self):
         m = manifesto_valido()
         for a in m["artefatos"]:

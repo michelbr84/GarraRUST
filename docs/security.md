@@ -301,10 +301,10 @@ come from a listed proxy. List only the proxies themselves, not a range that als
 contains clients: a client inside a listed range can choose its own address. `/v1/auth/*` and `/admin/api/login` do not have this stricter
 limit; only the general per-IP limit covers them.
 
-The IP recorded in `audit_events` for `POST /v1/auth/login` is chosen the same way:
-the connection's address, or `X-Forwarded-For` when a listed proxy sent it.
-The IP recorded in the admin audit log is a separate matter: it still comes from
-`X-Forwarded-For` as sent, so do not treat it as evidence.
+The IP recorded in `audit_events` for `POST /v1/auth/login`, and in the admin audit
+log, is chosen the same way: the connection's address, or `X-Forwarded-For` when a
+listed proxy sent it. Admin audit rows written by older versions took the header as
+sent, so do not treat the IP in those rows as evidence.
 
 Behind a reverse proxy or tunnel, also set `gateway.api_key` and
 `GARRAIA_METRICS_TOKEN`:

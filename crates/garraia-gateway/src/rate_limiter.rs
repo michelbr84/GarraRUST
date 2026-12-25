@@ -428,9 +428,7 @@ pub fn trusted_proxies_from_env() -> Vec<IpNet> {
 /// * rate-limiter fallback key-extractor — ✅ migrated (plan 0022 T2)
 /// * `api.rs::create_session` session-token IP stamp — ✅ migrated (plan 0023)
 /// * `auth_routes.rs::build_request_ctx` (login audit row) — ✅ migrated
-/// * `admin/middleware.rs::extract_ip` + ~20 `admin/handlers.rs` call sites
-///   — deferred to plan 0024 (requires `connect_info` propagation + product
-///   decision about admin audit-trail IP format change).
+/// * `admin/middleware.rs::ClientIp` (admin audit log and sessions) — ✅ migrated
 pub fn real_client_ip(headers: &HeaderMap, peer_addr: IpAddr, trusted_proxies: &[IpNet]) -> IpAddr {
     if trusted_proxies.is_empty() {
         return peer_addr;
