@@ -28,6 +28,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = REPO_ROOT / "scripts" / "release" / "setup_assinaturas.py"
+EMISSOR = REPO_ROOT / "scripts" / "release" / "setup_assinatura_plataforma.py"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
 
 
@@ -253,6 +254,132 @@ class LigacaoNoWorkflow(unittest.TestCase):
     def test_produtor_citado_nao_e_o_consumidor(self):
         texto = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn('if [ -f "release-setup/assinaturas-${VERSION}.json" ]', texto)
+
+    def _passo_do_produtor(self) -> str:
+        import yaml
+
+        dados = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        passos = list((dados.get("jobs") or {}).get("release", {}).get("steps") or [])
+        corpos = [
+            str(p.get("run") or "")
+            for p in passos
+            if "scripts/release/setup_assinaturas.py" in str(p.get("run") or "")
+        ]
+        self.assertEqual(len(corpos), 1)
+        return corpos[0]
+
+    def test_runner_da_release_pode_medir_o_que_entrega(self):
+        # O runner da release e ubuntu-latest: o laudo do stapler (só existe no
+        # macOS) tem de chegar restaurado do ref de evidencias ANTES do laço
+        # --extra; e o Authenticode (.exe/.msi) precisa da ferramenta no runner.
+        corpo = self._passo_do_produtor()
+        restore = corpo.find("git restore --source=refs/remotes/evidencias-setup")
+        self.assertNotEqual(restore, -1, "laudo da plataforma precisa ser restaurado")
+        self.assertIn("release-setup/assinaturas-plataforma", corpo[restore:])
+        self.assertIn(
+            'git cat-file -e "refs/remotes/evidencias-setup:release-setup/assinaturas-plataforma"',
+            corpo,
+            "restaurar sem conferir a arvore do ref falha em ref sem a pasta",
+        )
+        loop = corpo.find("for rel in release-setup/assinaturas-plataforma/*.json")
+        self.assertNotEqual(loop, -1)
+        self.assertLess(restore, loop, "restaurar depois do laço não mede nada")
+        self.assertIn("apt-get install -y osslsigncode", corpo)
+
+
+class LaudoDaPlataforma(unittest.TestCase):
+    """O laudo do macOS (`stapler validate`) tem de ter produtor documentado.
+
+    O passo da release (ubuntu-latest) restaura `release-setup/assinaturas-plataforma/*.json`
+    do ref `evidencias/setup`, mas nenhum script do repositorio escrevia essa pasta: no
+    macOS a ferramenta de medida e a que emite o laudo do proprio pacote. Sem emissor,
+    a pasta e magia e o corte 0.6.0 fica sem como produzir o laudo.
+    """
+
+    def setUp(self):
+        import tempfile
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _rodar(self, *args: str) -> tuple[int, str]:
+        proc = subprocess.run(
+            [sys.executable, str(EMISSOR), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return proc.returncode, proc.stdout + proc.stderr
+
+    def test_dmg_notarizado_gera_laudo_por_nome_de_artefato(self):
+        dmg = self.dir / "garraia-desktop_0.6.0_aarch64.dmg"
+        dmg.write_bytes(b"disco de teste")
+        _ferramenta_falsa(self.dir, "stapler", "The validate action worked!", 0)
+        saida = self.dir / "macos.json"
+        rc, texto = self._rodar(
+            "--artefatos", str(self.dir), "--saida", str(saida),
+            "--stapler", str(self.dir / "stapler"),
+        )
+        self.assertEqual(rc, 0, texto)
+        dados = json.loads(saida.read_text(encoding="utf-8"))
+        self.assertIn("garraia-desktop_0.6.0_aarch64.dmg", dados)
+        entrada = dados["garraia-desktop_0.6.0_aarch64.dmg"]
+        self.assertIs(entrada["verificada"], True)
+        self.assertEqual(entrada["notarizacao"], "stapled")
+
+    def test_laudo_emitido_e_aceito_pela_release_so_para_os_mesmos_bytes(self):
+        nome = "garraia-desktop-macos-aarch64.dmg"
+        artefatos = self.dir / "artefatos"
+        artefatos.mkdir()
+        dmg = _artefato(artefatos, nome)
+        _ferramenta_falsa(self.dir, "stapler", "The validate action worked!", 0)
+        laudo = self.dir / "macos.json"
+        rc, texto = self._rodar(
+            "--artefatos", str(artefatos), "--saida", str(laudo),
+            "--stapler", str(self.dir / "stapler"),
+        )
+        self.assertEqual(rc, 0, texto)
+
+        def release() -> int:
+            return subprocess.run(
+                [sys.executable, str(SCRIPT), "--artefatos", str(artefatos),
+                 "--saida", str(self.dir / "assinaturas.json"), "--extra", str(laudo),
+                 "--stapler", str(self.dir / "stapler-ausente")],
+                capture_output=True,
+                check=False,
+            ).returncode
+
+        self.assertEqual(release(), 0)
+        dmg.write_bytes(b"build novo, sem ticket")
+        self.assertEqual(release(), 1)
+
+    def test_dmg_sem_ticket_recusa_e_nada_escreve(self):
+        dmg = self.dir / "garraia-desktop_0.6.0_aarch64.dmg"
+        dmg.write_bytes(b"disco de teste")
+        _ferramenta_falsa(self.dir, "stapler", "The validate action failed", 1)
+        saida = self.dir / "macos.json"
+        rc, texto = self._rodar(
+            "--artefatos", str(self.dir), "--saida", str(saida),
+            "--stapler", str(self.dir / "stapler"),
+        )
+        self.assertEqual(rc, 1, texto)
+        self.assertIn("stapler validate", texto)
+        self.assertFalse(saida.exists(), "laudo parcial ou por semelhanca e proibido")
+
+    def test_ferramenta_ausente_e_ambiente_incompleto(self):
+        dmg = self.dir / "garraia-desktop_0.6.0_aarch64.dmg"
+        dmg.write_bytes(b"disco de teste")
+        saida = self.dir / "macos.json"
+        rc, texto = self._rodar(
+            "--artefatos", str(self.dir), "--saida", str(saida),
+            "--stapler", str(self.dir / "stapler-ausente"),
+        )
+        self.assertEqual(rc, 2, texto)
+        self.assertIn("stapler", texto)
+        self.assertFalse(saida.exists())
 
 
 if __name__ == "__main__":
