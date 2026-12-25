@@ -982,3 +982,35 @@ fn acesso_negado_no_credential_manager_e_sem_permissao() {
         "ERROR_INVALID_PARAMETER segue recusa comum"
     );
 }
+
+/// macOS: `estado_colecao` tratava **qualquer** erro de `SecKeychain::default()`
+/// como colecao ausente. Processo sem sessao de usuario (servico do sistema)
+/// devolve `errSecNoDefaultKeychain`; isso e `SemPermissao` — orientar a abrir
+/// a sessao do usuario —, nunca "sem cofre" (que oferece a alternativa
+/// criptografica, criando credencial paralela). Mesma classe do 1312 no
+/// Windows (#2399).
+#[test]
+fn sem_chaveiro_do_usuario_no_macos_e_sem_permissao() {
+    use crate::cofre_servico::credenciais_macos::estado_de_codigo;
+
+    assert_eq!(
+        estado_de_codigo(-25307),
+        Err(Falha::SemPermissao),
+        "errSecNoDefaultKeychain: processo sem chaveiro do usuario"
+    );
+    assert_eq!(
+        estado_de_codigo(-25291),
+        Err(Falha::SemPermissao),
+        "errSecNotAvailable: backend presente mas inacessivel neste contexto"
+    );
+    assert_eq!(
+        estado_de_codigo(-25308),
+        Err(Falha::SemPermissao),
+        "errSecInteractionNotAllowed: exige a sessao/interacao do usuario"
+    );
+    assert_eq!(
+        estado_de_codigo(-1),
+        Ok(EstadoColecao::Ausente),
+        "codigo desconhecido segue 'sem cofre', sem inventar permissao"
+    );
+}

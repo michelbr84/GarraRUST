@@ -24,8 +24,8 @@
 //! ([`Transporte::desbloquear`]), nunca senha digitada dentro do Garra.
 
 #[cfg(target_os = "macos")]
-use crate::cofre_servico::{EstadoColecao, Transporte};
-use crate::cofre_servico::{Falha, ItemId};
+use crate::cofre_servico::Transporte;
+use crate::cofre_servico::{EstadoColecao, Falha, ItemId};
 
 /// Prefixo dos servicos que pertencem ao Garra Setup.
 pub const SERVICO_PREFIXO: &str = "garraia-setup/";
@@ -143,6 +143,29 @@ pub fn valor_do_bytes(bytes: &[u8]) -> Result<String, Falha> {
         .map_err(|_| Falha::Recusado)
 }
 
+/// Codigos do `SecBase.h` em que o chaveiro do usuario **existe** e o processo
+/// e que nao pode falar com ele (servico do sistema sem sessao de login,
+/// backend indisponivel no contexto, interacao exigida). Mesma classe do
+/// `ERROR_NO_SUCH_LOGON_SESSION` (1312) no Windows (#2399).
+const ERR_NO_DEFAULT_KEYCHAIN: i32 = -25307;
+const ERR_NOT_AVAILABLE: i32 = -25291;
+const ERR_INTERACTION_NOT_ALLOWED: i32 = -25308;
+
+/// Estado da colecao a partir do codigo de erro do Security Framework.
+///
+/// Codigo desconhecido continua sendo `Ok(EstadoColecao::Ausente)`: e o que o
+/// macOS sempre respondeu para "sem chaveiro" e nao cabe inventar permissao
+/// onde o sistema recusou por outro motivo. A parte pura compila e e testada
+/// em qualquer alvo, como [`credenciais_windows::falha_de_codigo`].
+pub fn estado_de_codigo(codigo: i32) -> Result<EstadoColecao, Falha> {
+    match codigo {
+        ERR_NO_DEFAULT_KEYCHAIN | ERR_NOT_AVAILABLE | ERR_INTERACTION_NOT_ALLOWED => {
+            Err(Falha::SemPermissao)
+        }
+        _ => Ok(EstadoColecao::Ausente),
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub use macos::CredenciaisMacos;
 
@@ -199,11 +222,13 @@ mod macos {
 
     impl Transporte for CredenciaisMacos {
         fn estado_colecao(&mut self) -> Result<EstadoColecao, Falha> {
-            // O Keychain do usuario sempre existe no macOS; `default()` falhar
-            // significa sessao sem chaveiro, e isso e `Ausente`, nao erro.
+            // Chaveiro do usuario localizado = aberto. Sem chaveiro o macOS
+            // responde `errSecNoDefaultKeychain`/`errSecNotAvailable` quando o
+            // processo (servico do sistema) nao tem a sessao do usuario: isso
+            // e `SemPermissao`, nao "sem cofre" — `estado_de_codigo` decide.
             match SecKeychain::default() {
                 Ok(_) => Ok(EstadoColecao::Aberta),
-                Err(_) => Ok(EstadoColecao::Ausente),
+                Err(erro) => estado_de_codigo(erro.code()),
             }
         }
 
