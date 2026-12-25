@@ -22,6 +22,8 @@
 //! - a mensagem e exatamente uma palavra de aprovacao;
 //! - o remetente e o mesmo que estava na sessao quando o turno pausou;
 //! - o diretório efetivo é o mesmo do pedido, inclusive ausência (#1912);
+//! - so havia um pedido vivo na conversa (#1912): dois turnos sobrepostos que
+//!   pausam em pedidos diferentes deixam o "sim" sem dono, e nenhum passa;
 //! - o registro nao expirou ([`PENDING_APPROVAL_TTL`]).
 //!
 //! Qualquer outro desfecho tambem retira o registro: mensagem que nao e
@@ -197,8 +199,22 @@ struct PendingApproval {
     workspace: Option<String>,
     tool: String,
     fingerprint: ApprovalFingerprint,
+    /// Outro pedido, diferente deste, estava vivo na mesma conversa quando
+    /// este chegou (#1912). Um "sim" nao diz a qual dos dois responde.
+    ambiguo: bool,
     created_at: Instant,
     expires_at: Instant,
+}
+
+impl PendingApproval {
+    /// O mesmo pedido: quem pode aprovar, onde e o que. Pergunta-lo de novo
+    /// nao cria duvida sobre o que o "sim" aprova.
+    fn mesmo_pedido(&self, outro: &Self) -> bool {
+        self.sender == outro.sender
+            && self.workspace == outro.workspace
+            && self.tool == outro.tool
+            && self.fingerprint == outro.fingerprint
+    }
 }
 
 impl std::fmt::Debug for PendingApproval {
@@ -207,6 +223,7 @@ impl std::fmt::Debug for PendingApproval {
             .field("sender", &Redigido(self.sender.len()))
             .field("tool", &self.tool)
             .field("fingerprint", &self.fingerprint)
+            .field("ambiguo", &self.ambiguo)
             .field("created_at", &self.created_at)
             .field("expires_at", &self.expires_at)
             .finish()
@@ -274,9 +291,13 @@ impl PendingApprovals {
         }
     }
 
-    /// Grava o pedido que acabou de pausar o turno. Um pedido novo na mesma
-    /// `(canal, instancia, sessao)` substitui o anterior: o "sim" responde ao ultimo,
-    /// que e o que o humano acabou de ler (#1339).
+    /// Grava o pedido que acabou de pausar o turno.
+    ///
+    /// Todo turno retira o pedido da conversa ao comecar, entao encontrar um
+    /// ainda vivo aqui so acontece quando dois turnos se sobrepoem. Se os dois
+    /// pedidos sao diferentes, o registro fica ambiguo: o "sim" seguinte nao
+    /// aprova nenhum e o humano e perguntado de novo (#1912). Valer o ultimo
+    /// aprovaria um pedido que ele pode nem ter lido.
     pub fn register(
         &self,
         scope: &ApprovalScope,
@@ -309,22 +330,25 @@ impl PendingApprovals {
                 map.remove(&k);
             }
         }
+        let mut novo = PendingApproval {
+            sender: scope.sender.clone(),
+            workspace: workspace.map(str::to_string),
+            tool: tool.to_string(),
+            fingerprint,
+            ambiguo: false,
+            created_at: now,
+            expires_at: now + self.ttl,
+        };
+        novo.ambiguo = map
+            .get(&key)
+            .is_some_and(|vivo| vivo.ambiguo || !vivo.mesmo_pedido(&novo));
         tracing::info!(
             channel = %scope.channel,
             tool = %tool,
+            ambiguo = novo.ambiguo,
             "aprovacao pendente registrada"
         );
-        map.insert(
-            key,
-            PendingApproval {
-                sender: scope.sender.clone(),
-                workspace: workspace.map(str::to_string),
-                tool: tool.to_string(),
-                fingerprint,
-                created_at: now,
-                expires_at: now + self.ttl,
-            },
-        );
+        map.insert(key, novo);
     }
 
     /// Resolve a mensagem de agora contra o pedido pendente desta
@@ -376,6 +400,14 @@ impl PendingApprovals {
                 channel = %scope.channel,
                 tool = %pending.tool,
                 "aprovacao pendente recusada: expirou"
+            );
+            return ToolApproval::None;
+        }
+        if pending.ambiguo {
+            tracing::warn!(
+                channel = %scope.channel,
+                tool = %pending.tool,
+                "aprovacao pendente recusada: havia mais de um pedido na conversa"
             );
             return ToolApproval::None;
         }

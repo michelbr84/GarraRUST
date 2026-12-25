@@ -138,7 +138,10 @@ OpenClaw, `POST /api/sessions/{id}/messages`, a resposta do agente no chat
 do workspace (`rest_v1`), as tarefas agendadas (`process_heartbeat_with_exec`),
 `garraia ask` e o `garra_agent` do `garraia mcp-server` — ou quem fala e
 outro agente, ou nao ha remetente que o servidor possa provar. Qualquer mensagem no meio encerra o pedido, e
-reiniciar o gateway cancela todos. Detalhes em
+reiniciar o gateway cancela todos. Se duas mensagens processadas ao mesmo
+tempo deixam dois pedidos diferentes abertos na conversa, o "sim" nao aprova
+nenhum: os dois se encerram e a ferramenta so roda depois de perguntar de
+novo (#1912). Detalhes em
 [`security/threat-model.md`](security/threat-model.md) §5.16.
 
 **Autoridade das tarefas agendadas (#1985).** A tarefa roda com a autoridade

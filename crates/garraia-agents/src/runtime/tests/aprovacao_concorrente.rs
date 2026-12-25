@@ -170,3 +170,47 @@ async fn dois_sims_concorrentes_consumem_o_mesmo_pedido_uma_vez() {
 async fn aprovacoes_concorrentes_de_chats_distintos_nao_se_consumem() {
     verificar_concorrencia(false).await;
 }
+
+/// Dois turnos sobrepostos na mesma conversa pausam em pedidos diferentes. O
+/// "sim" seguinte nao diz a qual responde: nada roda, e a ferramenta pergunta
+/// de novo. O "sim" a essa pergunta, agora unica, aprova.
+#[tokio::test]
+async fn sim_depois_de_dois_pedidos_sobrepostos_nao_aprova_nenhum() {
+    // A ordem em que os dois pausam nao e garantida. Com os dois alvos no
+    // turno do "sim", um deles e sempre o ultimo gravado.
+    for (caminho, alvo) in CAMINHOS.into_iter().flat_map(|c| [(c, "x"), (c, "y")]) {
+        let rt = AgentRuntime::new();
+        let (tool, rodou) = ToolQuePedeConfirmacao::nova();
+        rt.register_tool(Box::new(tool));
+        let provider = Arc::new(ProviderComBarreira {
+            inner: PedeAlvos::novo(
+                &["x", "y", alvo, alvo],
+                matches!(caminho, Caminho::Streaming),
+            ),
+            ativa: AtomicBool::new(true),
+            chegaram: AtomicUsize::new(0),
+            barreira: Barrier::new(2),
+        });
+        rt.register_provider(provider.clone());
+
+        let (a, b) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(
+                turno(&rt, caminho, "chat-a", "apaga x"),
+                turno(&rt, caminho, "chat-a", "apaga y"),
+            )
+        })
+        .await
+        .expect("os dois turnos devem atravessar a barreira sem deadlock");
+        assert!(e_pedido(&a) && e_pedido(&b), "{caminho:?}: {a} / {b}");
+        assert_eq!(provider.chegaram.load(Ordering::SeqCst), 2, "{caminho:?}");
+        provider.ativa.store(false, Ordering::SeqCst);
+
+        let r = turno(&rt, caminho, "chat-a", "sim").await;
+        assert!(e_pedido(&r), "{caminho:?}: o sim ambiguo pergunta de novo");
+        assert!(rodou.lock().expect("lock").is_empty(), "{caminho:?}");
+
+        let r = turno(&rt, caminho, "chat-a", "sim").await;
+        assert!(!e_pedido(&r), "{caminho:?}: {r}");
+        assert_eq!(*rodou.lock().expect("lock"), [alvo], "{caminho:?}");
+    }
+}
