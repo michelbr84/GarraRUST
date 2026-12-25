@@ -8,13 +8,13 @@
 
 use axum::Json;
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use garraia_config::ChannelConfig;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::super::middleware::{AuthenticatedAdmin, extract_ip};
+use super::super::middleware::{AuthenticatedAdmin, ClientIp};
 use super::super::rbac::{Action, Resource, check_permission};
 use super::super::shared::AdminState;
 use super::{carregar, erro, erro_com_codigo, falha_de_config, proibido, teto_do_audit};
@@ -70,7 +70,7 @@ pub struct AccessImportRequest {
 /// devolve numero de telefone inteiro.
 pub async fn admin_whatsapp_access_export(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     Query(query): Query<ExportQuery>,
 ) -> impl IntoResponse {
@@ -94,7 +94,7 @@ pub async fn admin_whatsapp_access_export(
                     "whatsapp_access",
                     None,
                     None,
-                    extract_ip(&headers, None).as_deref(),
+                    ip.as_deref(),
                     "success",
                 );
             }
@@ -114,7 +114,7 @@ pub async fn admin_whatsapp_access_export(
 /// muda.
 pub async fn admin_whatsapp_access_import(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     Json(req): Json<AccessImportRequest>,
 ) -> impl IntoResponse {
@@ -230,7 +230,7 @@ pub async fn admin_whatsapp_access_import(
             "whatsapp_access",
             None,
             None,
-            extract_ip(&headers, None).as_deref(),
+            ip.as_deref(),
             "success",
         );
     }

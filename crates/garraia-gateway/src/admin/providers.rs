@@ -6,10 +6,10 @@
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
 
-use super::middleware::{AuthenticatedAdmin, extract_ip};
+use super::middleware::{AuthenticatedAdmin, ClientIp};
 use super::rbac::{Action, Resource, check_permission};
 use super::shared::AdminState;
 
@@ -129,7 +129,7 @@ pub struct UpdateProviderSettingsRequest {
 /// PUT /admin/api/providers/{id}/settings — update provider settings
 pub async fn update_provider_settings(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     axum::extract::Path(provider_id): axum::extract::Path<String>,
     Json(body): Json<UpdateProviderSettingsRequest>,
@@ -153,7 +153,7 @@ pub async fn update_provider_settings(
         "provider",
         Some(&provider_id),
         Some(&serde_json::to_string(&body).unwrap_or_default()),
-        extract_ip(&headers, None).as_deref(),
+        ip.as_deref(),
         "success",
     );
 
@@ -213,7 +213,7 @@ pub async fn provider_health(
 /// POST /admin/api/providers/{id}/enable
 pub async fn enable_provider(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     axum::extract::Path(provider_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
@@ -232,7 +232,7 @@ pub async fn enable_provider(
         "provider",
         Some(&provider_id),
         None,
-        extract_ip(&headers, None).as_deref(),
+        ip.as_deref(),
         "success",
     );
 
@@ -249,7 +249,7 @@ pub async fn enable_provider(
 /// POST /admin/api/providers/{id}/disable
 pub async fn disable_provider(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     axum::extract::Path(provider_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
@@ -268,7 +268,7 @@ pub async fn disable_provider(
         "provider",
         Some(&provider_id),
         None,
-        extract_ip(&headers, None).as_deref(),
+        ip.as_deref(),
         "success",
     );
 
@@ -350,7 +350,7 @@ pub struct SetProviderOverrideRequest {
 /// POST /admin/api/providers/overrides
 pub async fn set_provider_override(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     Json(body): Json<SetProviderOverrideRequest>,
 ) -> impl IntoResponse {
@@ -374,7 +374,7 @@ pub async fn set_provider_override(
         "provider",
         Some(&body.channel),
         Some(&format!("model={}", body.model)),
-        extract_ip(&headers, None).as_deref(),
+        ip.as_deref(),
         "success",
     );
 

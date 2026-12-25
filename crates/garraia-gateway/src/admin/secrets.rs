@@ -1,11 +1,11 @@
 use axum::Json;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::SystemRandom;
 
-use super::middleware::{AuthenticatedAdmin, extract_ip};
+use super::middleware::{AuthenticatedAdmin, ClientIp};
 use super::rbac::{Action, Resource, check_permission};
 use super::shared::AdminState;
 
@@ -38,7 +38,7 @@ pub struct RotateSecretRequest {
 /// POST /admin/api/secrets — create or update a secret (never returns the value)
 pub async fn set_secret(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     Json(body): Json<SetSecretRequest>,
 ) -> impl IntoResponse {
@@ -76,7 +76,7 @@ pub async fn set_secret(
                 "secret",
                 Some(&format!("{}/{}", body.provider, body.key_name)),
                 None,
-                extract_ip(&headers, None).as_deref(),
+                ip.as_deref(),
                 "success",
             );
             (
@@ -133,7 +133,7 @@ pub async fn list_secrets(
 /// DELETE /admin/api/secrets/{provider}/{key_name}
 pub async fn delete_secret(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     axum::extract::Path((provider, key_name)): axum::extract::Path<(String, String)>,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
@@ -159,7 +159,7 @@ pub async fn delete_secret(
                 "secret",
                 Some(&format!("{provider}/{key_name}")),
                 None,
-                extract_ip(&headers, None).as_deref(),
+                ip.as_deref(),
                 "success",
             );
             (StatusCode::OK, Json(serde_json::json!({"ok": true})))
@@ -248,7 +248,7 @@ pub async fn list_secret_versions(
 /// POST /admin/api/secrets/rotate — rotate a secret (archives current version)
 pub async fn rotate_secret(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     Json(body): Json<RotateSecretRequest>,
 ) -> impl IntoResponse {
@@ -286,7 +286,7 @@ pub async fn rotate_secret(
                 "secret",
                 Some(&format!("{}/{}", body.provider, body.key_name)),
                 None,
-                extract_ip(&headers, None).as_deref(),
+                ip.as_deref(),
                 "success",
             );
             (
@@ -304,7 +304,7 @@ pub async fn rotate_secret(
 /// POST /admin/api/secrets/migrate — migrate secrets from config.yml/env to the secrets store
 pub async fn migrate_secrets(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
 ) -> impl IntoResponse {
     if !check_permission(admin.role, Resource::Secrets, Action::Create) {
@@ -402,7 +402,7 @@ pub async fn migrate_secrets(
         "secret",
         None,
         Some(&format!("migrated {} secrets", migrated.len())),
-        extract_ip(&headers, None).as_deref(),
+        ip.as_deref(),
         "success",
     );
 

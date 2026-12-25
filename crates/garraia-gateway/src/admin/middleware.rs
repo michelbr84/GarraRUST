@@ -1,14 +1,19 @@
+use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{ConnectInfo, FromRequestParts, Request};
 use axum::http::header::COOKIE;
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
+use ipnet::IpNet;
 use tokio::sync::Mutex;
 
 use super::rbac::Role;
 use super::store::{AdminSession, AdminStore};
+use crate::rate_limiter::{real_client_ip, trusted_proxies_from_env};
 
 pub const SESSION_COOKIE_NAME: &str = "garraia_admin_session";
 pub const CSRF_HEADER: &str = "x-csrf-token";
@@ -180,24 +185,34 @@ pub fn build_clear_cookie() -> String {
     )
 }
 
-/// Extract IP address from request (best effort).
-pub fn extract_ip(
-    headers: &HeaderMap,
-    connect_info: Option<&std::net::SocketAddr>,
-) -> Option<String> {
-    // TODO(plan-0023+): this helper accepts `X-Forwarded-For` without
-    // validating whether the immediate peer is an allowlisted proxy
-    // (same pre-0022 bug fixed for rate_limiter.rs in plan 0022 T2).
-    // Migrate to `crate::rate_limiter::real_client_ip` once plan 0023
-    // lifts that helper into a shared module and introduces
-    // `TRUSTED_PROXIES` into the admin surface. Deliberately
-    // out-of-scope for plan 0022 (GAR-426 description).
-    if let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
-        && let Some(first) = forwarded.split(',').next()
-    {
-        return Some(first.trim().to_string());
+/// Client IP for the admin audit trail and session rows.
+///
+/// Goes through [`real_client_ip`]: the connection's address, or
+/// `X-Forwarded-For` only when a proxy in `GARRAIA_TRUSTED_PROXIES` sent it. A
+/// caller must not be able to sign its login attempts with a made-up address.
+/// `None` only when the server was built without `ConnectInfo`.
+pub struct ClientIp(pub Option<String>);
+
+impl ClientIp {
+    fn resolve(headers: &HeaderMap, peer: Option<SocketAddr>, trusted_proxies: &[IpNet]) -> Self {
+        Self(peer.map(|sa| real_client_ip(headers, sa.ip(), trusted_proxies).to_string()))
     }
-    connect_info.map(|addr| addr.ip().to_string())
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        let peer = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|ConnectInfo(sa)| *sa);
+        Ok(Self::resolve(
+            &parts.headers,
+            peer,
+            &trusted_proxies_from_env(),
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -247,5 +262,40 @@ mod tests {
         assert!(clear.contains("Path=/"));
         assert!(clear.contains("Max-Age=0"));
         assert!(!clear.contains("Path=/admin"));
+    }
+
+    fn audited_ip(peer: Option<&str>, xff: Option<&str>, trusted: &str) -> Option<String> {
+        let mut headers = HeaderMap::new();
+        if let Some(v) = xff {
+            headers.insert("x-forwarded-for", HeaderValue::from_str(v).unwrap());
+        }
+        let trusted = crate::rate_limiter::parse_trusted_proxies(trusted);
+        ClientIp::resolve(&headers, peer.map(|p| p.parse().unwrap()), &trusted).0
+    }
+
+    #[test]
+    fn forged_forwarded_for_is_ignored_unless_the_peer_is_a_listed_proxy() {
+        for trusted in ["", "10.0.0.5"] {
+            assert_eq!(
+                audited_ip(Some("198.51.100.7:40404"), Some("203.0.113.99"), trusted).as_deref(),
+                Some("198.51.100.7"),
+                "trusted={trusted:?}"
+            );
+        }
+        // Without a peer the header is still not evidence.
+        assert_eq!(audited_ip(None, Some("203.0.113.99"), ""), None);
+    }
+
+    #[test]
+    fn behind_a_listed_proxy_the_appended_hop_is_recorded() {
+        assert_eq!(
+            audited_ip(
+                Some("198.51.100.7:40404"),
+                Some("203.0.113.99, 192.0.2.44"),
+                "198.51.100.7"
+            )
+            .as_deref(),
+            Some("192.0.2.44")
+        );
     }
 }

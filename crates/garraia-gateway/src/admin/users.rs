@@ -6,7 +6,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 
-use super::middleware::{AuthenticatedAdmin, build_session_cookie, extract_ip};
+use super::middleware::{AuthenticatedAdmin, ClientIp, build_session_cookie};
 use super::rbac::{Action, Resource, Role, check_permission};
 use super::shared::AdminState;
 use super::store::AdminStore;
@@ -29,7 +29,7 @@ pub struct SetupRequest {
 /// POST /admin/api/setup — create the first admin user (only works when no users exist)
 pub async fn setup(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     Json(body): Json<SetupRequest>,
 ) -> impl IntoResponse {
     let guard = state.store.lock().await;
@@ -75,7 +75,6 @@ pub async fn setup(
         }
     };
 
-    let ip = extract_ip(&headers, None);
     let session = match guard.create_session(&user.id, ip.as_deref(), None) {
         Ok(s) => s,
         Err(e) => {
@@ -137,7 +136,7 @@ pub struct CreateUserRequest {
 /// POST /admin/api/users
 pub async fn create_user(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     Json(body): Json<CreateUserRequest>,
 ) -> impl IntoResponse {
@@ -179,7 +178,7 @@ pub async fn create_user(
                     user.username,
                     role.as_str()
                 )),
-                extract_ip(&headers, None).as_deref(),
+                ip.as_deref(),
                 "success",
             );
             (StatusCode::CREATED, Json(serde_json::json!({"user": user})))
@@ -213,7 +212,7 @@ pub struct UpdateUserRoleRequest {
 /// PUT /admin/api/users/{id}/role
 pub async fn update_user_role(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     axum::extract::Path(user_id): axum::extract::Path<String>,
     Json(body): Json<UpdateUserRoleRequest>,
@@ -245,7 +244,7 @@ pub async fn update_user_role(
                 "user",
                 Some(&user_id),
                 Some(&format!("changed role to '{}'", role.as_str())),
-                extract_ip(&headers, None).as_deref(),
+                ip.as_deref(),
                 "success",
             );
             (StatusCode::OK, Json(serde_json::json!({"ok": true})))
@@ -257,7 +256,7 @@ pub async fn update_user_role(
 /// DELETE /admin/api/users/{id}
 pub async fn delete_user(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     axum::extract::Path(user_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
@@ -285,7 +284,7 @@ pub async fn delete_user(
                 "user",
                 Some(&user_id),
                 None,
-                extract_ip(&headers, None).as_deref(),
+                ip.as_deref(),
                 "success",
             );
             (StatusCode::OK, Json(serde_json::json!({"ok": true})))
@@ -307,7 +306,7 @@ pub struct DangerZoneRequest {
 /// POST /admin/api/danger-zone — execute destructive actions with password re-confirmation
 pub async fn danger_zone(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     Json(body): Json<DangerZoneRequest>,
 ) -> impl IntoResponse {
@@ -328,7 +327,7 @@ pub async fn danger_zone(
             "danger_zone",
             body.target_id.as_deref(),
             Some("re-auth failed"),
-            extract_ip(&headers, None).as_deref(),
+            ip.as_deref(),
             "failure",
         );
         return (
@@ -377,7 +376,7 @@ pub async fn danger_zone(
                 "danger_zone",
                 body.target_id.as_deref(),
                 Some(&msg),
-                extract_ip(&headers, None).as_deref(),
+                ip.as_deref(),
                 "success",
             );
             (
@@ -393,7 +392,7 @@ pub async fn danger_zone(
                 "danger_zone",
                 body.target_id.as_deref(),
                 Some(&e),
-                extract_ip(&headers, None).as_deref(),
+                ip.as_deref(),
                 "failure",
             );
             (
@@ -459,12 +458,10 @@ fn audit_change_password(
 /// password is ever echoed back or logged.
 pub async fn change_password(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     Json(body): Json<ChangePasswordRequest>,
 ) -> impl IntoResponse {
-    let ip = extract_ip(&headers, None);
-
     // Cheapest rejection first: no KDF work, no DB write.
     if body.new_password.len() < MIN_PASSWORD_LEN {
         let guard = state.store.lock().await;

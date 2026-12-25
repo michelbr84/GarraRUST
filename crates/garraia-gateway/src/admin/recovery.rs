@@ -11,12 +11,12 @@ use std::path::{Path, PathBuf};
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Router, middleware as axum_mw};
 
-use super::middleware::extract_ip;
+use super::middleware::ClientIp;
 use super::shared::AdminState;
 use super::store::AdminStore;
 use crate::rate_limiter::{IpRateLimitState, RateLimiter, rate_limit_layer_by_ip};
@@ -64,10 +64,9 @@ pub struct RecoveryStartRequest {
 /// POST /admin/api/recovery/start — mint a code and hand it off out-of-band.
 pub async fn start_recovery(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     Json(body): Json<RecoveryStartRequest>,
 ) -> impl IntoResponse {
-    let ip = extract_ip(&headers, None);
     let username = body.username.trim();
     let mut guard = state.store.lock().await;
 
@@ -171,10 +170,9 @@ pub struct RecoveryCompleteRequest {
 /// POST /admin/api/recovery/complete — consume `{username, code, new_password}`.
 pub async fn complete_recovery(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     Json(body): Json<RecoveryCompleteRequest>,
 ) -> impl IntoResponse {
-    let ip = extract_ip(&headers, None);
     let username = body.username.trim();
 
     if body.new_password.len() < MIN_PASSWORD_LEN {

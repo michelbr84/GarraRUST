@@ -4,7 +4,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 
 use super::audit::log_auth_failure;
-use super::middleware::{AuthenticatedAdmin, build_clear_cookie, build_session_cookie, extract_ip};
+use super::middleware::{AuthenticatedAdmin, ClientIp, build_clear_cookie, build_session_cookie};
 use super::rbac::{Action, Permission, Resource, Role, check_permission, has_permission};
 use super::secrets::redact_config_secrets;
 
@@ -64,10 +64,9 @@ pub struct LoginRequest {
 /// POST /admin/api/login
 pub async fn login(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     Json(body): Json<LoginRequest>,
 ) -> impl IntoResponse {
-    let ip = extract_ip(&headers, None);
     let guard = state.store.lock().await;
 
     let user = match guard.verify_password(&body.username, &body.password) {
@@ -323,7 +322,7 @@ pub async fn login(
 /// POST /admin/api/logout
 pub async fn logout(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     admin: Option<axum::Extension<AuthenticatedAdmin>>,
 ) -> impl IntoResponse {
     if let Some(axum::Extension(admin)) = admin {
@@ -336,7 +335,7 @@ pub async fn logout(
             "auth",
             None,
             None,
-            extract_ip(&headers, None).as_deref(),
+            ip.as_deref(),
             "success",
         );
     }
@@ -482,7 +481,7 @@ pub struct SaveConfigRequest {
 /// POST /admin/api/config — save new config version
 pub async fn save_config(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     Json(body): Json<SaveConfigRequest>,
 ) -> impl IntoResponse {
@@ -514,7 +513,7 @@ pub async fn save_config(
                 "config",
                 Some(&version.to_string()),
                 body.comment.as_deref(),
-                extract_ip(&headers, None).as_deref(),
+                ip.as_deref(),
                 "success",
             );
             (
@@ -653,7 +652,7 @@ pub async fn get_permissions_matrix(
 /// POST /admin/api/config/apply — apply a config change (hot-reload when safe)
 pub async fn apply_config(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     Json(body): Json<SaveConfigRequest>,
 ) -> impl IntoResponse {
@@ -705,7 +704,7 @@ pub async fn apply_config(
         } else {
             "hot-reloadable"
         }),
-        extract_ip(&headers, None).as_deref(),
+        ip.as_deref(),
         "success",
     );
 
@@ -723,7 +722,7 @@ pub async fn apply_config(
 /// POST /admin/api/config/rollback/{version} — rollback to a previous config version
 pub async fn rollback_config(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     axum::extract::Path(version): axum::extract::Path<i64>,
 ) -> impl IntoResponse {
@@ -774,7 +773,7 @@ pub async fn rollback_config(
         "config",
         Some(&version.to_string()),
         Some(&format!("rolled back to version {version}")),
-        extract_ip(&headers, None).as_deref(),
+        ip.as_deref(),
         "success",
     );
 
@@ -824,7 +823,7 @@ pub struct UpdateFlagsRequest {
 /// PUT /admin/api/config/flags
 pub async fn update_flags(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     Json(body): Json<UpdateFlagsRequest>,
 ) -> impl IntoResponse {
@@ -843,7 +842,7 @@ pub async fn update_flags(
         "config",
         None,
         Some(&serde_json::to_string(&body).unwrap_or_default()),
-        extract_ip(&headers, None).as_deref(),
+        ip.as_deref(),
         "success",
     );
 
@@ -919,7 +918,7 @@ pub async fn export_config(
 /// POST /admin/api/config/import — import config from YAML
 pub async fn import_config(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     Json(body): Json<SaveConfigRequest>,
 ) -> impl IntoResponse {
@@ -951,7 +950,7 @@ pub async fn import_config(
                 "config",
                 Some(&version.to_string()),
                 None,
-                extract_ip(&headers, None).as_deref(),
+                ip.as_deref(),
                 "success",
             );
             (
@@ -1030,7 +1029,7 @@ pub async fn admin_memory_browse(
 /// DELETE /admin/api/memory/{id} — delete memory for a session
 pub async fn admin_memory_delete(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     axum::extract::Path(session_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
@@ -1059,7 +1058,7 @@ pub async fn admin_memory_delete(
                 "memory",
                 Some(&session_id),
                 Some(&format!("deleted {count} entries")),
-                extract_ip(&headers, None).as_deref(),
+                ip.as_deref(),
                 "success",
             );
             (
@@ -1077,7 +1076,7 @@ pub async fn admin_memory_delete(
 /// POST /admin/api/memory/clear — clear memory for a session
 pub async fn admin_memory_clear(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> impl IntoResponse {
@@ -1110,7 +1109,7 @@ pub async fn admin_memory_clear(
                 "memory",
                 Some(&session_id),
                 Some(&format!("cleared {count} entries")),
-                extract_ip(&headers, None).as_deref(),
+                ip.as_deref(),
                 "success",
             );
             (
@@ -1340,7 +1339,7 @@ pub async fn admin_list_sessions(
 /// conversa de terceiro. O corpo tem o formato da rota de cliente.
 pub async fn admin_session_history(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     axum::extract::Path(session_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
@@ -1365,7 +1364,7 @@ pub async fn admin_session_history(
                 "session",
                 Some(&session_id),
                 None,
-                extract_ip(&headers, None).as_deref(),
+                ip.as_deref(),
                 "success",
             );
             (
@@ -1394,7 +1393,7 @@ pub async fn admin_session_history(
 /// DELETE /admin/api/sessions/{id} — disconnect a session
 pub async fn admin_disconnect_session(
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     axum::extract::Path(session_id): axum::extract::Path<String>,
 ) -> impl IntoResponse {
@@ -1415,7 +1414,7 @@ pub async fn admin_disconnect_session(
         "session",
         Some(&session_id),
         None,
-        extract_ip(&headers, None).as_deref(),
+        ip.as_deref(),
         "success",
     );
 
