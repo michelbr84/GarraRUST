@@ -379,7 +379,9 @@ corte 0.6.0 abortava com "assinatura não verificada" para todos os pacotes.
 
 O produtor aceita `--aceite-risco s13-2026-12-25` (passado pelo `release.yml`
 no passo do Setup): quando a assinatura de SO não existe ou não pode ser medida,
-ele registra o tipo alternativo em vez de recusar o pacote. Sem a opção, o
+ele registra o tipo alternativo em vez de recusar o pacote. Assinatura presente
+e inválida (digest divergente, certificado não confiável) ou saída desconhecida
+da ferramenta não é ausência: o pacote é recusado mesmo com o aceite. Sem a opção, o
 comportamento estrito continua: nada é marcado como verificado por semelhança.
 O manifesto e o portão conferem o sha256, a proveniência do job e o `.sig` do
 updater antes de aceitar esse tipo.

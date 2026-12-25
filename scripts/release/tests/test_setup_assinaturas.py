@@ -176,22 +176,57 @@ class RecusaSemInventar(unittest.TestCase):
                 "verificada": True,
             })
 
-    def test_aceite_risco_cobre_executavel_sem_assinatura(self):
-        _artefato(self.artefatos, "GarraIA_0.6.0_x64-setup.exe")
-        _ferramenta_falsa(self.dir, "osslsigncode", "Signature verification: failed", 0)
+    def _rodar_com_aceite(
+        self, nome: str, ferramenta: str, saida: str, rc: int
+    ) -> tuple[int, str]:
+        _artefato(self.artefatos, nome)
+        _ferramenta_falsa(self.dir, ferramenta, saida, rc)
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), "--artefatos", str(self.artefatos),
              "--saida", str(self.dir / "assinaturas.json"),
-             "--osslsigncode", str(self.dir / "osslsigncode"),
+             f"--{ferramenta}", str(self.dir / ferramenta),
              "--aceite-risco", "s13-2026-12-25"],
             capture_output=True, text=True, check=False,
         )
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        entrada = json.loads((self.dir / "assinaturas.json").read_text(encoding="utf-8"))[
-            "GarraIA_0.6.0_x64-setup.exe"
-        ]
-        self.assertEqual(entrada["tipo"], "sha256-proveniencia-updater")
-        self.assertIs(entrada["verificada"], True)
+        return proc.returncode, proc.stdout + proc.stderr
+
+    def test_aceite_risco_cobre_pacote_sem_assinatura(self):
+        # Mensagens do osslsigncode 2.8 num PE e num MSI sem assinatura, e do
+        # stapler num DMG sem ticket.
+        for nome, ferramenta, saida, codigo in (
+            ("GarraIA_0.6.0_x64-setup.exe", "osslsigncode", "No signature found", 1),
+            ("GarraIA_0.6.0_x64_en-US.msi", "osslsigncode", "MSI file has no signature", 1),
+            ("GarraIA_0.6.0_aarch64.dmg", "stapler",
+             "GarraIA.dmg does not have a ticket stapled to it.", 65),
+        ):
+            with self.subTest(nome=nome):
+                rc, texto = self._rodar_com_aceite(nome, ferramenta, saida, codigo)
+                self.assertEqual(rc, 0, texto)
+                entrada = json.loads(
+                    (self.dir / "assinaturas.json").read_text(encoding="utf-8")
+                )[nome]
+                self.assertEqual(entrada["tipo"], "sha256-proveniencia-updater")
+                self.assertIs(entrada["verificada"], True)
+            (self.artefatos / nome).unlink()
+
+    def test_aceite_risco_nao_cobre_assinatura_presente_e_invalida(self):
+        # Pacote adulterado depois de assinado, certificado nao confiavel ou
+        # saida desconhecida: nada disso e "ausencia de assinatura".
+        for nome, ferramenta, saida, codigo in (
+            ("GarraIA_0.6.0_x64-setup.exe", "osslsigncode",
+             "MISMATCH!!! Signature verification: failed", 1),
+            ("GarraIA_0.6.0_x64_en-US.msi", "osslsigncode",
+             "Error: self-signed certificate Signature verification: failed", 1),
+            ("GarraIA_0.6.0_x64-setup.exe", "osslsigncode",
+             "Initialization error or unsupported input file type.", 1),
+            ("GarraIA_0.6.0_aarch64.dmg", "stapler", "The validate action failed!", 65),
+        ):
+            with self.subTest(nome=nome, saida=saida):
+                rc, texto = self._rodar_com_aceite(nome, ferramenta, saida, codigo)
+                self.assertEqual(rc, 1, texto)
+                self.assertIn(nome, texto)
+                self.assertFalse((self.dir / "assinaturas.json").exists())
+            (self.artefatos / nome).unlink()
 
     def test_sem_aceite_risco_continua_recusando(self):
         _artefato(self.artefatos, "GarraIA_0.6.0_amd64.deb")

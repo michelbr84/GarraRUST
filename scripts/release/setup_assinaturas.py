@@ -64,6 +64,14 @@ _ESQUEMAS: dict[str, tuple[str, tuple[str, ...]]] = {
     "dmg": ("stapler", ("validate",)),
 }
 
+# Mensagens com que cada ferramenta diz que NAO ha assinatura no pacote (PE e MSI
+# medidos no osslsigncode 2.8). Qualquer outra falha — digest divergente,
+# certificado nao confiavel, arquivo ilegivel — nao e ausencia de assinatura.
+_SEM_ASSINATURA = {
+    "osslsigncode": ("No signature found", "MSI file has no signature"),
+    "stapler": ("does not have a ticket stapled",),
+}
+
 
 def _rodar(ferramenta: str, argumentos: tuple[str, ...], artefato: Path) -> tuple[int, str]:
     proc = subprocess.run(
@@ -79,19 +87,25 @@ def _medir(artefato: Path, formato: str, ferramentas: dict[str, str]) -> dict:
     ferramenta_nome, argumentos = _ESQUEMAS[formato]
     ferramenta = ferramentas[ferramenta_nome]
     rc, saida = _rodar(ferramenta, argumentos, artefato)
+    ausente = any(m in saida for m in _SEM_ASSINATURA[ferramenta_nome])
+    recusa = SemAssinatura if ausente else Recusa
     if formato == "dmg":
         if rc != 0:
-            raise Recusa(f"{artefato.name}: stapler validate recusou (exit {rc})")
+            raise recusa(f"{artefato.name}: stapler validate recusou (exit {rc})")
         return {"verificada": True, "notarizacao": "stapled"}
     # Authenticode: o osslsigncode imprime "Succeeded" somente com assinatura
     # presente e conferida; exit 0 sozinho tambem aparece em arquivo sem firma.
     if rc != 0 or "Succeeded" not in saida:
-        raise Recusa(f"{artefato.name}: osslsigncode sem 'Succeeded' (exit {rc})")
+        raise recusa(f"{artefato.name}: osslsigncode sem 'Succeeded' (exit {rc})")
     return {"verificada": True, "tipo": "authenticode"}
 
 
 class Recusa(Exception):
     """Artefato do diretorio nao pode ser provado assinado."""
+
+
+class SemAssinatura(Recusa):
+    """A ferramenta disse que o pacote nao tem assinatura de SO."""
 
 
 def _aceitar_laudo(artefato: Path, formato: str, laudo: object) -> dict:
@@ -167,7 +181,9 @@ def produzir(
             continue
         try:
             medidos[p.name] = _medir(p, formato, ferramentas)
-        except Recusa:
+        except SemAssinatura:
+            # So a ausencia e coberta: assinatura presente e invalida e sinal de
+            # pacote adulterado e recusa mesmo com o aceite.
             if aceite_risco:
                 medidos[p.name] = _alternativa(aceite_risco)
                 alternativos.append(p.name)
