@@ -1701,6 +1701,34 @@ jobs:
             --saida "release-setup/proveniencia-${VERSION}.json" \
             --gh
 
+      - name: Verificar assinaturas do Setup (v0.6.0+)
+        # #2096: o manifesto copia a assinatura de `release-setup/assinaturas-<versao>.json`
+        # e o portao reprova quem nao foi provado. Antes deste passo NADA no repositorio
+        # produzia o arquivo: o corte 0.6.0 abortava com "assinatura nao verificada" para
+        # todos os pacotes. Aqui cada pacote do staging e MEDIDO com a ferramenta do formato
+        # (osslsigncode/Authenticode; stapler no DMG, medido no job macOS e entregue em
+        # `release-setup/assinaturas-plataforma/*.json`). Pacote Linux (.deb/.rpm/.AppImage)
+        # e recusado com o formato no log: nao existe verificacao de assinatura deles no
+        # repositorio, e marcar "verificada" por semelhanca seria inventar prova.
+        env:
+          VERSION_FULL: ${{ steps.version.outputs.VERSION }}
+        run: |
+          set -euo pipefail
+          VERSION="${VERSION_FULL#v}"
+          MENOR="$(printf '%s\n0.6.0\n' "$VERSION" | sort -V | head -1)"
+          if [ "$MENOR" != "0.6.0" ]; then
+            echo "serie ${VERSION} < 0.6.0: assinaturas do Setup nao se aplicam"
+            exit 0
+          fi
+          EXTRA=()
+          for rel in release-setup/assinaturas-plataforma/*.json; do
+            [ -f "$rel" ] && EXTRA+=(--extra "$rel")
+          done
+          python3 scripts/release/setup_assinaturas.py \
+            --artefatos release-setup/artefatos \
+            --saida "release-setup/assinaturas-${VERSION}.json" \
+            "${EXTRA[@]}"
+
       - name: Generate Setup evidence manifest (v0.6.0+)
         # #2096: o portao le `release-setup/setup-<versao>.json`, e esse arquivo
         # precisa ser MEDIDO dos artefatos deste run (sha256, assinaturas,
