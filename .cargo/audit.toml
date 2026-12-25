@@ -148,11 +148,10 @@ ignore = [
     # `cargo audit --deny unsound` in CI passes.
     # =========================================================================
     #
-    # proc-macro-error2 2.0.1 -- unmaintained (author archived).
-    # Pulled transitively via darling -> proc-macro-error-attr2 chain (used in
-    # garraia-workspace macro derives). Zero runtime impact. Fix path: upstream
-    # darling migration to proc-macro-error2 fork or direct replacement.
-    # Tracked by: GAR-817. Expires: 2026-12-31 (renovado 2026-10-30, #1667).
+    # proc-macro-error2 2.0.1 -- unmaintained (autor arquivou), so em compilacao.
+    # Cadeia: teloxide 0.17.0 -> aquamarine 0.6.0. O caminho pelo validator_derive saiu em
+    # 2026-12-23 (0.20.1 usa proc-macro-error3). Espelho do deny.toml, onde vive o gate do
+    # prazo. GAR-817. EXPIRA 2027-03-31 (renovado 2026-12-23).
     "RUSTSEC-2026-0173",
 
     # NOTE: unic-* (RUSTSEC-2025-0075/0080/0081/0098/0100) REMOVED 2026-10-30 (#1667):
