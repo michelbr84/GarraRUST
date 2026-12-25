@@ -335,10 +335,22 @@ evidências (`setup_evidence.py`) e o emissor de relatórios
 
 Com esta PR, o `release.yml` executa, para versões `>= 0.6.0`, staging dos
 pacotes → busca dos relatórios reais no ref `evidencias/setup` → geração de
-`release-setup/evidencias-<versao>.json` a partir deles → manifesto → portão,
-nessa ordem e antes da publicação. Um teste de fiação lê o próprio workflow e
-reprova passo ausente, caminho divergente do consumido pelo manifesto, ordem
-trocada e falha engolida.
+`release-setup/evidencias-<versao>.json` a partir deles → verificação de
+assinaturas (`setup_assinaturas.py`, abaixo) → manifesto → portão, nessa ordem
+e antes da publicação. Um teste de fiação lê o próprio workflow e reprova passo
+ausente, caminho divergente do consumido pelo manifesto, ordem trocada e falha
+engolida.
+
+A assinatura de cada pacote é **medida**, nunca presumida: o passo
+*Verificar assinaturas do Setup* roda `scripts/release/setup_assinaturas.py`,
+que confere Authenticode (`osslsigncode`) no `.exe`/`.msi` e o ticket de
+notarização (`stapler validate`) no `.dmg` — este último medido no job macOS e
+entregue como relatório da plataforma, que só vale para o `sha256` que declara
+(o nome do pacote no staging não tem versão) —, escreve
+`release-setup/assinaturas-<versao>.json` e recusa nomeando o formato quando não
+existe verificação no repositório (`.deb`, `.rpm`, `.AppImage`). Antes dele
+nada produzia esse arquivo: o manifesto o lia "se existir" e todo corte 0.6.0
+abortava com "assinatura não verificada" para todos os pacotes.
 
 O que **não** está entregue é a evidência física (assinatura Windows/Apple,
 instalação em máquina limpa e upgrade real em cada plataforma): sem esses
