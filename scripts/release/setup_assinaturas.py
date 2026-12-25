@@ -25,6 +25,10 @@ repositorio; o script RECUSA nomeando o formato, em vez de marcar "verificada"
 por semelhanca. Liberar esses formatos depende de decisao do dono (assinar os
 pacotes Linux ou mudar o portao) — nao deste script.
 
+O laudo `--extra` (medido na maquina da plataforma) so vale para os bytes que ele
+declara em `sha256`: o nome do staging nao tem versao, e sem essa amarra o laudo de
+um corte antigo aprovaria um pacote novo sem assinatura.
+
 Saida (contrato 0/1/2, como `scripts/ci/extract-rpm-payload.sh`):
 
     0  todos os artefatos do diretorio foram medidos e o arquivo foi escrito;
@@ -47,7 +51,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from setup_manifest import ErroManifesto, classificar  # noqa: E402
+from setup_manifest import ErroManifesto, _sha256, classificar  # noqa: E402
 
 # formato -> (ferramenta, argumentos antes do caminho, rotulo do tipo)
 _ESQUEMAS: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -86,10 +90,30 @@ class Recusa(Exception):
     """Artefato do diretorio nao pode ser provado assinado."""
 
 
+def _aceitar_laudo(artefato: Path, formato: str, laudo: object) -> dict:
+    """Converte o laudo da plataforma na mesma entrada que `_medir` devolve.
+
+    O nome do pacote no staging nao tem versao, entao o nome sozinho nao diz
+    qual build foi medido: o laudo so vale para o sha256 que ele declara.
+    """
+    if not isinstance(laudo, dict):
+        raise Recusa(f"{artefato.name}: laudo da plataforma nao e um objeto JSON")
+    digest = _sha256(artefato)
+    if laudo.get("sha256") != digest:
+        raise Recusa(
+            f"{artefato.name}: laudo da plataforma e de outro arquivo "
+            f"(sha256 do laudo {laudo.get('sha256')!r}, medido '{digest}')"
+        )
+    chave, valor = ("notarizacao", "stapled") if formato == "dmg" else ("tipo", "authenticode")
+    if laudo.get("verificada") is not True or laudo.get(chave) != valor:
+        raise Recusa(f"{artefato.name}: laudo da plataforma sem verificada=true e {chave}={valor}")
+    return {"verificada": True, chave: valor}
+
+
 def produzir(
     artefatos: Path,
     ferramentas: dict[str, str] | None = None,
-    extras: dict[str, dict] | None = None,
+    extras: dict[str, object] | None = None,
 ) -> dict[str, dict]:
     ferramentas = ferramentas or {nome: nome for nome in ("osslsigncode", "stapler")}
     extras = extras or {}
@@ -115,7 +139,7 @@ def produzir(
             if p.name in extras:
                 # Medido no job da propria plataforma (stapler/codesign existem
                 # apenas no macOS); o relatorio e a prova, nao a suposicao.
-                medidos[p.name] = dict(extras[p.name])
+                medidos[p.name] = _aceitar_laudo(p, formato, extras[p.name])
             else:
                 indisponiveis.append(f"{p.name} (ferramenta {ferramenta} ausente)")
             continue
@@ -143,12 +167,12 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         default=[],
         metavar="ARQUIVO",
-        help="relatorio medido no job da plataforma ({nome: {...}}), na falta da ferramenta local",
+        help="relatorio medido no job da plataforma ({nome: {sha256, verificada, ...}}), na falta da ferramenta local",
     )
     args = ap.parse_args(argv)
 
     ferramentas = {"osslsigncode": args.osslsigncode, "stapler": args.stapler}
-    extras: dict[str, dict] = {}
+    extras: dict[str, object] = {}
     for caminho in args.extra:
         try:
             dados = json.loads(Path(caminho).read_text(encoding="utf-8"))

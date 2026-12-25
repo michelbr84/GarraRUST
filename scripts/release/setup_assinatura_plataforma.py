@@ -42,7 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from setup_assinaturas import _ESQUEMAS, Recusa, _medir  # noqa: E402
-from setup_manifest import ErroManifesto, classificar  # noqa: E402
+from setup_manifest import ErroManifesto, _sha256, classificar  # noqa: E402
 
 
 class AmbienteIncompleto(Exception):
@@ -73,7 +73,8 @@ def produzir_laudo(artefatos: Path, ferramentas: dict[str, str]) -> dict[str, di
         if shutil.which(ferramenta) is None and not Path(ferramenta).is_file():
             fora.append(f"{p.name} (ferramenta {ferramenta} ausente)")
             continue
-        medidos[p.name] = _medir(p, formato, ferramentas)
+        # O consumidor recusa laudo cujo sha256 nao seja o do pacote encenado.
+        medidos[p.name] = {**_medir(p, formato, ferramentas), "sha256": _sha256(p)}
     if fora:
         print("nota: fora do esquema desta maquina: " + ", ".join(fora))
     if not medidos:

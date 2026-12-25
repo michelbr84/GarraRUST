@@ -1738,6 +1738,8 @@ jobs:
           # do compare acima); falha de instalacao deixa a nota e o script
           # recusa o pacote depois, nunca marca verificado sem medir.
           if ! command -v osslsigncode >/dev/null 2>&1; then
+            # Indice velho da imagem do runner faz o install falhar com 404.
+            sudo apt-get update >/dev/null 2>&1 || true
             if sudo apt-get install -y osslsigncode >/dev/null 2>&1; then
               echo "osslsigncode instalado para medir Authenticode neste runner"
             else

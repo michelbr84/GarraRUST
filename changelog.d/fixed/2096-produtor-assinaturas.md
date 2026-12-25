@@ -5,7 +5,8 @@
   verificada" para todos os pacotes, sem dizer a causa. O passo novo *Verificar assinaturas do
   Setup* roda `scripts/release/setup_assinaturas.py`: Authenticode via `osslsigncode verify`
   (exige `Succeeded`) no `.exe`/`.msi`, ticket de notarizacao via `stapler validate` no `.dmg`
-  (medido no job macOS e entregue como relatorio da plataforma); formato sem verificacao no
+  (medido no job macOS e entregue como relatorio da plataforma, aceito so quando o `sha256`
+  declarado e o do pacote encenado); formato sem verificacao no
   repositorio (`.deb`, `.rpm`, `.AppImage`) e recusado nomeando o formato. O script nunca publica arquivo parcial nem marca verificado o que nao mediu
   (contrato 0/1/2, como o extrator do `.rpm`). A evidencia fisica continua pendente de
   certificados Authenticode/Apple (dono): sem eles o passo recusa e a 0.6.0 nao publica.

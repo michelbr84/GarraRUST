@@ -347,7 +347,8 @@ que confere Authenticode (`osslsigncode`) no `.exe`/`.msi` e o ticket de
 notarização (`stapler validate`) no `.dmg` — este último medido no job macOS e
 entregue como relatório da plataforma em
 `release-setup/assinaturas-plataforma/` do ref `evidencias/setup`, restaurado
-antes do laço `--extra` —, escreve
+antes do laço `--extra`, que só vale para o `sha256` que declara (o nome do
+pacote no staging não tem versão) —, escreve
 `release-setup/assinaturas-<versao>.json` e recusa nomeando o formato quando não
 existe verificação no repositório (`.deb`, `.rpm`, `.AppImage`). O runner da
 release (ubuntu-latest) não traz `osslsigncode`: o passo instala a ferramenta
@@ -357,7 +358,7 @@ O laudo por plataforma (`release-setup/assinaturas-plataforma/<so>.json`) tem
 produtor explícito: na máquina que notariza/assina, `scripts/release/setup_assinatura_plataforma.py
 --artefatos <dir> --saida release-setup/assinaturas-plataforma/macos.json`
 mede com a ferramenta local do formato (`stapler`/`osslsigncode`), escreve o
-JSON no mesmo contrato 0/1/2 do produtor da release e **recusa** quando a
+JSON com o `sha256` do pacote medido no mesmo contrato 0/1/2 do produtor da release e **recusa** quando a
 ferramenta falta ou a verificação falha — nada é laudado por semelhança. Quem
 testa entrega esse arquivo no ref de evidências, como já ocorre com
 `relatorios-do-setup`.
