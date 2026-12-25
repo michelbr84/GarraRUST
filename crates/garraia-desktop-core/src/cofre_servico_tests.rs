@@ -971,6 +971,12 @@ fn acesso_negado_no_credential_manager_e_sem_permissao() {
     );
     assert_eq!(falha_de_codigo(1168), Falha::Ausente, "ERROR_NOT_FOUND");
     assert_eq!(
+        falha_de_codigo(1312),
+        Falha::SemPermissao,
+        "ERROR_NO_SUCH_LOGON_SESSION: processo sem sessao de logon do usuario \
+         nao pode falar com o Credential Manager — nao e cofre ausente"
+    );
+    assert_eq!(
         falha_de_codigo(87),
         Falha::Recusado,
         "ERROR_INVALID_PARAMETER segue recusa comum"

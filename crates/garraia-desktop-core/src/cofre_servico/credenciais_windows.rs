@@ -140,17 +140,26 @@ pub fn valor_do_blob(bytes: &[u8]) -> Result<String, Falha> {
 /// compilar e ser testada em qualquer plataforma.
 pub const ERROR_ACCESS_DENIED: u32 = 5;
 pub const ERROR_NOT_FOUND: u32 = 1168;
+/// `ERROR_NO_SUCH_LOGON_SESSION`: o processo nao tem sessao de logon do
+/// usuario (tipico de servico do sistema). O Credential Manager recusa
+/// qualquer leitura/escrita nesse contexto — e ausencia de sessao, nunca
+/// "cofre ausente".
+pub const ERROR_NO_SUCH_LOGON_SESSION: u32 = 1312;
 
 /// Classifica o codigo de erro do Credential Manager no contrato do cofre.
 ///
 /// `ERROR_NOT_FOUND` e o unico "ausente" honesto. `ERROR_ACCESS_DENIED` (ACL da
 /// credencial do usuario, perfil trancado) e `SemPermissao`: a recuperacao e
 /// corrigir a permissao, nunca oferecer o cofre alternativo como se nao
-/// houvesse credencial. Qualquer outro codigo segue recusa comum.
+/// houvesse credencial. `ERROR_NO_SUCH_LOGON_SESSION` (servico sem sessao do
+/// usuario) tambem e `SemPermissao` pelo mesmo motivo: mapeado para `Recusado`
+/// viraria `EstadoCofre::Ausente` e a tela ofereceria o cofre alternativo,
+/// criando uma credencial paralela em vez de exigir a sessao do usuario.
+/// Qualquer outro codigo segue recusa comum.
 pub fn falha_de_codigo(codigo: u32) -> Falha {
     match codigo {
         ERROR_NOT_FOUND => Falha::Ausente,
-        ERROR_ACCESS_DENIED => Falha::SemPermissao,
+        ERROR_ACCESS_DENIED | ERROR_NO_SUCH_LOGON_SESSION => Falha::SemPermissao,
         _ => Falha::Recusado,
     }
 }
