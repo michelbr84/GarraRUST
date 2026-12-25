@@ -15,31 +15,12 @@
  *  5. Audit card lists the confirmed changes, latest first, without the number
  */
 import { test, expect, Page } from '@playwright/test';
+import { login } from './admin-login';
 
-const ADMIN_USER = process.env.GARRAIA_ADMIN_USER ?? 'admin';
-const ADMIN_PASS = process.env.GARRAIA_ADMIN_PASS ?? 'admin123';
 // A number nobody else uses in the seeded config; only its last 4 digits
 // may ever appear in the page.
 const PHONE = '+55 11 90000-4321';
 const LAST4 = '4321';
-
-async function login(page: Page) {
-  await page.goto('/admin');
-  const setupBtn = page.locator('#setup-btn');
-  const loginBtn = page.locator('#login-btn');
-  if (await setupBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
-    await page.fill('#setup-username', ADMIN_USER);
-    await page.fill('#setup-password', ADMIN_PASS);
-    await page.fill('#setup-password2', ADMIN_PASS);
-    await setupBtn.click();
-  } else {
-    await loginBtn.waitFor({ state: 'visible', timeout: 10_000 });
-    await page.fill('#login-username', ADMIN_USER);
-    await page.fill('#login-password', ADMIN_PASS);
-    await loginBtn.click();
-  }
-  await page.locator('#view-app').waitFor({ state: 'visible', timeout: 10_000 });
-}
 
 async function goToAccessPage(page: Page) {
   await page.getByTestId('nav-whatsapp-access').click();

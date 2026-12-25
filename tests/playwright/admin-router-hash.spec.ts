@@ -18,28 +18,8 @@
  * estruturais da casca (`#page-title`, `#view-app`) e o proprio
  * `location.hash` — nenhum texto de botao ou placeholder (plan 0052).
  */
-import { test, expect, Page } from '@playwright/test';
-
-const ADMIN_USER = process.env.GARRAIA_ADMIN_USER ?? 'admin';
-const ADMIN_PASS = process.env.GARRAIA_ADMIN_PASS ?? 'admin123';
-
-async function login(page: Page) {
-  await page.goto('/admin');
-  const setupBtn = page.locator('#setup-btn');
-  const loginBtn = page.locator('#login-btn');
-  if (await setupBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
-    await page.fill('#setup-username', ADMIN_USER);
-    await page.fill('#setup-password', ADMIN_PASS);
-    await page.fill('#setup-password2', ADMIN_PASS);
-    await setupBtn.click();
-  } else {
-    await loginBtn.waitFor({ state: 'visible', timeout: 10_000 });
-    await page.fill('#login-username', ADMIN_USER);
-    await page.fill('#login-password', ADMIN_PASS);
-    await loginBtn.click();
-  }
-  await page.locator('#view-app').waitFor({ state: 'visible', timeout: 10_000 });
-}
+import { test, expect } from '@playwright/test';
+import { login } from './admin-login';
 
 /** Nomes que todo objeto literal herda de `Object.prototype`. */
 const HERDADOS = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf'];

@@ -1,5 +1,6 @@
-//! O limite por IP das rotas pre-login (`/auth/*` e `/admin/api/recovery/*`)
-//! nao pode ser contornado trocando um cabecalho.
+//! O limite por IP das rotas pre-login (`/auth/*`, `/v1/auth/{login,signup}`,
+//! `/admin/api/login` e `/admin/api/recovery/*`) nao pode ser contornado trocando
+//! um cabecalho.
 //!
 //! O limitador antigo escolhia o balde por `X-Api-Key`, pelo prefixo do
 //! `Authorization` ou pelo `X-Forwarded-For`, todos escritos pelo proprio
@@ -38,7 +39,13 @@ const SEM_CORPO: StatusCode = StatusCode::UNSUPPORTED_MEDIA_TYPE;
 const ATACANTE: &str = "198.51.100.7";
 const VIZINHO: &str = "198.51.100.8";
 
-const ROTAS: &[&str] = &["/auth/login", "/admin/api/recovery/start"];
+const ROTAS: &[&str] = &[
+    "/auth/login",
+    "/v1/auth/login",
+    "/v1/auth/signup",
+    "/admin/api/login",
+    "/admin/api/recovery/start",
+];
 
 fn router() -> Router {
     let state = Arc::new(config_dir_descartavel::app_state(
@@ -121,4 +128,91 @@ async fn um_cliente_nao_tranca_o_login_dos_outros() {
             "{rota}: outro IP pagou pelo balde do atacante"
         );
     }
+}
+
+/// `login` e `signup` custam o mesmo Argon2id: alternar entre os dois nao pode
+/// dobrar o teto.
+#[tokio::test]
+async fn login_e_signup_do_v1_dividem_o_mesmo_balde() {
+    let router = router();
+    for i in 0..TETO {
+        let rota = ["/v1/auth/login", "/v1/auth/signup"][i % 2];
+        assert_eq!(status(&router, rota, ATACANTE, None).await, SEM_CORPO);
+    }
+    for rota in ["/v1/auth/login", "/v1/auth/signup"] {
+        assert_eq!(
+            status(&router, rota, ATACANTE, None).await,
+            StatusCode::TOO_MANY_REQUESTS,
+            "{rota}: a outra rota ja tinha gasto o balde"
+        );
+    }
+}
+
+/// Renovar e encerrar a sessao apresentam um token opaco de 256 bits, nao uma
+/// senha: quem ja entrou nao perde a sessao porque o IP gastou o balde do login.
+#[tokio::test]
+async fn balde_do_login_esgotado_nao_derruba_refresh_nem_logout() {
+    let router = router();
+    for _ in 0..=TETO {
+        status(&router, "/v1/auth/login", ATACANTE, None).await;
+    }
+    assert_eq!(
+        status(&router, "/v1/auth/login", ATACANTE, None).await,
+        StatusCode::TOO_MANY_REQUESTS,
+        "controle: o balde do login acabou"
+    );
+    for rota in ["/v1/auth/refresh", "/v1/auth/logout"] {
+        for _ in 0..=TETO {
+            assert_eq!(
+                status(&router, rota, ATACANTE, None).await,
+                SEM_CORPO,
+                "{rota}"
+            );
+        }
+    }
+}
+
+/// Gastar o limite do login do admin nao pode fechar a recuperacao de senha, que
+/// e a outra porta do painel (e vice-versa).
+#[tokio::test]
+async fn login_do_admin_e_recuperacao_tem_baldes_separados() {
+    let rotas = ["/admin/api/login", "/admin/api/recovery/start"];
+    for (gasta, livre) in [(rotas[0], rotas[1]), (rotas[1], rotas[0])] {
+        let router = router();
+        for _ in 0..TETO {
+            status(&router, gasta, ATACANTE, None).await;
+        }
+        assert_eq!(
+            status(&router, gasta, ATACANTE, None).await,
+            StatusCode::TOO_MANY_REQUESTS,
+            "controle: {gasta} esgotado"
+        );
+        assert_eq!(
+            status(&router, livre, ATACANTE, None).await,
+            SEM_CORPO,
+            "{livre}"
+        );
+    }
+}
+
+/// O limite e das rotas de senha, nao do sub-router: um caminho inexistente nao
+/// pode gastar o balde do login. Sem o resto da cadeia, que troca o fallback.
+#[tokio::test]
+async fn caminho_inexistente_nao_gasta_o_balde_do_login() {
+    let state = Arc::new(config_dir_descartavel::app_state(
+        AppConfig::default(),
+        Arc::new(AgentRuntime::new()),
+        ChannelRegistry::new(),
+    ));
+    let router = garraia_gateway::auth_routes::router().with_state(state);
+    for _ in 0..=TETO {
+        assert_eq!(
+            status(&router, "/nao-existe", ATACANTE, None).await,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        status(&router, "/v1/auth/login", ATACANTE, None).await,
+        SEM_CORPO
+    );
 }
