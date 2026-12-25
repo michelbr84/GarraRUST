@@ -1749,6 +1749,7 @@ jobs:
           python3 scripts/release/setup_assinaturas.py \
             --artefatos release-setup/artefatos \
             --saida "release-setup/assinaturas-${VERSION}.json" \
+            --aceite-risco "s13-2026-12-25" \
             "${EXTRA[@]}"
 
       - name: Generate Setup evidence manifest (v0.6.0+)

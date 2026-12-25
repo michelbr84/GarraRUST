@@ -65,6 +65,13 @@ FORMATOS_OBRIGATORIOS = {
 # Alvos que o updater precisa servir para cobrir a matriz prometida.
 UPDATER_ALVOS = ("windows-x86_64", "linux-x86_64", "darwin-aarch64", "darwin-x86_64")
 
+# Decisao do dono S13 (25/12/2026, opcao 2): sem certificados Authenticode ou
+# Developer ID/notarizacao, o pacote pode ser aceito pela cadeia verificavel
+# sha256 medido + proveniencia do job + .sig do updater. A isencao e explicita
+# no manifesto e nao substitui a assinatura de SO quando ela existir.
+TIPO_ASSINATURA_ALTERNATIVA = "sha256-proveniencia-updater"
+ACEITE_ASSINATURA_ALTERNATIVA = "s13-2026-12-25"
+
 EVIDENCIAS_POR_PLATAFORMA = ("instalacao-limpa", "atualizacao")
 # Evidencias que provam CADA formato prometido, nao so um pacote por arquitetura:
 # `.deb` e `.rpm` sao instaladores distintos. `atualizacao` fica de fora porque
@@ -250,11 +257,43 @@ def _chaves_duplicadas(
     return [(chave, lista) for chave, lista in nomes.items() if len(lista) > 1]
 
 
-def _assinatura_ok(artefato: dict) -> str | None:
+def _updater_assinado(latest_candidato: object, alvos: tuple[str, ...]) -> bool:
+    """O `latest.json` do candidato declara `.sig` para todos os alvos."""
+    if not isinstance(latest_candidato, dict):
+        return False
+    plataformas = latest_candidato.get("platforms")
+    if not isinstance(plataformas, dict):
+        return False
+    for alvo in alvos:
+        entrada = plataformas.get(alvo)
+        if not isinstance(entrada, dict):
+            return False
+        assinatura = entrada.get("signature")
+        if not isinstance(assinatura, str) or not assinatura.strip():
+            return False
+    return True
+
+
+def _assinatura_ok(
+    artefato: dict,
+    *,
+    latest_candidato: object = None,
+    updater_alvos: tuple[str, ...] = UPDATER_ALVOS,
+) -> str | None:
     """Devolve o motivo da reprovacao, ou None quando a assinatura vale."""
     assinatura = artefato.get("assinatura") or {}
     if assinatura.get("verificada") is not True:
         return "assinatura nao verificada"
+    if assinatura.get("tipo") == TIPO_ASSINATURA_ALTERNATIVA:
+        if assinatura.get("aceite") != ACEITE_ASSINATURA_ALTERNATIVA:
+            return "aceite de risco da assinatura alternativa ausente ou divergente"
+        if not SHA256_RE.match(str(artefato.get("sha256", ""))):
+            return "sha256 invalido para assinatura alternativa"
+        if _proveniencia_ok(artefato) is not None:
+            return "proveniencia nao verificada para assinatura alternativa"
+        if not _updater_assinado(latest_candidato, updater_alvos):
+            return "updater sem .sig verificavel para todos os alvos"
+        return None
     plataforma = artefato.get("plataforma")
     if plataforma == "macos":
         notarizacao = assinatura.get("notarizacao")
@@ -573,7 +612,9 @@ def avaliar(
                 continue
             if artefatos_reais[nome] != hash_manifesto:
                 rel.adicionar("HASH_DIVERGENTE", f"{alvo}: hash medido difere do manifesto")
-            motivo = _assinatura_ok(artefato)
+            motivo = _assinatura_ok(
+                artefato, latest_candidato=latest_candidato, updater_alvos=updater_alvos
+            )
             if motivo:
                 rel.adicionar("ASSINATURA_NAO_VERIFICADA", f"{alvo}: {motivo}")
             prov = artefato.get("proveniencia")
