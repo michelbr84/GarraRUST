@@ -1721,9 +1721,29 @@ jobs:
             exit 0
           fi
           EXTRA=()
+          # O runner da release e ubuntu-latest: o laudo do `stapler` (só existe
+          # no macOS) chega pelo mesmo ref de evidencias usado pelos relatorios
+          # de plataforma, como `release-setup/assinaturas-plataforma/<so>.json`.
+          # Conferir a arvore do ref antes de restaurar evita falhar no ref que
+          # ainda nao tem a pasta — sem laudo o script RECUSA o DMG, que e o
+          # comportamento honesto.
+          if git cat-file -e "refs/remotes/evidencias-setup:release-setup/assinaturas-plataforma" 2>/dev/null; then
+            git restore --source=refs/remotes/evidencias-setup --worktree -- release-setup/assinaturas-plataforma
+          fi
           for rel in release-setup/assinaturas-plataforma/*.json; do
             [ -f "$rel" ] && EXTRA+=(--extra "$rel")
           done
+          # Authenticode (.exe/.msi) e medivel aqui, mas o runner nao traz o
+          # osslsigncode. Instalar no proprio passo (so na serie 0.6.0+, depois
+          # do compare acima); falha de instalacao deixa a nota e o script
+          # recusa o pacote depois, nunca marca verificado sem medir.
+          if ! command -v osslsigncode >/dev/null 2>&1; then
+            if sudo apt-get install -y osslsigncode >/dev/null 2>&1; then
+              echo "osslsigncode instalado para medir Authenticode neste runner"
+            else
+              echo "nota: osslsigncode indisponivel; Authenticode exige laudo da plataforma"
+            fi
+          fi
           python3 scripts/release/setup_assinaturas.py \
             --artefatos release-setup/artefatos \
             --saida "release-setup/assinaturas-${VERSION}.json" \

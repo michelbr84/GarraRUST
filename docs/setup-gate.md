@@ -345,11 +345,15 @@ A assinatura de cada pacote é **medida**, nunca presumida: o passo
 *Verificar assinaturas do Setup* roda `scripts/release/setup_assinaturas.py`,
 que confere Authenticode (`osslsigncode`) no `.exe`/`.msi` e o ticket de
 notarização (`stapler validate`) no `.dmg` — este último medido no job macOS e
-entregue como relatório da plataforma —, escreve
+entregue como relatório da plataforma em
+`release-setup/assinaturas-plataforma/` do ref `evidencias/setup`, restaurado
+antes do laço `--extra` —, escreve
 `release-setup/assinaturas-<versao>.json` e recusa nomeando o formato quando não
-existe verificação no repositório (`.deb`, `.rpm`, `.AppImage`). Antes dele
-nada produzia esse arquivo: o manifesto o lia "se existir" e todo corte 0.6.0
-abortava com "assinatura não verificada" para todos os pacotes.
+existe verificação no repositório (`.deb`, `.rpm`, `.AppImage`). O runner da
+release (ubuntu-latest) não traz `osslsigncode`: o passo instala a ferramenta
+antes de medir; falha de instalação deixa a nota e o script recusa o pacote.
+Antes dele nada produzia esse arquivo: o manifesto o lia "se existir" e todo
+corte 0.6.0 abortava com "assinatura não verificada" para todos os pacotes.
 
 O que **não** está entregue é a evidência física (assinatura Windows/Apple,
 instalação em máquina limpa e upgrade real em cada plataforma): sem esses

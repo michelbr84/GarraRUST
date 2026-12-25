@@ -181,6 +181,37 @@ class LigacaoNoWorkflow(unittest.TestCase):
         texto = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn('if [ -f "release-setup/assinaturas-${VERSION}.json" ]', texto)
 
+    def _passo_do_produtor(self) -> str:
+        import yaml
+
+        dados = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        passos = list((dados.get("jobs") or {}).get("release", {}).get("steps") or [])
+        corpos = [
+            str(p.get("run") or "")
+            for p in passos
+            if "scripts/release/setup_assinaturas.py" in str(p.get("run") or "")
+        ]
+        self.assertEqual(len(corpos), 1)
+        return corpos[0]
+
+    def test_runner_da_release_pode_medir_o_que_entrega(self):
+        # O runner da release e ubuntu-latest: o laudo do stapler (só existe no
+        # macOS) tem de chegar restaurado do ref de evidencias ANTES do laço
+        # --extra; e o Authenticode (.exe/.msi) precisa da ferramenta no runner.
+        corpo = self._passo_do_produtor()
+        restore = corpo.find("git restore --source=refs/remotes/evidencias-setup")
+        self.assertNotEqual(restore, -1, "laudo da plataforma precisa ser restaurado")
+        self.assertIn("release-setup/assinaturas-plataforma", corpo[restore:])
+        self.assertIn(
+            'git cat-file -e "refs/remotes/evidencias-setup:release-setup/assinaturas-plataforma"',
+            corpo,
+            "restaurar sem conferir a arvore do ref falha em ref sem a pasta",
+        )
+        loop = corpo.find("for rel in release-setup/assinaturas-plataforma/*.json")
+        self.assertNotEqual(loop, -1)
+        self.assertLess(restore, loop, "restaurar depois do laço não mede nada")
+        self.assertIn("apt-get install -y osslsigncode", corpo)
+
 
 if __name__ == "__main__":
     unittest.main()
