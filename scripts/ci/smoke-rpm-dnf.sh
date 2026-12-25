@@ -10,7 +10,9 @@
 #
 # Uso: smoke-rpm-dnf.sh <garraia-desktop.rpm> <garraia-cli.rpm>
 #   1. sistema limpo: instala o pacote grafico, confere, abre pelo .desktop e remove;
-#   2. sistema com o .rpm da CLI ja publicado: o grafico o substitui.
+#   2. sistema com o .rpm da CLI ja publicado: o grafico o substitui;
+#   3. upgrade de versao: instala uma versao anterior montada do proprio .rpm e
+#      atualiza para o .rpm sob teste (o caminho de quem ja tem o pacote).
 #
 # A entrada do menu e a abertura por ela (#2094): o par Debian prova isso desde
 # #2371 (`smoke-deb-dpkg.sh`); no Fedora o pacote podia instalar e sumir do menu
@@ -226,6 +228,27 @@ remove_e_confere() {
   fi
 }
 
+# Monta uma versao ANTERIOR a partir do proprio .rpm: o payload e o mesmo, so o
+# metadado `Version` muda (rpmrebuild). O passo 2 prova o conflito com o pacote
+# da CLI, nao a atualizacao do pacote grafico — sem esta versao anterior
+# instalada antes, o caminho `dnf install ./novo.rpm` sobre um sistema ja
+# instalado nunca roda.
+monta_versao_anterior() {
+  local destino build
+  destino="${TMPDIR:-/tmp}/smoke-rpm-upgrade"
+  rm -rf "$destino"
+  mkdir -p "$destino"
+  # `rpmrebuild` entrega o comando via stdin/stdout do trecho do spec: por isso
+  # `sed` sem `-i` e sem arquivo. A `Version` do RPM nao aceita '-'.
+  rpmrebuild -p -n -D "_rpmdir $destino" \
+      --change-spec-preamble='sed -e "s/^Version:.*/Version: 0.0.1/"' "$desktop" \
+      >"$destino/rpmrebuild.log" 2>&1 \
+    || falha "rpmrebuild reprovou: sem versao anterior para atualizar; $(tail -2 "$destino/rpmrebuild.log" 2>/dev/null | tr '\n' ' ')"
+  build="$(find "$destino" -name 'garraia-desktop-0.0.1*.rpm' | head -1)"
+  [ -n "$build" ] || falha "rpmrebuild nao gerou a versao anterior em $destino"
+  printf '%s\n' "$build"
+}
+
 mkdir -p "$(dirname "$MARCADOR")"
 echo "sessao-vinculada" >"$MARCADOR"
 
@@ -249,4 +272,23 @@ confere_marcador "troca do pacote da CLI"
 remove_e_confere
 confere_marcador "remocao apos a troca"
 
-echo "SMOKE RPM OK: dnf instala, launcher abre o app, substitui o pacote da CLI, remove e preserva ~/.garraia"
+echo "== 3. upgrade de versao sobre a instalacao anterior"
+dnf install -y -q --setopt=install_weak_deps=False rpmrebuild >/dev/null \
+  || falha "nao foi possivel instalar rpmrebuild (necessario para montar a versao anterior)"
+versao_real="$(rpm -qp --qf '%{VERSION}' "$desktop")"
+[ -n "$versao_real" ] || falha "nao foi possivel ler a Version do .rpm sob teste"
+anterior="$(monta_versao_anterior)"
+instala "$anterior"
+[ "$(rpm -q --qf '%{VERSION}' garraia-desktop 2>/dev/null)" = "0.0.1" ] \
+  || falha "a versao anterior de teste nao ficou instalada"
+confere_marcador "instalacao da versao anterior"
+# O caminho do usuario que atualiza: instala o .rpm novo sobre o antigo.
+instala "$desktop"
+[ "$(rpm -q --qf '%{VERSION}' garraia-desktop 2>/dev/null)" = "$versao_real" ] \
+  || falha "o upgrade nao trocou a versao instalada pela '$versao_real'"
+confere_instalado
+confere_marcador "upgrade de versao"
+remove_e_confere
+confere_marcador "remocao apos o upgrade"
+
+echo "SMOKE RPM OK: dnf instala, launcher abre o app, substitui o pacote da CLI, upgrade de versao, remove e preserva ~/.garraia"
