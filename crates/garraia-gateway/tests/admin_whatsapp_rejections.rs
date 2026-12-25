@@ -8,12 +8,12 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use garraia_agents::{AgentRuntime, McpManager};
 use garraia_channels::ChannelRegistry;
 use garraia_config::{AppConfig, ChannelConfig, ConfigLoader};
-use garraia_gateway::admin::middleware::AuthenticatedAdmin;
+use garraia_gateway::admin::middleware::{AuthenticatedAdmin, ClientIp};
 use garraia_gateway::admin::rbac::Role;
 use garraia_gateway::admin::shared::AdminState;
 use garraia_gateway::admin::store::AdminStore;
@@ -141,7 +141,7 @@ async fn a_api_admin_mostra_rejeicoes_mascaradas_e_zera_com_audit() {
     let (status, _) = corpo(
         admin_whatsapp_access_rejections_reset(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Viewer),
         )
         .await
@@ -154,7 +154,7 @@ async fn a_api_admin_mostra_rejeicoes_mascaradas_e_zera_com_audit() {
     let (status, doc) = corpo(
         admin_whatsapp_access_rejections_reset(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(Role::Admin),
         )
         .await

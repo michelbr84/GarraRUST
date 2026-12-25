@@ -37,13 +37,13 @@
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use serde::Deserialize;
 
 use super::audit::log_auth_failure;
 use super::handlers::AdminState;
-use super::middleware::{AuthenticatedAdmin, extract_ip};
+use super::middleware::{AuthenticatedAdmin, ClientIp};
 use super::store::AdminStore;
 
 #[derive(Debug, Deserialize)]
@@ -230,9 +230,8 @@ pub async fn totp_status(
 pub async fn totp_setup(
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
 ) -> impl IntoResponse {
-    let ip = extract_ip(&headers, None);
     let guard = state.store.lock().await;
 
     // A geracao vem depois do lock para que a recusa tambem deixe trilha:
@@ -342,10 +341,9 @@ pub async fn totp_setup(
 pub async fn totp_verify(
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     Json(req): Json<TotpCodeRequest>,
 ) -> impl IntoResponse {
-    let ip = extract_ip(&headers, None);
     let guard = state.store.lock().await;
 
     if let Err(resp) = exigir_codigo_valido(
@@ -389,10 +387,9 @@ pub async fn totp_verify(
 pub async fn totp_disable(
     axum::Extension(admin): axum::Extension<AuthenticatedAdmin>,
     State(state): State<AdminState>,
-    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
     Json(req): Json<TotpCodeRequest>,
 ) -> impl IntoResponse {
-    let ip = extract_ip(&headers, None);
     let guard = state.store.lock().await;
 
     if let Err(resp) = exigir_codigo_valido(
