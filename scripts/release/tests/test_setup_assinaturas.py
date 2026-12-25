@@ -155,6 +155,54 @@ class RecusaSemInventar(unittest.TestCase):
         self.assertIn("GarraIA_0.6.0_amd64.deb", texto)
         self.assertFalse((self.dir / "assinaturas.json").exists())
 
+    def test_aceite_risco_emite_alternativa_para_linux_sem_esquema(self):
+        # Com o aceite explicito do dono, formato sem assinatura de SO recebe
+        # o criterio alternativo (hash + proveniencia + .sig do updater),
+        # sempre com tipo proprio e o id do aceite no arquivo.
+        _artefato(self.artefatos, "GarraIA_0.6.0_amd64.deb")
+        _artefato(self.artefatos, "GarraIA_0.6.0_amd64.AppImage")
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--artefatos", str(self.artefatos),
+             "--saida", str(self.dir / "assinaturas.json"),
+             "--aceite-risco", "s13-2026-12-25"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        dados = json.loads((self.dir / "assinaturas.json").read_text(encoding="utf-8"))
+        for nome in ("GarraIA_0.6.0_amd64.deb", "GarraIA_0.6.0_amd64.AppImage"):
+            self.assertEqual(dados[nome], {
+                "aceite": "s13-2026-12-25",
+                "tipo": "sha256-proveniencia-updater",
+                "verificada": True,
+            })
+
+    def test_aceite_risco_cobre_executavel_sem_assinatura(self):
+        _artefato(self.artefatos, "GarraIA_0.6.0_x64-setup.exe")
+        _ferramenta_falsa(self.dir, "osslsigncode", "Signature verification: failed", 0)
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--artefatos", str(self.artefatos),
+             "--saida", str(self.dir / "assinaturas.json"),
+             "--osslsigncode", str(self.dir / "osslsigncode"),
+             "--aceite-risco", "s13-2026-12-25"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        entrada = json.loads((self.dir / "assinaturas.json").read_text(encoding="utf-8"))[
+            "GarraIA_0.6.0_x64-setup.exe"
+        ]
+        self.assertEqual(entrada["tipo"], "sha256-proveniencia-updater")
+        self.assertIs(entrada["verificada"], True)
+
+    def test_sem_aceite_risco_continua_recusando(self):
+        _artefato(self.artefatos, "GarraIA_0.6.0_amd64.deb")
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--artefatos", str(self.artefatos),
+             "--saida", str(self.dir / "assinaturas.json")],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertFalse((self.dir / "assinaturas.json").exists())
+
     def test_ferramenta_ausente_e_ambiente_incompleto(self):
         # diretorio de artefatos vazio: nada medido, nada a escrever
         rc, texto = self._rodar()
@@ -249,6 +297,7 @@ class LigacaoNoWorkflow(unittest.TestCase):
         self.assertLess(produtor[0], manifesto[0], "o manifesto le o arquivo; produzir depois nao adianta")
         corpo = corpos[produtor[0]]
         self.assertIn('--saida "release-setup/assinaturas-${VERSION}.json"', corpo)
+        self.assertIn("--aceite-risco", corpo, "a decisao S13 precisa chegar ao produtor")
         self.assertIn("0.6.0", corpo, "a serie 0.5.x mantem o processo atual")
 
     def test_produtor_citado_nao_e_o_consumidor(self):

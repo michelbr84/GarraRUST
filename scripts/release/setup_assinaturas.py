@@ -53,6 +53,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from setup_manifest import ErroManifesto, _sha256, classificar  # noqa: E402
 
+# Decisao S13 (25/12/2026, opcao 2): alternativa aceita apenas com o aceite
+# explicito do dono; nao substitui a assinatura de SO quando ela existe.
+TIPO_ASSINATURA_ALTERNATIVA = "sha256-proveniencia-updater"
+
 # formato -> (ferramenta, argumentos antes do caminho, rotulo do tipo)
 _ESQUEMAS: dict[str, tuple[str, tuple[str, ...]]] = {
     "exe-nsis": ("osslsigncode", ("verify", "-in")),
@@ -110,10 +114,19 @@ def _aceitar_laudo(artefato: Path, formato: str, laudo: object) -> dict:
     return {"verificada": True, chave: valor}
 
 
+def _alternativa(aceite_risco: str) -> dict:
+    return {
+        "verificada": True,
+        "tipo": TIPO_ASSINATURA_ALTERNATIVA,
+        "aceite": aceite_risco,
+    }
+
+
 def produzir(
     artefatos: Path,
     ferramentas: dict[str, str] | None = None,
     extras: dict[str, object] | None = None,
+    aceite_risco: str | None = None,
 ) -> dict[str, dict]:
     ferramentas = ferramentas or {nome: nome for nome in ("osslsigncode", "stapler")}
     extras = extras or {}
@@ -126,24 +139,45 @@ def produzir(
     medidos: dict[str, dict] = {}
     sem_esquema: list[str] = []
     indisponiveis: list[str] = []
+    alternativos: list[str] = []
     for p in arquivos:
         try:
             _, _, formato = classificar(p.name)
         except ErroManifesto as exc:
             raise Recusa(f"{p.name}: {exc}") from None
         if formato not in _ESQUEMAS:
-            sem_esquema.append(f"{p.name} ({formato})")
+            if aceite_risco:
+                medidos[p.name] = _alternativa(aceite_risco)
+                alternativos.append(p.name)
+            else:
+                sem_esquema.append(f"{p.name} ({formato})")
             continue
         ferramenta = ferramentas[_ESQUEMAS[formato][0]]
-        if shutil.which(ferramenta) is None and not Path(ferramenta).is_file():
-            if p.name in extras:
-                # Medido no job da propria plataforma (stapler/codesign existem
-                # apenas no macOS); o relatorio e a prova, nao a suposicao.
-                medidos[p.name] = _aceitar_laudo(p, formato, extras[p.name])
+        try:
+            if shutil.which(ferramenta) is None and not Path(ferramenta).is_file():
+                if p.name in extras:
+                    # Medido no job da propria plataforma (stapler/codesign existem
+                    # apenas no macOS); o relatorio e a prova, nao a suposicao.
+                    medidos[p.name] = _aceitar_laudo(p, formato, extras[p.name])
+                elif aceite_risco:
+                    medidos[p.name] = _alternativa(aceite_risco)
+                    alternativos.append(p.name)
+                else:
+                    indisponiveis.append(f"{p.name} (ferramenta {ferramenta} ausente)")
             else:
-                indisponiveis.append(f"{p.name} (ferramenta {ferramenta} ausente)")
-            continue
-        medidos[p.name] = _medir(p, formato, ferramentas)
+                medidos[p.name] = _medir(p, formato, ferramentas)
+        except Recusa:
+            if aceite_risco:
+                medidos[p.name] = _alternativa(aceite_risco)
+                alternativos.append(p.name)
+            else:
+                raise
+    if alternativos:
+        print(
+            "nota: assinatura de SO ausente/nao medida; criterio alternativo "
+            f"({TIPO_ASSINATURA_ALTERNATIVA}, aceite {aceite_risco}) usado em: "
+            + ", ".join(alternativos)
+        )
     if sem_esquema:
         raise Recusa(
             "sem esquema de assinatura medivel no repositorio: " + ", ".join(sem_esquema)
@@ -168,6 +202,12 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         metavar="ARQUIVO",
         help="relatorio medido no job da plataforma ({nome: {sha256, verificada, ...}}), na falta da ferramenta local",
+    )
+    ap.add_argument(
+        "--aceite-risco",
+        default=None,
+        metavar="ID",
+        help="id do aceite de risco que autoriza o criterio alternativo quando nao ha assinatura de SO",
     )
     args = ap.parse_args(argv)
 
@@ -194,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        medidos = produzir(artefatos, ferramentas, extras)
+        medidos = produzir(artefatos, ferramentas, extras, args.aceite_risco)
     except Recusa as exc:
         print(f"recusa: {exc}")
         return 1

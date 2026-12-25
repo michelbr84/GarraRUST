@@ -99,6 +99,17 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
 - **Assinatura verificada** por artefato (`ASSINATURA_NAO_VERIFICADA`):
   Authenticode no Windows; Developer ID **e** notarização/stapling no macOS;
   checksum de pacote publicado no Linux.
+- **Critério alternativo explícito (aceite de risco S13, 25/12/2026):** por
+  decisão do dono (opção 2), enquanto não houver certificados Authenticode e
+  Developer ID, o portão aceita `assinatura.tipo ==
+  "sha256-proveniencia-updater"` com `aceite == "s13-2026-12-25"` **somente**
+  quando, no mesmo artefato, o sha256 for válido, a proveniência do job estiver
+  verificada com o digest medido e o `latest.json` do candidato declarar
+  `signature` (`.sig` do updater) para todos os alvos da matriz. Sem qualquer
+  uma dessas provas o pacote reprova como não verificado. O tipo alternativo
+  não é Authenticode nem notarização: o risco residual é o aviso de confiança
+  do Windows/macOS, registrado em `#2083` (decisão do dono de 25/12/2026);
+  quando houver certificado, os tipos fortes voltam a ser exigidos.
 - **Proveniência atestada** por artefato (`PROVENIENCIA_AUSENTE`,
   `PROVENIENCIA_NAO_VERIFICADA`): `gh attestation verify` tem de provar que o
   pacote saiu do `release.yml` deste repositório e que o digest atestado é **o sha256 medido**.
@@ -365,6 +376,13 @@ testa entrega esse arquivo no ref de evidências, como já ocorre com
 
 Antes dele nada produzia esse arquivo: o manifesto o lia "se existir" e todo
 corte 0.6.0 abortava com "assinatura não verificada" para todos os pacotes.
+
+O produtor aceita `--aceite-risco s13-2026-12-25` (passado pelo `release.yml`
+no passo do Setup): quando a assinatura de SO não existe ou não pode ser medida,
+ele registra o tipo alternativo em vez de recusar o pacote. Sem a opção, o
+comportamento estrito continua: nada é marcado como verificado por semelhança.
+O manifesto e o portão conferem o sha256, a proveniência do job e o `.sig` do
+updater antes de aceitar esse tipo.
 
 O que **não** está entregue é a evidência física (assinatura Windows/Apple,
 instalação em máquina limpa e upgrade real em cada plataforma): sem esses
