@@ -153,19 +153,20 @@ def produzir(
                 sem_esquema.append(f"{p.name} ({formato})")
             continue
         ferramenta = ferramentas[_ESQUEMAS[formato][0]]
-        try:
-            if shutil.which(ferramenta) is None and not Path(ferramenta).is_file():
-                if p.name in extras:
-                    # Medido no job da propria plataforma (stapler/codesign existem
-                    # apenas no macOS); o relatorio e a prova, nao a suposicao.
-                    medidos[p.name] = _aceitar_laudo(p, formato, extras[p.name])
-                elif aceite_risco:
-                    medidos[p.name] = _alternativa(aceite_risco)
-                    alternativos.append(p.name)
-                else:
-                    indisponiveis.append(f"{p.name} (ferramenta {ferramenta} ausente)")
+        if shutil.which(ferramenta) is None and not Path(ferramenta).is_file():
+            if p.name in extras:
+                # Laudo da plataforma medido no job dela: divergencia de sha256 ou
+                # de estado e erro de medicao, nao ausencia de assinatura — o
+                # aceite de risco nao cobre laudo errado.
+                medidos[p.name] = _aceitar_laudo(p, formato, extras[p.name])
+            elif aceite_risco:
+                medidos[p.name] = _alternativa(aceite_risco)
+                alternativos.append(p.name)
             else:
-                medidos[p.name] = _medir(p, formato, ferramentas)
+                indisponiveis.append(f"{p.name} (ferramenta {ferramenta} ausente)")
+            continue
+        try:
+            medidos[p.name] = _medir(p, formato, ferramentas)
         except Recusa:
             if aceite_risco:
                 medidos[p.name] = _alternativa(aceite_risco)
