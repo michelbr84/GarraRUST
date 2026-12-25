@@ -160,17 +160,85 @@ fn recusado_depois_sim_nao_aprova() {
     assert_eq!(store.resolve(&a, "sim", t0), ToolApproval::None);
 }
 
+/// #1912: em sequencia, o turno novo retira o pedido antigo antes de gravar o
+/// dele. Dois pedidos vivos na mesma conversa so existem quando dois turnos se
+/// sobrepoem, e ai um "sim" nao diz a qual deles responde: nenhum e aprovado,
+/// em qualquer ordem de chegada, e o registro sai mesmo assim.
 #[test]
-fn pedido_novo_substitui_o_antigo() {
+fn dois_pedidos_vivos_na_conversa_nenhum_e_aprovado() {
+    for (primeiro, segundo) in [("rm x", "rm y"), ("rm y", "rm x")] {
+        let store = PendingApprovals::new();
+        let a = escopo("web", "s1", "conn-a");
+        let t0 = Instant::now();
+        store.register(&a, "bash", fp(primeiro), t0);
+        store.register(&a, "bash", fp(segundo), t0);
+        assert_eq!(store.len(), 1);
+        assert_eq!(store.resolve(&a, "sim", t0), ToolApproval::None);
+        assert!(store.is_empty(), "o sim ambiguo tambem encerra");
+
+        // Perguntado de novo, sozinho, o pedido volta a ser aprovavel.
+        store.register(&a, "bash", fp(primeiro), t0);
+        assert!(store.resolve(&a, "sim", t0).covers("bash", primeiro));
+    }
+}
+
+/// Repetir um dos dois nao desfaz a ambiguidade: os dois textos continuam na
+/// tela de quem vai responder.
+#[test]
+fn repetir_um_dos_pedidos_nao_desfaz_a_ambiguidade() {
+    let store = PendingApprovals::new();
+    let a = escopo("web", "s1", "conn-a");
+    let t0 = Instant::now();
+    for assunto in ["rm x", "rm y", "rm y"] {
+        store.register(&a, "bash", fp(assunto), t0);
+    }
+    assert_eq!(store.resolve(&a, "sim", t0), ToolApproval::None);
+}
+
+/// O mesmo pedido mostrado duas vezes nao e ambiguo: o "sim" o aprova, uma vez.
+#[test]
+fn o_mesmo_pedido_repetido_segue_aprovavel() {
     let store = PendingApprovals::new();
     let a = escopo("web", "s1", "conn-a");
     let t0 = Instant::now();
     store.register(&a, "bash", fp("rm x"), t0);
-    store.register(&a, "bash", fp("rm y"), t0);
-    assert_eq!(store.len(), 1);
-    let ap = store.resolve(&a, "sim", t0);
-    assert!(ap.covers("bash", "rm y"));
-    assert!(!ap.covers("bash", "rm x"));
+    store.register(&a, "bash", fp("rm x"), t0);
+    assert!(store.resolve(&a, "sim", t0).covers("bash", "rm x"));
+    assert_eq!(store.resolve(&a, "sim", t0), ToolApproval::None);
+}
+
+/// Mesmo comando, mas de outro remetente ou para outro diretorio, e outro
+/// pedido.
+#[test]
+fn mesmo_assunto_de_outro_remetente_ou_diretorio_e_ambiguo() {
+    let t0 = Instant::now();
+    let a = escopo("telegram", "grupo-1", "user-a");
+    let b = escopo("telegram", "grupo-1", "user-b");
+
+    let store = PendingApprovals::new();
+    store.register(&a, "bash", fp("rm x"), t0);
+    store.register(&b, "bash", fp("rm x"), t0);
+    assert_eq!(store.resolve(&b, "sim", t0), ToolApproval::None);
+
+    let store = PendingApprovals::new();
+    store.register_in_workspace(&a, Some("/w1"), "bash", fp("rm x"), t0);
+    store.register_in_workspace(&a, Some("/w2"), "bash", fp("rm x"), t0);
+    assert_eq!(
+        store.resolve_in_workspace(&a, Some("/w2"), "sim", t0),
+        ToolApproval::None
+    );
+}
+
+/// Um pedido vencido ja nao pode ser aprovado, entao nao disputa o "sim".
+#[test]
+fn pedido_vencido_nao_torna_o_novo_ambiguo() {
+    let store = PendingApprovals::with_limits(Duration::from_secs(10), 16);
+    let a = escopo("web", "s1", "conn-a");
+    let t0 = Instant::now();
+    store.register(&a, "bash", fp("rm x"), t0);
+    let t1 = t0 + Duration::from_secs(10);
+    store.register(&a, "bash", fp("rm y"), t1);
+    assert!(store.resolve(&a, "sim", t1).covers("bash", "rm y"));
 }
 
 /// Aprovacao de um `(tool, assunto)` nao cobre outro: o registro guarda o
