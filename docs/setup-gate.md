@@ -352,6 +352,16 @@ antes do laço `--extra` —, escreve
 existe verificação no repositório (`.deb`, `.rpm`, `.AppImage`). O runner da
 release (ubuntu-latest) não traz `osslsigncode`: o passo instala a ferramenta
 antes de medir; falha de instalação deixa a nota e o script recusa o pacote.
+
+O laudo por plataforma (`release-setup/assinaturas-plataforma/<so>.json`) tem
+produtor explícito: na máquina que notariza/assina, `scripts/release/setup_assinatura_plataforma.py
+--artefatos <dir> --saida release-setup/assinaturas-plataforma/macos.json`
+mede com a ferramenta local do formato (`stapler`/`osslsigncode`), escreve o
+JSON no mesmo contrato 0/1/2 do produtor da release e **recusa** quando a
+ferramenta falta ou a verificação falha — nada é laudado por semelhança. Quem
+testa entrega esse arquivo no ref de evidências, como já ocorre com
+`relatorios-do-setup`.
+
 Antes dele nada produzia esse arquivo: o manifesto o lia "se existir" e todo
 corte 0.6.0 abortava com "assinatura não verificada" para todos os pacotes.
 
