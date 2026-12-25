@@ -457,6 +457,9 @@ pub fn real_client_ip(headers: &HeaderMap, peer_addr: IpAddr, trusted_proxies: &
     nearest.unwrap_or(peer_addr)
 }
 
+/// How often [`IpRateLimitState::from_env`] drops idle keys.
+const CLEANUP_INTERVAL: Duration = Duration::from_secs(600);
+
 /// State for [`rate_limit_layer_by_ip`]: the shared limiter and the
 /// proxies allowed to speak for a client.
 #[derive(Clone)]
@@ -474,7 +477,12 @@ impl IpRateLimitState {
     }
 
     /// Reads the allowlist from [`TRUSTED_PROXIES_ENV`]; unset trusts nobody.
+    ///
+    /// Also starts the limiter's cleanup: the key is the address of a caller
+    /// nobody verified, so without it the map would grow with every new IP.
+    /// Must run inside a Tokio runtime.
     pub fn from_env(limiter: Arc<RateLimiter>) -> Self {
+        Arc::clone(&limiter).spawn_cleanup(CLEANUP_INTERVAL);
         Self::new(limiter, trusted_proxies_from_env())
     }
 }

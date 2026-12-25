@@ -281,8 +281,8 @@ security:
       messages_per_minute: 30
 ```
 
-The routes that take a password before anyone is signed in have a stricter limit of
-10 requests per minute and 50 per hour, counted per client IP. No request header
+These routes, open to callers who are not signed in, have a stricter limit of 10
+requests per minute and 50 per hour, counted per client IP. No request header
 changes which bucket a caller falls into. Successful requests count too, and each
 line below is a separate bucket:
 

@@ -65,7 +65,9 @@ pub fn router() -> Router<Arc<AppState>> {
     let password_routes = Router::new()
         .route("/v1/auth/login", post(login_handler))
         .route("/v1/auth/signup", post(signup_handler))
-        .layer(from_fn_with_state(
+        // `route_layer`, not `layer`: the latter also wraps the fallback, and
+        // after the merge an unknown path could spend the login bucket.
+        .route_layer(from_fn_with_state(
             IpRateLimitState::from_env(RateLimiter::auth_limiter()),
             rate_limit_layer_by_ip,
         ));

@@ -171,3 +171,48 @@ async fn balde_do_login_esgotado_nao_derruba_refresh_nem_logout() {
         }
     }
 }
+
+/// Gastar o limite do login do admin nao pode fechar a recuperacao de senha, que
+/// e a outra porta do painel (e vice-versa).
+#[tokio::test]
+async fn login_do_admin_e_recuperacao_tem_baldes_separados() {
+    let rotas = ["/admin/api/login", "/admin/api/recovery/start"];
+    for (gasta, livre) in [(rotas[0], rotas[1]), (rotas[1], rotas[0])] {
+        let router = router();
+        for _ in 0..TETO {
+            status(&router, gasta, ATACANTE, None).await;
+        }
+        assert_eq!(
+            status(&router, gasta, ATACANTE, None).await,
+            StatusCode::TOO_MANY_REQUESTS,
+            "controle: {gasta} esgotado"
+        );
+        assert_eq!(
+            status(&router, livre, ATACANTE, None).await,
+            SEM_CORPO,
+            "{livre}"
+        );
+    }
+}
+
+/// O limite e das rotas de senha, nao do sub-router: um caminho inexistente nao
+/// pode gastar o balde do login. Sem o resto da cadeia, que troca o fallback.
+#[tokio::test]
+async fn caminho_inexistente_nao_gasta_o_balde_do_login() {
+    let state = Arc::new(config_dir_descartavel::app_state(
+        AppConfig::default(),
+        Arc::new(AgentRuntime::new()),
+        ChannelRegistry::new(),
+    ));
+    let router = garraia_gateway::auth_routes::router().with_state(state);
+    for _ in 0..=TETO {
+        assert_eq!(
+            status(&router, "/nao-existe", ATACANTE, None).await,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        status(&router, "/v1/auth/login", ATACANTE, None).await,
+        SEM_CORPO
+    );
+}
