@@ -477,7 +477,7 @@ jobs:
       # #2095/S12: tamanho > 0 nao prova produto instalavel. Este passo MONTA o
       # disco somente-leitura e confere .app, sidecar `garraia`, Node privado,
       # bridge do WhatsApp, versao do Info.plist e arquitetura (arm64 aqui).
-      - name: Smoke DMG (monta e confere conteudo, Apple Silicon)
+      - name: Smoke DMG (monta, confere conteudo e executa o sidecar instalado, Apple Silicon)
         env:
           EXPECTED_ARCH: aarch64
         run: bash scripts/ci/smoke-dmg-macos.sh
@@ -535,7 +535,7 @@ jobs:
           ls -l "${RUNNER_TEMP}/bundles/"
 
       # #2095/S12: monta o DMG Intel e confere conteudo + arquitetura x86_64.
-      - name: Smoke DMG (monta e confere conteudo, Intel)
+      - name: Smoke DMG (monta, confere conteudo e executa o sidecar instalado, Intel)
         env:
           DMG: ${{ runner.temp }}/bundles/garraia-desktop-macos-x86_64.dmg
           EXPECTED_ARCH: x86_64

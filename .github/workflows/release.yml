@@ -724,7 +724,7 @@ jobs:
       # #2095/S12: monta o DMG e confere conteudo/versao/arquitetura. Um
       # release com .app sem sidecar ou com versao divergente falha AQUI, antes
       # de publicar — nao depois, no updater.
-      - name: Smoke DMG (monta e confere conteudo, Apple Silicon)
+      - name: Smoke DMG (monta, confere conteudo e executa o sidecar instalado, Apple Silicon)
         env:
           EXPECTED_ARCH: aarch64
         run: bash scripts/ci/smoke-dmg-macos.sh
@@ -774,7 +774,7 @@ jobs:
           echo "DMG Intel size: $(stat -f%z "$dmg") bytes"
           ls -l "${RUNNER_TEMP}/bundles/"
 
-      - name: Smoke DMG (monta e confere conteudo, Intel)
+      - name: Smoke DMG (monta, confere conteudo e executa o sidecar instalado, Intel)
         env:
           DMG: ${{ runner.temp }}/bundles/garraia-desktop-macos-x86_64.dmg
           EXPECTED_ARCH: x86_64

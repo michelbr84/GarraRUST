@@ -145,6 +145,51 @@ def test_mutante_sem_a_comparacao_do_piso_morre() -> None:
         raise AssertionError("mutante sem a comparação do piso passou no contrato")
 
 
+def _confere_instalacao_no_smoke(texto: str) -> None:
+    for marcador in (
+        "Instalacao-limpa",
+        "ditto",
+        'unset NODE_PATH',
+        "whatsapp",
+        "self-test",
+        "node_origin",
+    ):
+        assert marcador in texto, f"smoke não prova instalação: falta {marcador!r}"
+    assert (
+        '[ "$origem" = "privado" ]' in texto
+    ), "smoke lê `node_origin` mas não reprova quando o sidecar usa Node do PATH"
+    assert (
+        '[ "$estado" = "ok" ]' in texto
+    ), "smoke roda o self-test mas não reprova quando o sidecar instalado falha"
+
+
+def test_o_smoke_executa_o_sidecar_da_copia_instalada() -> None:
+    """#2095: montar o DMG só prova conteúdo; o produto é a cópia instalada.
+
+    A decisão de 22/12 remove o teste em Mac físico, então o que o CI pode
+    provar precisa ser provado: copiar o `.app` para fora do disco somente
+    leitura (como o usuário faz ao arrastar do DMG), esconder todo Node global
+    do PATH e rodar `garraia whatsapp self-test --json` da cópia instalada,
+    exigindo `node_origin == privado` e `self_test == ok`.
+    """
+
+    _confere_instalacao_no_smoke(SMOKE.read_text(encoding="utf-8"))
+
+
+def test_mutante_sem_a_exigencia_de_node_privado_morre() -> None:
+    """Retirar a comparação de `node_origin` reprova este contrato (mutante)."""
+
+    texto = SMOKE.read_text(encoding="utf-8")
+    mutante = texto.replace('[ "$origem" = "privado" ]', '[ "$origem" = "$origem" ]')
+    assert mutante != texto, "âncora da exigência de Node privado mudou: mutante não aplica"
+    try:
+        _confere_instalacao_no_smoke(mutante)
+    except AssertionError as erro:
+        assert "Node do PATH" in str(erro), f"mutante morreu por outro motivo: {erro}"
+    else:
+        raise AssertionError("mutante sem a exigência de Node privado passou no contrato")
+
+
 def test_registro_da_assinatura_traz_o_valor_e_vale_no_sed_do_macos() -> None:
     """O log da assinatura tem de sair preenchido no runner macOS.
 
