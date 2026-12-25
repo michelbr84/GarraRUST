@@ -74,12 +74,6 @@ async fn admin_login_audit_records_the_connection_ip_not_the_forged_header() {
         .lock()
         .await
         .list_audit_log(50, 0, None, Some("login"));
-    assert_eq!(linhas.len(), 4, "uma linha por tentativa: {linhas:?}");
-    for linha in &linhas {
-        assert_eq!(
-            linha.ip_address.as_deref(),
-            Some("198.51.100.7"),
-            "{linha:?}"
-        );
-    }
+    let ips: Vec<_> = linhas.iter().map(|l| l.ip_address.as_deref()).collect();
+    assert_eq!(ips, vec![Some("198.51.100.7"); 4]);
 }

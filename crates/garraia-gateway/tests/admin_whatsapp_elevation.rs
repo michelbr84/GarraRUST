@@ -11,12 +11,12 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use garraia_agents::{AgentRuntime, McpManager};
 use garraia_channels::ChannelRegistry;
 use garraia_config::{AppConfig, ChannelConfig, ConfigLoader};
-use garraia_gateway::admin::middleware::AuthenticatedAdmin;
+use garraia_gateway::admin::middleware::{AuthenticatedAdmin, ClientIp};
 use garraia_gateway::admin::rbac::Role;
 use garraia_gateway::admin::shared::AdminState;
 use garraia_gateway::admin::store::AdminStore;
@@ -125,7 +125,7 @@ async fn elevacao_sensivel_exige_confirmacao_no_servidor() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(),
             Json(req),
         )
@@ -153,7 +153,7 @@ async fn elevacao_sensivel_exige_confirmacao_no_servidor() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(),
             Json(req),
         )
@@ -182,7 +182,7 @@ async fn elevacao_sensivel_exige_confirmacao_no_servidor() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(),
             Json(req),
         )
@@ -204,7 +204,7 @@ async fn elevacao_sensivel_exige_confirmacao_no_servidor() {
     let (status, doc) = corpo(
         admin_whatsapp_access_mutate(
             State(admin_state.clone()),
-            HeaderMap::new(),
+            ClientIp(None),
             admin(),
             Json(req),
         )
