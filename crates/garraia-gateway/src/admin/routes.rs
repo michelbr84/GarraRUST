@@ -11,6 +11,7 @@ use super::handlers::{self, AdminState};
 use super::middleware::{require_admin_auth, require_csrf, security_headers};
 use super::recovery::recovery_router;
 use super::store::AdminStore;
+use crate::rate_limiter::{IpRateLimitState, RateLimiter, rate_limit_layer_by_ip};
 use crate::state::SharedState;
 
 /// Build the admin sub-router mounted at `/admin`.
@@ -30,8 +31,16 @@ pub fn build_admin_router(
         encryption_key,
     };
 
+    // The password check runs before any credential is known, so login carries
+    // the same per-IP limit as recovery, in a bucket of its own: spending one
+    // must not lock the operator out of the other.
+    let login = post(handlers::login).layer(axum_mw::from_fn_with_state(
+        IpRateLimitState::from_env(RateLimiter::auth_limiter()),
+        rate_limit_layer_by_ip,
+    ));
+
     let public_routes = Router::new()
-        .route("/api/login", post(handlers::login))
+        .route("/api/login", login)
         .route("/api/setup", post(handlers::setup))
         .route("/api/setup/status", get(handlers::setup_status))
         .route("/api/about", get(handlers::about))
