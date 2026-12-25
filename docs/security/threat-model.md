@@ -176,7 +176,10 @@ de terceiro que entra no contexto do modelo passa por
 `garraia_common::invisivel`: invisíveis, bidi, o resto de `Cf` e os outros
 `Default_Ignorable_Code_Point`, como os preenchedores hangul; devolve
 o relatório; suspeito chega precedido do `warning_banner` de dado
-não-confiável) nestas superfícies:
+não-confiável). Controles bidi que reordenam o texto e tags invisíveis fora das
+bandeiras da Inglaterra, Escócia e País de Gales contam como suspeita por si
+sós; os demais invisíveis são removidos sem banner (#2052). Vale nestas
+superfícies:
 
 | Superfície | Coberto desde | Por quê |
 |---|---|---|

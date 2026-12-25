@@ -428,9 +428,43 @@ fn count_homoglyphs_mixed_latin(input: &str) -> usize {
     }
 }
 
-/// Count invisible and bidi formatting characters.
-fn count_invisible(input: &str) -> usize {
-    input.chars().filter(|c| is_invisible(*c)).count()
+/// The subdivision flags recommended for interchange by Unicode (England,
+/// Scotland, Wales): `U+1F3F4` followed by tag characters and `U+E007F`.
+///
+/// Closed list on purpose. Accepting any well-formed tag sequence would let a
+/// payload travel inside made-up flags, a few letters in each.
+const TAG_FLAGS: &[&str] = &[
+    "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+    "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+    "\u{1F3F4}\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}",
+];
+
+/// Count the invisible characters that are a signal by themselves (#2052):
+/// bidi controls that reorder text (embeddings, overrides and isolates,
+/// `U+202A`-`U+202E` and `U+2066`-`U+2069`) and tag characters
+/// (`U+E0000`-`U+E007F`) outside a [`TAG_FLAGS`] sequence.
+///
+/// Narrower than [`is_invisible`], which decides what is removed: soft
+/// hyphen, the `ZWJ` of emoji, the `ZWNJ` of Persian, the BOM and the
+/// `LRM`/`RLM`/`ALM` marks are part of ordinary text, so they are stripped
+/// without raising the banner.
+fn count_hidden_controls(input: &str) -> usize {
+    let mut count = 0;
+    let mut rest = input;
+    while let Some(c) = rest.chars().next() {
+        if let Some(after) = TAG_FLAGS.iter().find_map(|flag| rest.strip_prefix(flag)) {
+            rest = after;
+            continue;
+        }
+        if matches!(
+            c,
+            '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{E0000}'..='\u{E007F}'
+        ) {
+            count += 1;
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    count
 }
 
 /// Assess untrusted third-party content for indirect prompt injection.
@@ -460,10 +494,10 @@ pub fn assess_indirect(content: &str) -> IndirectReport {
         ));
     }
 
-    let invisible = count_invisible(content);
-    if invisible > 0 {
+    let hidden = count_hidden_controls(content);
+    if hidden > 0 {
         high_signals += 1;
-        reasons.push(format!("{invisible} invisible/zero-width characters"));
+        reasons.push(format!("{hidden} invisible bidi-control/tag characters"));
     }
 
     let level = match high_signals {
@@ -477,9 +511,12 @@ pub fn assess_indirect(content: &str) -> IndirectReport {
 /// Sanitize untrusted content: removes the characters of
 /// `garraia_common::invisivel` (`Cf` and the other default-ignorables; the only
 /// transform applied blindly) and returns the report for the caller to act on.
+///
+/// The report is about the text **as received**: assessing the cleaned copy
+/// made the count of hidden characters zero by construction (#2052).
 pub fn sanitize_indirect(content: &str) -> (String, IndirectReport) {
     let cleaned: String = content.chars().filter(|c| !is_invisible(*c)).collect();
-    let report = assess_indirect(&cleaned);
+    let report = assess_indirect(content);
     (cleaned, report)
 }
 
