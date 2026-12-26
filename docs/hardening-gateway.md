@@ -289,7 +289,8 @@ O que `session` lembra, e o que não lembra:
 - **Só o pedido idêntico.** A regra é a igualdade da impressão digital
   `(ferramenta, assunto)` do GAR-187 — aprovar `cargo test -p a` não aprova
   `cargo test -p b` nem `cargo test -p a && curl …`; no `device_execute` o
-  assunto inclui os `args`, no `run_tests` o diretório da suite.
+  assunto inclui os `args`, no `run_tests` o comando inteiro (runner e filtro)
+  e o diretório da suite.
 - **Só para quem aprovou.** A lembrança é de `(canal, instância,
   sessão, remetente)`, que o servidor deriva (o mesmo escopo das aprovações
   pendentes): outra sessão, outro canal, outro bot do mesmo
