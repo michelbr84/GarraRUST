@@ -1,7 +1,1 @@
-O job `Update/Uninstall macOS` passa a provar que a **configuração** do usuário
-sobrevive ao upgrade, não só a sessão: semeia `~/.garraia/config.yml`
-(`agent.system_prompt`, `channels`, `mobile.persona`), mede o sha256 antes do
-update, exige o mesmo valor depois e consulta o binário instalado
-(`garra config check --json`) exigindo o arquivo semeado como `file_used` e
-`channels_count` do config. Um upgrade que regravasse os defaults por cima
-passaria no marcador de sessão antigo e agora reprova.
+- **O update do desktop macOS prova que a configuração do usuário sobrevive ao upgrade (#2095).** O job `Update/Uninstall macOS` só verificava um marcador em `~/.garraia/whatsapp` (sessão e dados), então um upgrade que regravasse os defaults por cima passava sem ser notado. O job agora semeia `~/.garraia/config.yml` (`agent.system_prompt`, `channels`, `mobile.persona`), mede o sha256 antes do update, exige o mesmo valor depois e consulta o binário instalado (`garra config check --json`) exigindo o arquivo semeado como `file_used` e `channels_count` do config. O teste de wiring novo cobre o caminho de CI; a prova de execução real é o próprio job no run da PR.
