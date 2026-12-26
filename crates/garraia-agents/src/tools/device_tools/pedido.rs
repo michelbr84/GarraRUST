@@ -7,7 +7,7 @@
 use garraia_hardware::RiskClass;
 use serde_json::Value;
 
-/// Teto, em caracteres, dos `args` no pedido. Cabe com folga na menor mensagem
+/// Teto, em caracteres ja escapados, dos `args` no pedido. Cabe com folga na menor mensagem
 /// dos canais (Discord, 2000). O corte e anunciado a quem aprova.
 const MAX_ARGS: usize = 1000;
 
@@ -36,17 +36,27 @@ fn args_para_o_humano(args: &Value) -> String {
     let ocultou = visivel != *args;
     let json = visivel.to_string();
 
-    let total = json.chars().count();
-    let mostrado: String = json.chars().take(MAX_ARGS).collect();
-    let mut texto = format!("```\n{}\n```", uma_linha(&mostrado));
+    // O teto conta o texto ja escapado: um caractere invisivel vira ate 12, e
+    // cortar antes deixaria o pedido crescer ate se partir em varias mensagens.
+    let mut mostrado = String::new();
+    let (mut total, mut cabe) = (0, true);
+    for c in json.chars() {
+        let pedaco = escapado(c);
+        total += pedaco.chars().count();
+        cabe = cabe && total <= MAX_ARGS;
+        if cabe {
+            mostrado.push_str(&pedaco);
+        }
+    }
+    let mut texto = format!("```\n{mostrado}\n```");
     if total > MAX_ARGS {
         texto.push_str(&format!(
-            "\nAtenção: só os primeiros {MAX_ARGS} de {total} caracteres aparecem acima. O \"sim\" aprova todos."
+            "\nAtenção: só o começo aparece acima (até {MAX_ARGS} de {total} caracteres). O \"sim\" aprova todos."
         ));
     }
     if ocultou {
         texto.push_str(
-            "\nAtenção: [REDACTED] cobre um valor que parece segredo. O \"sim\" aprova o valor original.",
+            "\nAtenção: [REDACTED] é um valor ocultado automaticamente, que você não está vendo. O \"sim\" aprova o valor original.",
         );
     }
     texto
@@ -81,20 +91,20 @@ fn ocultar_segredos(valor: &Value) -> Value {
 /// caractere invisivel e crase (que fecharia o bloco) saem como `\uXXXX`: o
 /// humano ve que ha algo ali, e dois pedidos diferentes nao ficam iguais.
 fn uma_linha(texto: &str) -> String {
-    let mut saida = String::with_capacity(texto.len());
-    for c in texto.chars() {
-        let escapa = c.is_control()
-            || matches!(c, '\u{2028}' | '\u{2029}' | '`')
-            || garraia_common::invisivel::invisivel_ou_bidi(c);
-        if escapa {
-            for unidade in c.encode_utf16(&mut [0; 2]) {
-                saida.push_str(&format!("\\u{unidade:04x}"));
-            }
-        } else {
-            saida.push(c);
-        }
+    texto.chars().map(escapado).collect()
+}
+
+fn escapado(c: char) -> String {
+    let escapa = c.is_control()
+        || matches!(c, '\u{2028}' | '\u{2029}' | '`')
+        || garraia_common::invisivel::invisivel_ou_bidi(c);
+    if !escapa {
+        return c.to_string();
     }
-    saida
+    c.encode_utf16(&mut [0; 2])
+        .iter()
+        .map(|unidade| format!("\\u{unidade:04x}"))
+        .collect()
 }
 
 #[cfg(test)]
@@ -161,7 +171,7 @@ mod tests {
     #[tokio::test]
     async fn corte_e_anunciado_com_o_tamanho_total() {
         let longo = lido(json!({ "a": "x".repeat(5000), "z": 90 })).await;
-        assert!(longo.contains("só os primeiros 1000 de 5015"), "{longo}");
+        assert!(longo.contains("até 1000 de 5015 caracteres"), "{longo}");
         assert!(longo.chars().count() < 1500, "{}", longo.chars().count());
 
         // No limite exato, sem aviso: `{"a":""}` sao 8 caracteres.
@@ -170,11 +180,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn invisivel_escapado_nao_estoura_o_teto() {
+        for c in ["\u{e0041}", "\u{202e}", "`"] {
+            let texto = lido(json!({ "a": c.repeat(2000) })).await;
+            assert!(texto.chars().count() < 1500, "{}", texto.chars().count());
+            assert!(texto.contains("Atenção: só o começo"), "{texto}");
+            assert_eq!(texto.matches("```").count(), 2, "{texto}");
+        }
+    }
+
+    #[tokio::test]
     async fn segredo_sai_oculto_sem_levar_os_outros_args() {
         let segredo = format!("sk-{}", "a1".repeat(20));
         let texto = lido(json!({ "a_token": segredo, "celsius": 90 })).await;
         assert!(!texto.contains(&segredo), "{texto}");
-        assert!(texto.contains("[REDACTED] cobre um valor"), "{texto}");
+        assert!(texto.contains("[REDACTED] é um valor ocultado"), "{texto}");
         assert!(texto.contains(r#""celsius":90"#), "{texto}");
     }
 
