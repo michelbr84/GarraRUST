@@ -166,6 +166,31 @@ pub fn estado_de_codigo(codigo: i32) -> Result<EstadoColecao, Falha> {
     }
 }
 
+/// `errSecItemNotFound` e o unico "ausente" honesto na **operacao**.
+const ERR_ITEM_NOT_FOUND: i32 = -25300;
+/// `errSecAuthFailed` como senha recusada e `errSecUserCanceled` como prompt
+/// cancelado: ambos pedem o dialogo do SO outra vez, nunca "sem cofre".
+const ERR_AUTH_FAILED: i32 = -25293;
+const ERR_USER_CANCELED: i32 = -128;
+
+/// Classe de contrato para o codigo de erro do Security Framework em uma
+/// **operacao** (ler/gravar/apagar/desbloquear).
+///
+/// Mesma tabela do [`credenciais_windows::falha_de_codigo`]: sem sessao do
+/// usuario (`errSecNoDefaultKeychain`/`errSecNotAvailable`) e `SemPermissao`,
+/// de modo que o erro genérico de operacao diga a mesma classe que
+/// [`estado_de_codigo`] — antes esses dois codigos caiam em `Recusado` e
+/// escondiam a causa. Interacao exigida/prompt cancelado seguem `Trancada`
+/// (o caminho e o dialogo grafico), e o resto e recusa comum.
+pub fn falha_de_codigo(codigo: i32) -> Falha {
+    match codigo {
+        ERR_ITEM_NOT_FOUND => Falha::Ausente,
+        ERR_NO_DEFAULT_KEYCHAIN | ERR_NOT_AVAILABLE => Falha::SemPermissao,
+        ERR_INTERACTION_NOT_ALLOWED | ERR_AUTH_FAILED | ERR_USER_CANCELED => Falha::Trancada,
+        _ => Falha::Recusado,
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub use macos::CredenciaisMacos;
 
@@ -180,15 +205,6 @@ mod macos {
     };
     use security_framework::os::macos::keychain::SecKeychain;
 
-    /// Codigos do `SecBase.h` que o contrato distingue (os demais sao recusa).
-    /// `errSecItemNotFound` e o unico "ausente" honesto;
-    /// `errSecInteractionNotAllowed` e a colecao trancada esperando a UI;
-    /// `errSecAuthFailed`/`errSecUserCanceled` vem do prompt cancelado.
-    const ERR_ITEM_NOT_FOUND: i32 = -25300;
-    const ERR_INTERACTION_NOT_ALLOWED: i32 = -25308;
-    const ERR_AUTH_FAILED: i32 = -25293;
-    const ERR_USER_CANCELED: i32 = -128;
-
     /// Keychain do usuario atual. Sem estado: nao ha colecao configuravel.
     pub struct CredenciaisMacos;
 
@@ -199,13 +215,11 @@ mod macos {
         }
     }
 
-    /// Erro do Security Framework para a classe do contrato.
+    /// Erro do Security Framework para a classe do contrato (tabela pura
+    /// [`super::falha_de_codigo`], exercitada nos testes de todas as
+    /// plataformas; aqui só o adaptador ao tipo do crate).
     fn falha(erro: Error) -> Falha {
-        match erro.code() {
-            ERR_ITEM_NOT_FOUND => Falha::Ausente,
-            ERR_INTERACTION_NOT_ALLOWED | ERR_AUTH_FAILED | ERR_USER_CANCELED => Falha::Trancada,
-            _ => Falha::Recusado,
-        }
+        super::falha_de_codigo(erro.code())
     }
 
     /// Busca por servico+conta (casamento exato do proprio Keychain) com o
