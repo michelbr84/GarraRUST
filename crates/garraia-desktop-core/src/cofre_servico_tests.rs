@@ -982,3 +982,76 @@ fn acesso_negado_no_credential_manager_e_sem_permissao() {
         "ERROR_INVALID_PARAMETER segue recusa comum"
     );
 }
+
+/// macOS: `estado_colecao` tratava **qualquer** erro de `SecKeychain::default()`
+/// como colecao ausente. Processo sem sessao de usuario (servico do sistema)
+/// devolve `errSecNoDefaultKeychain`; isso e `SemPermissao` — orientar a abrir
+/// a sessao do usuario —, nunca "sem cofre" (que oferece a alternativa
+/// criptografica, criando credencial paralela). Mesma classe do 1312 no
+/// Windows (#2399).
+#[test]
+fn sem_chaveiro_do_usuario_no_macos_e_sem_permissao() {
+    use crate::cofre_servico::credenciais_macos::estado_de_codigo;
+
+    assert_eq!(
+        estado_de_codigo(-25307),
+        Err(Falha::SemPermissao),
+        "errSecNoDefaultKeychain: processo sem chaveiro do usuario"
+    );
+    assert_eq!(
+        estado_de_codigo(-25291),
+        Err(Falha::SemPermissao),
+        "errSecNotAvailable: backend presente mas inacessivel neste contexto"
+    );
+    assert_eq!(
+        estado_de_codigo(-25308),
+        Err(Falha::SemPermissao),
+        "errSecInteractionNotAllowed: exige a sessao/interacao do usuario"
+    );
+    assert_eq!(
+        estado_de_codigo(-1),
+        Ok(EstadoColecao::Ausente),
+        "codigo desconhecido segue 'sem cofre', sem inventar permissao"
+    );
+}
+
+/// macOS: a classificação de **operação** (`obter`/`criar`/`apagar`) tinha o
+/// mesmo buraco do estado — `errSecNoDefaultKeychain`/`errSecNotAvailable`
+/// caíam em `Recusado`, que o cofre entrega como erro genérico, enquanto o
+/// estado já dizia `SemPermissao`. As duas leituras do mesmo código têm de
+/// dizer a mesma classe, como no Windows (#2399).
+#[test]
+fn falha_de_codigo_do_macos_classifica_sem_sessao_como_sem_permissao() {
+    use crate::cofre_servico::credenciais_macos::falha_de_codigo;
+
+    assert_eq!(
+        falha_de_codigo(-25307),
+        Falha::SemPermissao,
+        "errSecNoDefaultKeychain: processo sem o chaveiro do usuario"
+    );
+    assert_eq!(
+        falha_de_codigo(-25291),
+        Falha::SemPermissao,
+        "errSecNotAvailable: backend inacessivel neste contexto"
+    );
+    assert_eq!(
+        falha_de_codigo(-25300),
+        Falha::Ausente,
+        "errSecItemNotFound continua sendo o unico ausente honesto"
+    );
+    assert_eq!(
+        falha_de_codigo(-25308),
+        Falha::Trancada,
+        "errSecInteractionNotAllowed segue pedindo o dialogo do SO"
+    );
+    assert_eq!(
+        falha_de_codigo(-128),
+        Falha::Trancada,
+        "prompt cancelado pelo usuario volta a pedir o dialogo"
+    );
+    assert_eq!(
+        falha_de_codigo(-1),
+        Falha::Recusado,
+        "codigo desconhecido segue recusa comum"
+    );
+}

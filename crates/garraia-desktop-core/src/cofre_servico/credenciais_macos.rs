@@ -24,8 +24,8 @@
 //! ([`Transporte::desbloquear`]), nunca senha digitada dentro do Garra.
 
 #[cfg(target_os = "macos")]
-use crate::cofre_servico::{EstadoColecao, Transporte};
-use crate::cofre_servico::{Falha, ItemId};
+use crate::cofre_servico::Transporte;
+use crate::cofre_servico::{EstadoColecao, Falha, ItemId};
 
 /// Prefixo dos servicos que pertencem ao Garra Setup.
 pub const SERVICO_PREFIXO: &str = "garraia-setup/";
@@ -143,6 +143,54 @@ pub fn valor_do_bytes(bytes: &[u8]) -> Result<String, Falha> {
         .map_err(|_| Falha::Recusado)
 }
 
+/// Codigos do `SecBase.h` em que o chaveiro do usuario **existe** e o processo
+/// e que nao pode falar com ele (servico do sistema sem sessao de login,
+/// backend indisponivel no contexto, interacao exigida). Mesma classe do
+/// `ERROR_NO_SUCH_LOGON_SESSION` (1312) no Windows (#2399).
+const ERR_NO_DEFAULT_KEYCHAIN: i32 = -25307;
+const ERR_NOT_AVAILABLE: i32 = -25291;
+const ERR_INTERACTION_NOT_ALLOWED: i32 = -25308;
+
+/// Estado da colecao a partir do codigo de erro do Security Framework.
+///
+/// Codigo desconhecido continua sendo `Ok(EstadoColecao::Ausente)`: e o que o
+/// macOS sempre respondeu para "sem chaveiro" e nao cabe inventar permissao
+/// onde o sistema recusou por outro motivo. A parte pura compila e e testada
+/// em qualquer alvo, como [`credenciais_windows::falha_de_codigo`].
+pub fn estado_de_codigo(codigo: i32) -> Result<EstadoColecao, Falha> {
+    match codigo {
+        ERR_NO_DEFAULT_KEYCHAIN | ERR_NOT_AVAILABLE | ERR_INTERACTION_NOT_ALLOWED => {
+            Err(Falha::SemPermissao)
+        }
+        _ => Ok(EstadoColecao::Ausente),
+    }
+}
+
+/// `errSecItemNotFound` e o unico "ausente" honesto na **operacao**.
+const ERR_ITEM_NOT_FOUND: i32 = -25300;
+/// `errSecAuthFailed` como senha recusada e `errSecUserCanceled` como prompt
+/// cancelado: ambos pedem o dialogo do SO outra vez, nunca "sem cofre".
+const ERR_AUTH_FAILED: i32 = -25293;
+const ERR_USER_CANCELED: i32 = -128;
+
+/// Classe de contrato para o codigo de erro do Security Framework em uma
+/// **operacao** (ler/gravar/apagar/desbloquear).
+///
+/// Mesma tabela do [`credenciais_windows::falha_de_codigo`]: sem sessao do
+/// usuario (`errSecNoDefaultKeychain`/`errSecNotAvailable`) e `SemPermissao`,
+/// de modo que o erro genérico de operacao diga a mesma classe que
+/// [`estado_de_codigo`] — antes esses dois codigos caiam em `Recusado` e
+/// escondiam a causa. Interacao exigida/prompt cancelado seguem `Trancada`
+/// (o caminho e o dialogo grafico), e o resto e recusa comum.
+pub fn falha_de_codigo(codigo: i32) -> Falha {
+    match codigo {
+        ERR_ITEM_NOT_FOUND => Falha::Ausente,
+        ERR_NO_DEFAULT_KEYCHAIN | ERR_NOT_AVAILABLE => Falha::SemPermissao,
+        ERR_INTERACTION_NOT_ALLOWED | ERR_AUTH_FAILED | ERR_USER_CANCELED => Falha::Trancada,
+        _ => Falha::Recusado,
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub use macos::CredenciaisMacos;
 
@@ -157,15 +205,6 @@ mod macos {
     };
     use security_framework::os::macos::keychain::SecKeychain;
 
-    /// Codigos do `SecBase.h` que o contrato distingue (os demais sao recusa).
-    /// `errSecItemNotFound` e o unico "ausente" honesto;
-    /// `errSecInteractionNotAllowed` e a colecao trancada esperando a UI;
-    /// `errSecAuthFailed`/`errSecUserCanceled` vem do prompt cancelado.
-    const ERR_ITEM_NOT_FOUND: i32 = -25300;
-    const ERR_INTERACTION_NOT_ALLOWED: i32 = -25308;
-    const ERR_AUTH_FAILED: i32 = -25293;
-    const ERR_USER_CANCELED: i32 = -128;
-
     /// Keychain do usuario atual. Sem estado: nao ha colecao configuravel.
     pub struct CredenciaisMacos;
 
@@ -176,13 +215,11 @@ mod macos {
         }
     }
 
-    /// Erro do Security Framework para a classe do contrato.
+    /// Erro do Security Framework para a classe do contrato (tabela pura
+    /// [`super::falha_de_codigo`], exercitada nos testes de todas as
+    /// plataformas; aqui só o adaptador ao tipo do crate).
     fn falha(erro: Error) -> Falha {
-        match erro.code() {
-            ERR_ITEM_NOT_FOUND => Falha::Ausente,
-            ERR_INTERACTION_NOT_ALLOWED | ERR_AUTH_FAILED | ERR_USER_CANCELED => Falha::Trancada,
-            _ => Falha::Recusado,
-        }
+        super::falha_de_codigo(erro.code())
     }
 
     /// Busca por servico+conta (casamento exato do proprio Keychain) com o
@@ -199,11 +236,13 @@ mod macos {
 
     impl Transporte for CredenciaisMacos {
         fn estado_colecao(&mut self) -> Result<EstadoColecao, Falha> {
-            // O Keychain do usuario sempre existe no macOS; `default()` falhar
-            // significa sessao sem chaveiro, e isso e `Ausente`, nao erro.
+            // Chaveiro do usuario localizado = aberto. Sem chaveiro o macOS
+            // responde `errSecNoDefaultKeychain`/`errSecNotAvailable` quando o
+            // processo (servico do sistema) nao tem a sessao do usuario: isso
+            // e `SemPermissao`, nao "sem cofre" — `estado_de_codigo` decide.
             match SecKeychain::default() {
                 Ok(_) => Ok(EstadoColecao::Aberta),
-                Err(_) => Ok(EstadoColecao::Ausente),
+                Err(erro) => estado_de_codigo(erro.code()),
             }
         }
 
