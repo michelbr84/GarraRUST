@@ -11,6 +11,10 @@ use serde_json::Value;
 /// dos canais (Discord, 2000). O corte e anunciado a quem aprova.
 const MAX_ARGS: usize = 1000;
 
+/// Teto do nome do dispositivo e do da capability, que podem vir de um
+/// manifesto remoto (MQTT) sem limite de tamanho.
+const MAX_NOME: usize = 100;
+
 /// O pedido como o humano o le. `marcador` e a impressao digital do assunto, e
 /// continua cobrindo os `args` inteiros, sem corte nem redacao.
 pub(super) fn texto(
@@ -20,11 +24,11 @@ pub(super) fn texto(
     risco: RiskClass,
     args: &Value,
 ) -> String {
-    let device = uma_linha(device);
-    let capability = uma_linha(capability);
+    let device = nome(device);
+    let capability = nome(capability);
     let args = args_para_o_humano(args);
     format!(
-        "{marcador} A ação '{capability}' em '{device}' é de risco {risco} e requer confirmação humana antes de ser executada.\n\
+        "{marcador} A ação {capability} em {device} é de risco {risco} e requer confirmação humana antes de ser executada.\n\
          Argumentos:\n{args}\n\
          Responda **sim** para aprovar ou **não** para cancelar."
     )
@@ -36,18 +40,7 @@ fn args_para_o_humano(args: &Value) -> String {
     let ocultou = visivel != *args;
     let json = visivel.to_string();
 
-    // O teto conta o texto ja escapado: um caractere invisivel vira ate 12, e
-    // cortar antes deixaria o pedido crescer ate se partir em varias mensagens.
-    let mut mostrado = String::new();
-    let (mut total, mut cabe) = (0, true);
-    for c in json.chars() {
-        let pedaco = escapado(c);
-        total += pedaco.chars().count();
-        cabe = cabe && total <= MAX_ARGS;
-        if cabe {
-            mostrado.push_str(&pedaco);
-        }
-    }
+    let (mostrado, total) = uma_linha(&json, MAX_ARGS);
     let mut texto = format!("```\n{mostrado}\n```");
     if total > MAX_ARGS {
         texto.push_str(&format!(
@@ -87,13 +80,37 @@ fn ocultar_segredos(valor: &Value) -> Value {
     }
 }
 
-/// Texto do modelo ou do dispositivo numa linha so. Quebra de linha, controle,
-/// caractere invisivel e crase (que fecharia o bloco) saem como `\uXXXX`: o
-/// humano ve que ha algo ali, e dois pedidos diferentes nao ficam iguais.
-fn uma_linha(texto: &str) -> String {
-    texto.chars().map(escapado).collect()
+/// Um nome em bloco de codigo: fora dele, `lamp**ada**` sairia na tela igual a
+/// `lampada`.
+fn nome(texto: &str) -> String {
+    let (mostrado, total) = uma_linha(texto, MAX_NOME);
+    if total > MAX_NOME {
+        format!("`{mostrado}…` (nome cortado, {total} caracteres)")
+    } else {
+        format!("`{mostrado}`")
+    }
 }
 
+/// Texto do modelo ou do dispositivo numa linha so, ate `teto`, e o tamanho
+/// total. O teto conta o texto ja escapado: um caractere invisivel vira ate 12,
+/// e cortar antes deixaria o pedido se partir em varias mensagens.
+fn uma_linha(texto: &str, teto: usize) -> (String, usize) {
+    let mut mostrado = String::new();
+    let (mut total, mut cabe) = (0, true);
+    for c in texto.chars() {
+        let pedaco = escapado(c);
+        total += pedaco.chars().count();
+        cabe = cabe && total <= teto;
+        if cabe {
+            mostrado.push_str(&pedaco);
+        }
+    }
+    (mostrado, total)
+}
+
+/// Quebra de linha, controle, caractere invisivel e crase (que fecharia o
+/// bloco) saem como `\uXXXX`: o humano ve que ha algo ali, e dois pedidos
+/// diferentes nao ficam iguais.
 fn escapado(c: char) -> String {
     let escapa = c.is_control()
         || matches!(c, '\u{2028}' | '\u{2029}' | '`')
@@ -219,5 +236,19 @@ mod tests {
             &json!({}),
         );
         assert_eq!(normal.lines().count(), hostil.lines().count(), "{hostil}");
+    }
+
+    #[test]
+    fn nome_hostil_nao_formata_nem_estoura_a_mensagem() {
+        let args = json!({ "a": "\u{202e}".repeat(5000), "t": format!("sk-{}", "a1".repeat(20)) });
+        let longo = "\u{e0041}".repeat(5000);
+        let marcador = ApprovalFingerprint::of("device_execute", "x").marker();
+        let pior = texto(&marcador, &longo, &longo, RiskClass::R4, &args);
+        // O pedido inteiro cabe numa mensagem do Discord.
+        assert!(pior.chars().count() <= 2000, "{}", pior.chars().count());
+        assert!(pior.contains("nome cortado, 60000 caracteres"), "{pior}");
+
+        let formatado = texto("[M]", "lamp**ada**", "abrir", RiskClass::R3, &json!({}));
+        assert!(formatado.contains("em `lamp**ada**` é"), "{formatado}");
     }
 }
