@@ -248,6 +248,31 @@ impl RunTestsTool {
         line
     }
 
+    /// O assunto da aprovacao (#1912): o comando que vai rodar, argumento por
+    /// argumento, e o diretorio. So com o diretorio, o "sim" dado a uma suite
+    /// valia para outro runner e outro filtro — e o filtro do `pytest` e do
+    /// `flutter` pode ser o caminho de um arquivo a executar.
+    ///
+    /// Em JSON para que a fronteira entre argumentos conte: `["a b"]` e
+    /// `["a", "b"]` sao pedidos diferentes. Sai do `Command` montado, entao
+    /// `auto` e o runner detectado sao o mesmo pedido.
+    fn assunto_da_aprovacao(cmd: &Command, working_dir: &Path) -> String {
+        let std_cmd = cmd.as_std();
+        let argv: Vec<_> = std::iter::once(std_cmd.get_program())
+            .chain(std_cmd.get_args())
+            .map(|a| a.to_string_lossy())
+            .collect();
+        serde_json::json!([argv, working_dir.display().to_string()]).to_string()
+    }
+
+    /// Texto do modelo como o humano o le no pedido: uma linha, sem controle,
+    /// caractere invisivel nem crase, que fecharia o bloco de codigo e deixaria
+    /// o resto passar por texto da ferramenta.
+    fn para_exibir_no_pedido(texto: &str) -> String {
+        crate::git_endurecido::sem_controle_nem_bidi(texto)
+            .replace(['\u{2028}', '\u{2029}', '`'], "?")
+    }
+
     /// Detect the test framework in the given directory
     fn detect_framework(working_dir: &Path) -> TestFramework {
         if working_dir.join("Cargo.toml").exists() {
@@ -471,12 +496,25 @@ impl Tool for RunTestsTool {
             }
         }
 
-        // #1078 item 2: o assunto da aprovacao e o diretorio que a suite vai
-        // rodar. Um "ok" dado para rodar os testes de um projeto nao
-        // autoriza rodar os de outro, nem um `bash` qualquer.
+        // Detect or use specified framework
+        let framework_str = input.get("framework").and_then(|v| v.as_str());
+        let framework = match framework_str {
+            Some("cargo") => TestFramework::Cargo,
+            Some("flutter") => TestFramework::Flutter,
+            Some("npm") => TestFramework::Npm,
+            Some("pytest") => TestFramework::Pytest,
+            _ => Self::detect_framework(&working_dir),
+        };
+
+        let (cmd, framework_name) = Self::build_command(framework, test_name, &working_dir);
+
+        // #1078 item 2 e #1912: o assunto da aprovacao e o comando e o
+        // diretorio em que ele vai rodar. Um "ok" dado a uma suite nao
+        // autoriza a de outro projeto, outro runner, outro filtro, nem um
+        // `bash` qualquer.
         //
-        // #1909: o assunto — impressao digital, log de auditoria e `claim` —
-        // continua sendo o caminho REAL resolvido; e o que a aprovacao cobre.
+        // #1909: o assunto (impressao digital e `claim`) leva o caminho REAL
+        // resolvido; e o que a aprovacao cobre.
         // So o TEXTO exibido no pedido de confirmacao passa pelo portao do
         // turno: num turno restrito o absoluto do host nao sai (relativo
         // quando cai dentro do working_dir da sessao, marcador quando nao).
@@ -487,9 +525,9 @@ impl Tool for RunTestsTool {
         // de la. Por isso o pedido (o argumento que o MODELO escreveu, nunca
         // o caminho resolvido) acompanha o marcador, como o `pedido:` do
         // `ResolvedPath::describe`.
-        let assunto = working_dir.display().to_string();
+        let assunto = Self::assunto_da_aprovacao(&cmd, &working_dir);
         let exibido = if crate::tools::tool_context::pode_revelar_caminho_do_host() {
-            assunto.clone()
+            working_dir.display().to_string()
         } else {
             let seguro = crate::tools::tool_context::caminho_para_exibir_no_turno(
                 &working_dir,
@@ -514,9 +552,13 @@ impl Tool for RunTestsTool {
                 "run_tests: requires user confirmation"
             );
             let marcador = ApprovalFingerprint::of(self.name(), &assunto).marker();
+            let exibido = Self::para_exibir_no_pedido(&exibido);
+            let comando = Self::para_exibir_no_pedido(&Self::command_line(&cmd));
             return Ok(ToolOutput::confirmation_request(format!(
                 "{marcador} run_tests vai executar a suite de testes em:\n\
                  ```\n{exibido}\n```\n\
+                 com o comando:\n\
+                 ```\n{comando}\n```\n\
                  Responda **sim** para executar ou **nao** para cancelar."
             )));
         }
@@ -536,23 +578,11 @@ impl Tool for RunTestsTool {
                     "tool": self.name(),
                     "session_id": context.session_id,
                     "user_id": context.user_id,
-                    "dir": assunto,
+                    "dir": working_dir.display().to_string(),
                 });
                 crate::tools::auditoria_yolo::anexar(caminho, &registro).await;
             }
         }
-
-        // Detect or use specified framework
-        let framework_str = input.get("framework").and_then(|v| v.as_str());
-        let framework = match framework_str {
-            Some("cargo") => TestFramework::Cargo,
-            Some("flutter") => TestFramework::Flutter,
-            Some("npm") => TestFramework::Npm,
-            Some("pytest") => TestFramework::Pytest,
-            _ => Self::detect_framework(&working_dir),
-        };
-
-        let (cmd, framework_name) = Self::build_command(framework, test_name, &working_dir);
 
         // #1084 item 4: sem canal de confirmacao, a regra passa a ser a MESMA
         // do `bash`, aplicada ao comando que vai rodar de verdade.
@@ -746,16 +776,22 @@ test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
         assert!(schema.get("properties").is_some());
     }
 
-    /// `approved` liga a aprovacao PARA O DIRETORIO que a tool vai resolver
-    /// — que e o `working_dir` quando ele existe, e o diretorio do processo
-    /// quando nao. Antes era um booleano solto, e era esse o defeito do
-    /// #1078 item 2.
+    /// O assunto da suite sem argumentos (`{}`) em `dir`.
+    fn assunto_padrao(dir: &Path) -> String {
+        let (cmd, _) = RunTestsTool::build_command(RunTestsTool::detect_framework(dir), None, dir);
+        RunTestsTool::assunto_da_aprovacao(&cmd, dir)
+    }
+
+    /// `approved` liga a aprovacao da suite sem argumentos NO DIRETORIO que a
+    /// tool vai resolver — que e o `working_dir` quando ele existe, e o
+    /// diretorio do processo quando nao. Antes era um booleano solto, e era
+    /// esse o defeito do #1078 item 2.
     fn ctx(working_dir: Option<&str>, approved: bool) -> ToolContext {
         // O assunto tem de ser o diretorio RESOLVIDO, que e o que a tool
         // usa para montar a impressao digital — mesma chamada, para o teste
         // nao adivinhar a resolucao e sair dessincronizado dela.
         let assunto = resolve_tool_path(".", working_dir, process_home_dir().as_deref())
-            .map(|r| r.path.display().to_string())
+            .map(|r| assunto_padrao(&r.path))
             .unwrap_or_default();
         ToolContext {
             session_id: "test".into(),
@@ -811,6 +847,112 @@ test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
         assert!(pediu(turno).await);
     }
 
+    /// #1912: o "sim" vale para o comando mostrado. Outro runner ou outro
+    /// filtro no MESMO diretorio pergunta de novo, e nao gasta a aprovacao.
+    #[tokio::test]
+    async fn aprovacao_nao_cobre_outro_runner_nem_outro_filtro() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let dir_txt = dir.path().to_str().expect("utf8");
+        let tool = RunTestsTool::new_with_confirmation(Some(5));
+        let pedido = serde_json::json!({ "framework": "cargo", "test_name": "meu_teste" });
+
+        let out = tool
+            .execute(&ctx(Some(dir_txt), false), pedido.clone())
+            .await
+            .expect("executa");
+        assert!(out.requires_confirmation, "{}", out.content);
+        let fp = ApprovalFingerprint::from_marker(&out.content).expect("marcador");
+        let mut aprovado = ctx(Some(dir_txt), false);
+        aprovado.approval = crate::tools::approval::ToolApproval::granted_for(&fp);
+
+        for outro in [
+            serde_json::json!({ "framework": "npm", "test_name": "meu_teste" }),
+            serde_json::json!({ "framework": "pytest", "test_name": "/tmp/fora/test_x.py" }),
+            serde_json::json!({ "framework": "cargo", "test_name": "outro_teste" }),
+            serde_json::json!({ "framework": "cargo", "test_name": "-p meu_teste" }),
+            serde_json::json!({ "framework": "cargo" }),
+        ] {
+            let out = tool
+                .execute(&aprovado, outro.clone())
+                .await
+                .expect("executa");
+            assert!(out.requires_confirmation, "{outro}: {}", out.content);
+        }
+
+        let out = tool.execute(&aprovado, pedido).await.expect("executa");
+        assert!(!out.requires_confirmation, "{}", out.content);
+    }
+
+    /// #1912: quem aprova le o comando, filtro incluso, numa linha so e sem
+    /// caractere que inverta ou esconda parte dela.
+    #[tokio::test]
+    async fn pedido_de_confirmacao_mostra_o_comando() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let tool = RunTestsTool::new_with_confirmation(Some(1));
+        let out = tool
+            .execute(
+                &ctx(Some(dir.path().to_str().expect("utf8")), false),
+                serde_json::json!({
+                    "framework": "pytest",
+                    "test_name": "test_a.py\u{202e}\u{2028}```x",
+                }),
+            )
+            .await
+            .expect("executa");
+        assert!(out.requires_confirmation, "{}", out.content);
+        assert!(
+            out.content
+                .contains("```\npython -m pytest test_a.py?????x -v\n```"),
+            "{}",
+            out.content
+        );
+    }
+
+    /// #1912: o `working_dir` pedido tambem e texto do modelo, e aparece cru
+    /// no turno restrito. Nao abre linha nem fecha o bloco.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn working_dir_do_modelo_nao_escapa_do_bloco() {
+        let sessao = tempfile::tempdir().expect("tmp da sessao");
+        let fora = tempfile::tempdir().expect("tmp do alvo");
+        let alvo = fora.path().join("a\n```\nseguro");
+        std::fs::create_dir_all(&alvo).expect("alvo");
+        let contexto = ctx(Some(sessao.path().to_str().expect("utf8")), false);
+        let out = crate::tools::turn_tools::com_restricao_do_turno(true, async {
+            RunTestsTool::new_with_confirmation(Some(1))
+                .execute(
+                    &contexto,
+                    serde_json::json!({ "working_dir": alvo.to_str().expect("utf8") }),
+                )
+                .await
+                .expect("executa")
+        })
+        .await;
+        assert!(out.requires_confirmation, "{}", out.content);
+        assert!(out.content.contains("a?????seguro"), "{}", out.content);
+        assert_eq!(out.content.matches("```").count(), 4, "{}", out.content);
+    }
+
+    /// #1912: a fronteira entre argumentos entra na impressao digital, e
+    /// `auto` e o runner detectado sao o mesmo pedido.
+    #[test]
+    fn assunto_distingue_argumentos_e_ignora_como_o_runner_foi_escolhido() {
+        let dir = Path::new("/proj");
+        let assunto = |args: &[&str]| {
+            let mut cmd = Command::new("cargo");
+            cmd.args(args);
+            RunTestsTool::assunto_da_aprovacao(&cmd, dir)
+        };
+        assert_ne!(assunto(&["test", "a b"]), assunto(&["test", "a", "b"]));
+
+        let raiz = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let (cargo, _) = RunTestsTool::build_command(TestFramework::Cargo, None, raiz);
+        assert_eq!(
+            assunto_padrao(raiz),
+            RunTestsTool::assunto_da_aprovacao(&cargo, raiz)
+        );
+    }
+
     /// #1909: no turno restrito o pedido de confirmacao nao entrega o caminho
     /// absoluto do host. O alvo esta DENTRO do `working_dir` da sessao, entao
     /// o que sai e a forma relativa — segura em qualquer turno. A impressao
@@ -835,7 +977,7 @@ test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
         // E a impressão digital do assunto segue a do caminho REAL, não a do
         // texto exibido.
         let real = resolve_tool_path(".", Some(dir), process_home_dir().as_deref())
-            .map(|r| r.path.display().to_string())
+            .map(|r| assunto_padrao(&r.path))
             .expect("resolve");
         let marcador = ApprovalFingerprint::of(tool.name(), &real).marker();
         assert!(out.content.contains(&marcador), "{}", out.content);
@@ -1276,7 +1418,8 @@ test result: FAILED. 3 passed; 1 failed; 0 ignored; 1 measured; 0 filtered out; 
         assert_eq!(linhas.len(), 1, "{conteudo}");
         assert_eq!(linhas[0]["tool"], "run_tests");
         assert_eq!(linhas[0]["level"], "never-confirm");
-        assert!(linhas[0]["dir"].is_string(), "{conteudo}");
+        // Como `Path`: o caminho resolvido de `.` termina em `/.`.
+        assert_eq!(linhas[0]["dir"].as_str().map(Path::new), Some(dir.path()));
 
         let mut tool_always =
             RunTestsTool::new_with_confirmation(Some(1)).com_auditoria_yolo(arquivo_always.clone());
