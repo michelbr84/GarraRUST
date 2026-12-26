@@ -1344,28 +1344,36 @@ mod tests {
 
         // O manager assina `capabilities`, `status` e `state/+` no ConnAck,
         // uma a uma e em sequência. Num runner lento, a presença online (que
-        // vem do manifesto **retained**) pode chegar antes do SUBACK do filtro
-        // `status`: matar o dispositivo nessa janela perde a will (publicada
-        // com `retain: false`) e o teste morre por timeout, sem regressão
-        // nenhuma. Provamos o filtro com um ciclo offline→online publicado no
-        // próprio tópico `status` — só depois disso a will é observável — e a
-        // falha do filtro passa a ser determinística em vez de corrida.
-        device_client
-            .publish(
-                topico_status(P, "sensor-2"),
-                QoS::AtLeastOnce,
-                false,
-                "offline",
-            )
-            .await
-            .expect("publica offline de prova");
-        esperar_presenca(
-            &state,
-            "mqtt:sensor-2",
-            false,
-            "presença offline pelo status (prova do filtro assinado)",
-        )
-        .await;
+        // vem do manifesto **retained**) pode chegar antes de o broker assinar
+        // o filtro `status`: matar o dispositivo nessa janela perde a will
+        // (publicada com `retain: false`) e o teste morre por timeout, sem
+        // regressão nenhuma. Provamos o filtro com um ciclo offline→online no
+        // próprio tópico `status`. O "offline" de prova também não é retained,
+        // então se perde na mesma janela: por isso é republicado até a presença
+        // mudar, em vez de publicado uma vez só.
+        let prazo = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            device_client
+                .publish(
+                    topico_status(P, "sensor-2"),
+                    QoS::AtLeastOnce,
+                    false,
+                    "offline",
+                )
+                .await
+                .expect("publica offline de prova");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if matches!(state.estado("mqtt:sensor-2").await, Ok(Some(p)) if !p.online) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < prazo,
+                "timeout: presença offline pelo status (prova do filtro assinado)"
+            );
+        }
+        // O broker entrega na ordem de publicação: quando este "online" chega,
+        // nenhum "offline" de prova está mais em trânsito, e o offline seguinte
+        // só pode ser a will.
         device_client
             .publish(
                 topico_status(P, "sensor-2"),
