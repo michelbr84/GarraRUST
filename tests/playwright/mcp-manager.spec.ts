@@ -18,35 +18,9 @@
  */
 
 import { test, expect, Page } from '@playwright/test';
+import { login } from './admin-login';
 
 // ── helpers ──────────────────────────────────────────────────────────────────
-
-const ADMIN_USER = process.env.GARRAIA_ADMIN_USER ?? 'admin';
-const ADMIN_PASS = process.env.GARRAIA_ADMIN_PASS ?? 'admin123';
-
-/** Login to admin panel and wait for dashboard */
-async function login(page: Page) {
-  await page.goto('/admin');
-
-  // First-run setup or login form
-  const setupBtn = page.locator('#setup-btn');
-  const loginBtn = page.locator('#login-btn');
-
-  if (await setupBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
-    await page.fill('#setup-username', ADMIN_USER);
-    await page.fill('#setup-password', ADMIN_PASS);
-    await page.fill('#setup-password2', ADMIN_PASS);
-    await setupBtn.click();
-  } else {
-    await loginBtn.waitFor({ state: 'visible', timeout: 10_000 });
-    await page.fill('#login-username', ADMIN_USER);
-    await page.fill('#login-password', ADMIN_PASS);
-    await loginBtn.click();
-  }
-
-  // Wait for the app shell to be visible
-  await page.locator('#view-app').waitFor({ state: 'visible', timeout: 10_000 });
-}
 
 /** Navigate to the MCP page via sidebar */
 async function goToMcpPage(page: Page) {

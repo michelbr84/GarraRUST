@@ -20,8 +20,13 @@
 //! All five login failure modes return a **byte-identical** 401 response
 //! body. Refresh failures use the same body. Signup uses a distinct 409
 //! because login already leaks email existence and 391c's signup endpoint
-//! prioritizes UX clarity over enumeration resistance (rate limiting is
-//! the right tool for signup abuse — deferred to follow-up).
+//! prioritizes UX clarity over enumeration resistance.
+//!
+//! ## Rate limiting
+//!
+//! Login and signup share one bucket per client IP
+//! (`RateLimitConfig::auth()`), checked before the password hash runs.
+//! Refresh and logout stay outside it: see [`router`].
 //!
 //! Plan reference: `plans/0012-gar-391c-extractor-and-wiring.md` §3.4.
 
@@ -31,6 +36,7 @@ use std::time::Instant;
 
 use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
@@ -42,17 +48,33 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::auth_metrics;
-use crate::rate_limiter::{real_client_ip, trusted_proxies_from_env};
+use crate::rate_limiter::{
+    IpRateLimitState, RateLimiter, rate_limit_layer_by_ip, real_client_ip, trusted_proxies_from_env,
+};
 use crate::state::AppState;
 
 /// Build the `/v1/auth/*` subrouter against the global `AppState`.
 /// Mounted unconditionally by `crate::router::build_router` since GAR-391c.
+///
+/// Login and signup each run an Argon2id hash for an unverified caller, so
+/// they carry the strict per-IP limit and share its bucket: alternating between
+/// them must not double the ceiling. Refresh and logout take a random opaque
+/// token instead of a password, and limiting them would let failed logins from
+/// a shared address end the sessions of everyone already signed in there.
 pub fn router() -> Router<Arc<AppState>> {
-    Router::new()
+    let password_routes = Router::new()
         .route("/v1/auth/login", post(login_handler))
+        .route("/v1/auth/signup", post(signup_handler))
+        // `route_layer`, not `layer`: the latter also wraps the fallback, and
+        // after the merge an unknown path could spend the login bucket.
+        .route_layer(from_fn_with_state(
+            IpRateLimitState::from_env(RateLimiter::auth_limiter()),
+            rate_limit_layer_by_ip,
+        ));
+    Router::new()
         .route("/v1/auth/refresh", post(refresh_handler))
         .route("/v1/auth/logout", post(logout_handler))
-        .route("/v1/auth/signup", post(signup_handler))
+        .merge(password_routes)
 }
 
 // ─── Request / response shapes ─────────────────────────────────────────────
@@ -375,12 +397,6 @@ async fn logout_handler(
 
 // ─── POST /v1/auth/signup ──────────────────────────────────────────────────
 
-// TODO(GAR-391c-followup): rate limiting via tower-governor on this handler.
-// Plan 0012 §3.4 deferred rate limiting to a dedicated follow-up. Without it,
-// `/v1/auth/signup` is the most abusable endpoint on the gateway. Open a new
-// GAR issue + ADR-style note when the rate-limit story is ready. Security
-// review 391c L-2 flagged the absence with no linked issue — this comment
-// closes that nit by documenting the explicit deferral here at the call site.
 async fn signup_handler(
     State(state): State<Arc<AppState>>,
     Json(body): Json<SignupRequest>,
