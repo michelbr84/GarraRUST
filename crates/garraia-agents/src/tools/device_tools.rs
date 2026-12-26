@@ -24,7 +24,8 @@
 //! O assunto do pedido de confirmação é `"{device}/{capability}: {args}"` —
 //! o par completo do que será feito, no espírito do bash (onde o assunto é
 //! o comando inteiro): um "ok" dado a `lampada/power` não autoriza
-//! `garagem/door_unlock` no mesmo turno.
+//! `garagem/door_unlock` no mesmo turno. O pedido mostra os `args` (#2409);
+//! o texto que o humano lê vive em `pedido`.
 //!
 //! R2 (`PolicyRateLimited`) roda aqui sob a policy do turno; o teto de
 //! frequência em si é enforce do motor de automações (#1128) — a decisão
@@ -43,6 +44,8 @@ use std::sync::Arc;
 
 use super::approval::ApprovalFingerprint;
 use super::{Tool, ToolContext, ToolOutput};
+
+mod pedido;
 
 /// Best-effort: contato bem-sucedido marca o dispositivo online. Falha de
 /// marcação não falha a operação — presença é telemetria, não controle.
@@ -597,9 +600,8 @@ impl Tool for DeviceExecuteTool {
                         "hardware: ação de risco requer confirmação do usuário"
                     );
                     let marcador = ApprovalFingerprint::of(self.name(), &assunto).marker();
-                    Ok(ToolOutput::confirmation_request(format!(
-                        "{marcador} A ação '{capability}' em '{device_id}' é de risco {} e requer confirmação humana antes de ser executada.\nResponda **sim** para aprovar ou **não** para cancelar.",
-                        cap.risk
+                    Ok(ToolOutput::confirmation_request(pedido::texto(
+                        &marcador, device_id, capability, cap.risk, &args,
                     )))
                 } else {
                     tracing::warn!(
