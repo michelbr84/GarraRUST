@@ -295,6 +295,11 @@ the client address from `X-Forwarded-For`:
 GARRAIA_TRUSTED_PROXIES=127.0.0.1,10.0.0.5
 ```
 
+If the header arrives from an unlisted address on the same host or a private
+network, the gateway logs a warning with that address, once per run. Check that
+it is the proxy and not a client before listing it. A proxy that connects from a
+public address gets no warning, because any client can send the header.
+
 The header is read from right to left, and the first address that is not a listed
 proxy counts as the client. The header is ignored when the connection does not
 come from a listed proxy. List only the proxies themselves, not a range that also
