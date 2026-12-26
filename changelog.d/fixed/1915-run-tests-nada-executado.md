@@ -3,6 +3,7 @@
   filtro ou quando o teste casado e `#[ignore]`, e a ferramenta devolvia isso
   como sucesso: o agente podia afirmar que o teste passou. Agora o resultado e
   erro e diz que nada foi executado. Toda suite `cargo` traz no topo a linha
-  `Tests executed: N`, com ignorados e filtrados a parte.
+  `Tests executed: N`, com ignorados e filtrados a parte. Alvo com runner
+  proprio (`harness = false`) nao entra na contagem e nao vira erro.
 - **O resumo do `run_tests` sobrevive ao corte da saida.** Acima de 64 KB so o
   comeco era guardado, e sumia justamente a linha que diz se a suite passou.

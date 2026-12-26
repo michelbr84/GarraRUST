@@ -82,12 +82,26 @@ impl ContagemDoCargo {
             .saturating_add(self.measured)
     }
 
+    /// O cargo anuncia cada alvo no stderr (`Running ...`, `Doc-tests ...`).
+    /// Alvo sem `test result:` tem runner proprio (`harness = false`): ele
+    /// pode ter rodado testes que a contagem nao ve.
+    fn cobre_todos_os_alvos(stdout: &str, stderr: &str) -> bool {
+        let com_prefixo = |texto: &str, prefixos: &[&str]| {
+            texto
+                .lines()
+                .filter(|l| prefixos.iter().any(|p| l.trim().starts_with(p)))
+                .count()
+        };
+        com_prefixo(stderr, &["Running ", "Doc-tests "]) <= com_prefixo(stdout, &["test result: "])
+    }
+
     fn linha(&self) -> String {
         format!(
-            "Tests executed: {} ({} passed, {} failed); {} ignored, {} filtered out",
+            "Tests executed: {} ({} passed, {} failed, {} measured); {} ignored, {} filtered out",
             self.executados(),
             self.passed,
             self.failed,
+            self.measured,
             self.ignored,
             self.filtered_out
         )
@@ -381,7 +395,8 @@ impl Tool for RunTestsTool {
     fn description(&self) -> &str {
         "Executes the project test suite and reports results.\n\
          Auto-detects test framework: cargo test, flutter test, npm test, pytest.\n\
-         Returns pass/fail counts and failed test details."
+         Returns pass/fail counts and failed test details. A cargo run in which \
+         no test executes (nothing matches the filter, or it is ignored) is an error."
     }
 
     fn input_schema(&self) -> serde_json::Value {
@@ -617,7 +632,9 @@ impl Tool for RunTestsTool {
                     .flatten();
                 // #1915: nada executado nao e suite que passou. O `pytest` ja
                 // sai com erro nesse caso (codigo 5); o cargo sai com 0.
-                let nada_executado = contagem.is_some_and(|c| c.executados() == 0);
+                let nada_executado = output.status.success()
+                    && contagem.is_some_and(|c| c.executados() == 0)
+                    && ContagemDoCargo::cobre_todos_os_alvos(&stdout, &stderr);
                 if let Some(c) = contagem {
                     combined.push_str(&c.linha());
                     combined.push('\n');
@@ -1015,7 +1032,7 @@ test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
         assert!(!out.is_error, "{}", out.content);
         assert!(
             out.content
-                .contains("Tests executed: 1 (1 passed, 0 failed)"),
+                .contains("Tests executed: 1 (1 passed, 0 failed, 0 measured)"),
             "{}",
             out.content
         );
@@ -1024,10 +1041,30 @@ test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
         assert!(out.is_error, "{}", out.content);
         assert!(out.content.contains("Tests executed: 0"), "{}", out.content);
         assert!(out.content.contains("2 filtered out"), "{}", out.content);
+        assert!(
+            out.content.contains("No test was executed"),
+            "{}",
+            out.content
+        );
 
         let out = roda_filtro(dir.path(), Some("parado")).await;
         assert!(out.is_error, "{}", out.content);
         assert!(out.content.contains("1 ignored"), "{}", out.content);
+
+        // Alvo com runner proprio: rodou, mas nao imprime `test result:`.
+        std::fs::create_dir_all(dir.path().join("tests")).expect("tests");
+        std::fs::write(
+            dir.path().join("tests").join("proprio.rs"),
+            "fn main() { println!(\"3 cenarios ok\"); }\n",
+        )
+        .expect("runner proprio");
+        let manifesto = dir.path().join("Cargo.toml");
+        let mut toml = std::fs::read_to_string(&manifesto).expect("manifesto");
+        toml.push_str("\n[[test]]\nname = \"proprio\"\nharness = false\n");
+        std::fs::write(&manifesto, toml).expect("manifesto");
+        let out = roda_filtro(dir.path(), Some("nao_existe")).await;
+        assert!(!out.is_error, "{}", out.content);
+        assert!(out.content.contains("3 cenarios ok"), "{}", out.content);
     }
 
     /// O resumo vinha depois da saida e o corte guardava so o comeco: numa
@@ -1042,7 +1079,7 @@ test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
         assert!(texto.ends_with(resumo));
 
         // Resumo gigante tambem tem teto, e nao engole a saida inteira.
-        let texto = RunTestsTool::montar_relatorio(&corpo, &"é FAILED\n".repeat(MAX_OUTPUT_BYTES));
+        let texto = RunTestsTool::montar_relatorio(&corpo, &"é FAILED!\n".repeat(MAX_OUTPUT_BYTES));
         assert!(texto.len() <= MAX_OUTPUT_BYTES, "{}", texto.len());
         assert!(texto.starts_with("test caso ... ok"));
 
