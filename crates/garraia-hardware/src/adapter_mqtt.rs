@@ -1342,6 +1342,47 @@ mod tests {
         )
         .await;
 
+        // O manager assina `capabilities`, `status` e `state/+` no ConnAck,
+        // uma a uma e em sequência. Num runner lento, a presença online (que
+        // vem do manifesto **retained**) pode chegar antes do SUBACK do filtro
+        // `status`: matar o dispositivo nessa janela perde a will (publicada
+        // com `retain: false`) e o teste morre por timeout, sem regressão
+        // nenhuma. Provamos o filtro com um ciclo offline→online publicado no
+        // próprio tópico `status` — só depois disso a will é observável — e a
+        // falha do filtro passa a ser determinística em vez de corrida.
+        device_client
+            .publish(
+                topico_status(P, "sensor-2"),
+                QoS::AtLeastOnce,
+                false,
+                "offline",
+            )
+            .await
+            .expect("publica offline de prova");
+        esperar_presenca(
+            &state,
+            "mqtt:sensor-2",
+            false,
+            "presença offline pelo status (prova do filtro assinado)",
+        )
+        .await;
+        device_client
+            .publish(
+                topico_status(P, "sensor-2"),
+                QoS::AtLeastOnce,
+                false,
+                "online",
+            )
+            .await
+            .expect("publica online de prova");
+        esperar_presenca(
+            &state,
+            "mqtt:sensor-2",
+            true,
+            "presença online pelo status (prova do filtro assinado)",
+        )
+        .await;
+
         // Mata o dispositivo: a task do event loop é abortada, o socket fecha e
         // o broker publica a will.
         task_device.abort();
