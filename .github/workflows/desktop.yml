@@ -1397,6 +1397,14 @@ jobs:
           copy_app_from_dmg "$olddmg"
           mkdir -p "$HOME/.garraia/whatsapp"
           echo "sessao-vinculada" > "$HOME/.garraia/whatsapp/smoke-marker.txt"
+          # S12 (#2095): o aceite pede que a CONFIG do usuario (prompt, canais,
+          # persona) sobreviva ao upgrade. O marcador acima prova sessao/dados,
+          # nao config: um `save()` que regrave defaults depois do `load()`
+          # passaria nele. Aqui a config real entra ANTES do update, o sha256
+          # dela e medido, e depois do upgrade o binario INSTALADO tem de
+          # reportar esse arquivo como usado e os canais dele.
+          printf 'agent:\n  system_prompt: "smoke-preserva-config"\nchannels:\n  smoke:\n    type: "smoke"\n    enabled: false\nmobile:\n  persona: "smoke-persona"\n' > "$HOME/.garraia/config.yml"
+          config_antes="$(shasum -a 256 "$HOME/.garraia/config.yml" | awk '{print $1}')"
           # atualiza para o novo (.app com bundle) por cima
           copy_app_from_dmg "$newdmg"
           node="$appdest/Contents/Resources/node/bin/node"
@@ -1411,6 +1419,21 @@ jobs:
           echo "$out" | tail -1 | jq -e '.self_test=="ok" and .node_origin=="privado"' >/dev/null \
             || { echo "::error ::self-test pos-update nao deu origin=privado + ok"; exit 1; }
           [ -f "$HOME/.garraia/whatsapp/smoke-marker.txt" ] || { echo "::error ::a sessao do usuario sumiu no update"; exit 1; }
+
+          # S12 (#2095): config preservada — mesmos bytes e, mais importante,
+          # o binario NOVO continua lendo essa config (prompt/canais/persona).
+          config_depois="$(shasum -a 256 "$HOME/.garraia/config.yml" | awk '{print $1}')"
+          if [ "$config_antes" != "$config_depois" ]; then
+            echo "::error ::a config do usuario mudou no update ($config_antes -> $config_depois)"; exit 1
+          fi
+          # GARRAIA_CONFIG_DIR fixa o diretorio: no runner limpo a escolha
+          # XDG/~/.garraia depende de qual diretorio existe. O app instalado
+          # usa o mesmo `~/.garraia` (o diretorio ja existe pelo marcador).
+          check="$(PATH="$cleanpath" GARRAIA_CONFIG_DIR="$HOME/.garraia" GARRAIA_NODE_BIN="" "$appdest/Contents/MacOS/garraia" config check --json || true)"
+          echo "config check pos-update: $check"
+          echo "$check" | jq -e --arg f "$HOME/.garraia/config.yml" \
+            '.source.file_used==$f and .summary.channels_count==1' >/dev/null \
+            || { echo "::error ::o app novo nao carregou a config preservada (file_used/channels_count)"; exit 1; }
           echo "UPDATE OK: node privado ativo apos upgrade, sessao do usuario preservada"
 
           # desinstala: apaga o .app, dado do usuario fica
