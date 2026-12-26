@@ -152,7 +152,7 @@ def tag_problem(event: str, ref: str) -> str | None:
     return None
 
 
-def gate_mode(event: str, publish: bool) -> tuple[str, str | None]:
+def gate_mode(event: str, publish: bool | None) -> tuple[str, str | None]:
     """Como o portao trata o evento: (`release`, None), (`staging`, None) ou o motivo da recusa.
 
     Publicar continua exigindo push de tag (`release`, o caminho completo). O
@@ -160,10 +160,16 @@ def gate_mode(event: str, publish: bool) -> tuple[str, str | None]:
     ele constroi o commit da branch e deixa os artefatos como artifacts do run,
     sem tag, Release ou mudanca do canal (#2413). Dispatch com `publish` ligado
     e recusado — publicar por dispatch criaria a tag no proprio run.
+
+    `publish=None` (o workflow nao passou `--publish`) tambem recusa: o
+    `deploy.yml` usa esta mesma trava e o que vem depois dela publica a imagem.
+    Staging e opcao explicita de quem so constroi, nunca o default.
     """
     if event == "push":
         return "release", None
     if event == "workflow_dispatch":
+        if publish is None:
+            return "", "workflow_dispatch sem --publish: este workflow so roda por push de tag v*"
         if publish:
             return "", "workflow_dispatch com publish ligado: publicacao so por push de tag v*"
         return "staging", None
@@ -397,10 +403,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--event", default=os.environ.get("GITHUB_EVENT_NAME", ""))
     ap.add_argument("--wait-minutes", type=float, default=90)
     ap.add_argument("--poll-seconds", type=float, default=60)
-    ap.add_argument("--publish", default=os.environ.get("PUBLISH", "false"),
-                    help="input publish do workflow_dispatch; desmarcado = staging (#2413)")
+    ap.add_argument("--publish", default=None,
+                    help="input publish do workflow_dispatch: false = staging (#2413); "
+                         "ausente ou outro valor = dispatch recusado")
     a = ap.parse_args(argv)
-    publicar = str(a.publish).strip().lower() in ("true", "1", "yes", "on")
+    publicar = {"true": True, "false": False}.get((a.publish or "").strip().lower())
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if not token:
         print("::error::GH_TOKEN ausente", file=sys.stderr)
@@ -412,6 +419,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     modo, problema = gate_mode(a.event, publicar)
+    if modo == "release":
+        problema = tag_problem(a.event, a.ref)
     if problema:
         return recusa(problema)
     macos: dict[str, tuple[str, str]] = {}
@@ -483,7 +492,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"checks exigidos aprovados neste commit; macOS: {classe}")
             else:
                 classe = "STAGING"
-                print(f"staging aprovado neste commit; nada foi publicado")
+                print("staging aprovado neste commit; nada foi publicado")
             if nota:
                 print(f"::warning::{nota}")
             saida = os.environ.get("GITHUB_OUTPUT")

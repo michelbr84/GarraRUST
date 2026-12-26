@@ -200,16 +200,22 @@ dispatch tem o input booleano **`publish`**, desmarcado por padrão: sem ele o
 run é **staging** — `scripts/release/verify_commit.py` aceita o evento e aprova
 o commit da branch pedida (existe no remoto e é o HEAD dela; numa branch de
 release `main`/`maint/*`, exige os checks obrigatórios dela no próprio commit),
-os jobs de build subiram seus artifacts no run, e nada cria tag, Release ou
+os jobs de build sobem seus artifacts no run, e nada cria tag, Release ou
 move o canal estável. Dispatch **com** `publish` marcado é recusado pelo
-portão: publicar exige push de tag `v*`.
+portão: publicar exige push de tag `v*`. O staging só existe no `release.yml`,
+que passa `--publish` ao portão; o dispatch do `deploy.yml` não passa e continua
+recusado, porque o job seguinte dele publica a imagem.
 
 O que o staging **não** monta: o job `release`, que prepara `release/`,
 `SHA256SUMS`, `latest.json`, o manifesto do Setup e roda `setup_gate.py`, usa o
 environment `release`, cuja política de branches só aceita tags `v*` — por isso
 ele fica no caminho de publicação. Num staging os pacotes ficam nos artifacts
 dos jobs de build do próprio run; o `latest.json`/manifesto só existem quando
-há publicação (ou no `desktop.yml`, que não publica nada).
+há publicação (ou no `desktop.yml`, que não publica nada). Os jobs que assinam
+(`build-android-apk`, `build-windows-installer`, `build-linux-desktop`,
+`build-macos-desktop`, `build-macos-intel-desktop`) usam o mesmo environment:
+disparados de uma branch, a política dele também os recusa, e o staging sai sem
+esses pacotes.
 
 O escopo que o portão exige não fica só no código: ele lê a matriz versionada
 `release-setup/matriz-v0.6.0.json` (plataformas, formatos gráficos, entradas do

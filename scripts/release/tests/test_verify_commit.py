@@ -407,7 +407,8 @@ def rodar_trava_dispatch(monkeypatch, tmp_path, check_runs=(), ref="refs/heads/r
     err, sai = io.StringIO(), io.StringIO()
     with redirect_stderr(err), redirect_stdout(sai):
         rc = vc.main(["--repo", "o/r", "--sha", sha, "--ref", ref, "--event", "workflow_dispatch",
-                      "--publish", publish, "--wait-minutes", "0", "--poll-seconds", "0"])
+                      *([] if publish is None else ["--publish", publish]),
+                      "--wait-minutes", "0", "--poll-seconds", "0"])
     return rc, err.getvalue(), out.read_text() if out.exists() else "", sai.getvalue()
 
 
@@ -422,6 +423,27 @@ def test_staging_sem_publish_aprova_o_commit_da_branch(monkeypatch, tmp_path):
 def test_staging_com_publish_recusa_a_publicacao_por_dispatch(monkeypatch, tmp_path):
     rc, err, out, _ = rodar_trava_dispatch(monkeypatch, tmp_path, publish="true")
     assert rc == 1 and "publish" in err and "sha=" not in out
+
+
+def test_dispatch_sem_o_argumento_publish_continua_recusado(monkeypatch, tmp_path):
+    """O `deploy.yml` usa a mesma trava e depois dela publica a imagem: nunca e staging."""
+    monkeypatch.setenv("PUBLISH", "false")  # so o argumento explicito vale
+    for publish in (None, "", "talvez"):
+        rc, err, out, _ = rodar_trava_dispatch(monkeypatch, tmp_path, publish=publish)
+        assert rc == 1 and "--publish" in err and "sha=" not in out, publish
+
+
+def test_deploy_yml_nao_pede_staging():
+    texto = (REPO / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
+    assert "verify_commit.py" in texto and "--publish" not in texto
+
+
+def test_push_de_ref_que_nao_e_tag_v_continua_recusado(monkeypatch, capsys):
+    monkeypatch.setattr(vc, "Api", lambda token: FakeApi("c" * 40, REGRAS, []))
+    monkeypatch.setenv("GH_TOKEN", "fake")
+    for ref in ("refs/heads/main", "refs/tags/nightly"):
+        assert vc.main(["--repo", "o/r", "--sha", "c" * 40, "--ref", ref, "--event", "push"]) == 1
+        assert "nao e uma tag v*" in capsys.readouterr().err
 
 
 def test_staging_recusa_branch_que_nao_aponta_para_o_commit_dispatchado(monkeypatch, tmp_path):
