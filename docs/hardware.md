@@ -91,6 +91,9 @@ Três invariantes prendem a tabela:
    específica exige — com impressão digital `(tool, assunto)` no fluxo de
    confirmação, onde o assunto é `"{device}/{capability}: {args}"`. Um "ok"
    dado a `lampada/power` não autoriza `garagem/door_unlock` no mesmo turno.
+   O pedido mostra os `args`: caractere invisível sai como `\uXXXX`, valor que
+   parece segredo sai como `[REDACTED]` e o que passa de 1000 caracteres é
+   cortado, os dois com aviso, porque o "sim" aprova os `args` inteiros.
 
 Nenhuma das duas é sistema novo: são o `ToolPolicy` e o `ToolApproval` que já
 governam o bash e as demais tools.
