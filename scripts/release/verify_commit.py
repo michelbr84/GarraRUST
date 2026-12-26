@@ -7,7 +7,11 @@ todos os outros dependem dele. Ele so aprova quando TODAS as evidencias abaixo
 existem — evidencia ausente reprova:
 
 1. o evento e o push de uma tag `v*` e a tag aponta exatamente para o commit
-   do run (`workflow_dispatch` e recusado: ele criaria a tag no proprio run);
+   do run. `workflow_dispatch` com `publish` ligado e recusado: ele criaria
+   a tag no proprio run. `workflow_dispatch` sem `publish` e **staging**
+   (#2413): aprova o commit da branch pedida (existe no remoto e e o HEAD
+   dela; numa branch de release, exige os checks obrigatorios dela no proprio
+   commit) sem pedir tag, PR mesclado ou Release — nada e publicado;
 2. o commit e o merge de um PR ja mesclado numa branch de release (`main` ou
    `maint/*`);
 3. as regras efetivas dessa branch (as que o GitHub aplica, lidas da API)
@@ -146,6 +150,59 @@ def tag_problem(event: str, ref: str) -> str | None:
     if not ref.startswith("refs/tags/v"):
         return f"ref {ref!r} nao e uma tag v*"
     return None
+
+
+def gate_mode(event: str, publish: bool) -> tuple[str, str | None]:
+    """Como o portao trata o evento: (`release`, None), (`staging`, None) ou o motivo da recusa.
+
+    Publicar continua exigindo push de tag (`release`, o caminho completo). O
+    `workflow_dispatch` so vale como **staging** e so com `publish` desmarcado:
+    ele constroi o commit da branch e deixa os artefatos como artifacts do run,
+    sem tag, Release ou mudanca do canal (#2413). Dispatch com `publish` ligado
+    e recusado — publicar por dispatch criaria a tag no proprio run.
+    """
+    if event == "push":
+        return "release", None
+    if event == "workflow_dispatch":
+        if publish:
+            return "", "workflow_dispatch com publish ligado: publicacao so por push de tag v*"
+        return "staging", None
+    return "", f"evento {event!r}: release so por push de tag (ou staging por workflow_dispatch sem publish)"
+
+
+def staging_branch(api: "Api", repo: str, sha: str, ref: str) -> tuple[str, list[dict]] | str:
+    """(branch, regras efetivas) do staging, ou a explicacao de por que ele nao vale.
+
+    O dispatch roda no HEAD da branch pedida; o portao exige que esse HEAD seja
+    o commit do run (nada de construir um commit que o remoto nao tem) e le as
+    regras da branch para, sendo ela de release, exigir os checks dela no
+    proprio commit. Nunca pede tag, PR mesclado ou Release.
+    """
+    if not ref.startswith("refs/heads/"):
+        return f"ref {ref!r}: staging roda a partir de uma branch"
+    branch = ref[len("refs/heads/"):]
+    q = urllib.parse.quote(branch, safe="")
+    try:
+        dados = api.get(f"/repos/{repo}/git/ref/heads/{q}")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return f"branch {branch!r} nao existe no remoto"
+        raise
+    head = dados.get("object") or {} if isinstance(dados, dict) else {}
+    if head.get("sha") != sha:
+        return f"a branch {branch} esta em {head.get('sha')}, nao no commit do run ({sha})"
+    try:
+        api.get(f"/repos/{repo}/commits/{sha}")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return f"commit {sha} nao existe no remoto"
+        raise
+    if not is_release_branch(branch):
+        return branch, []
+    regras = api.get(f"/repos/{repo}/rules/branches/{q}")
+    if not isinstance(regras, list):
+        return f"regras da branch {branch} nao podem ser lidas"
+    return branch, regras
 
 
 def required_approvals(rules: list[dict]) -> int:
@@ -340,7 +397,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--event", default=os.environ.get("GITHUB_EVENT_NAME", ""))
     ap.add_argument("--wait-minutes", type=float, default=90)
     ap.add_argument("--poll-seconds", type=float, default=60)
+    ap.add_argument("--publish", default=os.environ.get("PUBLISH", "false"),
+                    help="input publish do workflow_dispatch; desmarcado = staging (#2413)")
     a = ap.parse_args(argv)
+    publicar = str(a.publish).strip().lower() in ("true", "1", "yes", "on")
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if not token:
         print("::error::GH_TOKEN ausente", file=sys.stderr)
@@ -351,53 +411,79 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::release recusada para {a.sha}: {motivo}", file=sys.stderr)
         return 1
 
-    problema = tag_problem(a.event, a.ref)
+    modo, problema = gate_mode(a.event, publicar)
     if problema:
         return recusa(problema)
-    tag = a.ref[len("refs/tags/"):]
-    alvo = api.get(f"/repos/{a.repo}/git/ref/tags/{urllib.parse.quote(tag, safe='')}")["object"]
-    for _ in range(5):  # tag anotada aponta para um objeto tag
-        if alvo.get("type") != "tag":
-            break
-        alvo = api.get(f"/repos/{a.repo}/git/tags/{alvo['sha']}")["object"]
-    if alvo.get("type") != "commit" or alvo.get("sha") != a.sha:
-        return recusa(f"a tag {tag} aponta para {alvo.get('sha')}, nao para o commit do run")
-    origem = protected_branch_containing(api, a.repo, a.sha)
-    if isinstance(origem, str):
-        return recusa(origem)
-    branch, regras = origem
-    da_branch = required_contexts(regras)
-    fontes = required_sources(regras)
-    obrigatorios = release_required(da_branch)  # item 6: criterios proprios da release
-    pr = merged_pr_for(api.paged(f"/repos/{a.repo}/commits/{a.sha}/pulls"), a.sha, branch)
-    if not pr:
-        return recusa(f"o commit nao e o merge de um PR mesclado em {branch}")
-    autor = (pr.get("user") or {}).get("login") or ""
-    aprovaram = approvers(api.paged(f"/repos/{a.repo}/pulls/{pr['number']}/reviews"), autor)
-    exigidas = required_approvals(regras)
-    if len(aprovaram) < exigidas:
-        return recusa(f"PR #{pr['number']} tem {len(aprovaram)} aprovacao(oes); {branch} exige {exigidas}")
-    print(f"tag {tag} -> {a.sha}, merge do PR #{pr['number']} em {branch}; "
-          f"aprovacoes: {len(aprovaram)} (exigidas {exigidas}); checks exigidos pela release: "
-          f"{', '.join(obrigatorios)}; macOS classificado: {', '.join(MACOS_CHECKS)}")
+    macos: dict[str, tuple[str, str]] = {}
+    if modo == "release":
+        tag = a.ref[len("refs/tags/"):]
+        dados = api.get(f"/repos/{a.repo}/git/ref/tags/{urllib.parse.quote(tag, safe='')}")
+        alvo = dados.get("object") or {} if isinstance(dados, dict) else {}
+        for _ in range(5):  # tag anotada aponta para um objeto tag
+            if alvo.get("type") != "tag":
+                break
+            anotada = api.get(f"/repos/{a.repo}/git/tags/{alvo['sha']}")
+            alvo = anotada.get("object") or {} if isinstance(anotada, dict) else {}
+        if alvo.get("type") != "commit" or alvo.get("sha") != a.sha:
+            return recusa(f"a tag {tag} aponta para {alvo.get('sha')}, nao para o commit do run")
+        origem = protected_branch_containing(api, a.repo, a.sha)
+        if isinstance(origem, str):
+            return recusa(origem)
+        branch, regras = origem
+        da_branch = required_contexts(regras)
+        fontes = required_sources(regras)
+        obrigatorios = release_required(da_branch)  # item 6: criterios proprios da release
+        pr = merged_pr_for(api.paged(f"/repos/{a.repo}/commits/{a.sha}/pulls"), a.sha, branch)
+        if not pr:
+            return recusa(f"o commit nao e o merge de um PR mesclado em {branch}")
+        autor = (pr.get("user") or {}).get("login") or ""
+        aprovaram = approvers(api.paged(f"/repos/{a.repo}/pulls/{pr['number']}/reviews"), autor)
+        exigidas = required_approvals(regras)
+        if len(aprovaram) < exigidas:
+            return recusa(f"PR #{pr['number']} tem {len(aprovaram)} aprovacao(oes); {branch} exige {exigidas}")
+        print(f"tag {tag} -> {a.sha}, merge do PR #{pr['number']} em {branch}; "
+              f"aprovacoes: {len(aprovaram)} (exigidas {exigidas}); checks exigidos pela release: "
+              f"{', '.join(obrigatorios)}; macOS classificado: {', '.join(MACOS_CHECKS)}")
+    else:
+        origem = staging_branch(api, a.repo, a.sha, a.ref)
+        if isinstance(origem, str):
+            return recusa(origem)
+        branch, regras = origem
+        fontes = required_sources(regras) if is_release_branch(branch) else {}
+        obrigatorios = required_contexts(regras) if is_release_branch(branch) else []
+        if is_release_branch(branch):
+            problema_regras = rules_problem(regras)
+            if problema_regras:
+                return recusa(f"branch de release {branch} sem a protecao exigida ({problema_regras})")
+        print(f"staging por workflow_dispatch sem publish: branch {branch}, commit {a.sha}; "
+              f"sem tag, Release ou canal estavel; checks obrigatorios da branch: "
+              f"{', '.join(obrigatorios) or 'nenhum (branch que nao e de release)'}")
     prazo = time.monotonic() + a.wait_minutes * 60
     while True:
         runs = api.paged(f"/repos/{a.repo}/commits/{a.sha}/check-runs", "check_runs")
         geral = evaluate(obrigatorios, latest_results(runs, sources=fontes))
-        macos = {}
-        ultimos = latest_runs(runs)
-        for nome in MACOS_CHECKS:
-            run = ultimos.get(nome)
-            job, notas = None, []
-            if run is not None and run.get("status") == "completed" and run.get("conclusion") == "cancelled":
-                job = api.get(f"/repos/{a.repo}/actions/jobs/{run['id']}")
-                notas = [x.get("message") or "" for x in api.paged(f"/repos/{a.repo}/check-runs/{run['id']}/annotations")]
-            macos[nome] = classify_macos(run, job, notas)
-        veredito, itens, nota = release_verdict(geral, macos)
+        if modo == "release":
+            macos = {}
+            ultimos = latest_runs(runs)
+            for nome in MACOS_CHECKS:
+                run = ultimos.get(nome)
+                job, notas = None, []
+                if run is not None and run.get("status") == "completed" and run.get("conclusion") == "cancelled":
+                    bruto = api.get(f"/repos/{a.repo}/actions/jobs/{run['id']}")
+                    job = bruto if isinstance(bruto, dict) else None
+                    notas = [x.get("message") or "" for x in api.paged(f"/repos/{a.repo}/check-runs/{run['id']}/annotations")]
+                macos[nome] = classify_macos(run, job, notas)
+            veredito, itens, nota = release_verdict(geral, macos)
+        else:
+            veredito, itens, nota = geral[0], geral[1], ""
         if veredito == "ok":
-            classes = sorted({c for c, _ in macos.values()})
-            classe = "PASS" if classes == ["PASS"] else "INFRASTRUCTURE_UNAVAILABLE"
-            print(f"checks exigidos aprovados neste commit; macOS: {classe}")
+            if modo == "release":
+                classes = sorted({c for c, _ in macos.values()})
+                classe = "PASS" if classes == ["PASS"] else "INFRASTRUCTURE_UNAVAILABLE"
+                print(f"checks exigidos aprovados neste commit; macOS: {classe}")
+            else:
+                classe = "STAGING"
+                print(f"staging aprovado neste commit; nada foi publicado")
             if nota:
                 print(f"::warning::{nota}")
             saida = os.environ.get("GITHUB_OUTPUT")

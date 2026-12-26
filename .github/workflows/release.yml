@@ -65,7 +65,11 @@ jobs:
           SHA: ${{ github.sha }}
           REF: ${{ github.ref }}
           EVENT: ${{ github.event_name }}
-        run: python3 scripts/release/verify_commit.py --repo "$REPO" --sha "$SHA" --ref "$REF" --event "$EVENT" --wait-minutes 90
+          # #2413: o input `publish` chega ao portao — dispatch sem publish e
+          # staging (constroi o commit da branch, sem tag/Release); com publish
+          # o portao recusa, porque publicar exige push de tag.
+          PUBLISH: ${{ inputs.publish }}
+        run: python3 scripts/release/verify_commit.py --repo "$REPO" --sha "$SHA" --ref "$REF" --event "$EVENT" --publish "$PUBLISH" --wait-minutes 90
 
   # Build for Linux x86_64
   build-linux-x86_64:
@@ -1177,6 +1181,7 @@ jobs:
       - smoke-deb-dpkg-release
       - smoke-rpm-dnf-release
     if: |
+      (github.event_name == 'push' || inputs.publish) &&
       always() &&
       needs.verify-release-commit.result == 'success' &&
       needs.smoke-appimages-linux.result == 'success' &&
@@ -1188,6 +1193,11 @@ jobs:
     # Publicar exige a aprovacao do environment `release` (revisor
     # obrigatorio, configurado no repositorio). Os builds acima rodam antes
     # e ficam como artifacts do run; nada e publicado sem a aprovacao.
+    # #2413: o environment `release` so aceita tags v* (deployment branch
+    # policy), entao este job — que monta release/, checksums, latest.json,
+    # manifesto e roda o portao do Setup — fica no caminho de publicacao.
+    # Um dispatch sem `publish` e staging: os builds acima ja subiram seus
+    # artifacts no run, sem tag, Release ou ambiente.
     environment: release
     runs-on: ubuntu-latest
     permissions:

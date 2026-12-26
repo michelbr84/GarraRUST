@@ -195,12 +195,21 @@ e quem executou. Linha sem data = release não sai.
 verdade**. Dispará-lo esperando artefato de teste publicava a release sem
 querer. (Esta seção afirmava o contrário até 2026-09-28.)
 
-Desde a ligação do portão do Setup (#2096), o dispatch tem o input booleano
-**`publish`**, desmarcado por padrão: sem ele o run constrói, roda o portão do
-Setup e deixa os artefatos (incluindo `SHA256SUMS`, `latest.json` e a
-attestation) como artifacts do run, sem criar tag, Release ou mover o canal
-estável. O passo `Create Release` só executa em tag push ou com `publish`
-marcado; o portão continua incondicional nos dois caminhos.
+Desde a ligação do portão do Setup (#2096) e a correção do staging (#2413), o
+dispatch tem o input booleano **`publish`**, desmarcado por padrão: sem ele o
+run é **staging** — `scripts/release/verify_commit.py` aceita o evento e aprova
+o commit da branch pedida (existe no remoto e é o HEAD dela; numa branch de
+release `main`/`maint/*`, exige os checks obrigatórios dela no próprio commit),
+os jobs de build subiram seus artifacts no run, e nada cria tag, Release ou
+move o canal estável. Dispatch **com** `publish` marcado é recusado pelo
+portão: publicar exige push de tag `v*`.
+
+O que o staging **não** monta: o job `release`, que prepara `release/`,
+`SHA256SUMS`, `latest.json`, o manifesto do Setup e roda `setup_gate.py`, usa o
+environment `release`, cuja política de branches só aceita tags `v*` — por isso
+ele fica no caminho de publicação. Num staging os pacotes ficam nos artifacts
+dos jobs de build do próprio run; o `latest.json`/manifesto só existem quando
+há publicação (ou no `desktop.yml`, que não publica nada).
 
 O escopo que o portão exige não fica só no código: ele lê a matriz versionada
 `release-setup/matriz-v0.6.0.json` (plataformas, formatos gráficos, entradas do
