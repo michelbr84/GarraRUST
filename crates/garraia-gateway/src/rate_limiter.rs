@@ -14,6 +14,7 @@
 
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
@@ -408,6 +409,44 @@ pub fn trusted_proxies_from_env() -> Vec<IpNet> {
         .unwrap_or_default()
 }
 
+/// Set once the undeclared-proxy warning has been logged.
+static UNDECLARED_PROXY_WARNED: AtomicBool = AtomicBool::new(false);
+
+/// Whether `peer_addr`, already known not to be a trusted proxy, looks like one
+/// the operator forgot to list: it sent `X-Forwarded-For` from the same host or
+/// a private network.
+///
+/// A public peer never counts. Any client can write the header, so a gateway
+/// exposed directly would blame a proxy that does not exist.
+fn looks_like_undeclared_proxy(headers: &HeaderMap, peer_addr: IpAddr) -> bool {
+    let nearby = match peer_addr.to_canonical() {
+        // 100.64.0.0/10: a proxy on another node of a Tailscale-like network.
+        IpAddr::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            ip.is_loopback() || ip.is_private() || (a == 100 && b & 0xc0 == 64)
+        }
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local(),
+    };
+    nearby && headers.contains_key("x-forwarded-for")
+}
+
+/// Logs, at most once per `warned` flag, that a likely proxy is not listed in
+/// [`TRUSTED_PROXIES_ENV`]. Returns whether it logged. The header value stays
+/// out of the log: the client may have written it.
+fn warn_undeclared_proxy(headers: &HeaderMap, peer_addr: IpAddr, warned: &AtomicBool) -> bool {
+    if !looks_like_undeclared_proxy(headers, peer_addr) || warned.swap(true, Ordering::Relaxed) {
+        return false;
+    }
+    warn!(
+        peer = %peer_addr,
+        "ignoring X-Forwarded-For from an address not listed in {TRUSTED_PROXIES_ENV}. If it is \
+         your reverse proxy or tunnel, everyone behind it shares one login rate limit and is \
+         recorded under this address: list it there and restart. Do not list a client: a listed \
+         address can choose the IP it is seen as (logged once)"
+    );
+    true
+}
+
 /// Derive the real client IP, honoring `X-Forwarded-For` **only** when the
 /// immediate peer is in the `trusted_proxies` allowlist.
 ///
@@ -430,10 +469,9 @@ pub fn trusted_proxies_from_env() -> Vec<IpNet> {
 /// * `auth_routes.rs::build_request_ctx` (login audit row) — ✅ migrated
 /// * `admin/middleware.rs::ClientIp` (admin audit log and sessions) — ✅ migrated
 pub fn real_client_ip(headers: &HeaderMap, peer_addr: IpAddr, trusted_proxies: &[IpNet]) -> IpAddr {
-    if trusted_proxies.is_empty() {
-        return peer_addr;
-    }
+    // An empty list trusts nobody, so it takes this branch too.
     if !trusted_proxies.iter().any(|net| net.contains(&peer_addr)) {
+        warn_undeclared_proxy(headers, peer_addr, &UNDECLARED_PROXY_WARNED);
         return peer_addr;
     }
     // Peer is a trusted proxy: walk the chain from the nearest hop outwards.
@@ -697,6 +735,49 @@ mod tests {
             resolved,
             peer_v4(),
             "empty trusted list ⇒ XFF is ignored, peer_addr wins"
+        );
+    }
+
+    #[test]
+    fn undeclared_proxy_warns_once() {
+        let headers = xff_header("203.0.113.99");
+        for peer in [
+            "127.0.0.1",
+            "::1",
+            "10.0.0.5",
+            "fc00::1",
+            "::ffff:127.0.0.1",
+            "100.64.0.1",
+            "100.127.255.254",
+        ] {
+            let warned = AtomicBool::new(false);
+            let peer = peer.parse().unwrap();
+            assert!(warn_undeclared_proxy(&headers, peer, &warned), "{peer}");
+            assert!(!warn_undeclared_proxy(&headers, peer, &warned), "{peer}");
+        }
+    }
+
+    #[test]
+    fn undeclared_proxy_stays_quiet_without_evidence() {
+        let warned = AtomicBool::new(false);
+        // No header: a local client, not a proxy.
+        assert!(!warn_undeclared_proxy(
+            &HeaderMap::new(),
+            peer_v4(),
+            &warned
+        ));
+        // Public peer: anyone can write the header.
+        let headers = xff_header("203.0.113.99");
+        for peer in ["198.51.100.7", "100.63.0.1", "100.128.0.1", "2001:db8::7"] {
+            assert!(!warn_undeclared_proxy(
+                &headers,
+                peer.parse().unwrap(),
+                &warned
+            ));
+        }
+        assert!(
+            !warned.load(Ordering::Relaxed),
+            "silence must not spend the only warning"
         );
     }
 
