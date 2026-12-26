@@ -83,6 +83,20 @@ class StagingDispatch(unittest.TestCase):
         self.assertIn("inputs.publish", condicao)
         self.assertEqual(wf["jobs"]["release"]["environment"], "release")
 
+    def test_nenhum_job_com_o_environment_release_roda_em_staging(self) -> None:
+        """Staging constroi qualquer branch: a trava das chaves fica no workflow."""
+        import yaml
+
+        jobs = yaml.safe_load(_texto())["jobs"]
+        protegidos = {n: str(j.get("if", "")) for n, j in jobs.items()
+                      if j.get("environment") == "release" or "secrets.TAURI" in str(j)
+                      or "secrets.ANDROID" in str(j)}
+        self.assertEqual(len(protegidos), 6, sorted(protegidos))
+        for nome, condicao in protegidos.items():
+            with self.subTest(job=nome):
+                self.assertTrue(condicao.lstrip("( ").startswith(
+                    "github.event_name == 'push' || inputs.publish"), condicao)
+
 
 if __name__ == "__main__":
     unittest.main()

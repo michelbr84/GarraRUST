@@ -213,9 +213,9 @@ ele fica no caminho de publicação. Num staging os pacotes ficam nos artifacts
 dos jobs de build do próprio run; o `latest.json`/manifesto só existem quando
 há publicação (ou no `desktop.yml`, que não publica nada). Os jobs que assinam
 (`build-android-apk`, `build-windows-installer`, `build-linux-desktop`,
-`build-macos-desktop`, `build-macos-intel-desktop`) usam o mesmo environment:
-disparados de uma branch, a política dele também os recusa, e o staging sai sem
-esses pacotes.
+`build-macos-desktop`, `build-macos-intel-desktop`) também são pulados: um
+staging constrói código de qualquer branch e não recebe as chaves. Ele sai sem
+esses pacotes; para os do desktop, use o `desktop.yml`.
 
 O escopo que o portão exige não fica só no código: ele lê a matriz versionada
 `release-setup/matriz-v0.6.0.json` (plataformas, formatos gráficos, entradas do

@@ -449,6 +449,8 @@ jobs:
     needs: [verify-release-commit]
     name: Build Android APK (Garra Mobile)
     runs-on: ubuntu-latest
+    # #2413: usa chave de assinatura, entao fica fora do staging.
+    if: github.event_name == 'push' || inputs.publish
     environment: release
     timeout-minutes: 45
     permissions:
@@ -565,6 +567,8 @@ jobs:
     needs: [verify-release-commit]
     name: Build Windows Installer (MSI + NSIS)
     runs-on: windows-latest
+    # #2413: usa chave de assinatura, entao fica fora do staging.
+    if: github.event_name == 'push' || inputs.publish
     environment: release
     permissions:
       contents: read
@@ -630,6 +634,8 @@ jobs:
     needs: [verify-release-commit]
     name: Build Linux Desktop (.deb + .rpm + AppImage)
     runs-on: ubuntu-22.04
+    # #2413: usa chave de assinatura, entao fica fora do staging.
+    if: github.event_name == 'push' || inputs.publish
     environment: release
     permissions:
       contents: read
@@ -691,6 +697,8 @@ jobs:
     needs: [verify-release-commit]
     name: Build macOS Desktop (.dmg)
     runs-on: macos-latest
+    # #2413: usa chave de assinatura, entao fica fora do staging.
+    if: github.event_name == 'push' || inputs.publish
     environment: release
     permissions:
       contents: read
@@ -748,6 +756,8 @@ jobs:
     needs: [verify-release-commit]
     name: Build macOS Desktop Intel (.dmg)
     runs-on: macos-15-intel
+    # #2413: usa chave de assinatura, entao fica fora do staging.
+    if: github.event_name == 'push' || inputs.publish
     environment: release
     permissions:
       contents: read
