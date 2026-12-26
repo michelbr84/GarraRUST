@@ -6,6 +6,48 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-22
+
+A v0.5.6 e uma versao de manutencao e seguranca construida sobre a v0.5.5, sem
+o trabalho ainda nao lancado da main (o Garra Setup e o resto ficam para a
+proxima versao funcional). Ela atualiza o `wasmtime` de 51.0.1 para 51.0.2 e
+fecha tres advisories do RustSec publicados depois da v0.5.5 no runtime de
+plugins WebAssembly (RUSTSEC-2026-0691, RUSTSEC-2026-0692 e RUSTSEC-2026-0693);
+o `latest.json` do atualizador volta a carregar as notas da release; e a trava
+de release passa a ter criterios proprios por plataforma. **Nao ha mudanca de
+comportamento nem migracao**: quem esta na v0.5.5 atualiza e reinicia, e a
+atualizacao e recomendada a todos. A Garra compila plugins com Cranelift (o
+Winch nao e compilado no binario); a exploracao pratica dos tres advisories na
+Garra nao foi medida, e a atualizacao e preventiva. Os pacotes sao os mesmos da
+v0.5.5: CLI, desktop, app Android e instaladores para Linux, Windows e macOS.
+
+**macOS:** os artefatos macOS saem do mesmo commit aprovado e passam pelos jobs
+macOS do CI e pelas mesmas verificacoes de integridade da release; esta versao
+nao teve teste de execucao em um Mac fisico.
+
+### Changed
+- **Merge e release com criterios separados: a trava de release exige o resultado macOS do proprio commit.**
+  A trava (`scripts/release/verify_commit.py`) passa a ter criterios proprios, alem dos checks
+  obrigatorios da branch: uma lista fixa (formato, clippy, testes Linux e Windows, checks de
+  seguranca) e a classe dos jobs macOS no SHA da tag. `PASS` publica; falta de runner comprovada
+  publica com a observacao "macOS runtime validation is pending" nas notas; falha real, falha de
+  configuracao, cancelamento sem prova e check de seguranca reprovado recusam; pendente espera. Assim,
+  tirar o macOS dos checks obrigatorios de merge nao deixa uma falha macOS conhecida virar release
+  assinada (testes de ponta a ponta com regras de branch sem macOS). O build macOS Intel deixa de
+  travar as demais plataformas, como os outros builds macOS. Politica:
+  `docs/ci/disponibilidade-de-infraestrutura.md`, secao 6, na `main`.
+
+### Fixed
+- **`latest.json` passa a carregar as notas da release na maint/v0.5 (#2075).**
+  O `latest-json.py` aceita `--notes-file` e falha fechado (arquivo ausente ou vazio
+  derruba o gerador em vez de publicar `"notes": ""`); o `release.yml` gera o
+  `RELEASE_NOTES.md` antes do `latest.json` e passa o arquivo, e
+  `scripts/release/tests/test_latest_json.py` cobre os dois caminhos. A v0.5.5 saiu
+  com `notes` vazio porque a branch ainda tinha a ordem antiga.
+
+### Security
+- **`wasmtime` 51.0.1 → 51.0.2 por três advisories do RustSec (RUSTSEC-2026-0691, RUSTSEC-2026-0692, RUSTSEC-2026-0693).** O advisory-db publicou em 2026-12-18 (`d1dd20ee`) a leva que deixou `main` e todos os PRs vermelhos em `Security Audit` e `cargo-deny`: uma entrada Wasm aninhada em fibra async ganha stack limit novo e o guest pode abortar o host (RUSTSEC-2026-0691), o Winch desalinha o ponteiro de pilha nativo em `table.copy`/`table.fill`/`table.init` e o guest pode corromper memória do host (RUSTSEC-2026-0692, 7.7), e o GC em outra thread perde raízes da pilha Wasm e corrompe o heap GC levando a panic do host (RUSTSEC-2026-0693). A correção existe só em `>= 51.0.2` na linha `"51"`; o bump é de lockfile apenas (nenhuma migração em `runtime.rs`, árvore 51.0.2 = cranelift 0.138.2, pulley/wiggle 51.0.2), a árvore continua declarando rustc 1.97.0 e o `MSRV check (1.97)` não muda. `cargo audit --deny unsound` sai 0 e `cargo deny check advisories` volta a `advisories ok`, sem exceção nova em `deny.toml`.
+
 ## [0.5.5] - 2026-12-08
 
 A v0.5.5 e uma versao de seguranca construida sobre a v0.5.4, sem o trabalho
