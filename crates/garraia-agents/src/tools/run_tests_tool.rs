@@ -19,6 +19,9 @@ const DEFAULT_TIMEOUT_SECS: u64 = 120;
 /// Maximum output size
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 
+/// Share of [`MAX_OUTPUT_BYTES`] the summary may take
+const MAX_SUMMARY_BYTES: usize = 8 * 1024;
+
 /// Detected test framework
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TestFramework {
@@ -27,6 +30,68 @@ enum TestFramework {
     Npm,
     Pytest,
     Unknown,
+}
+
+/// Totais das linhas `test result:` do harness padrao do cargo, somados entre
+/// os binarios de teste.
+///
+/// #1915: `cargo test <filtro>` sai com 0 mesmo quando nada casa ou quando o
+/// teste casado e `#[ignore]`. O codigo de saida sozinho nao distingue "teste
+/// encontrado" de "teste executado".
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct ContagemDoCargo {
+    passed: u64,
+    failed: u64,
+    ignored: u64,
+    measured: u64,
+    filtered_out: u64,
+}
+
+impl ContagemDoCargo {
+    /// `None` sem nenhuma linha de resultado (`harness = false`, erro de
+    /// compilacao): nao ha contagem a afirmar.
+    fn da_saida(stdout: &str) -> Option<Self> {
+        let mut total = None;
+        for linha in stdout.lines() {
+            let Some(resto) = linha.trim().strip_prefix("test result: ") else {
+                continue;
+            };
+            let total = total.get_or_insert_with(Self::default);
+            for parte in resto.split([';', '.']) {
+                let Some((n, rotulo)) = parte.trim().split_once(' ') else {
+                    continue;
+                };
+                let Ok(n) = n.parse::<u64>() else { continue };
+                let campo = match rotulo {
+                    "passed" => &mut total.passed,
+                    "failed" => &mut total.failed,
+                    "ignored" => &mut total.ignored,
+                    "measured" => &mut total.measured,
+                    "filtered out" => &mut total.filtered_out,
+                    _ => continue,
+                };
+                *campo = campo.saturating_add(n);
+            }
+        }
+        total
+    }
+
+    fn executados(&self) -> u64 {
+        self.passed
+            .saturating_add(self.failed)
+            .saturating_add(self.measured)
+    }
+
+    fn linha(&self) -> String {
+        format!(
+            "Tests executed: {} ({} passed, {} failed); {} ignored, {} filtered out",
+            self.executados(),
+            self.passed,
+            self.failed,
+            self.ignored,
+            self.filtered_out
+        )
+    }
 }
 
 /// Executes test suites and reports results.
@@ -281,19 +346,29 @@ impl RunTestsTool {
         }
     }
 
-    /// Truncate output if needed
-    fn truncate(output: &str) -> String {
-        if output.len() > MAX_OUTPUT_BYTES {
-            let mut end = MAX_OUTPUT_BYTES;
-            while end > 0 && !output.is_char_boundary(end) {
-                end -= 1;
-            }
-            let mut truncated = output[..end].to_string();
-            truncated.push_str("\n... (output truncated)");
-            truncated
-        } else {
-            output.to_string()
+    /// Corta `texto` em `max` bytes, marca do corte incluida.
+    fn truncate(texto: &str, max: usize) -> String {
+        const MARCA: &str = "\n... (output truncated)";
+        if texto.len() <= max {
+            return texto.to_string();
         }
+        let mut end = max.saturating_sub(MARCA.len());
+        while end > 0 && !texto.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}{MARCA}", &texto[..end])
+    }
+
+    /// Junta a saida e o resumo dentro de [`MAX_OUTPUT_BYTES`]. Quem cede
+    /// espaco e a saida: o resumo diz se a suite passou.
+    fn montar_relatorio(corpo: &str, resumo: &str) -> String {
+        let cauda = format!(
+            "\n--- Summary ---\n{}",
+            Self::truncate(resumo, MAX_SUMMARY_BYTES)
+        );
+        let mut texto = Self::truncate(corpo, MAX_OUTPUT_BYTES.saturating_sub(cauda.len()));
+        texto.push_str(&cauda);
+        texto
     }
 }
 
@@ -532,9 +607,28 @@ impl Tool for RunTestsTool {
                 let mut combined = String::new();
                 combined.push_str(&format!("Framework: {}\n", framework_name));
                 combined.push_str(&format!(
-                    "Exit code: {}\n\n",
+                    "Exit code: {}\n",
                     output.status.code().unwrap_or(-1)
                 ));
+
+                // `Unknown` tambem roda `cargo test`.
+                let contagem = matches!(framework, TestFramework::Cargo | TestFramework::Unknown)
+                    .then(|| ContagemDoCargo::da_saida(&stdout))
+                    .flatten();
+                // #1915: nada executado nao e suite que passou. O `pytest` ja
+                // sai com erro nesse caso (codigo 5); o cargo sai com 0.
+                let nada_executado = contagem.is_some_and(|c| c.executados() == 0);
+                if let Some(c) = contagem {
+                    combined.push_str(&c.linha());
+                    combined.push('\n');
+                }
+                if nada_executado {
+                    combined.push_str(
+                        "No test was executed, so this run confirms nothing. \
+                         Check the filter and #[ignore].\n",
+                    );
+                }
+                combined.push('\n');
 
                 if !stdout.is_empty() {
                     combined.push_str(&stdout);
@@ -546,13 +640,9 @@ impl Tool for RunTestsTool {
                     combined.push_str(&stderr);
                 }
 
-                // Add summary at the end
                 let summary = Self::parse_summary(framework, &combined);
-                combined.push_str("\n--- Summary ---\n");
-                combined.push_str(&summary);
-
-                let is_success = output.status.success();
-                let content = Self::truncate(&combined);
+                let content = Self::montar_relatorio(&combined, &summary);
+                let is_success = output.status.success() && !nada_executado;
 
                 if is_success {
                     Ok(ToolOutput::success(content))
@@ -877,6 +967,111 @@ test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
         // suite com esse nome e o caso do `[Environment]::OSVersion`, nao um
         // canal de procfs.
         assert!(is_risky("cargo test environ -- --color=never").is_ok());
+    }
+
+    // ── executado de verdade x so encontrado (#1915, criterio 5) ──────────
+
+    /// So Unix, como o canario do R3: compila de verdade com o env filtrado.
+    ///
+    /// Projeto cargo minimo, sem dependencia, com um teste que roda e um
+    /// `#[ignore]`.
+    #[cfg(unix)]
+    fn projeto_cargo() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("tmp");
+        std::fs::create_dir_all(dir.path().join("src")).expect("src");
+        std::fs::write(
+            dir.path().join("Cargo.toml"),
+            "[package]\nname = \"contagem\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+        )
+        .expect("manifesto");
+        std::fs::write(
+            dir.path().join("src").join("lib.rs"),
+            "#[test]\nfn roda() {}\n\n#[test]\n#[ignore]\nfn parado() {}\n",
+        )
+        .expect("lib");
+        dir
+    }
+
+    #[cfg(unix)]
+    async fn roda_filtro(dir: &Path, filtro: Option<&str>) -> ToolOutput {
+        let mut input = serde_json::json!({ "framework": "cargo" });
+        if let Some(f) = filtro {
+            input["test_name"] = f.into();
+        }
+        RunTestsTool::new(Some(300))
+            .execute(&ctx(Some(dir.to_str().expect("utf8")), false), input)
+            .await
+            .expect("executa")
+    }
+
+    /// `cargo test <filtro>` sai com 0 quando nada casa, ou quando o teste
+    /// casado e `#[ignore]`. Isso nao e uma suite que passou.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn nenhum_teste_executado_nao_e_sucesso() {
+        let dir = projeto_cargo();
+
+        let out = roda_filtro(dir.path(), Some("roda")).await;
+        assert!(!out.is_error, "{}", out.content);
+        assert!(
+            out.content
+                .contains("Tests executed: 1 (1 passed, 0 failed)"),
+            "{}",
+            out.content
+        );
+
+        let out = roda_filtro(dir.path(), Some("nao_existe")).await;
+        assert!(out.is_error, "{}", out.content);
+        assert!(out.content.contains("Tests executed: 0"), "{}", out.content);
+        assert!(out.content.contains("2 filtered out"), "{}", out.content);
+
+        let out = roda_filtro(dir.path(), Some("parado")).await;
+        assert!(out.is_error, "{}", out.content);
+        assert!(out.content.contains("1 ignored"), "{}", out.content);
+    }
+
+    /// O resumo vinha depois da saida e o corte guardava so o comeco: numa
+    /// suite longa sumia justamente a linha que diz se passou.
+    #[test]
+    fn corte_da_saida_preserva_o_resumo() {
+        let corpo = "test caso ... ok\n".repeat(MAX_OUTPUT_BYTES / 10);
+        let resumo = "test result: FAILED. 9 passed; 1 failed\n";
+        let texto = RunTestsTool::montar_relatorio(&corpo, resumo);
+        assert!(texto.len() <= MAX_OUTPUT_BYTES, "{}", texto.len());
+        assert!(texto.contains("(output truncated)"));
+        assert!(texto.ends_with(resumo));
+
+        // Resumo gigante tambem tem teto, e nao engole a saida inteira.
+        let texto = RunTestsTool::montar_relatorio(&corpo, &"é FAILED\n".repeat(MAX_OUTPUT_BYTES));
+        assert!(texto.len() <= MAX_OUTPUT_BYTES, "{}", texto.len());
+        assert!(texto.starts_with("test caso ... ok"));
+
+        assert_eq!(
+            RunTestsTool::montar_relatorio("curto", "ok"),
+            "curto\n--- Summary ---\nok"
+        );
+    }
+
+    #[test]
+    fn contagem_soma_os_binarios_e_ignora_o_resto() {
+        let saida = "\
+running 2 tests\n\
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 4 filtered out; finished in 0.10s\n\
+o teste imprimiu test result: ok. 90 passed; 0 failed\n\
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 1 measured; 0 filtered out; finished in 2.00s\n";
+        assert_eq!(
+            ContagemDoCargo::da_saida(saida),
+            Some(ContagemDoCargo {
+                passed: 5,
+                failed: 1,
+                ignored: 1,
+                measured: 1,
+                filtered_out: 4,
+            })
+        );
+        // Runner proprio (`harness = false`) nao imprime a linha: nao ha o que
+        // afirmar, e zero seria invencao.
+        assert_eq!(ContagemDoCargo::da_saida("tudo certo\n"), None);
     }
 
     // ── test_name como argumento do runner (#1084) ────────────────────────
