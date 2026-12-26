@@ -23,6 +23,11 @@ Bem-vindo à wiki pública do **GarraIA** — framework de agentes de IA em Rust
 
 ## Novidades
 
+- **[v0.5.6 — Novidades](Novidades-v0.5.6)** · **[What's New in v0.5.6 (English)](Whats-New-v0.5.6)**
+  — manutenção e segurança sobre a v0.5.5: **wasmtime 51.0.2** fecha três
+  advisories do RustSec no runtime de plugins (RUSTSEC-2026-0691/0692/0693); o
+  `latest.json` volta a carregar as notas da release (#2075). Sem mudança de
+  comportamento nem migração.
 - **[v0.5.5 — Novidades](Novidades-v0.5.5)** · **[What's New in v0.5.5 (English)](Whats-New-v0.5.5)**
   — versão de segurança sobre a v0.5.4, só com as correções: `bash` e `run_tests`
   só com isolamento verificado por efeito, sem fallback para o host (#2140);
