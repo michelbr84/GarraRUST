@@ -108,6 +108,89 @@ impl ContagemDoCargo {
     }
 }
 
+/// Contagem da ultima linha do `pytest`, ex.: `== 1 passed, 2 skipped in 0.02s ==`.
+///
+/// #1915: uma suite toda pulada sai com 0, igual a uma que passou. (Sem nenhum
+/// teste coletado o `pytest` ja sai com 5.)
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ContagemDoPytest {
+    executados: u64,
+    /// Rotulo que esta contagem nao conhece (subtestes, plugins): pode ser
+    /// teste que rodou, entao zero nao e afirmado.
+    desconhecido: bool,
+    /// As contagens como o `pytest` as escreveu.
+    detalhe: String,
+}
+
+impl ContagemDoPytest {
+    /// `None` sem a linha final (saida colorida, plugin que troca o relatorio).
+    fn da_saida(stdout: &str) -> Option<Self> {
+        stdout.lines().rev().find_map(Self::da_linha)
+    }
+
+    fn da_linha(linha: &str) -> Option<Self> {
+        let (detalhe, duracao) = linha.trim().trim_matches('=').trim().rsplit_once(" in ")?;
+        // `0.02s` ou, acima de um minuto, `75.10s (0:01:15)`.
+        let segundos = duracao.split(' ').next()?.strip_suffix('s')?;
+        segundos.parse::<f64>().ok()?;
+
+        let mut contagem = Self {
+            executados: 0,
+            desconhecido: false,
+            detalhe: detalhe.to_string(),
+        };
+        let mut achou = false;
+        for parte in detalhe.split(", ") {
+            let (n, rotulo) = parte.split_once(' ')?;
+            let n = n.parse::<u64>().ok()?;
+            match rotulo {
+                "passed" | "failed" | "xfailed" | "xpassed" => {
+                    contagem.executados = contagem.executados.saturating_add(n);
+                    achou = true;
+                }
+                // `error` e falha na coleta ou no setup: o corpo nao rodou. O
+                // codigo de saida ja e de erro.
+                "skipped" | "deselected" | "error" | "errors" => achou = true,
+                "warning" | "warnings" => {}
+                _ => contagem.desconhecido = true,
+            }
+        }
+        achou.then_some(contagem)
+    }
+}
+
+/// O que a saida da suite prova sobre testes executados (#1915).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Execucao {
+    /// A linha `Tests executed: ...`, quando o runner da a contagem.
+    linha: Option<String>,
+    /// Ha contagem, e ela diz que nenhum teste rodou.
+    nenhum: bool,
+}
+
+impl Execucao {
+    fn da_saida(framework: TestFramework, stdout: &str, stderr: &str) -> Self {
+        match framework {
+            // `Unknown` tambem roda `cargo test`.
+            TestFramework::Cargo | TestFramework::Unknown => ContagemDoCargo::da_saida(stdout)
+                .map(|c| Self {
+                    linha: Some(c.linha()),
+                    nenhum: c.executados() == 0
+                        && ContagemDoCargo::cobre_todos_os_alvos(stdout, stderr),
+                })
+                .unwrap_or_default(),
+            TestFramework::Pytest => ContagemDoPytest::da_saida(stdout)
+                .filter(|c| c.executados > 0 || !c.desconhecido)
+                .map(|c| Self {
+                    linha: Some(format!("Tests executed: {} ({})", c.executados, c.detalhe)),
+                    nenhum: c.executados == 0,
+                })
+                .unwrap_or_default(),
+            TestFramework::Flutter | TestFramework::Npm => Self::default(),
+        }
+    }
+}
+
 /// Executes test suites and reports results.
 /// Auto-detects the test framework based on project files.
 pub struct RunTestsTool {
@@ -420,8 +503,9 @@ impl Tool for RunTestsTool {
     fn description(&self) -> &str {
         "Executes the project test suite and reports results.\n\
          Auto-detects test framework: cargo test, flutter test, npm test, pytest.\n\
-         Returns pass/fail counts and failed test details. A cargo run in which \
-         no test executes (nothing matches the filter, or it is ignored) is an error."
+         Returns pass/fail counts and failed test details. A cargo or pytest run \
+         in which no test executes (nothing matches the filter, or every match is \
+         ignored or skipped) is an error."
     }
 
     fn input_schema(&self) -> serde_json::Value {
@@ -656,23 +740,18 @@ impl Tool for RunTestsTool {
                     output.status.code().unwrap_or(-1)
                 ));
 
-                // `Unknown` tambem roda `cargo test`.
-                let contagem = matches!(framework, TestFramework::Cargo | TestFramework::Unknown)
-                    .then(|| ContagemDoCargo::da_saida(&stdout))
-                    .flatten();
-                // #1915: nada executado nao e suite que passou. O `pytest` ja
-                // sai com erro nesse caso (codigo 5); o cargo sai com 0.
-                let nada_executado = output.status.success()
-                    && contagem.is_some_and(|c| c.executados() == 0)
-                    && ContagemDoCargo::cobre_todos_os_alvos(&stdout, &stderr);
-                if let Some(c) = contagem {
-                    combined.push_str(&c.linha());
+                // #1915: nada executado nao e suite que passou, mesmo com
+                // codigo de saida 0.
+                let execucao = Execucao::da_saida(framework, &stdout, &stderr);
+                let nada_executado = output.status.success() && execucao.nenhum;
+                if let Some(linha) = execucao.linha {
+                    combined.push_str(&linha);
                     combined.push('\n');
                 }
                 if nada_executado {
                     combined.push_str(
                         "No test was executed, so this run confirms nothing. \
-                         Check the filter and #[ignore].\n",
+                         Check the filter and the ignored or skipped tests.\n",
                     );
                 }
                 combined.push('\n');
@@ -1251,6 +1330,54 @@ test result: FAILED. 3 passed; 1 failed; 0 ignored; 1 measured; 0 filtered out; 
         // Runner proprio (`harness = false`) nao imprime a linha: nao ha o que
         // afirmar, e zero seria invencao.
         assert_eq!(ContagemDoCargo::da_saida("tudo certo\n"), None);
+    }
+
+    /// Linhas finais reais do `pytest -v`.
+    #[test]
+    fn pytest_todo_pulado_nao_conta_como_executado() {
+        let ler = |s: &str| Execucao::da_saida(TestFramework::Pytest, s, "");
+
+        let pulada = ler("test_a.py::test_s SKIPPED [100%]\n\n===== 1 skipped in 0.01s =====\n");
+        assert!(pulada.nenhum, "{pulada:?}");
+        assert_eq!(
+            pulada.linha.as_deref(),
+            Some("Tests executed: 0 (1 skipped)")
+        );
+        assert!(ler("== 2 skipped, 3 deselected, 1 warning in 75.10s (0:01:15) ==").nenhum);
+
+        let mista = ler("== 1 passed, 2 skipped, 1 xfailed in 0.03s ==\n");
+        assert!(!mista.nenhum, "{mista:?}");
+        assert_eq!(
+            mista.linha.as_deref(),
+            Some("Tests executed: 2 (1 passed, 2 skipped, 1 xfailed)")
+        );
+        // Erro de coleta: nenhum corpo de teste rodou.
+        assert_eq!(
+            ler("== 1 error in 0.05s ==").linha.as_deref(),
+            Some("Tests executed: 0 (1 error)")
+        );
+        // Sem a moldura de `=` (`-q` no `addopts` do projeto).
+        assert!(ler("1 skipped in 0.01s\n").nenhum);
+    }
+
+    /// Onde a contagem nao e certa, o codigo de saida continua mandando.
+    #[test]
+    fn pytest_nao_afirma_zero_sem_contagem_certa() {
+        let ler = |s: &str| Execucao::da_saida(TestFramework::Pytest, s, "");
+        // No primeiro, um subteste passou e o teste que o contem foi pulado.
+        for sem_contagem in [
+            "== 1 skipped, 1 subtests passed in 0.02s ==",
+            "",
+            "== 4 tests collected in 0.01s ==",
+            "== no tests ran in 0.00s ==",
+            "arquivo salvo in 3s",
+            "\u{1b}[33m== 1 skipped in 0.01s ==\u{1b}[0m",
+        ] {
+            assert_eq!(ler(sem_contagem), Execucao::default(), "{sem_contagem:?}");
+        }
+        // A linha do pytest nao vale para outro runner.
+        let npm = Execucao::da_saida(TestFramework::Npm, "== 1 skipped in 0.01s ==", "");
+        assert_eq!(npm, Execucao::default());
     }
 
     // ── test_name como argumento do runner (#1084) ────────────────────────
