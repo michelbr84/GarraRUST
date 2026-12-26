@@ -1436,6 +1436,30 @@ jobs:
             || { echo "::error ::o app novo nao carregou a config preservada (file_used/channels_count)"; exit 1; }
           echo "UPDATE OK: node privado ativo apos upgrade, sessao do usuario preservada"
 
+          # S12 (#2095): caminho de FALHA — um pacote corrompido tem de ser
+          # RECUSADO sem apagar o app instalado nem a config do usuario. Um
+          # download interrompido é o caso real; aqui o dmg valido é truncado,
+          # que é o mesmo artefato invalido que o updater receberia. A tentativa
+          # roda em subshell porque o passo usa `set -e`: a falha esperada do
+          # `hdiutil attach` derrubaria o job antes das asercoes.
+          corrupt="/tmp/corrupt.dmg"
+          head -c 1048576 "$newdmg" > "$corrupt"
+          app_antes="$(shasum -a 256 "$appdest/Contents/MacOS/garraia" | awk '{print $1}')"
+          if ( copy_app_from_dmg "$corrupt" ) 2>/tmp/corrupt-err; then
+            echo "::error ::dmg corrompido foi aceito como update (validador falha aberto)"; exit 1
+          fi
+          app_depois="$(shasum -a 256 "$appdest/Contents/MacOS/garraia" | awk '{print $1}')"
+          if [ "$app_antes" != "$app_depois" ]; then
+            echo "::error ::binario instalado mudou numa tentativa que falhou ($app_antes -> $app_depois)"; exit 1
+          fi
+          config_falha="$(shasum -a 256 "$HOME/.garraia/config.yml" | awk '{print $1}')"
+          if [ "$config_falha" != "$config_depois" ]; then
+            echo "::error ::config do usuario mudou numa tentativa que falhou ($config_depois -> $config_falha)"; exit 1
+          fi
+          [ -f "$HOME/.garraia/whatsapp/smoke-marker.txt" ] \
+            || { echo "::error ::a sessao do usuario sumiu numa tentativa que falhou"; exit 1; }
+          echo "RECOVERY OK: dmg corrompido recusado, app instalado e config intactos"
+
           # desinstala: apaga o .app, dado do usuario fica
           sudo rm -rf "$appdest"
           [ ! -e "$appdest" ] || { echo "::error ::.app ainda presente apos desinstalar"; exit 1; }
