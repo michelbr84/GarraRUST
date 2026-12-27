@@ -568,6 +568,11 @@ jobs:
     permissions:
       contents: read
     steps:
+      # #2096/S13: o passo final emite o relatorio de evidencia com
+      # scripts/release/*.py; sem checkout esses scripts nao existem no runner.
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Download Windows bundles
         uses: actions/download-artifact@v8
         with:
@@ -681,6 +686,43 @@ jobs:
           # (node ausente, esperado) e o epilogo pwsh do GitHub sai com esse
           # codigo. Todos os caminhos de falha usam `throw` antes daqui.
           exit 0
+
+      # #2096/S13: o passo acima INSTALA o .msi num runner virgem; aqui o
+      # resultado real vira relatorio amarrado ao SHA, com sha256 medido do
+      # staging. O portao exige `windows/x86_64 msi` e `exe-nsis` na mesma
+      # evidencia de instalacao-limpa: o NSIS emite a fonte dele no job
+      # `smoke-windows-nsis` e o gerador soma as fontes do mesmo run (#2424).
+      # Por isso esta fonte cita SO o .msi — nenhuma fonte reivindica o pacote
+      # que outro job executou.
+      - name: Emite evidencia do Setup — windows msi (instalacao-limpa)
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $ErrorActionPreference = "Stop"
+          python --version
+          python scripts/release/stage_setup_artifacts.py --origem bundles --destino release-setup/artefatos
+          if ($LASTEXITCODE -ne 0) { throw "staging dos pacotes windows falhou ($LASTEXITCODE)" }
+          # O nome do .msi vem do staging (nome estavel do pacote), nunca de um
+          # literal no YAML que envelhece a cada bump de layout.
+          $msiStaged = Get-ChildItem release-setup/artefatos -Filter "*.msi" | Select-Object -First 1
+          if (-not $msiStaged) { throw "`.msi` encenado ausente em release-setup/artefatos" }
+          $detalhe = "GitHub Actions windows-latest (runner virgem): .msi instalado silenciosamente (msiexec /i /qn) em Program Files (caminho com espaco), layout node/bridge conferido, self-test origin=privado sem Node global e desinstalacao preservando ~/.garraia/whatsapp"
+          python scripts/release/setup_evidence_report.py `
+            --commit "${{ github.sha }}" `
+            --matriz release-setup/matriz-v0.6.0.json `
+            --artefatos release-setup/artefatos `
+            --saida "relatorios-do-setup/v0.6.0/windows-msi.json" `
+            --tipo instalacao-limpa --plataforma windows --status success --execucao real `
+            --artefato $msiStaged.Name --detalhe $detalhe
+          if ($LASTEXITCODE -ne 0) { throw "relatorio instalacao-limpa windows-msi falhou ($LASTEXITCODE)" }
+          Get-ChildItem relatorios-do-setup/v0.6.0 | Select-Object Name,Length | Format-Table | Out-String | Write-Host
+
+      - name: Upload evidencia windows msi
+        uses: actions/upload-artifact@v7
+        with:
+          name: garraia-setup-evidencias-windows-msi
+          path: relatorios-do-setup/v0.6.0/windows-msi.json
+          if-no-files-found: error
 
   # A #2093 promete ".exe NSIS E .msi". O MSI ja era instalado limpo em
   # `smoke-windows` e atualizado em `update-windows`; o NSIS so era construido
