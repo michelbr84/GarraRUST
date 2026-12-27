@@ -1,5 +1,7 @@
 use super::*;
 
+mod pedido;
+
 #[test]
 fn test_detect_framework() {
     // Current dir should have Cargo.toml
@@ -167,31 +169,6 @@ async fn aprovacao_nao_cobre_outro_runner_nem_outro_filtro() {
 
     let out = tool.execute(&aprovado, pedido).await.expect("executa");
     assert!(!out.requires_confirmation, "{}", out.content);
-}
-
-/// #1912: quem aprova le o comando, filtro incluso, numa linha so e sem
-/// caractere que inverta ou esconda parte dela.
-#[tokio::test]
-async fn pedido_de_confirmacao_mostra_o_comando() {
-    let dir = tempfile::tempdir().expect("tmp");
-    let tool = RunTestsTool::new_with_confirmation(Some(1));
-    let out = tool
-        .execute(
-            &ctx(Some(dir.path().to_str().expect("utf8")), false),
-            serde_json::json!({
-                "framework": "pytest",
-                "test_name": "test_a.py\u{202e}\u{2028}```x",
-            }),
-        )
-        .await
-        .expect("executa");
-    assert!(out.requires_confirmation, "{}", out.content);
-    assert!(
-        out.content
-            .contains("```\npython -m pytest test_a.py?????x -v\n```"),
-        "{}",
-        out.content
-    );
 }
 
 /// #1912: o `working_dir` pedido tambem e texto do modelo, e aparece cru

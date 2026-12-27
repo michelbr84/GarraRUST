@@ -2,11 +2,13 @@
 ///
 /// Telegram MarkdownV2 requires escaping these characters outside of
 /// formatting entities: `_`, `*`, `[`, `]`, `(`, `)`, `~`, `` ` ``, `>`,
-/// `#`, `+`, `-`, `=`, `|`, `{`, `}`, `.`, `!`
+/// `#`, `+`, `-`, `=`, `|`, `{`, `}`, `.`, `!` and `\`. Inside code only
+/// `` ` `` and `\` are escaped: Telegram drops a lone `\`, so the `\u202e` of a
+/// confirmation request would read as `u202e` (#2416).
 ///
 /// This function handles:
-/// - Code blocks (``` ... ```) — preserved as-is
-/// - Inline code (` ... `) — preserved as-is
+/// - Code blocks (``` ... ```) — shown as-is
+/// - Inline code (` ... `) — shown as-is
 /// - Bold (**text**) → *text*
 /// - Italic (*text* or _text_) → _text_
 /// - Escaping special chars in plain text
@@ -28,7 +30,9 @@ pub fn to_telegram_markdown(input: &str) -> String {
                 i += 1;
             }
 
-            let header = &input[byte_offset(&chars, block_start)..byte_offset(&chars, i)];
+            // The backticks here are the fence itself, so only `\` is escaped.
+            let header = input[byte_offset(&chars, block_start)..byte_offset(&chars, i)]
+                .replace('\\', "\\\\");
 
             // Find closing ```
             let content_start = i;
@@ -37,8 +41,8 @@ pub fn to_telegram_markdown(input: &str) -> String {
                 if i + 2 < len && chars[i] == '`' && chars[i + 1] == '`' && chars[i + 2] == '`' {
                     let content =
                         &input[byte_offset(&chars, content_start)..byte_offset(&chars, i)];
-                    result.push_str(header);
-                    result.push_str(content);
+                    result.push_str(&header);
+                    result.push_str(&escape_code(content));
                     result.push_str("```");
                     i += 3;
                     found_close = true;
@@ -49,8 +53,8 @@ pub fn to_telegram_markdown(input: &str) -> String {
             if !found_close {
                 // Unclosed code block — just push the rest
                 let content = &input[byte_offset(&chars, content_start)..byte_offset(&chars, len)];
-                result.push_str(header);
-                result.push_str(content);
+                result.push_str(&header);
+                result.push_str(&escape_code(content));
             }
             continue;
         }
@@ -60,6 +64,9 @@ pub fn to_telegram_markdown(input: &str) -> String {
             result.push('`');
             i += 1;
             while i < len && chars[i] != '`' {
+                if chars[i] == '\\' {
+                    result.push('\\');
+                }
                 result.push(chars[i]);
                 i += 1;
             }
@@ -119,7 +126,13 @@ fn is_special(c: char) -> bool {
             | '}'
             | '.'
             | '!'
+            | '\\'
     )
+}
+
+/// Text inside a code entity, where `` ` `` and `\` are the special characters.
+fn escape_code(content: &str) -> String {
+    content.replace('\\', "\\\\").replace('`', "\\`")
 }
 
 fn byte_offset(chars: &[char], char_index: usize) -> usize {
@@ -163,5 +176,21 @@ mod tests {
         let input = "Hello! Try `code` and **bold**.";
         let output = to_telegram_markdown(input);
         assert_eq!(output, "Hello\\! Try `code` and *bold*\\.");
+    }
+
+    /// #2416: Telegram drops a lone `\`, and two different commands would read
+    /// the same in the confirmation request.
+    #[test]
+    fn backslash_survives_everywhere() {
+        for (input, output) in [
+            (r"C:\temp", r"C:\\temp"),
+            (r"**a\b**", r"*a\\b*"),
+            (r"`a\u202eb`", r"`a\\u202eb`"),
+            ("```\n[\"a\\u202eb\"]\n```", "```\n[\"a\\\\u202eb\"]\n```"),
+            ("```\\d+```", "```\\\\d+```"),
+            ("```\na`b\n```", "```\na\\`b\n```"),
+        ] {
+            assert_eq!(to_telegram_markdown(input), output);
+        }
     }
 }
