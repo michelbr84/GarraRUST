@@ -3,7 +3,6 @@
 use super::*;
 
 /// Com o `node --test`, que nao pede instalacao.
-#[cfg(unix)]
 #[tokio::test]
 async fn npm_todo_pulado_nao_e_sucesso() {
     let tem_npm = std::process::Command::new("npm")
