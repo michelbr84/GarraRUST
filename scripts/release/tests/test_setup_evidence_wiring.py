@@ -282,6 +282,11 @@ class LigacaoDasEvidenciasDoDesktop(unittest.TestCase):
             "VersionInfo.ProductVersion", corpo, "confere a versao registrada contra o pacote"
         )
         self.assertIn("smoke-marker.txt", corpo, "a sessao do usuario tem de sobreviver")
+        # O job chega aqui com o pacote do run ja instalado: o ponto de partida
+        # tem de ser medido entre as duas instalacoes.
+        partida = corpo.find('-ne "0.5.6"')
+        self.assertGreater(partida, corpo.index("Invoke-Bounded $old"), "confere que o v0.5.6 ficou instalado")
+        self.assertLess(partida, corpo.index("Invoke-Bounded $new"), "antes de atualizar")
         emite = next(
             i for i, s in enumerate(passos) if self.EMISSOR in str(s.get("run") or "")
         )

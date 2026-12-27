@@ -930,27 +930,36 @@ jobs:
             }
             return $p.ExitCode
           }
+          # Tres campos: o NSIS pode registrar 0.6.0.0 para o pacote 0.6.0.
+          function Tres([string]$v) { $p = $v.Trim() -split '\.'; return ($p[0..([Math]::Min(2, $p.Length - 1))] -join '.') }
+          function EntradasGarra {
+            Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*", "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+              Where-Object { $_.DisplayName -like '*garra*' }
+          }
           $new = (Resolve-Path "bundles/garraia-desktop-windows-x86_64-setup.exe").Path
           $old = Join-Path $env:RUNNER_TEMP "garraia-desktop-windows-x86_64-setup-v0.5.6.exe"
           Invoke-WebRequest -UseBasicParsing "https://github.com/michelbr84/GarraRUST/releases/download/v0.5.6/garraia-desktop-windows-x86_64-setup.exe" -OutFile $old
           Write-Host "v0.5.6: $((Get-Item $old).Length) B | pacote do run: $((Get-Item $new).Length) B"
           $rc = Invoke-Bounded $old @('/S') 300
           if ($rc -ne 0) { throw "instalacao do v0.5.6 publicado falhou (exit $rc)" }
+          # O passo anterior deixou o pacote do run instalado, entao o v0.5.6
+          # entra por cima de uma versao mais nova. Exit 0 nao prova que ele
+          # ficou: sem conferir a versao aqui, o "upgrade" seguinte passaria
+          # tambem com o pacote do run instalado sobre ele mesmo.
+          $antes = @(EntradasGarra)
+          if ($antes.Count -ne 1) { throw "esperada uma entrada de desinstalacao do v0.5.6, achei $($antes.Count)" }
+          if ((Tres "$($antes[0].DisplayVersion)") -ne "0.5.6") { throw "o ponto de partida nao e o v0.5.6: '$($antes[0].DisplayVersion)'" }
+          Write-Host "PONTO DE PARTIDA OK: $($antes[0].DisplayName) $($antes[0].DisplayVersion)"
           $ud = Join-Path $env:USERPROFILE ".garraia\whatsapp"
           New-Item -ItemType Directory -Force -Path $ud | Out-Null
           Set-Content -Path (Join-Path $ud "smoke-marker.txt") -Value "sobrevive ao upgrade NSIS"
           $rc = Invoke-Bounded $new @('/S') 300
           if ($rc -ne 0) { throw "upgrade para o pacote do run falhou (exit $rc)" }
-          $entradas = @(Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
-            Where-Object { $_.DisplayName -like '*garra*' }) +
-            @(Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
-            Where-Object { $_.DisplayName -like '*garra*' })
+          $entradas = @(EntradasGarra)
           if (-not $entradas) { throw "o upgrade NSIS nao deixou entrada de desinstalacao" }
           $versaoPacote = "$((Get-Item $new).VersionInfo.ProductVersion)"
           $registrada = "$($entradas[0].DisplayVersion)".Trim()
           if (-not $registrada) { throw "DisplayVersion vazio depois do upgrade" }
-          # Tres campos: o NSIS pode registrar 0.6.0.0 para o pacote 0.6.0.
-          function Tres([string]$v) { $p = $v.Trim() -split '\.'; return ($p[0..([Math]::Min(2, $p.Length - 1))] -join '.') }
           if ((Tres $registrada) -ne (Tres $versaoPacote)) { throw "upgrade nao registrou a versao do pacote: '$registrada' != '$versaoPacote'" }
           if (-not (Test-Path (Join-Path $ud "smoke-marker.txt"))) { throw "a sessao do usuario sumiu no upgrade NSIS" }
           Write-Host "UPGRADE OK: v0.5.6 publicado -> $registrada, sessao do usuario preservada"
