@@ -350,6 +350,80 @@ class TestNegativos(Base):
             )
         self.assertIn("reboot", str(ctx.exception))
 
+    def _relatorio_windows_formato(self, formato_artefato):
+        """Relatorio de UM formato windows: um job instala o NSIS, outro o MSI."""
+        return {
+            "commit": SHA,
+            "plataforma": "windows",
+            "proveniencia_execucao": dict(PROVENIENCIA_ACTIONS, commit=SHA),
+            "execucoes": [
+                {
+                    "tipo": "instalacao-limpa",
+                    "status": "success",
+                    "artefatos": [formato_artefato],
+                    "detalhe": f"instalacao limpa de {formato_artefato}",
+                }
+            ],
+        }
+
+    def test_formatos_em_relatorios_distintos_somam_pacotes_do_alvo(self):
+        # O NSIS e o MSI sao instalados em jobs separados (cada runner prova um
+        # formato). O portao exige os dois pacotes na evidencia do alvo
+        # windows/instalacao-limpa: juntar as fontes do mesmo run e o que
+        # permite a evidencia citar o formato que o outro job executou.
+        self.escrever_completo()
+        self.rel.joinpath("windows.json").unlink()
+        somente_atualizacao = self.relatorio_plataforma("windows")
+        somente_atualizacao["execucoes"] = somente_atualizacao["execucoes"][1:]
+        self.escrever("windows-atualizacao.json", somente_atualizacao)
+        self.escrever(
+            "windows-nsis.json",
+            self._relatorio_windows_formato("Garra_0.6.0_x64-setup.exe"),
+        )
+        self.escrever(
+            "windows-msi.json",
+            self._relatorio_windows_formato("Garra_0.6.0_x64_en-US.msi"),
+        )
+
+        evidencias = self.coletar()
+        self.assertEqual(len(evidencias), 10)
+        alvo = [
+            e
+            for e in evidencias
+            if (e["tipo"], e.get("plataforma")) == ("instalacao-limpa", "windows")
+        ]
+        self.assertEqual(len(alvo), 1)
+        self.assertEqual(
+            alvo[0]["artefatos_sha256"],
+            sorted(
+                [
+                    self.hashes["Garra_0.6.0_x64-setup.exe"],
+                    self.hashes["Garra_0.6.0_x64_en-US.msi"],
+                ]
+            ),
+        )
+        self.assertEqual(
+            sorted(alvo[0]["fontes"]), ["windows-msi.json", "windows-nsis.json"]
+        )
+
+    def test_pacote_citado_por_duas_fontes_reprova(self):
+        # Somar fontes nao pode esconder o mesmo pacote reivindicado por dois
+        # jobs: duas fontes descrevendo o mesmo artefato e ambiguidade (qual
+        # execucao prova o formato?), e a regra antiga segue valendo.
+        self.escrever_completo()
+        self.rel.joinpath("windows.json").unlink()
+        self.escrever(
+            "windows-a.json",
+            self._relatorio_windows_formato("Garra_0.6.0_x64-setup.exe"),
+        )
+        self.escrever(
+            "windows-b.json",
+            self._relatorio_windows_formato("Garra_0.6.0_x64-setup.exe"),
+        )
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("ambigu", str(ctx.exception).lower())
+
     def test_evidencia_duplicada_reprova(self):
         self.escrever_completo()
         relatorio = self.relatorio_plataforma("linux")
