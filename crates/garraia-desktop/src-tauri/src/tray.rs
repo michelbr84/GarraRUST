@@ -149,8 +149,6 @@ fn open_settings(app: &AppHandle) {
 }
 
 fn check_update_from_tray(app: &AppHandle) {
-    use tauri_plugin_notification::NotificationExt;
-
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let updater = match app.updater_builder().build() {
@@ -163,32 +161,24 @@ fn check_update_from_tray(app: &AppHandle) {
 
         match updater.check().await {
             Ok(Some(update)) => {
-                let _ = app
-                    .notification()
-                    .builder()
-                    .title("Garra Update Available")
-                    .body(format!(
-                        "Version {} is available. Click 'Check for Updates' in the tray to install.",
-                        update.version
-                    ))
-                    .show();
+                let corpo = format!(
+                    "Version {} is available. Click 'Check for Updates' in the tray to install.",
+                    update.version
+                );
+                crate::notificacao::avisar(&app, "Garra Update Available", &corpo, false);
             }
             Ok(None) => {
-                let _ = app
-                    .notification()
-                    .builder()
-                    .title("Garra Desktop")
-                    .body("You are running the latest version.")
-                    .show();
+                crate::notificacao::avisar(
+                    &app,
+                    "Garra Desktop",
+                    "You are running the latest version.",
+                    false,
+                );
             }
             Err(e) => {
                 eprintln!("[garra] update check failed: {e}");
-                let _ = app
-                    .notification()
-                    .builder()
-                    .title("Garra Update Check")
-                    .body(format!("Failed to check for updates: {e}"))
-                    .show();
+                let corpo = format!("Failed to check for updates: {e}");
+                crate::notificacao::avisar(&app, "Garra Update Check", &corpo, false);
             }
         }
     });

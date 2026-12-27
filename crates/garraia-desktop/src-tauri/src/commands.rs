@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use tauri_plugin_dialog::DialogExt;
-use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 
 // ── File picker commands ────────────────────────────────────────────────────
@@ -56,15 +55,8 @@ pub async fn notify_message(
         preview
     };
 
-    let mut builder = app.notification().builder().title(&title).body(&body);
-
-    if options.as_ref().and_then(|o| o.sound).unwrap_or(true) {
-        builder = builder.sound("default");
-    }
-
-    builder
-        .show()
-        .map_err(|e| format!("Notification error: {e}"))?;
+    let som = options.as_ref().and_then(|o| o.sound).unwrap_or(true);
+    crate::notificacao::avisar(&app, &title, &body, som);
 
     Ok(())
 }
