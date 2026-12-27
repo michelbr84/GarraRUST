@@ -1,0 +1,24 @@
+{
+  "commit": "e71f390363f74e75640d67cef6c025e94ba45811",
+  "plataforma": null,
+  "proveniencia_execucao": {
+    "origem": "manual",
+    "commit": "e71f390363f74e75640d67cef6c025e94ba45811",
+    "operador": "michel",
+    "maquina": "michel-B760M-DS3H-AX"
+  },
+  "execucoes": [
+    {
+      "tipo": "idiomas",
+      "status": "success",
+      "artefatos": [],
+      "cobertura": [
+        "pt",
+        "en",
+        "es",
+        "fr"
+      ],
+      "detalhe": "ui/setup.html (crates/garraia-desktop) executada em Chromium pelo Playwright em e71f3903; suite '-g idioma' 12/12 passed: 4 idiomas com as mesmas chaves, seletor nasce pt_br com as 4 opcoes, html lang alterna en/es, textos de download/telegram/credencial/diretorios/migracao trocam de idioma"
+    }
+  ]
+}
