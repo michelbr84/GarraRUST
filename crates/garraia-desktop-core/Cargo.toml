@@ -43,7 +43,9 @@ libc = { workspace = true }
 # fachada sincrona (`dbus_sincrono`); nenhuma crate nova de crypto entra.
 [target.'cfg(target_os = "linux")'.dependencies]
 futures = { workspace = true }
-zbus = "6.9"
+# So cliente. Sem a feature `tokio`: com ela o `block_on` da fachada passaria a
+# um runtime global, que a espera do dialogo de desbloqueio poderia travar.
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy"] }
 
 # Job Object do processo supervisionado (`jobobject` + `supervise`):
 # KILL_ON_JOB_CLOSE mata a arvore do sidecar quando o desktop morre de forma

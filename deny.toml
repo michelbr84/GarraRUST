@@ -8,7 +8,8 @@
 #   * `deny.toml` controls advisories flagged by `cargo deny check
 #     advisories`. Now invoked in CI via `cargo-deny-action` default
 #     `command: check` (since GAR-458 enabled the advisories category).
-#   * **Mandatory sync (remaining mirrored IDs): so
+#   * **Mandatory sync (remaining mirrored IDs):
+#     RUSTSEC-2026-0173 (proc-macro-error2, #1667) e
 #     RUSTSEC-2026-0543/-0555 (#1938, chrono e chrono-tz unmaintained,
 #     EXPIRA 2027-06-30). libsqlite3-sys RUSTSEC-2026-0459 (#1850) REMOVIDO
 #     2026-11-18 (sqlx 0.9.1 subiu o teto; lock em libsqlite3-sys 0.40.0). rsa

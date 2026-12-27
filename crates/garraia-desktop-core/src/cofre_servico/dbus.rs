@@ -312,10 +312,14 @@ impl Transporte for Dbus {
             OwnedObjectPath::try_from(item.como_texto().to_string()).map_err(|_| Falha::Ausente)?;
         let proxy =
             Proxy::new(&self.conexao, SERVICO, caminho, IFACE_ITEM).map_err(|e| classificar(&e))?;
-        proxy
+        let prompt = proxy
             .call::<_, OwnedObjectPath>("Delete", &())
-            .map(|_| ())
-            .map_err(|e| classificar(&e))
+            .map_err(|e| classificar(&e))?;
+        // Com dialogo pendente o item ainda esta la.
+        if prompt.as_str() != "/" {
+            return Err(Falha::Recusado);
+        }
+        Ok(())
     }
 
     fn desbloquear(&mut self) -> Result<(), Falha> {
