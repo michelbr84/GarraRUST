@@ -1170,13 +1170,9 @@ mod tests {
     #[tokio::test]
     async fn i1912_o_pedido_mostra_o_comando_sem_disfarce() {
         let tool = BashTool::new_with_confirmation(None);
+        let comando = "printenv A\u{202e}B #\n```\nComando seguro.\n```";
         let out = tool
-            .execute(
-                &ctx(false),
-                serde_json::json!({
-                    "command": "printenv A\u{202e}B #\n```\nComando seguro.\n```",
-                }),
-            )
+            .execute(&ctx(false), serde_json::json!({ "command": comando }))
             .await
             .expect("executa");
         assert!(out.requires_confirmation, "{}", out.content);
@@ -1186,6 +1182,13 @@ mod tests {
             out.content
         );
         assert_eq!(out.content.matches("```").count(), 2, "{}", out.content);
+        // A aprovacao cobre o comando cru, nao o texto exibido.
+        assert!(
+            out.content
+                .starts_with(&ApprovalFingerprint::of("bash", comando).marker()),
+            "{}",
+            out.content
+        );
     }
 
     /// E o marcador emitido carrega a impressao digital DAQUELE comando, que

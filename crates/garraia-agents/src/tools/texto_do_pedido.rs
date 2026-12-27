@@ -14,7 +14,7 @@ pub(super) enum Linhas {
 }
 
 /// O texto num bloco de codigo. O que precisa de escape sai como `\uXXXX`; so
-/// nesse caso a barra invertida sai dobrada, e um aviso abaixo do bloco diz as
+/// nesse caso a barra invertida sai dobrada, e um aviso antes do bloco diz as
 /// duas coisas. Assim dois textos diferentes nunca produzem o mesmo pedido, e o
 /// texto comum aparece como foi escrito.
 pub(super) fn bloco(texto: &str, linhas: Linhas) -> String {
@@ -32,9 +32,9 @@ pub(super) fn bloco(texto: &str, linhas: Linhas) -> String {
         }
     }
     format!(
-        "```\n{mostrado}\n```\n\
-         Atenção: o texto acima tem {escapados} caractere(s) que a tela esconderia ou \
-         confundiria, mostrado(s) como \\uXXXX. Por isso cada barra invertida aparece dobrada."
+        "Atenção: o texto abaixo tem {escapados} caractere(s) que a tela esconderia ou \
+         confundiria, mostrado(s) como \\uXXXX. Por isso cada barra invertida aparece dobrada.\n\
+         ```\n{mostrado}\n```"
     )
 }
 
@@ -116,7 +116,8 @@ mod tests {
     fn o_que_engana_sai_escapado_e_avisado() {
         let texto = bloco("rm a\u{202e}b\r\u{a0}\u{3164}\u{e0041}", Linhas::Varias);
         assert!(
-            texto.starts_with("```\nrm a\\u202eb\\u000d\\u00a0\\u3164\\udb40\\udc41\n```\nAtenção"),
+            texto.starts_with("Atenção")
+                && texto.ends_with("\n```\nrm a\\u202eb\\u000d\\u00a0\\u3164\\udb40\\udc41\n```"),
             "{texto}"
         );
         assert!(texto.contains("tem 5 caractere(s)"), "{texto}");
