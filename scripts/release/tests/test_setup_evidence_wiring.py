@@ -261,6 +261,32 @@ class LigacaoDasEvidenciasDoDesktop(unittest.TestCase):
         )
         self.assertGreater(emite, aceite, "relatorio tem de vir depois do teste real")
 
+    def test_windows_prova_upgrade_real_antes_da_evidencia(self):
+        # `atualizacao` só pode ser afirmada se o job REALMENTE atualizou: o
+        # smoke instala limpo e desinstala, sem trocar versão. Este passo tem de
+        # instalar a release publicada e em seguida o pacote do run (/S), e
+        # conferir a versão registrada contra o pacote — não basta citar um tipo.
+        passos = self._passos("smoke-windows-nsis")
+        upgrade = [
+            s for s in passos if "releases/download/v0.5.6/" in str(s.get("run") or "")
+        ]
+        self.assertEqual(
+            len(upgrade), 1, "um passo instala a release publicada e atualiza para o pacote do run"
+        )
+        corpo = str(upgrade[0].get("run") or "")
+        self.assertIn("garraia-desktop-windows-x86_64-setup.exe", corpo)
+        self.assertRegex(corpo, r"Invoke-Bounded \$old\s+@\('/S'\)", "instala a publicada em /S")
+        self.assertRegex(corpo, r"Invoke-Bounded \$new\s+@\('/S'\)", "troca pelo pacote do run")
+        self.assertIn(
+            "VersionInfo.ProductVersion", corpo, "confere a versao registrada contra o pacote"
+        )
+        self.assertIn("smoke-marker.txt", corpo, "a sessao do usuario tem de sobreviver")
+        emite = next(
+            i for i, s in enumerate(passos) if self.EMISSOR in str(s.get("run") or "")
+        )
+        indice_upgrade = passos.index(upgrade[0])
+        self.assertGreater(emite, indice_upgrade, "a evidencia vem depois do upgrade real")
+
     def test_macos_emite_atualizacao(self):
         passos = self._passos("update-macos")
         emissor = next(

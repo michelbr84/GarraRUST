@@ -696,7 +696,7 @@ jobs:
     # Orcamento: instalacao limpa + self-test + uninstall (medido) mais a fase
     # de upgrade (baixar o setup.exe publicado, instalar, atualizar, conferir),
     # que acrescenta ~3 min. 34 mantem folga sobre 28 do passo unico.
-    timeout-minutes: 34
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -909,18 +909,59 @@ jobs:
           if ($oApos.self_test -ne "ok" -or $oApos.node_origin -ne "privado") { throw "self-test pos-upgrade falhou: $($oApos | ConvertTo-Json -Compress)" }
           Write-Host "UPGRADE NSIS OK: v0.5.3 -> pacote do PR, uma entrada, versao $versaoRegistrada, dado e node privado preservados"
 
-          Write-Host "SMOKE WINDOWS NSIS OK: instalar limpo + versao + self-test(privado) + desinstalar + upgrade de release"
+          Write-Host "SMOKE WINDOWS NSIS OK: instalar limpo + versao + self-test(privado) + desinstalar (o upgrade tem passo proprio)"
           exit 0
 
+      # #2096/S13: `atualizacao` por plataforma exige um upgrade REAL. O passo
+      # acima instala limpo (/S em runner virgem) e desinstala — ele nunca
+      # atualiza nada. Este passo instala o NSIS publicado v0.5.6 e troca pelo
+      # pacote deste run, com o dado do usuario ja presente.
+      - name: Atualiza do NSIS v0.5.6 publicado para o pacote do run
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Invoke-Bounded($file, $procArgs, $timeoutSec) {
+            $p = Start-Process -FilePath $file -ArgumentList $procArgs -PassThru -NoNewWindow
+            if (-not $p.WaitForExit($timeoutSec * 1000)) {
+              try { $p.Kill($true) } catch {}
+              throw "TIMEOUT ($timeoutSec s) em: $file $($procArgs -join ' ')"
+            }
+            return $p.ExitCode
+          }
+          $new = (Resolve-Path "bundles/garraia-desktop-windows-x86_64-setup.exe").Path
+          $old = Join-Path $env:RUNNER_TEMP "garraia-desktop-windows-x86_64-setup-v0.5.6.exe"
+          Invoke-WebRequest -UseBasicParsing "https://github.com/michelbr84/GarraRUST/releases/download/v0.5.6/garraia-desktop-windows-x86_64-setup.exe" -OutFile $old
+          Write-Host "v0.5.6: $((Get-Item $old).Length) B | pacote do run: $((Get-Item $new).Length) B"
+          $rc = Invoke-Bounded $old @('/S') 300
+          if ($rc -ne 0) { throw "instalacao do v0.5.6 publicado falhou (exit $rc)" }
+          $ud = Join-Path $env:USERPROFILE ".garraia\whatsapp"
+          New-Item -ItemType Directory -Force -Path $ud | Out-Null
+          Set-Content -Path (Join-Path $ud "smoke-marker.txt") -Value "sobrevive ao upgrade NSIS"
+          $rc = Invoke-Bounded $new @('/S') 300
+          if ($rc -ne 0) { throw "upgrade para o pacote do run falhou (exit $rc)" }
+          $entradas = @(Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like '*garra*' }) +
+            @(Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like '*garra*' })
+          if (-not $entradas) { throw "o upgrade NSIS nao deixou entrada de desinstalacao" }
+          $versaoPacote = "$((Get-Item $new).VersionInfo.ProductVersion)"
+          $registrada = "$($entradas[0].DisplayVersion)".Trim()
+          if (-not $registrada) { throw "DisplayVersion vazio depois do upgrade" }
+          # Tres campos: o NSIS pode registrar 0.6.0.0 para o pacote 0.6.0.
+          function Tres([string]$v) { $p = $v.Trim() -split '\.'; return ($p[0..([Math]::Min(2, $p.Length - 1))] -join '.') }
+          if ((Tres $registrada) -ne (Tres $versaoPacote)) { throw "upgrade nao registrou a versao do pacote: '$registrada' != '$versaoPacote'" }
+          if (-not (Test-Path (Join-Path $ud "smoke-marker.txt"))) { throw "a sessao do usuario sumiu no upgrade NSIS" }
+          Write-Host "UPGRADE OK: v0.5.6 publicado -> $registrada, sessao do usuario preservada"
+
       # #2096/S13: o portao exige evidencia por plataforma amarrada ao SHA, com
-      # sha256 medido do pacote encenado. O passo acima prova instalacao limpa
-      # (/S em ambiente virgem) E upgrade (v0.5.3 publicado -> pacote do run,
-      # com dado do usuario preservado); aqui o resultado REAL vira relatorio.
-      # Se o passo acima falhar este passo nem roda: relatorio `success` nunca
-      # cobre falha.
+      # sha256 medido do pacote encenado. Os dois passos acima provam os dois
+      # tipos exigidos (instalacao limpa e upgrade real); aqui o resultado REAL
+      # vira relatorio. Se um passo acima falhar este nem roda: relatorio
+      # `success` nunca cobre falha.
       - name: Emite evidencia do Setup — windows (instalacao-limpa + atualizacao)
         shell: pwsh
-        timeout-minutes: 5
+        timeout-minutes: 4
         run: |
           $ErrorActionPreference = "Stop"
           python --version
@@ -930,7 +971,7 @@ jobs:
           # literal no YAML que envelhece a cada bump de layout.
           $setupStaged = Get-ChildItem release-setup/artefatos -Filter "*-setup.exe" | Select-Object -First 1
           if (-not $setupStaged) { throw "setup.exe encenado ausente em release-setup/artefatos" }
-          $detalhe = "GitHub Actions windows-latest (runner virgem): setup.exe /S, versao/layout/self-test, upgrade de v0.5.3 publicado preservando ~/.garraia/whatsapp"
+          $detalhe = "GitHub Actions windows-latest (runner virgem): setup.exe /S, versao/layout/self-test, setup.exe /S em runner virgem (instalacao limpa) e upgrade real do NSIS v0.5.6 publicado para este pacote, preservando ~/.garraia/whatsapp"
           foreach ($tipo in @("instalacao-limpa", "atualizacao")) {
             python scripts/release/setup_evidence_report.py `
               --commit "${{ github.sha }}" `
