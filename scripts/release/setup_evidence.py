@@ -277,7 +277,15 @@ def coletar(
                     f"para {'plataforma ' + plataforma if plataforma else 'evidencias gerais'}"
                 )
             chave = (tipo, plataforma)
-            if chave in entradas and entradas[chave]["fonte"] == caminho.name:
+            anterior = entradas.get(chave)
+            # Somar fontes so faz sentido para plataforma, onde cada uma cita o
+            # pacote que executou. Evidencia geral nao cita pacote: duas fontes
+            # seriam indistinguiveis, e somar `canais` simulado com `canais`
+            # real cobriria com mock o que o portao so aceita de verdade.
+            if anterior is not None and (
+                plataforma is None
+                or caminho.name in anterior.get("fontes", [anterior["fonte"]])
+            ):
                 raise ErroEvidencia(
                     f"evidencia '{tipo}' de '{plataforma or 'geral'}' veio duplicada; "
                     "duas fontes para o mesmo alvo nao tem precedencia definida"
@@ -337,7 +345,6 @@ def coletar(
                 entrada["execucao"] = natureza
             if execucao.get("detalhe"):
                 entrada["detalhe"] = str(execucao["detalhe"])
-            anterior = entradas.get(chave)
             if anterior is None:
                 entradas[chave] = entrada
                 continue
@@ -345,15 +352,16 @@ def coletar(
             # runner, o MSI em outro): a evidencia do alvo soma os pacotes de
             # fontes distintas do mesmo run. Duas fontes descrevendo o MESMO
             # pacote continuam reprovando — qual execucao prova o formato?
-            if anterior["fonte"] == caminho.name:
-                raise ErroEvidencia(
-                    f"evidencia '{tipo}' de '{plataforma or 'geral'}' veio duplicada; "
-                    "duas fontes para o mesmo alvo nao tem precedencia definida"
-                )
             if anterior["status"] != status:
                 raise ErroEvidencia(
                     f"evidencia '{tipo}' de '{plataforma or 'geral'}' tem status "
                     f"divergente entre fontes ('{anterior['status']}' e '{status}')"
+                )
+            if anterior.get("execucao") != natureza:
+                raise ErroEvidencia(
+                    f"evidencia '{tipo}' de '{plataforma or 'geral'}' tem natureza de "
+                    f"execucao divergente entre fontes ('{anterior.get('execucao')}' "
+                    f"e '{natureza}')"
                 )
             repetidos = set(anterior["artefatos_sha256"]) & set(hashes)
             if repetidos:
@@ -373,20 +381,15 @@ def coletar(
             anterior["proveniencias_execucao"].append(
                 dict(prov) if isinstance(prov, dict) else {}
             )
-            if entrada["detalhe"]:
-                detalhe = anterior.get("detalhe", "")
-                if detalhe and detalhe != entrada["detalhe"]:
-                    anterior["detalhe"] = f"{detalhe}; {entrada['detalhe']}"
-                elif not detalhe:
-                    anterior["detalhe"] = entrada["detalhe"]
+            detalhes = [d for d in (anterior.get("detalhe"), entrada.get("detalhe")) if d]
+            if detalhes:
+                anterior["detalhe"] = "; ".join(dict.fromkeys(detalhes))
             if cobertura:
                 coberto = anterior.get("cobertura") or []
                 anterior["cobertura"] = coberto
                 coberto.extend(
                     item for item in entrada["cobertura"] if item not in coberto
                 )
-            if natureza and "execucao" not in anterior:
-                anterior["execucao"] = natureza
 
     exigidas: set[tuple[str, str | None]] = {
         (tipo, plataforma) for plataforma in plataformas for tipo in por_plataforma

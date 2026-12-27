@@ -424,6 +424,82 @@ class TestNegativos(Base):
             self.coletar()
         self.assertIn("ambigu", str(ctx.exception).lower())
 
+    def _escrever_windows_em_duas_fontes(self, nsis, msi):
+        self.escrever_completo()
+        self.rel.joinpath("windows.json").unlink()
+        atualizacao = self.relatorio_plataforma("windows")
+        atualizacao["execucoes"] = atualizacao["execucoes"][1:]
+        self.escrever("windows-atualizacao.json", atualizacao)
+        self.escrever("windows-a-nsis.json", nsis)
+        self.escrever("windows-b-msi.json", msi)
+
+    def test_fonte_somada_sem_detalhe_nao_quebra(self):
+        # `detalhe` e opcional no relatorio; a soma nao pode exigi-lo.
+        nsis = self._relatorio_windows_formato("Garra_0.6.0_x64-setup.exe")
+        msi = self._relatorio_windows_formato("Garra_0.6.0_x64_en-US.msi")
+        del msi["execucoes"][0]["detalhe"]
+        self._escrever_windows_em_duas_fontes(nsis, msi)
+        alvo = next(
+            e
+            for e in self.coletar()
+            if (e["tipo"], e.get("plataforma")) == ("instalacao-limpa", "windows")
+        )
+        self.assertEqual(len(alvo["artefatos_sha256"]), 2)
+        self.assertEqual(alvo["detalhe"], nsis["execucoes"][0]["detalhe"])
+
+    def test_duplicata_dentro_da_segunda_fonte_reprova(self):
+        # A regra "mesmo arquivo nao repete o alvo" vale para toda fonte ja
+        # somada, nao so para a primeira.
+        nsis = self._relatorio_windows_formato("Garra_0.6.0_x64-setup.exe")
+        msi = self._relatorio_windows_formato("Garra_0.6.0_x64_en-US.msi")
+        msi["execucoes"].append(dict(msi["execucoes"][0]))
+        self._escrever_windows_em_duas_fontes(nsis, msi)
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("duplicada", str(ctx.exception))
+
+    def test_natureza_divergente_entre_fontes_reprova(self):
+        # A entrada somada tem UM campo `execucao`: juntar `real` com
+        # `simulado` apresentaria o pacote simulado como execucao real.
+        nsis = self._relatorio_windows_formato("Garra_0.6.0_x64-setup.exe")
+        msi = self._relatorio_windows_formato("Garra_0.6.0_x64_en-US.msi")
+        nsis["execucoes"][0]["execucao"] = "real"
+        for natureza in ("simulado", None):
+            with self.subTest(natureza=natureza):
+                msi["execucoes"][0].pop("execucao", None)
+                if natureza:
+                    msi["execucoes"][0]["execucao"] = natureza
+                self._escrever_windows_em_duas_fontes(nsis, msi)
+                with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+                    self.coletar()
+                self.assertIn("natureza", str(ctx.exception))
+
+    def test_evidencia_geral_em_duas_fontes_reprova(self):
+        # A soma existe para FORMATOS (pacotes) de uma plataforma. Evidencia
+        # geral nao cita pacote, entao nada distinguiria as fontes: somar
+        # `canais` real com `canais` simulado cobriria com mock um canal que o
+        # portao so aceita com comunicacao real.
+        self.escrever_completo()
+        self.escrever(
+            "zz-canais-simulado.json",
+            {
+                "commit": SHA,
+                "proveniencia_execucao": dict(PROVENIENCIA_ACTIONS, commit=SHA),
+                "execucoes": [
+                    {
+                        "tipo": "canais",
+                        "status": "success",
+                        "execucao": "simulado",
+                        "cobertura": ["canal-nunca-testado"],
+                        "detalhe": "mock",
+                    }
+                ],
+            },
+        )
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar()
+        self.assertIn("duplicada", str(ctx.exception))
+
     def test_evidencia_duplicada_reprova(self):
         self.escrever_completo()
         relatorio = self.relatorio_plataforma("linux")
