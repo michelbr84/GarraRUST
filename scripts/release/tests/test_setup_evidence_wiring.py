@@ -274,6 +274,47 @@ class LigacaoDasEvidenciasDoDesktop(unittest.TestCase):
         self.assertIn('--commit "${{ github.sha }}"', emissor)
         self.assertNotIn("|| true", emissor, "falha do emissor nao pode ser engolida")
 
+    def test_macos_emite_instalacao_limpa(self):
+        # #2096/S13 exige instalacao-limpa E atualizacao por plataforma. O
+        # smoke do DMG monta o pacote num runner virgem e copia o .app para um
+        # caminho novo — e a instalacao limpa do macOS; update-macos cobre a
+        # atualizacao. Sem o emissor aqui o portao reprova macos por ausencia
+        # de instalacao-limpa mesmo com o smoke verde.
+        com_macos = [
+            nome
+            for nome, job in (yaml.safe_load(self.DESKTOP.read_text(encoding="utf-8"))["jobs"]).items()
+            if '--tipo instalacao-limpa --plataforma macos' in "".join(
+                str(s.get("run") or "") for s in job.get("steps") or []
+            )
+        ]
+        self.assertEqual(com_macos, ["smoke-macos"], "o smoke do DMG prova macos instalacao-limpa")
+        passos = self._passos("smoke-macos")
+        emissor = next(
+            (str(s.get("run") or "") for s in passos if self.EMISSOR in str(s.get("run") or "")),
+            "",
+        )
+        self.assertTrue(emissor, "smoke-macos precisa emitir a evidencia")
+        self.assertIn(STAGING, emissor, "os hashes saem do staging, nunca de bundles/")
+        self.assertIn("--tipo instalacao-limpa", emissor)
+        self.assertIn("--plataforma macos", emissor)
+        self.assertIn('--commit "${{ github.sha }}"', emissor)
+        self.assertIn("--execucao real", emissor)
+        self.assertNotIn("|| true", emissor, "falha do emissor nao pode ser engolida")
+        self.assertFalse(
+            any(str(s.get("continue-on-error") or "").lower() == "true" for s in passos),
+            "o emissor nao pode ser tolerante a falha",
+        )
+        # Depois do passo que monta/copia/self-test do .app — nunca antes.
+        aceite = next(
+            i
+            for i, s in enumerate(passos)
+            if "SMOKE MACOS OK" in str(s.get("run") or "")
+        )
+        emite = next(
+            i for i, s in enumerate(passos) if self.EMISSOR in str(s.get("run") or "")
+        )
+        self.assertGreater(emite, aceite, "relatorio tem de vir depois do smoke real")
+
 
 if __name__ == "__main__":
     unittest.main()

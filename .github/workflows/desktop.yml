@@ -1216,6 +1216,11 @@ jobs:
       run:
         shell: bash
     steps:
+      # #2096/S13: o passo final emite o relatorio de evidencia com
+      # scripts/release/*.py; sem checkout esses scripts nao existem no runner.
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Download macOS bundles
         uses: actions/download-artifact@v8
         with:
@@ -1268,6 +1273,34 @@ jobs:
             || { echo "::error ::self-test nao satisfez origin=privado + ok + baileys/pino/sharp"; exit 1; }
           echo "node $(echo "$out" | tail -1 | jq -r '.node_version') (origin=privado)"
           echo "SMOKE MACOS OK: origin=privado, self_test=ok, deps baileys/pino/sharp, caminho com espaco"
+
+      # #2096/S13: o smoke acima monta o DMG num runner virgem e copia o .app
+      # para um caminho novo — a instalacao-limpa do macOS. update-macos cobre
+      # a atualizacao; o portao exige os dois tipos por plataforma.
+      - name: Emite evidencia do Setup (macos instalacao-limpa)
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 scripts/release/stage_setup_artifacts.py --origem bundles --destino release-setup/artefatos
+          # Nome do DMG vem do staging (nome estavel), nunca de literal no YAML.
+          dmg="$(ls release-setup/artefatos/*.dmg | head -1)"
+          [ -n "$dmg" ] || { echo "::error ::DMG encenado ausente em release-setup/artefatos"; exit 1; }
+          python3 scripts/release/setup_evidence_report.py \
+            --commit "${{ github.sha }}" \
+            --matriz release-setup/matriz-v0.6.0.json \
+            --artefatos release-setup/artefatos \
+            --saida "relatorios-do-setup/v0.6.0/macos-instalacao-limpa.json" \
+            --tipo instalacao-limpa --plataforma macos --status success --execucao real \
+            --artefato "$(basename "$dmg")" \
+            --detalhe "GitHub Actions macos-latest (arm64, runner virgem): monta o DMG, copia o .app para caminho novo com espaco, layout/node privado/self-test origin=privado"
+          ls -l relatorios-do-setup/v0.6.0/
+
+      - name: Upload evidencia macos instalacao-limpa
+        uses: actions/upload-artifact@v7
+        with:
+          name: garraia-setup-evidencias-macos-limpa
+          path: relatorios-do-setup/v0.6.0/macos-instalacao-limpa.json
+          if-no-files-found: error
 
   # #2095: o smoke Intel roda o .app do DMG Intel em runner Intel — e o que
   # prova instalacao de verdade na arquitetura que o build produziu, em vez de
