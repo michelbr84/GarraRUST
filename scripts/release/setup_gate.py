@@ -681,20 +681,26 @@ def avaliar(
             # Proveniencia do ARTEFATO (ateste de build) nao diz quem executou
             # o teste de aceite. Sem o bloco de execucao a evidencia e so JSON
             # com `status: success` — escrito a mao, sem run/job/operador.
-            prov_exec = ev.get("proveniencia_execucao")
-            if prov_exec is None:
+            # Fontes somadas (formatos provados por jobs distintos) trazem a
+            # proveniencia de CADA execucao; validar so a primeira deixaria a
+            # outra sem prova de quem executou.
+            provs = ev.get("proveniencias_execucao")
+            if not isinstance(provs, list) or not provs:
+                provs = [ev.get("proveniencia_execucao")]
+            if any(prov is None for prov in provs):
                 rel.adicionar(
                     "EVIDENCIA_SEM_PROVENIENCIA",
                     f"{alvo}: evidencia sem proveniencia de execucao "
                     "(run/job do Actions ou operador/maquina do teste manual)",
                 )
             else:
-                motivo_prov = validar_proveniencia(prov_exec, commit=commit)
-                if motivo_prov:
-                    rel.adicionar(
-                        "EVIDENCIA_PROVENIENCIA_INVALIDA",
-                        f"{alvo}: {motivo_prov}",
-                    )
+                for prov_exec in provs:
+                    motivo_prov = validar_proveniencia(prov_exec, commit=commit)
+                    if motivo_prov:
+                        rel.adicionar(
+                            "EVIDENCIA_PROVENIENCIA_INVALIDA",
+                            f"{alvo}: {motivo_prov}",
+                        )
             if str(ev.get("commit", "")) != commit:
                 rel.adicionar("EVIDENCIA_SHA_DIVERGENTE", f"{alvo}: evidencia de outro commit")
             # Evidencia de plataforma prova que *um pacote deste candidato* foi

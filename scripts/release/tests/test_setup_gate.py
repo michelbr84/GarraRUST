@@ -212,6 +212,29 @@ class PortaoSetupTest(unittest.TestCase):
         rel = avaliar(m)
         self.assertIn("EVIDENCIA_SEM_PROVENIENCIA", codigos(rel))
 
+    def test_proveniencia_de_fonte_somada_invalida_bloqueia(self):
+        # O gerador soma fontes de jobs distintos para o mesmo alvo (NSIS num
+        # runner, MSI em outro); a lista carrega a proveniencia de cada fonte.
+        # Validar so a primeira deixaria a execucao do segundo job sem prova.
+        m = manifesto_valido()
+        ev = m["evidencias"][0]
+        ev["proveniencias_execucao"] = [
+            dict(PROVENIENCIA_EXECUCAO),
+            dict(PROVENIENCIA_EXECUCAO, job="smoke-windows-msi", run_id="abc"),
+        ]
+        rel = avaliar(m)
+        self.assertIn("EVIDENCIA_PROVENIENCIA_INVALIDA", codigos(rel))
+
+    def test_proveniencias_de_todas_as_fontes_validas_passam(self):
+        m = manifesto_valido()
+        ev = m["evidencias"][0]
+        ev["proveniencias_execucao"] = [
+            dict(PROVENIENCIA_EXECUCAO),
+            dict(PROVENIENCIA_EXECUCAO, job="smoke-windows-msi", runner={"nome": "GitHub Actions 2", "os": "Windows", "arch": "X64"}),
+        ]
+        rel = avaliar(m)
+        self.assertTrue(rel.ok, [f.codigo for f in rel.falhas])
+
     def test_evidencia_com_proveniencia_de_execucao_invalida_bloqueia(self):
         m = manifesto_valido()
         m["evidencias"][0]["proveniencia_execucao"]["run_id"] = "abc"
