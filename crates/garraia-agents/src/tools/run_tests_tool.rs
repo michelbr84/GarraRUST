@@ -184,15 +184,43 @@ impl RunTestsTool {
     /// `["a", "b"]` sao pedidos diferentes. Sai do `Command` montado, entao
     /// `auto` e o runner detectado sao o mesmo pedido.
     fn assunto_da_aprovacao(cmd: &Command, working_dir: &Path) -> String {
-        let std_cmd = cmd.as_std();
-        let argv: Vec<_> = std::iter::once(std_cmd.get_program())
-            .chain(std_cmd.get_args())
-            .map(|a| a.to_string_lossy())
-            .collect();
-        serde_json::json!([argv, working_dir.display().to_string()]).to_string()
+        serde_json::json!([Self::argv(cmd), working_dir.display().to_string()]).to_string()
     }
 
-    /// Texto do modelo como o humano o le no pedido: uma linha, sem controle,
+    /// Programa e argumentos, na ordem em que vao rodar.
+    fn argv(cmd: &Command) -> Vec<String> {
+        let std_cmd = cmd.as_std();
+        std::iter::once(std_cmd.get_program())
+            .chain(std_cmd.get_args())
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// O comando como o humano o le no pedido (#2416): o `argv` em JSON, so em
+    /// ASCII visivel. Cada argumento sai entre aspas, e o que nao e ASCII, mais
+    /// a crase que fecharia o bloco, vira `\uXXXX`. O escape e reversivel, entao
+    /// dois `argv` diferentes nunca saem iguais, nem com letra de outro alfabeto
+    /// que se desenha como a latina.
+    fn comando_no_pedido(cmd: &Command) -> String {
+        let itens: Vec<String> = Self::argv(cmd)
+            .into_iter()
+            .map(|a| serde_json::Value::String(a).to_string())
+            .collect();
+        let json = format!("[{}]", itens.join(", "));
+        let mut texto = String::with_capacity(json.len());
+        for c in json.chars() {
+            if (c == ' ' || c.is_ascii_graphic()) && c != '`' {
+                texto.push(c);
+            } else {
+                for unidade in c.encode_utf16(&mut [0; 2]) {
+                    texto.push_str(&format!("\\u{unidade:04x}"));
+                }
+            }
+        }
+        texto
+    }
+
+    /// O diretorio como o humano o le no pedido: uma linha, sem controle,
     /// caractere invisivel nem crase, que fecharia o bloco de codigo e deixaria
     /// o resto passar por texto da ferramenta.
     fn para_exibir_no_pedido(texto: &str) -> String {
@@ -481,7 +509,7 @@ impl Tool for RunTestsTool {
             );
             let marcador = ApprovalFingerprint::of(self.name(), &assunto).marker();
             let exibido = Self::para_exibir_no_pedido(&exibido);
-            let comando = Self::para_exibir_no_pedido(&Self::command_line(&cmd));
+            let comando = Self::comando_no_pedido(&cmd);
             return Ok(ToolOutput::confirmation_request(format!(
                 "{marcador} run_tests vai executar a suite de testes em:\n\
                  ```\n{exibido}\n```\n\
