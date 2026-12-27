@@ -2,6 +2,9 @@
 
 use super::TestFramework;
 
+mod npm;
+use npm::ContagemDoNpm;
+
 /// Totais das linhas `test result:` do harness padrao do cargo, somados entre
 /// os binarios de teste.
 ///
@@ -226,7 +229,12 @@ impl Execucao {
                     nenhum: c.tudo_pulado && c.executados() == 0,
                 })
                 .unwrap_or_default(),
-            TestFramework::Npm => Self::default(),
+            TestFramework::Npm => ContagemDoNpm::da_saida(stdout, stderr)
+                .map(|c| Self {
+                    linha: Some(format!("Tests executed: {} ({})", c.executados, c.detalhe)),
+                    nenhum: c.executados == 0,
+                })
+                .unwrap_or_default(),
         }
     }
 }

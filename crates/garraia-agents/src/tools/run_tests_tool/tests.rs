@@ -1,5 +1,7 @@
 use super::*;
 
+#[cfg(unix)]
+mod npm;
 mod pedido;
 
 #[test]
