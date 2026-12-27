@@ -696,10 +696,15 @@ jobs:
     # Orcamento: instalacao limpa + self-test + uninstall (medido) mais a fase
     # de upgrade (baixar o setup.exe publicado, instalar, atualizar, conferir),
     # que acrescenta ~3 min. 34 mantem folga sobre 28 do passo unico.
-    timeout-minutes: 34
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
+      # #2096/S13: o passo final emite os relatorios de evidencia com
+      # scripts/release/*.py; sem checkout esses scripts nao existem no runner.
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Download Windows bundles
         uses: actions/download-artifact@v8
         with:
@@ -904,8 +909,97 @@ jobs:
           if ($oApos.self_test -ne "ok" -or $oApos.node_origin -ne "privado") { throw "self-test pos-upgrade falhou: $($oApos | ConvertTo-Json -Compress)" }
           Write-Host "UPGRADE NSIS OK: v0.5.3 -> pacote do PR, uma entrada, versao $versaoRegistrada, dado e node privado preservados"
 
-          Write-Host "SMOKE WINDOWS NSIS OK: instalar limpo + versao + self-test(privado) + desinstalar + upgrade de release"
+          Write-Host "SMOKE WINDOWS NSIS OK: instalar limpo + versao + self-test(privado) + desinstalar + upgrade de v0.5.3"
           exit 0
+
+      # #2096/S13: o passo acima JÁ faz instalacao limpa e um upgrade real
+      # (v0.5.3 publicado -> pacote deste run). Este passo complementa medindo
+      # o upgrade a partir da ESTÁVEL mais recente (v0.5.6), para a evidencia
+      # citar o salto que um usuario atualizado de fato faria hoje. Os dois
+      # aceites existem; o emissor roda depois de ambos.
+      - name: Atualiza do NSIS v0.5.6 publicado para o pacote do run
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Invoke-Bounded($file, $procArgs, $timeoutSec) {
+            $p = Start-Process -FilePath $file -ArgumentList $procArgs -PassThru -NoNewWindow
+            if (-not $p.WaitForExit($timeoutSec * 1000)) {
+              try { $p.Kill($true) } catch {}
+              throw "TIMEOUT ($timeoutSec s) em: $file $($procArgs -join ' ')"
+            }
+            return $p.ExitCode
+          }
+          # Tres campos: o NSIS pode registrar 0.6.0.0 para o pacote 0.6.0.
+          function Tres([string]$v) { $p = $v.Trim() -split '\.'; return ($p[0..([Math]::Min(2, $p.Length - 1))] -join '.') }
+          function EntradasGarra {
+            Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*", "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+              Where-Object { $_.DisplayName -like '*garra*' }
+          }
+          $new = (Resolve-Path "bundles/garraia-desktop-windows-x86_64-setup.exe").Path
+          $old = Join-Path $env:RUNNER_TEMP "garraia-desktop-windows-x86_64-setup-v0.5.6.exe"
+          Invoke-WebRequest -UseBasicParsing "https://github.com/michelbr84/GarraRUST/releases/download/v0.5.6/garraia-desktop-windows-x86_64-setup.exe" -OutFile $old
+          Write-Host "v0.5.6: $((Get-Item $old).Length) B | pacote do run: $((Get-Item $new).Length) B"
+          $rc = Invoke-Bounded $old @('/S') 300
+          if ($rc -ne 0) { throw "instalacao do v0.5.6 publicado falhou (exit $rc)" }
+          # O passo anterior deixou o pacote do run instalado, entao o v0.5.6
+          # entra por cima de uma versao mais nova. Exit 0 nao prova que ele
+          # ficou: sem conferir a versao aqui, o "upgrade" seguinte passaria
+          # tambem com o pacote do run instalado sobre ele mesmo.
+          $antes = @(EntradasGarra)
+          if ($antes.Count -ne 1) { throw "esperada uma entrada de desinstalacao do v0.5.6, achei $($antes.Count)" }
+          if ((Tres "$($antes[0].DisplayVersion)") -ne "0.5.6") { throw "o ponto de partida nao e o v0.5.6: '$($antes[0].DisplayVersion)'" }
+          Write-Host "PONTO DE PARTIDA OK: $($antes[0].DisplayName) $($antes[0].DisplayVersion)"
+          $ud = Join-Path $env:USERPROFILE ".garraia\whatsapp"
+          New-Item -ItemType Directory -Force -Path $ud | Out-Null
+          Set-Content -Path (Join-Path $ud "smoke-marker.txt") -Value "sobrevive ao upgrade NSIS"
+          $rc = Invoke-Bounded $new @('/S') 300
+          if ($rc -ne 0) { throw "upgrade para o pacote do run falhou (exit $rc)" }
+          $entradas = @(EntradasGarra)
+          if (-not $entradas) { throw "o upgrade NSIS nao deixou entrada de desinstalacao" }
+          $versaoPacote = "$((Get-Item $new).VersionInfo.ProductVersion)"
+          $registrada = "$($entradas[0].DisplayVersion)".Trim()
+          if (-not $registrada) { throw "DisplayVersion vazio depois do upgrade" }
+          if ((Tres $registrada) -ne (Tres $versaoPacote)) { throw "upgrade nao registrou a versao do pacote: '$registrada' != '$versaoPacote'" }
+          if (-not (Test-Path (Join-Path $ud "smoke-marker.txt"))) { throw "a sessao do usuario sumiu no upgrade NSIS" }
+          Write-Host "UPGRADE OK: v0.5.6 publicado -> $registrada, sessao do usuario preservada"
+
+      # #2096/S13: o portao exige evidencia por plataforma amarrada ao SHA, com
+      # sha256 medido do pacote encenado. Os dois passos acima provam os dois
+      # tipos exigidos (instalacao limpa e upgrade real); aqui o resultado REAL
+      # vira relatorio. Se um passo acima falhar este nem roda: relatorio
+      # `success` nunca cobre falha.
+      - name: Emite evidencia do Setup — windows (instalacao-limpa + atualizacao)
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $ErrorActionPreference = "Stop"
+          python --version
+          python scripts/release/stage_setup_artifacts.py --origem bundles --destino release-setup/artefatos
+          if ($LASTEXITCODE -ne 0) { throw "staging dos pacotes windows falhou ($LASTEXITCODE)" }
+          # O nome do .exe vem do staging (nome estavel do pacote), nunca de um
+          # literal no YAML que envelhece a cada bump de layout.
+          $setupStaged = Get-ChildItem release-setup/artefatos -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $setupStaged) { throw "setup.exe encenado ausente em release-setup/artefatos" }
+          $detalhe = "GitHub Actions windows-latest (runner virgem): setup.exe /S, versao/layout/self-test, setup.exe /S em runner virgem (instalacao limpa) e upgrade real do NSIS v0.5.6 publicado para este pacote, preservando ~/.garraia/whatsapp"
+          foreach ($tipo in @("instalacao-limpa", "atualizacao")) {
+            python scripts/release/setup_evidence_report.py `
+              --commit "${{ github.sha }}" `
+              --matriz release-setup/matriz-v0.6.0.json `
+              --artefatos release-setup/artefatos `
+              --saida "relatorios-do-setup/v0.6.0/windows-$tipo.json" `
+              --tipo $tipo --plataforma windows --status success --execucao real `
+              --artefato $setupStaged.Name --detalhe $detalhe
+            if ($LASTEXITCODE -ne 0) { throw "relatorio $tipo windows falhou ($LASTEXITCODE)" }
+          }
+          Get-ChildItem relatorios-do-setup/v0.6.0 | Select-Object Name,Length | Format-Table | Out-String | Write-Host
+
+      - name: Upload evidencia windows
+        uses: actions/upload-artifact@v7
+        with:
+          name: garraia-setup-evidencias-windows
+          path: relatorios-do-setup/v0.6.0/windows-*.json
+          if-no-files-found: error
 
   smoke-linux:
     name: Smoke Linux (.deb + .rpm + AppImage, caminho com espaco, sem Node global)
@@ -1173,6 +1267,11 @@ jobs:
       run:
         shell: bash
     steps:
+      # #2096/S13: o passo final emite o relatorio de evidencia com
+      # scripts/release/*.py; sem checkout esses scripts nao existem no runner.
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Download macOS bundles
         uses: actions/download-artifact@v8
         with:
@@ -1225,6 +1324,34 @@ jobs:
             || { echo "::error ::self-test nao satisfez origin=privado + ok + baileys/pino/sharp"; exit 1; }
           echo "node $(echo "$out" | tail -1 | jq -r '.node_version') (origin=privado)"
           echo "SMOKE MACOS OK: origin=privado, self_test=ok, deps baileys/pino/sharp, caminho com espaco"
+
+      # #2096/S13: o smoke acima monta o DMG num runner virgem e copia o .app
+      # para um caminho novo — a instalacao-limpa do macOS. update-macos cobre
+      # a atualizacao; o portao exige os dois tipos por plataforma.
+      - name: Emite evidencia do Setup (macos instalacao-limpa)
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 scripts/release/stage_setup_artifacts.py --origem bundles --destino release-setup/artefatos
+          # Nome do DMG vem do staging (nome estavel), nunca de literal no YAML.
+          dmg="$(ls release-setup/artefatos/*.dmg | head -1)"
+          [ -n "$dmg" ] || { echo "::error ::DMG encenado ausente em release-setup/artefatos"; exit 1; }
+          python3 scripts/release/setup_evidence_report.py \
+            --commit "${{ github.sha }}" \
+            --matriz release-setup/matriz-v0.6.0.json \
+            --artefatos release-setup/artefatos \
+            --saida "relatorios-do-setup/v0.6.0/macos-instalacao-limpa.json" \
+            --tipo instalacao-limpa --plataforma macos --status success --execucao real \
+            --artefato "$(basename "$dmg")" \
+            --detalhe "GitHub Actions macos-latest (arm64, runner virgem): monta o DMG, copia o .app para caminho novo com espaco, layout/node privado/self-test origin=privado"
+          ls -l relatorios-do-setup/v0.6.0/
+
+      - name: Upload evidencia macos instalacao-limpa
+        uses: actions/upload-artifact@v7
+        with:
+          name: garraia-setup-evidencias-macos-limpa
+          path: relatorios-do-setup/v0.6.0/macos-instalacao-limpa.json
+          if-no-files-found: error
 
   # #2095: o smoke Intel roda o .app do DMG Intel em runner Intel — e o que
   # prova instalacao de verdade na arquitetura que o build produziu, em vez de
@@ -1367,6 +1494,11 @@ jobs:
       run:
         shell: bash
     steps:
+      # #2096/S13: o passo final emite o relatorio de evidencia com
+      # scripts/release/*.py; sem checkout esses scripts nao existem no runner.
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Download macOS bundles
         uses: actions/download-artifact@v8
         with:
@@ -1465,6 +1597,35 @@ jobs:
           [ ! -e "$appdest" ] || { echo "::error ::.app ainda presente apos desinstalar"; exit 1; }
           [ -f "$HOME/.garraia/whatsapp/smoke-marker.txt" ] || { echo "::error ::dado do usuario removido na desinstalacao"; exit 1; }
           echo "UNINSTALL OK: .app removido, ~/.garraia/whatsapp preservado"
+
+      # #2096/S13: o passo acima instala um DMG publicado (v0.4.9) em
+      # /Applications e atualiza para o pacote deste run, provando o caminho de
+      # atualizacao de verdade no macOS; aqui o resultado REAL vira relatorio
+      # amarrado ao SHA do run, com sha256 medido do DMG encenado.
+      - name: Emite evidencia do Setup (macos atualizacao)
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 scripts/release/stage_setup_artifacts.py --origem bundles --destino release-setup/artefatos
+          # Nome do DMG vem do staging (nome estavel), nunca de literal no YAML.
+          dmg="$(ls release-setup/artefatos/*.dmg | head -1)"
+          [ -n "$dmg" ] || { echo "::error ::DMG encenado ausente em release-setup/artefatos"; exit 1; }
+          python3 scripts/release/setup_evidence_report.py \
+            --commit "${{ github.sha }}" \
+            --matriz release-setup/matriz-v0.6.0.json \
+            --artefatos release-setup/artefatos \
+            --saida "relatorios-do-setup/v0.6.0/macos-atualizacao.json" \
+            --tipo atualizacao --plataforma macos --status success --execucao real \
+            --artefato "$(basename "$dmg")" \
+            --detalhe "GitHub Actions macos-latest (arm64): instala .app v0.4.9 publicado, atualiza para o DMG do run, self-test origin=privado, config e sessao preservadas, desinstala mantendo ~/.garraia"
+          ls -l relatorios-do-setup/v0.6.0/
+
+      - name: Upload evidencia macos
+        uses: actions/upload-artifact@v7
+        with:
+          name: garraia-setup-evidencias-macos
+          path: relatorios-do-setup/v0.6.0/macos-*.json
+          if-no-files-found: error
 
   # ---------------------------------------------------------------------------
   # Inicializacao pelo desktop (#1636, fatia C + fatia D): lanca o APP instalado

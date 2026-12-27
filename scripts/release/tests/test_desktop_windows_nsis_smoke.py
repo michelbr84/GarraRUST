@@ -317,14 +317,26 @@ class InstalaEDesinstalaOExe(unittest.TestCase):
         )
 
     def test_tem_teto_proprio_por_passo(self) -> None:
+        # #2096 acrescentou ao job um segundo executor (o passo que emite a
+        # evidencia do Setup). A regra que importa nao e "existe um passo", e
+        # sim: cada passo que executa algo tem teto proprio, o passo do aceite
+        # NSIS tem teto menor que o job, e a soma dos tetos cabe no teto do job
+        # (senao um travamento morre sem log).
         executores = [
             s
             for s in _steps()
             if str(s.get("run") or "").strip()
             and not str(s.get("uses") or "").startswith("actions/")
         ]
-        self.assertEqual(len(executores), 1, "o job NSIS deveria ter um unico passo de execucao")
-        teto_passo = int(executores[0].get("timeout-minutes") or 0)
+        self.assertGreaterEqual(len(executores), 1, "o job NSIS precisa de passo de execucao")
+        for passo in executores:
+            self.assertGreater(
+                int(passo.get("timeout-minutes") or 0),
+                0,
+                f"passo '{passo.get('name')}' sem teto proprio",
+            )
+        aceite = _step_containing("garraia-desktop-windows-x86_64-setup.exe")
+        teto_passo = int(aceite.get("timeout-minutes") or 0)
         self.assertGreater(teto_passo, 0, "o passo NSIS nao tem teto proprio")
         teto_job = int(_job().get("timeout-minutes") or 0)
         soma = sum(int(s.get("timeout-minutes") or 0) for s in _steps())
