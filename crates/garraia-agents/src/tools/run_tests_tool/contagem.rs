@@ -129,6 +129,70 @@ impl ContagemDoPytest {
     }
 }
 
+/// Contagem da linha final do `flutter test`, ex.:
+/// `00:00 +1 ~2 -1: Some tests failed.`
+///
+/// #1915: uma suite toda pulada sai com 0, igual a uma que passou. (Sem nenhum
+/// teste declarado o `flutter` ja sai com 79.)
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct ContagemDoFlutter {
+    passed: u64,
+    skipped: u64,
+    failed: u64,
+    /// O proprio runner fechou com "All tests skipped.".
+    tudo_pulado: bool,
+}
+
+impl ContagemDoFlutter {
+    /// `None` sem a linha final (saida colorida, outro reporter).
+    fn da_saida(stdout: &str) -> Option<Self> {
+        stdout.lines().rev().find_map(Self::da_linha)
+    }
+
+    /// So a linha de fechamento conta: as de progresso tem o mesmo prefixo,
+    /// com o nome do teste no lugar da mensagem, e o numero ainda sobe.
+    fn da_linha(linha: &str) -> Option<Self> {
+        let (prefixo, mensagem) = linha.trim().split_once(": ")?;
+        let tudo_pulado = match mensagem {
+            "All tests skipped." => true,
+            "All tests passed!" | "Some tests failed." => false,
+            _ => return None,
+        };
+        let mut partes = prefixo.split(' ');
+        let (minutos, segundos) = partes.next()?.split_once(':')?;
+        minutos.parse::<u64>().ok()?;
+        segundos.parse::<u64>().ok()?;
+
+        let mut contagem = Self {
+            tudo_pulado,
+            passed: partes.next()?.strip_prefix('+')?.parse().ok()?,
+            ..Self::default()
+        };
+        for parte in partes {
+            if let Some(n) = parte.strip_prefix('~') {
+                contagem.skipped = n.parse().ok()?;
+            } else {
+                contagem.failed = parte.strip_prefix('-')?.parse().ok()?;
+            }
+        }
+        Some(contagem)
+    }
+
+    fn executados(&self) -> u64 {
+        self.passed.saturating_add(self.failed)
+    }
+
+    fn linha(&self) -> String {
+        format!(
+            "Tests executed: {} ({} passed, {} failed, {} skipped)",
+            self.executados(),
+            self.passed,
+            self.failed,
+            self.skipped
+        )
+    }
+}
+
 /// O que a saida da suite prova sobre testes executados (#1915).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Execucao {
@@ -156,7 +220,13 @@ impl Execucao {
                     nenhum: c.executados == 0,
                 })
                 .unwrap_or_default(),
-            TestFramework::Flutter | TestFramework::Npm => Self::default(),
+            TestFramework::Flutter => ContagemDoFlutter::da_saida(stdout)
+                .map(|c| Self {
+                    linha: Some(c.linha()),
+                    nenhum: c.tudo_pulado && c.executados() == 0,
+                })
+                .unwrap_or_default(),
+            TestFramework::Npm => Self::default(),
         }
     }
 }
@@ -233,5 +303,53 @@ test result: FAILED. 3 passed; 1 failed; 0 ignored; 1 measured; 0 filtered out; 
         // A linha do pytest nao vale para outro runner.
         let npm = Execucao::da_saida(TestFramework::Npm, "== 1 skipped in 0.01s ==", "");
         assert_eq!(npm, Execucao::default());
+    }
+
+    /// Saidas reais do `flutter test` 3.50.4, com o caminho encurtado.
+    #[test]
+    fn flutter_todo_pulado_nao_conta_como_executado() {
+        let ler = |s: &str| Execucao::da_saida(TestFramework::Flutter, s, "");
+
+        let pulada = ler("00:00 +0: loading /p/a_test.dart\n00:00 +0: p\n\
+             00:00 +0 ~1: q\n  Skip: motivo\n00:00 +0 ~2: All tests skipped.\n");
+        assert!(pulada.nenhum, "{pulada:?}");
+        assert_eq!(
+            pulada.linha.as_deref(),
+            Some("Tests executed: 0 (0 passed, 0 failed, 2 skipped)")
+        );
+
+        let mista = ler("00:00 +0: p\n00:00 +0 ~1: ok\n00:00 +1 ~1: All tests passed!\n");
+        assert!(!mista.nenhum, "{mista:?}");
+        assert_eq!(
+            mista.linha.as_deref(),
+            Some("Tests executed: 1 (1 passed, 0 failed, 1 skipped)")
+        );
+
+        // Depois da linha final o `flutter` ainda lista os testes que falharam.
+        let falha = ler("00:00 +0 -1: p\n00:00 +0 ~1 -1: Some tests failed.\n\n\
+             Failing tests:\n  /p/a_test.dart: f\n");
+        assert!(!falha.nenhum, "{falha:?}");
+        assert_eq!(
+            falha.linha.as_deref(),
+            Some("Tests executed: 1 (0 passed, 1 failed, 1 skipped)")
+        );
+    }
+
+    #[test]
+    fn flutter_nao_afirma_zero_sem_a_linha_final() {
+        let ler = |s: &str| Execucao::da_saida(TestFramework::Flutter, s, "");
+        for sem_contagem in [
+            "",
+            "00:00 +0 ~1: q\n",
+            "All tests skipped.\n",
+            "aviso: All tests skipped.\n",
+            "No tests ran.\n",
+            "00:00 \u{1b}[32m+0\u{1b}[0m \u{1b}[33m~1\u{1b}[0m: All tests skipped.\n",
+        ] {
+            assert_eq!(ler(sem_contagem), Execucao::default(), "{sem_contagem:?}");
+        }
+        // Teste com o nome da mensagem: vale a linha final, que vem depois.
+        let nome = ler("00:00 +0: All tests skipped.\n00:00 +1: All tests passed!\n");
+        assert!(!nome.nenhum, "{nome:?}");
     }
 }
