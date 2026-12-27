@@ -122,13 +122,16 @@ def test_job_roda_num_conteiner_descartavel_da_distro_certa() -> None:
         )
 
 
-def _publica(if_release: str, **resultados: str) -> bool:
+def _publica(
+    if_release: str, evento: str = "push", publish: bool = False, **resultados: str
+) -> bool:
     """Avalia o `if` do job `release` com os resultados dados (o resto e success)."""
 
     def valor(m: re.Match[str]) -> str:
         return repr(resultados.get(m.group(1).replace("-", "_"), "success"))
 
     expr = re.sub(r"needs\.([\w-]+)\.result", valor, if_release)
+    expr = expr.replace("github.event_name", repr(evento)).replace("inputs.publish", repr(publish))
     expr = expr.replace("always()", "True").replace("&&", " and ").replace("||", " or ")
     # Fonte fechada: o `if` do proprio release.yml, ja sem chamadas.
     return bool(eval(" ".join(expr.split()), {"__builtins__": {}}))  # noqa: S307
@@ -162,6 +165,13 @@ def test_build_do_desktop_que_falha_nao_segura_a_release() -> None:
         assert not _publica(
             if_release, build_linux_desktop=ruim, build_linux_x86_64="failure"
         ), "o binario Linux da CLI continua obrigatorio"
+
+
+def test_staging_sem_publish_nao_roda_o_job_de_publicacao() -> None:
+    """#2413: dispatch sem `publish` constroi, mas o job que publica nao roda."""
+    if_release = str(_workflow()["jobs"]["release"]["if"])
+    assert not _publica(if_release, evento="workflow_dispatch"), "staging chegou ao job release"
+    assert _publica(if_release, evento="push"), "o push de tag tem de publicar"
 
 
 def test_artefato_do_desktop_do_release_e_o_mesmo_que_o_smoke_baixa() -> None:

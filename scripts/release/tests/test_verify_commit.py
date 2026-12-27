@@ -258,13 +258,26 @@ def test_veredito_da_release_por_classe_macos():
 class FakeApi:
     """API minima do GitHub para rodar o `main` da trava de ponta a ponta, sem rede."""
 
-    def __init__(self, sha, regras, check_runs, jobs=None, anotacoes=None):
+    def __init__(self, sha, regras, check_runs, jobs=None, anotacoes=None,
+                 head=None, commits=None, tag_sha=None):
         self.sha, self.regras, self.check_runs = sha, regras, check_runs
         self.jobs, self.anotacoes = jobs or {}, anotacoes or {}
+        self.head = head  # commit apontado pelo ref de branch (staging)
+        self.commits = commits  # commits que existem no remoto; None = qualquer
+        self.tag_sha = tag_sha  # commit apontado pela tag no push; None = self.sha
 
     def get(self, path):
         if path.startswith("/repos/o/r/git/ref/tags/"):
-            return {"object": {"type": "commit", "sha": self.sha}}
+            return {"object": {"type": "commit", "sha": self.tag_sha or self.sha}}
+        if path.startswith("/repos/o/r/git/ref/heads/"):
+            if self.head is None:
+                raise vc.urllib.error.HTTPError(path, 404, "Not Found", None, None)
+            return {"object": {"type": "commit", "sha": self.head}}
+        if path.startswith("/repos/o/r/commits/") and "/check-runs" not in path:
+            sha = path.rsplit("/", 1)[1]
+            if self.commits is not None and sha not in self.commits:
+                raise vc.urllib.error.HTTPError(path, 404, "Not Found", None, None)
+            return {"sha": sha}
         if path.startswith("/repos/o/r/compare/"):
             return {"status": "identical" if path.endswith("...main") else "diverged"}
         if path.startswith("/repos/o/r/rules/branches/"):
@@ -377,3 +390,102 @@ def test_release_yml_leva_a_observacao_macos_as_notas_e_nao_trava_por_build_maco
     assert "macos" not in str(rel["if"])
     dep = yaml.safe_load((REPO / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8"))
     assert dep["jobs"]["verify-release-commit"]["permissions"].get("actions") == "read"
+
+
+# --- staging por workflow_dispatch sem publish (#2413) -------------------------------------
+
+def rodar_trava_dispatch(monkeypatch, tmp_path, check_runs=(), ref="refs/heads/release/v0.6.0",
+                          publish="false", head=None, commits=None, tag_sha=None, regras=None):
+    sha = "c" * 40
+    api = FakeApi(sha, regras if regras is not None else REGRAS, list(check_runs),
+                  head=head if head is not None else sha, commits=commits, tag_sha=tag_sha)
+    monkeypatch.setattr(vc, "Api", lambda token: api)
+    monkeypatch.setenv("GH_TOKEN", "fake")
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    err, sai = io.StringIO(), io.StringIO()
+    with redirect_stderr(err), redirect_stdout(sai):
+        rc = vc.main(["--repo", "o/r", "--sha", sha, "--ref", ref, "--event", "workflow_dispatch",
+                      *([] if publish is None else ["--publish", publish]),
+                      "--wait-minutes", "0", "--poll-seconds", "0"])
+    return rc, err.getvalue(), out.read_text() if out.exists() else "", sai.getvalue()
+
+
+def test_staging_sem_publish_aprova_o_commit_da_branch(monkeypatch, tmp_path):
+    """Dispatch sem publish e staging: nada de tag; o commit da branch e construido."""
+    rc, err, out, sai = rodar_trava_dispatch(monkeypatch, tmp_path)
+    assert rc == 0, err
+    assert "staging" in sai.lower()
+    assert f"sha={'c' * 40}" in out and "macos=STAGING" in out
+
+
+def test_staging_com_publish_recusa_a_publicacao_por_dispatch(monkeypatch, tmp_path):
+    rc, err, out, _ = rodar_trava_dispatch(monkeypatch, tmp_path, publish="true")
+    assert rc == 1 and "publish" in err and "sha=" not in out
+
+
+def test_dispatch_sem_o_argumento_publish_continua_recusado(monkeypatch, tmp_path):
+    """O `deploy.yml` usa a mesma trava e depois dela publica a imagem: nunca e staging."""
+    monkeypatch.setenv("PUBLISH", "false")  # so o argumento explicito vale
+    for publish in (None, "", "talvez"):
+        rc, err, out, _ = rodar_trava_dispatch(monkeypatch, tmp_path, publish=publish)
+        assert rc == 1 and "--publish" in err and "sha=" not in out, publish
+
+
+def test_deploy_yml_nao_pede_staging():
+    texto = (REPO / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
+    assert "verify_commit.py" in texto and "--publish" not in texto
+
+
+def test_push_de_ref_que_nao_e_tag_v_continua_recusado(monkeypatch, capsys):
+    monkeypatch.setattr(vc, "Api", lambda token: FakeApi("c" * 40, REGRAS, []))
+    monkeypatch.setenv("GH_TOKEN", "fake")
+    for ref in ("refs/heads/main", "refs/tags/nightly"):
+        assert vc.main(["--repo", "o/r", "--sha", "c" * 40, "--ref", ref, "--event", "push"]) == 1
+        assert "nao e uma tag v*" in capsys.readouterr().err
+
+
+def test_staging_recusa_branch_que_nao_aponta_para_o_commit_dispatchado(monkeypatch, tmp_path):
+    rc, err, _, _ = rodar_trava_dispatch(monkeypatch, tmp_path, head="d" * 40)
+    assert rc == 1 and "branch" in err
+
+
+def test_staging_recusa_commit_que_nao_existe_no_remoto(monkeypatch, tmp_path):
+    rc, err, _, _ = rodar_trava_dispatch(monkeypatch, tmp_path, commits=set())
+    assert rc == 1 and "remoto" in err
+
+
+def test_staging_em_branch_de_release_exige_os_checks_obrigatorios(monkeypatch, tmp_path):
+    """Staging a partir de main: os checks obrigatorios da branch precisam estar verdes."""
+    obrigatorios = vc.required_contexts(REGRAS)
+    verdes = [run(n) for n in obrigatorios]
+    rc, err, out, _ = rodar_trava_dispatch(monkeypatch, tmp_path, verdes, ref="refs/heads/main")
+    assert rc == 0 and "sha=" in out, err
+    vermelho = [dict(r, conclusion="failure") if r["name"] == "Format Check" else r for r in verdes]
+    rc, err, _, _ = rodar_trava_dispatch(monkeypatch, tmp_path, vermelho, ref="refs/heads/main")
+    assert rc == 1 and "Format Check" in err
+
+
+def test_push_de_tag_continua_exigindo_a_tag_no_commit(monkeypatch, tmp_path):
+    """O caminho de publicacao nao regride: tag que aponta para outro commit recusa."""
+    sha = "c" * 40
+    api = FakeApi(sha, REGRAS, gerais_verdes() + macs(), head=sha, tag_sha="e" * 40)
+    monkeypatch.setattr(vc, "Api", lambda token: api)
+    monkeypatch.setenv("GH_TOKEN", "fake")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "out.txt"))
+    err, sai = io.StringIO(), io.StringIO()
+    with redirect_stderr(err), redirect_stdout(sai):
+        rc = vc.main(["--repo", "o/r", "--sha", sha, "--ref", "refs/tags/v9.9.9", "--event", "push",
+                      "--wait-minutes", "0", "--poll-seconds", "0"])
+    assert rc == 1 and "nao para o commit do run" in err.getvalue()
+
+
+def test_release_yml_passa_o_publish_ao_portao():
+    import yaml
+
+    wf = yaml.safe_load((REPO / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
+    trava = wf["jobs"]["verify-release-commit"]
+    passo = next(p for p in trava["steps"] if "verify_commit.py" in str(p.get("run", "")))
+    assert "--publish" in passo["run"]
+    assert "PUBLISH" in passo.get("env", {})

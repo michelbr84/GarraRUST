@@ -1,15 +1,19 @@
-"""Staging x publicacao no `release.yml` (issue #2096, S13).
+"""Staging x publicacao no `release.yml` (issues #2096 e #2413).
 
 O `workflow_dispatch` publica: quem dispara para ensaiar um candidato acaba
 criando tag e Release. A issue pede separar build/staging do ato de publicar —
 preparar e testar os artefatos antes da promocao — e manter o canal estavel
 intacto num RC.
 
-Estes testes leem o workflow real (sem executar Actions):
+Estes testes leem o workflow real (sem executar Actions); o portao em si e
+exercitado ponta a ponta em `test_verify_commit.py` (dispatch sem publish):
 
 - o disparo manual ganha um `publish` booleano que **nao** publica por padrao;
+- o portao recebe o `publish` — sem ele o evento e staging (#2413);
 - o passo `Create Release` so roda em tag push ou com `publish` ligado;
-- o portao do Setup continua sem `if:` (staging tambem precisa prova-lo);
+- o job `release` (environment `release`, que so aceita tags v*) fica no
+  caminho de publicacao: um staging entrega os artifacts dos builds;
+- o portao do Setup continua sem `if:` no caminho de publicacao;
 - a tag continua publicando (o caminho de release nao regride).
 """
 
@@ -58,6 +62,40 @@ class StagingDispatch(unittest.TestCase):
         bloco = texto[texto.find("on:") : texto.find("env:")]
         self.assertIn("tags:", bloco)
         self.assertIn("- 'v*'", bloco)
+
+    def test_portao_recebe_o_publish_do_dispatch(self) -> None:
+        """#2413: sem o input o portao recusa qualquer dispatch; com ele, staging."""
+        import yaml
+
+        wf = yaml.safe_load(_texto())
+        trava = wf["jobs"]["verify-release-commit"]
+        passo = next(p for p in trava["steps"] if "verify_commit.py" in str(p.get("run", "")))
+        self.assertIn("--publish", passo["run"])
+        self.assertIn("inputs.publish", str(passo.get("env", {}).get("PUBLISH", "")))
+
+    def test_job_de_publicacao_so_roda_em_tag_ou_com_publish(self) -> None:
+        """O environment `release` so aceita tags v*: staging entrega os builds, nao o job."""
+        import yaml
+
+        wf = yaml.safe_load(_texto())
+        condicao = str(wf["jobs"]["release"]["if"])
+        self.assertIn("github.event_name == 'push'", condicao)
+        self.assertIn("inputs.publish", condicao)
+        self.assertEqual(wf["jobs"]["release"]["environment"], "release")
+
+    def test_nenhum_job_com_o_environment_release_roda_em_staging(self) -> None:
+        """Staging constroi qualquer branch: a trava das chaves fica no workflow."""
+        import yaml
+
+        jobs = yaml.safe_load(_texto())["jobs"]
+        protegidos = {n: str(j.get("if", "")) for n, j in jobs.items()
+                      if j.get("environment") == "release" or "secrets.TAURI" in str(j)
+                      or "secrets.ANDROID" in str(j)}
+        self.assertEqual(len(protegidos), 6, sorted(protegidos))
+        for nome, condicao in protegidos.items():
+            with self.subTest(job=nome):
+                self.assertTrue(condicao.lstrip("( ").startswith(
+                    "github.event_name == 'push' || inputs.publish"), condicao)
 
 
 if __name__ == "__main__":
