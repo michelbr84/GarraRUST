@@ -319,7 +319,15 @@ class LigacaoDasEvidenciasDoDesktop(unittest.TestCase):
                 str(s.get("run") or "") for s in job.get("steps") or []
             )
         ]
-        self.assertEqual(com_macos, ["smoke-macos"], "o smoke do DMG prova macos instalacao-limpa")
+        # A matriz promete macos aarch64 E x86_64; o gerador soma as fontes
+        # distintas do mesmo alvo (#2424), e o portao reprova a arquitetura sem
+        # pacote testado. Cada smoke do DMG emite o seu: arm64 em `smoke-macos`,
+        # Intel em `smoke-macos-intel`.
+        self.assertEqual(
+            sorted(com_macos),
+            ["smoke-macos", "smoke-macos-intel"],
+            "cada arquitetura do DMG prova a propria instalacao limpa",
+        )
         passos = self._passos("smoke-macos")
         emissor = next(
             (str(s.get("run") or "") for s in passos if self.EMISSOR in str(s.get("run") or "")),
@@ -345,6 +353,39 @@ class LigacaoDasEvidenciasDoDesktop(unittest.TestCase):
         emite = next(
             i for i, s in enumerate(passos) if self.EMISSOR in str(s.get("run") or "")
         )
+        self.assertGreater(emite, aceite, "relatorio tem de vir depois do smoke real")
+
+    def test_macos_intel_emite_instalacao_limpa(self):
+        # O gate exige pacote testado por arquitetura: o DMG arm64 provado em
+        # `smoke-macos` nao prova o x86_64. `smoke-macos-intel` monta e executa
+        # o DMG Intel num runner Intel; aqui o resultado real vira relatorio
+        # amarrado ao SHA, como o do arm64.
+        passos = self._passos("smoke-macos-intel")
+        emissores = [
+            str(s.get("run") or "") for s in passos if self.EMISSOR in str(s.get("run") or "")
+        ]
+        self.assertEqual(len(emissores), 1, "smoke-macos-intel precisa de um unico emissor")
+        emissor = emissores[0]
+        self.assertIn(STAGING, emissor, "os hashes saem do staging, nunca de bundles/")
+        self.assertIn("--tipo instalacao-limpa", emissor)
+        self.assertIn("--plataforma macos", emissor)
+        self.assertIn("macos-intel-instalacao-limpa.json", emissor)
+        self.assertIn('--commit "${{ github.sha }}"', emissor, "evidencia amarrada ao SHA")
+        self.assertIn("--execucao real", emissor)
+        self.assertNotIn("|| true", emissor, "falha do emissor nao pode ser engolida")
+        self.assertFalse(
+            any(str(s.get("continue-on-error") or "").lower() == "true" for s in passos),
+            "o emissor nao pode ser tolerante a falha",
+        )
+        # Checkout antes: sem os scripts do repo no runner o emissor nem existe.
+        checklist = next(
+            i for i, s in enumerate(passos) if str(s.get("uses") or "").startswith("actions/checkout@")
+        )
+        self.assertLess(checklist, 3, "checkout tem de ser um dos primeiros passos")
+        aceite = next(
+            i for i, s in enumerate(passos) if "SMOKE MACOS INTEL OK" in str(s.get("run") or "")
+        )
+        emite = next(i for i, s in enumerate(passos) if self.EMISSOR in str(s.get("run") or ""))
         self.assertGreater(emite, aceite, "relatorio tem de vir depois do smoke real")
 
 

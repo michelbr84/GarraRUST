@@ -1367,6 +1367,11 @@ jobs:
       run:
         shell: bash
     steps:
+      # #2096/S13: o passo final emite o relatorio de evidencia com
+      # scripts/release/*.py; sem checkout esses scripts nao existem no runner.
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Download macOS Intel bundles
         uses: actions/download-artifact@v8
         with:
@@ -1417,6 +1422,34 @@ jobs:
             || { echo "::error ::self-test Intel nao satisfez origin=privado + ok + baileys/pino/sharp"; exit 1; }
           echo "node $(echo "$out" | tail -1 | jq -r '.node_version') (origin=privado)"
           echo "SMOKE MACOS INTEL OK: origin=privado, self_test=ok, deps baileys/pino/sharp, caminho com espaco"
+
+      # #2096/S13: a matriz promete macos/x86_64; o DMG arm64 provado em
+      # `smoke-macos` nao prova o Intel (o gerador soma as fontes, o portao
+      # reprova arquitetura sem pacote testado). Aqui o resultado REAL do smoke
+      # Intel vira relatorio amarrado ao SHA, com sha256 medido do staging.
+      - name: Emite evidencia do Setup (macos intel instalacao-limpa)
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 scripts/release/stage_setup_artifacts.py --origem bundles --destino release-setup/artefatos
+          dmg="$(ls release-setup/artefatos/*.dmg | head -1)"
+          [ -n "$dmg" ] || { echo "::error ::DMG Intel encenado ausente em release-setup/artefatos"; exit 1; }
+          python3 scripts/release/setup_evidence_report.py \
+            --commit "${{ github.sha }}" \
+            --matriz release-setup/matriz-v0.6.0.json \
+            --artefatos release-setup/artefatos \
+            --saida "relatorios-do-setup/v0.6.0/macos-intel-instalacao-limpa.json" \
+            --tipo instalacao-limpa --plataforma macos --status success --execucao real \
+            --artefato "$(basename "$dmg")" \
+            --detalhe "GitHub Actions macos-15-intel (x86_64, runner virgem): monta o DMG Intel, copia o .app para caminho novo com espaco, layout/node privado/self-test origin=privado"
+          ls -l relatorios-do-setup/v0.6.0/
+
+      - name: Upload evidencia macos intel instalacao-limpa
+        uses: actions/upload-artifact@v7
+        with:
+          name: garraia-setup-evidencias-macos-intel
+          path: relatorios-do-setup/v0.6.0/macos-intel-instalacao-limpa.json
+          if-no-files-found: error
 
   # ---------------------------------------------------------------------------
   # Atualizacao + desinstalacao (#1636, fatia C): instala o instalador PUBLICADO
