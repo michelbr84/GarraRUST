@@ -909,13 +909,14 @@ jobs:
           if ($oApos.self_test -ne "ok" -or $oApos.node_origin -ne "privado") { throw "self-test pos-upgrade falhou: $($oApos | ConvertTo-Json -Compress)" }
           Write-Host "UPGRADE NSIS OK: v0.5.3 -> pacote do PR, uma entrada, versao $versaoRegistrada, dado e node privado preservados"
 
-          Write-Host "SMOKE WINDOWS NSIS OK: instalar limpo + versao + self-test(privado) + desinstalar (o upgrade tem passo proprio)"
+          Write-Host "SMOKE WINDOWS NSIS OK: instalar limpo + versao + self-test(privado) + desinstalar + upgrade de v0.5.3"
           exit 0
 
-      # #2096/S13: `atualizacao` por plataforma exige um upgrade REAL. O passo
-      # acima instala limpo (/S em runner virgem) e desinstala — ele nunca
-      # atualiza nada. Este passo instala o NSIS publicado v0.5.6 e troca pelo
-      # pacote deste run, com o dado do usuario ja presente.
+      # #2096/S13: o passo acima JÁ faz instalacao limpa e um upgrade real
+      # (v0.5.3 publicado -> pacote deste run). Este passo complementa medindo
+      # o upgrade a partir da ESTÁVEL mais recente (v0.5.6), para a evidencia
+      # citar o salto que um usuario atualizado de fato faria hoje. Os dois
+      # aceites existem; o emissor roda depois de ambos.
       - name: Atualiza do NSIS v0.5.6 publicado para o pacote do run
         shell: pwsh
         timeout-minutes: 12

@@ -262,10 +262,11 @@ class LigacaoDasEvidenciasDoDesktop(unittest.TestCase):
         self.assertGreater(emite, aceite, "relatorio tem de vir depois do teste real")
 
     def test_windows_prova_upgrade_real_antes_da_evidencia(self):
-        # `atualizacao` só pode ser afirmada se o job REALMENTE atualizou: o
-        # smoke instala limpo e desinstala, sem trocar versão. Este passo tem de
-        # instalar a release publicada e em seguida o pacote do run (/S), e
-        # conferir a versão registrada contra o pacote — não basta citar um tipo.
+        # `atualizacao` só pode ser afirmada se o job REALMENTE atualizou. O
+        # smoke já instala limpo e faz um upgrade de v0.5.3; este passo mede o
+        # salto desde a ESTÁVEL publicada (v0.5.6) e troca pelo pacote do run
+        # (/S), conferindo a versão registrada contra o pacote — não basta
+        # citar um tipo.
         passos = self._passos("smoke-windows-nsis")
         upgrade = [
             s for s in passos if "releases/download/v0.5.6/" in str(s.get("run") or "")
