@@ -1,1 +1,0 @@
-- Setup: desconectar o Garra Cloud encerra a sessao e descarta o retorno tardio do navegador (troca de conta) (#2090)

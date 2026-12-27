@@ -6,6 +6,1985 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-26
+
+A v0.6.0 entrega o **Garra Setup** (épico #2083): instalação, upgrade e retomada guiados pela casca do desktop, escolhas persistidas que governam a config efetiva, canais e credenciais, pacotes por plataforma e o portão de evidência do Setup antes do corte. Nenhum app das versões anteriores sai da matriz; macOS segue sem teste de execução em máquina física, como decidido em 22/12.
+
+### Added
+- **App mobile le `call_id` e `outcome` dos frames de ferramenta (#1915).** O
+  `ChatEvent.tryParse` do Garra Mobile passa a ler o `call_id` de `tool_started`
+  e `tool_finished` e o `outcome` classificado de `tool_finished` num enum
+  `ToolOutcome` com os mesmos codigos de `DesfechoDaChamada::codigo` (codigo
+  desconhecido ou ausente vira `null`, sem derrubar o frame). O chip da
+  ferramenta em andamento so some com o `tool_finished` da mesma chamada; sem
+  id em algum dos lados o comportamento antigo se mantem. Novo teste
+  `garraia-gateway/tests/mobile_desfecho_da_chamada.rs` cobra a paridade dos
+  codigos e do `resultObserved` entre o runtime e o app.
+- **Garra Setup: escolhas e checkpoint pela casca Tauri, e matriz de plataformas publicada (#2084).** A casca do desktop ganha os comandos `setup_escolhas_ler/gravar` e `setup_checkpoint_ler/gravar`, que usam o mesmo `ConfigLoader::default_config_dir()` do sidecar e delegam validacao/formato ao `garraia-desktop-core::setup` (nada de regra duplicada na webview, nada de segredo no checkpoint). `docs/setup/matriz-plataformas.md` fixa o que cada pacote promete — artefato, estado e piso de SO por plataforma — e `scripts/setup/check_plataformas.py`, rodando no job `Matriz de plataformas do Setup`, falha quando a matriz cita job, artefato ou piso de glibc que o repositorio nao tem.
+- **Escolhas do Setup governam a config efetiva da CLI (#2084).** `garraia-desktop-core::setup::ConfigEfetiva` reduz as escolhas persistidas em `setup-escolhas.json` a provedor/modelo/idioma/prompt nos mesmos rotulos do `config set-routing`; `write_config` le o documento antes de escrever e aplica a decisao nos tres caminhos, entao CLI e Desktop gravam a mesma configuracao. Garra Cloud nao inventa rota (login da nuvem e o dono) e documento ilegivel falha sem tocar no `config.yml` anterior.
+- **Contrato compartilhado de escolhas do Setup (#2084).** Novo modulo `setup::escolhas` em `garraia-desktop-core`: destino (programa, dados e modelos separados, caminhos absolutos, distintos e sem o programa dentro de outra area), backend (Garra Cloud, online ou local, mapeado para o mesmo `set-routing` da CLI), identidade (nome padrao Garra e prompt opcional) e canal (Telegram, WhatsApp ou os dois) num documento versionado que recusa campo desconhecido e nao tem onde guardar segredo — so a presenca da credencial. `divergencias` compara duas versoes e devolve apenas as mudancas reais em ordem fixa; `aplicar` reabre no Setup so a etapa afetada e os seus dependentes. O idioma passa a cobrir EN/PT/ES/FR com codigo BCP-47 e persona propria.
+- **Escolhas do Garra Setup passam a persistir e migram do onboarding antigo (#2084).**
+  `setup::gravar_escolhas`/`ler_escolhas` gravam o documento versionado com a
+  mesma troca atomica do checkpoint e validam antes de tocar no disco, entao um
+  documento invalido nunca chega ao arquivo nem apaga o anterior. E
+  `Escolhas::do_onboarding` preserva o que o `onboarding.json` legado prova — o
+  canal WhatsApp e a sessao salva, quando o pareamento concluiu — sem inventar
+  idioma, destino, backend ou modelo que aquele arquivo nao guarda.
+- **Identidade estavel da instalacao e guarda de escrita do Setup (#2084).** Novo modulo `instancia` em `garraia-desktop-core`: a dona da pasta vem do arquivo `instalacao.id`, nao do caminho, e toda gravacao do Setup passa por uma unica funcao que exige que o destino seja a instalacao esperada. Pasta sem marcadores nao e criada nem substituida por vizinha (nao existe fallback de diretorio); pasta com configuracao e sem identidade exige adocao explicita, que nunca sobrescreve identidade existente; pasta de outra instalacao e recusada nomeando as duas. `gateway.lock` e `config_alheia*` nunca sao escritos, nome com separador de caminho ou hifen inicial e recusado antes de tocar em disco, pasta que e link simbolico nao recebe escrita, e o conteudo entra por arquivo temporario com renomeacao, reconferindo a identidade depois da escrita para que uma troca na janela de corrida descarte o temporario sem tocar no destino.
+- **Reconciliação do checkpoint do Setup com o disco e o processo (#2084).** Antes de retomar, `Setup::reconciliar` compara o checkpoint com os fatos que a casca encontrou — versão do programa no destino, existência da raiz e da configuração efetiva, gateway em execução — e reabre só as etapas cuja evidência deixou de valer: versão diferente (ou programa ausente) reabre a preparação e o que depende dela, raiz ausente reabre o destino e a jornada inteira exceto o idioma, configuração ausente reabre o destino. Nada é relatado quando ainda não há evidência a perder (instalação nova), e um gateway já rodando é relatado como divergência sem reabrir etapa alguma, porque é a casca que não pode subir um segundo supervisor. O checkpoint passa à versão 2, grava a versão do programa com que a preparação foi validada e continua sem campo para segredo; `registrar_versao` reabre a preparação quando a versão muda e não faz nada quando ela se repete.
+- **Contrato de estados e checkpoint do Garra Setup (#2084).** Novo modulo `setup` em `garraia-desktop-core`: as sete etapas da jornada (idioma, destino, preparacao, inteligencia, identidade, canal, teste de conversa) com dependencias explicitas, os estados nao iniciado / em andamento / aguardando acao / validado / falhou / cancelado / nao selecionado e o estado global pronto / incompleto / precisa de correcao. Mudar diretorio, provedor, modelo, credencial, identidade ou canal reabre so a etapa afetada e as que dependem dela, e a conclusao so e gravada com o teste de conversa validado — ao contrario do onboarding atual, que marca `concluido` antes de qualquer prova de resposta. O checkpoint nao tem campo para segredo, recusa campo desconhecido, e gravado com troca atomica e, na retomada depois de um crash, devolve a nao iniciada a etapa que estava em curso. Ainda nao ligado a casca Tauri.
+- **Garra Setup: cada origem instala com o privilégio que precisa, e só ele (#2085).** O núcleo ganha `instalacao::aplicacao`, que traduz o plano em uma ação concreta por origem — `.deb`/`.rpm`/MSI rodam `dpkg -i`/`rpm -U`/`msiexec /i` com elevação, NSIS e AppImage instalam por usuário sem pedir senha, DMG é montado com `hdiutil`, e origem desconhecida ou artefato inválido param antes de qualquer decisão. O caminho do artefato viaja como argv separado (espaço e Unicode não separam argumento) e pedir escopo de usuário a um pacote nativo é recusa explícita, nunca caminho arbitrário prometido. Cobertura: 14 testes novos (859/859 na crate), dois mutantes mortos (deb sem elevação, AppImage aceitando escopo de sistema).
+- **O Setup so executa (e so eleva) um artefato cuja assinatura Minisign foi conferida (#2085).**
+  `instalacao::aplicacao_autenticada` liga o download verificado ao plano de instalacao: a
+  assinatura publicada e' verificada sobre o **arquivo em disco** (streaming BLAKE2b, sem carregar
+  o artefato inteiro) antes de `comando_de_instalacao` decidir qualquer coisa. Artefato sem `.sig`,
+  com assinatura de outro conteudo ou alterado depois de assinado e' recusado com erro nomeado
+  (`AssinaturaAusente`/`Assinatura`), e nenhuma acao — elevada ou nao — e' produzida.
+- **Autenticidade do artefato baixado no núcleo do Desktop (#2085, S02).** Novo
+  módulo `garraia-desktop-core::instalacao::assinatura` verifica a assinatura
+  Minisign do artefato oficial antes de executá-lo, com a mesma chave que o
+  updater Tauri já usa. O `.sha256` irmão provava só integridade: quem controla a
+  rede e o manifesto da release podia publicar o hash do próprio payload e o
+  Setup rodaria um binário de terceiro com o nome do produto. `verificar` recebe
+  os bytes e o `.sig` e aceita apenas assinatura pré-hasheada (`ED`) — o formato
+  legado, que assina o conteúdo inteiro sem hash, é recusado como downgrade; um
+  `.sig` que não tenha exatamente as quatro linhas publicadas é recusado em vez
+  de ter o resto ignorado; e assinatura de outra chave devolve `ChaveDiferente`,
+  não uma falha genérica. A chave oficial fica como constante (`ChavePublica`),
+  fora de qualquer entrada de rede, e um teste fixa que ela é a mesma do
+  `tauri.conf.json` (key id `7d6d5962482883e7`). Nada aqui assina, baixa ou grava:
+  só verifica.
+- **Pedido de download carrega a assinatura publicada (#2085).** O resolver do Setup passa a
+  devolver, além do asset e do `.sha256`, a URL canônica do `.sig` Minisign irmão quando a
+  release o publica. Ausência não é erro nesse passo — o download segue, e a recusa de executar
+  sem prova de autoria continua no passo autenticado (`AssinaturaAusente`). Presença exige
+  unicidade e URL exatamente canônica da release oficial: `.sig` duplicado ou apontando para
+  outro host aborta a resolução em vez de escolher. Cobertura: `instalacao::artefato_tests` e
+  `instalacao::resolver_tests` (mutante sem a checagem de URL morto).
+- **Garra Setup decide onde nascem o atalho e a inicializacao automatica (#2085).**
+  `instalacao::atalhos` e decisao pura por plataforma e escopo: `.desktop` em
+  XDG no Linux, `.lnk` no Menu Iniciar e valor `Run` no Windows, `LaunchAgent`
+  ou `LaunchDaemon` no macOS (onde o `.app` ja e o atalho). Elevacao so no
+  escopo de sistema; area de trabalho e recusada por ser diretorio localizado.
+  "Caminho absoluto" segue a regra do sistema alvo, nao a do host. Todo arquivo
+  de texto gerado leva o marcador `X-Garra-Setup=1` (o `.plist` inclusive), e
+  um destino sem ele e de outro dono: a escrita e recusada, nunca sobrescrita.
+  Rotulo ou caminho com caractere de controle e recusado, e `Exec=` e o XML do
+  `.plist` escapam o que cada formato reserva.
+  O marcador so vale como linha inteira (arquivo alheio que apenas cite a literal e recusado),
+  a inicializacao passa `--autostart` nas tres plataformas, `home`/base do sistema relativos
+  sao recusados e o Windows recusa aspas no executavel do valor `Run`.
+- **Setup: backup protegido dos dados antes da troca de versão (#2085).**
+  Novo módulo `instalacao::backup`: copia dados/configuração para um diretório
+  privado (0700/0600 no Unix) com manifesto JSON por arquivo (tamanho e
+  SHA-256) e digest lateral do próprio manifesto; nunca sobrescreve um ponto de
+  retorno existente, recusa origem vazia e recusa links simbólicos e arquivos
+  especiais. `verificar` relê o manifesto, confere o digest lateral, cada
+  arquivo declarado e a ausência de arquivos extras — é o que comprova
+  `PedidoRollback.backup_dados_verificado` como fato medido. Falha no meio
+  remove o diretório parcial.
+- **Setup: backup medido no disco antes de registrar na atualização (#2085).**
+  Novo módulo `instalacao::atualizacao_backup`: `registrar_backup_verificado`
+  cria o backup protegido (`instalacao::backup::criar`), relê o que ficou no
+  disco (`backup::verificar`) e só então registra o manifesto medido na
+  `Atualizacao`. Manifesto medido diferente do criado é recusa explícita; a
+  recusa em criar, verificar ou registrar não altera a transação e remove a
+  cópia que esta chamada criou, sem tocar em um backup anterior. É o passo que
+  une o ponto de retorno provado à transação que libera a troca.
+- **Setup: backup registrado é reconferido antes do rollback (#2085).**
+  `atualizacao_backup::conferir_backup_registrado` relê o diretório no momento
+  do rollback e só devolve sucesso quando ele continua sendo o manifesto que
+  esta atualização registrou — diretório presente sem registro, arquivo
+  alterado, manifesto editado ou backup de outro conteúdo não preenchem
+  `PedidoRollback.backup_dados_verificado`.
+- **Conclusão da atualização com as duas provas (#2085).** Novo módulo
+  `garraia-desktop-core::instalacao::atualizacao` junta o executor transacional
+  (`execucao`) e a verificação de preservação (`preservacao`) numa única porta de
+  sucesso: `Atualizacao::concluir` só devolve `Ok` quando a versão relida é a alvo
+  **e** os fingerprints de nome, prompt, idioma, credenciais, canais, dados, modelos
+  e permissões continuam os mesmos (ou mudaram só nos itens declarados). Antes,
+  `Transacao::confirmar("0.6.0")` sozinho aprovava a atualização com a chave do
+  provedor perdida, e `verificar(..)` sozinho aprovava com a versão antiga no ar.
+  As duas provas são sempre medidas: quando apenas uma falha o erro é o dela, quando
+  as duas falham o resultado traz a divergência de versão e a lista completa de itens
+  perdidos/alterados juntas. O estado da transação continua refletindo o fato da
+  confirmação, que é o que decide o rollback. A atualização não abre com retrato
+  incompleto (item não lido antes da troca é falha, não omissão) nem com versão alvo
+  em branco.
+- Conferência da instância executada: depois do restart, a atualização só confirma com a versão alvo **e** a identidade da instalação relatadas pelo processo vivo. Mesma versão em outra instalação é recusada (o gate não compara só o número), identidade ou versão não relatadas nunca são presumidas igual ao esperado, e um esperado inválido (versão em branco ou identidade fora do formato) reprova antes de olhar o relato.
+- **Conferencia pos-restart le o health do processo vivo (#2085).** `conferencia_health`
+  traduz o corpo do `/api/health` em `Observado` sem aceitar default: sem `gateway_url`
+  nao e o health de um gateway GarraIA, versao fora do alfabeto nao vira fato e
+  `instalacao_id` fora de `id_valido` e tratado como nao relatado. `vista_do_health`
+  monta a retomada com a mesma decisao da casca, entao health sem identidade pede
+  reler o processo em vez de declarar sucesso.
+- Política de diretório do programa no Setup: pacote nativo (deb/rpm/MSI/NSIS) não oferece escolha de diretório — o gerenciador é o dono dos arquivos e o Setup recusa a tentativa antes de planejar. Instalação direta segue a cadeia do `install.sh` (`GARRAIA_INSTALL_DIR`, `~/.local/bin` quando no `PATH`, `/usr/local/bin`), recusa `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin` e `/etc`, pede elevação só em `/usr/local/bin` sem root, e usa `$PREFIX/bin` no Termux ou `~/Applications` no `.dmg` do macOS.
+- **Tela de diretórios do Setup consome a vista por origem (#2085 S02).** A seção nova chama
+  `setup_diretorios_vista` (casca: `sonda::dicas_do_sistema` + `classificar`; sonda que falha vira
+  `Origem::Desconhecida`) e desenha os três papéis: campo só onde a fixação é livre, caminho e
+  mensagem do gerenciador onde ele manda, nada prometido em origem desconhecida. Salvar relê as
+  escolhas no core, grava o documento inteiro e revalida; `corrigir_diretorios` mostra o motivo
+  estável (`iguais`, `sobreposto`, `relativo`, `nao_normalizado`, `vazio`) sem virar sucesso.
+  Coberto por 6 testes Playwright novos em `crates/garraia-desktop/tests/setup.spec.ts`.
+- **Vista dos diretorios do assistente separa programa, dados e modelos (#2085 S02).** Cada papel
+  chega a tela com o seu caminho, a sua fixacao e a mensagem correspondente: pacote nativo (deb,
+  rpm, MSI, NSIS) fixa programa e dados no gerenciador e libera apenas modelos; instalacao direta
+  libera os tres; origem desconhecida nao promete nenhum. A validacao usa a mesma
+  `validar_diretorios` do plano, com motivo estavel (`iguais`, `sobreposto`, `relativo`,
+  `nao_normalizado`, `vazio`) para a tela corrigir antes de qualquer mudanca.
+- **O download do Setup passou a rodar a matriz de falhas no caminho da casca (#2085).** O comando Tauri `setup_download_iniciar` não tem transporte próprio: monta o pedido e chama `instalacao::download_casca`, que executa a crate `garraia-setup-transport` e traduz cada recusa para código estável + ação na tela. Espaço insuficiente manda liberar espaço e permissão manda escolher outra pasta — repetir a mesma chamada não aparece como saída. O transporte ganhou `baixar_observando`, com progresso do byte zero (ou do byte retomado) até o total, usado pela barra da janela; cancelar preserva o parcial. Um guarda no CI falha se o comando voltar a baixar por conta própria ou sair do `invoke_handler!`.
+- **Download retomável e cancelável no núcleo do Desktop (#2085).** Novo módulo
+  `garraia-desktop-core::instalacao::download` decide a requisição a partir do parcial
+  em disco — retoma do byte existente, pula o download quando o arquivo já tem o tamanho
+  esperado e recomeça quando o parcial é maior que o total (arquivo de outra release).
+  Cancelar preserva os bytes já baixados para a próxima tentativa, falha de rede mantém
+  o progresso, chunk que ultrapassa o total é recusado sem consumir bytes e conteúdo
+  recebido depois do cancelamento (ou da conclusão) é rejeitado. "Completo" significa
+  pronto para verificar, nunca verificado: integridade continua sendo provada pelo
+  verificador de artefato.
+- **Download do Setup agora aparece e cancela na própria janela (#2085).** A tela do Setup chama `setup_download_iniciar`, escuta `setup://download` e mostra bytes baixados de total com percentual; "Cancelar download" chama `setup_download_cancelar` uma vez e avisa que o parcial fica para a próxima tentativa. Conclusão só anuncia "verificado" quando o core conferiu o checksum e diz quando o arquivo foi retomado. Falha mostra a mensagem e a ação do core (ex.: liberar espaço) com o progresso já baixado, em vez de um erro genérico — sem terminal. Coberto por dois cenários Playwright na página real (`ui/setup.html`).
+- **Plano de instalação conta o backup no espaço necessário (#2085).** O pré-voo já sabia comparar bytes necessários com o disco livre (`verificar_espaco`), mas quem chamava precisava somar download e instalado à mão. Numa atualização, a cópia de backup dos dados coexiste com o original antes da troca e era esquecida — o plano aprovava uma troca que estourava o disco no meio. `Plano::espaco_necessario(dados_em_uso)` soma essa cópia só quando já existe instalação, e `Plano::verificar_espaco` devolve a `Verificacao` obrigatória citando o backup na mensagem de falha. Testes cobrem instalação limpa, atualização com e sem dados, e o mutante que ignora o backup derruba dois testes.
+- Estratégia de atualização por origem exibida na tela: a vista nomeia quem possui os arquivos (apt/rpm/MSI/NSIS, AppImage, instalação direta) e expõe se o updater do aplicativo pode sobrescrever. A troca de formato (deb → AppImage, deb → rpm, origem desconhecida) aparece como remoção prévia explícita, em vez de um botão "atualizar" que promete um caminho que o executor não tem.
+- **Execução do passo de instalação sem elevação implícita (#2085).** O executor recebe
+  `programa` + `argumentos` separados e roda sem shell, então caminho com espaço ou acento
+  continua um argumento só. Ação que exige privilégio devolve `ElevacaoNecessaria` **antes**
+  de qualquer processo — quem eleva é o passo aprovado, nunca o executor comum. Cópia exige
+  destino absoluto com nome de arquivo, e `destino_padrao` preserva o nome do artefato
+  oficial sob o diretório do produto.
+- Executa o plano de rollback da atualização, conferindo a forma do plano antes de qualquer efeito e parando no primeiro passo que falhar. Os dados são restaurados do backup registrado antes de o binário anterior ser reposto, e o estado atual do alvo é preservado para a casca remover depois da validação da versão. Planos recusados, fora de ordem, com passo repetido ou sem a prova fresca do backup são recusados sem tocar no disco.
+- Tela de execucao do download no Setup: a casca espelha o `Download` real a partir do parcial em disco e emite `setup://download-vista` a cada bloco e no fim; a tela desenha fase, percentual, quanto falta e os botoes de cancelar/retomar sem recalcular nada, e "verificando" significa que falta conferir a integridade, nunca que esta pronto. Retomar repete o mesmo pedido e some enquanto baixa.
+- **Executor transacional da troca de versão no núcleo do Desktop (#2085).** Novo
+  `garraia-desktop-core::instalacao::execucao` guarda a ordem que a casca precisa
+  respeitar ao atualizar: `Transacao` só libera a troca depois de um
+  `ManifestoBackup` verificável (arquivos > 0 e hash do índice) e, quando os dados
+  são de versão anterior, de uma migração validada — migração que falhou mantém a
+  versão anterior no lugar. `confirmar` só conclui com a versão **realmente
+  executada** igual à alvo, e `decidir_rollback` nunca restaura o binário antigo
+  sobre dados já migrados que ele não sabe ler: nesse caso a decisão é
+  `RecusadoDadosMigrados`, não uma volta silenciosa. 14 testes, 3 mutantes mortos.
+- Vista de execução do download na tela do Setup: `instalacao::execucao_vista::vista` deriva a fase (baixando, cancelado, falhou, verificando) do `Download` real, mostra percentual truncado e quanto falta, oferece cancelar sem perder o parcial e retomar do mesmo byte que o transporte pediria — "completo" nunca vira "verificado". Quando uma troca já ocorreu, expõe a recuperação de `recuperacao::decidir` com os passos na ordem segura (dados antes do binário) ou o motivo estável da recusa, sem inventar passos.
+- **A tela do Setup já pode executar a instalação preparada (#2085).** O comando
+  `setup_instalacao_executar` entrega a ação autenticada ao executor do sistema: cópia deriva o
+  destino pela base do produto quando a tela não informa um, e `Rodar` com elevação volta como
+  `ElevacaoNecessaria` em vez de rodar o pacote — quem eleva é o passo aprovado. O contrato IPC
+  passa a aceitar a mesma forma que a tela serializa (`tipo` + `snake_case`), agora coberto por
+  teste no núcleo.
+- **Executor do sistema executa o passo de instalação sem shell e sem elevação (#2085).** O
+  Setup ganha a implementação real do executor que liga a ação decidida ao processo do host:
+  argv vai literal (`Command` sem shell, então espaço, acento ou `;` continuam um único
+  argumento), programa ausente ou saída não zero viram erro de execução, e a cópia cria a base
+  do destino quando ela ainda não existe e liga o bit de execução só quando a ação pede — a
+  primeira instalação limpa não falha por diretório ausente nem deixa artefato não executável.
+- **Caminho generico nao valida mais a preparacao (#2085).** `Setup::validar` recusa
+  `Etapa::Preparacao` com `ErroTransicao::PreparacaoExigePreVoo`: a etapa so fecha pelo
+  `validar_preparacao`, que exige o pre-voo coletado. Antes, quem chamasse `validar` direto
+  pulava o pre-voo sem deixar rastro; as demais etapas seguem usando o caminho generico, e a
+  recusa nao altera o estado da etapa.
+- `/api/health` passa a relatar `instalacao_id`: a identidade (`instalacao.id`) que o gateway carregou **no boot**, e não uma leitura nova do disco. É o fato que a conferência pós-restart exige do processo vivo — um processo antigo ainda no ar não pode reivindicar a identidade que o atualizador acabou de gravar. Sem identidade legível no boot o campo fica ausente, e ausente nunca é "igual ao esperado".
+- **Passo aprovado de elevacao do Setup (#2085).** O executor comum continua recusando
+  `Acao::Rodar { eleva: true }` antes de tocar em qualquer processo; o novo modulo
+  `instalacao::passo_elevacao` entrega ao mecanismo elevado do sistema o argv **identico**
+  da acao autenticada, e so quando a acao declara `eleva: true` (`NaoPrecisaElevar` antes
+  de chamar o elevador). Linux: `pkexec -- programa args...`. macOS: `osascript -e <script
+  fixo> -- programa args...`, com os argumentos por `argv` e `quoted form of` aplicado em
+  runtime (nada da acao entra no script). Windows: `powershell -NoProfile -NonInteractive
+  -Command <script fixo>` com literais entre aspas simples dobradas e cada argumento
+  citado pelas regras da linha de comando antes do `-ArgumentList`. Falha ou prompt
+  cancelado viram `ErroElevacao::Executor`, nunca sucesso silencioso. Nao verificado:
+  execucao real de `pkexec`/`osascript`/UAC (host de CI sem prompt e sem alvo Windows/macOS)
+  e a ligacao na casca.
+- **Passo de instalação deriva formato e escopo do asset oficial (#2085).** O Setup agora decide
+  a origem a partir da tabela fechada de assets (`.deb`/`.rpm`/`.msi` por máquina;
+  AppImage/NSIS/binário direto por usuário) e só devolve a ação depois de verificar o `.sig`
+  publicado — sem assinatura, nenhuma ação nem elevação é planejada. Nome fora da convenção é
+  recusado antes de qualquer decisão.
+- Pré-voo mede permissão de escrita e rede: o destino que já aceita escrita passa sem alerta; o que depende de elevação só informa e segue (o pedido acontece no passo que instala); sem escrita e sem elevação possível a operação é bloqueada. A origem oficial inacessível é alerta opcional, porque artefato já baixado dispensa o download, mas a tela sabe antes de prometer a origem pública.
+- **Plano concreto de instalação e atualização no núcleo do Desktop (#2085).** Novo
+  módulo `garraia-desktop-core::instalacao::plano` transforma o resultado do pré-voo em
+  um plano ordenado de etapas — baixar, verificar artefato, instalar/substituir, criar
+  atalho — com custo de download e de disco por passo. A elevação é pedida só onde é
+  necessária: instalar por gerenciador nativo sempre, substituir binário apenas quando
+  o destino é diretório do sistema, e nunca em download, verificação ou atalho. Troca
+  de formato (deb → AppImage) inclui remoção prévia marcada como destrutiva, exigindo
+  confirmação explícita em vez de remoção silenciosa. O plano recusa diretórios que se
+  sobrepõem — configuração dentro do programa seria apagada no upgrade; programa dentro
+  dos dados entraria no backup e sumiria na restauração — e recusa origem desconhecida
+  em vez de prometer sobrescrita segura. Atualização não inclui etapa que reescreva
+  configuração: os dados são preservados fora da substituição do binário.
+- feat(setup): plano de rollback montado da transação viva (#2085)
+
+  `instalacao::rollback_plano::preparar` monta o plano de rollback a partir da
+  transação de atualização e do que a casca mediu no disco. Sem troca executada
+  o preparo devolve `NadaARestaurar` sem tocar no backup; medidas de esquema que
+  contradigam a migração registrada recusam com `MedidaDivergente`; e o backup
+  só é consultado quando a decisão é restaurar dados, devolvendo a medição
+  fresca que a execução deve usar. Backup ausente, alterado ou não registrado
+  nesta jornada recusa com `DadosNovosSemBackup` em vez de restaurar uma cópia
+  desconhecida.
+- Plano antes do download na tela do Setup: `setup_plano_vista` monta o plano concreto no núcleo (passos na ordem, download, disco e pico com a cópia de backup numa atualização) e a tela mostra os totais, o veredito de espaço com quanto falta quando não cabe e a marca de estimativa do custo instalado — nada é baixado antes disso. `plano_vista::dados_em_uso` mede só arquivos regulares para o pico do backup, sem seguir symlink.
+- **Vista do plano de instalação antes de baixar (#2085, S02).** Novo
+  `instalacao::plano_vista` transforma o plano já validado no contrato que a tela consome: cada
+  passo com etapa estável, custo de download, custo de disco e marcas de elevação/destrutividade,
+  na ordem de execução, mais os totais, o pico de espaço necessário e o veredito de espaço livre.
+  Numa atualização o pico inclui a cópia de backup dos dados do usuário, que coexiste com o
+  original durante a troca; quando não cabe, a vista informa quantos bytes faltam em vez de só
+  recusar. Nada aqui toca disco, rede ou processo — espaço disponível e dados em uso entram como
+  dados, e o veredito é o mesmo `verificar_espaco` do plano, para a tela e o executor não
+  discordarem.
+- **Custo de disco antes do download, marcado como estimativa (#2085, S02).** O manifesto da
+  release só publica o tamanho comprimido; `plano_vista::tamanhos_do_plano` deriva o custo
+  instalado com fator explícito por formato (pacotes 3×, `.dmg` 2×, AppImage e binário copiado
+  medidos no próprio arquivo) e devolve `instalado_estimado` para a tela nunca exibir palpite
+  como medida. A multiplicação satura em `u64::MAX` em vez de estourar.
+- **Pré-voo de instalação e atualização no núcleo do Desktop (#2085).** Novo módulo
+  `garraia-desktop-core::instalacao` classifica de onde veio a instalação encontrada
+  (`.deb`, `.rpm`, AppImage, `.dmg`, MSI, NSIS ou binário copiado à mão) a partir de
+  observações injetadas, decide a estratégia de atualização por origem — arquivos de
+  gerenciador nativo nunca são sobrescritos pelo updater Tauri — e recusa a
+  classificação quando dpkg e rpm reivindicam o mesmo arquivo. Uma troca de formato
+  (deb → AppImage, rpm → deb) passa a exigir remoção prévia explícita, e o pré-voo
+  separa bloqueios obrigatórios (espaço com limite inclusivo, arquitetura com
+  `x86`/`x86_64` distintos, processo em execução) de avisos opcionais (porta ocupada).
+- Pré-voo de instalação/atualização em uma rodada só: `instalacao::Fatos` carrega as observações do host (bytes necessário/livre, arquitetura do artefato e do host, portas usadas/ocupadas, processo em execução, escrita no destino, elevação possível, origem alcançável) e `PreVoo::de_fatos` devolve sempre as seis verificações na ordem canônica — espaço, arquitetura, portas, processo, permissão, rede — com obrigatórias separadas dos avisos. A casca só observa; a classificação e o "pode prosseguir?" ficam no núcleo, testáveis nos três SO.
+- **Pre-voo obrigatorio para validar a preparacao (#2085).** `Setup` ganhou
+  `validar_preparacao`, que recebe o `instalacao::PreVoo` realmente coletado em vez de
+  aceitar a etapa por si so. Falha obrigatoria (espaco insuficiente, arquitetura
+  incompativel, programa em execucao) recusa a transicao com a lista de bloqueios, e um
+  pre-voo vazio tambem e recusado: ausencia de verificacao nao e evidencia de que o
+  sistema esta preparado. Verificacao opcional que apenas alerta (porta em uso) nao
+  impede a validacao, e uma recusa nao altera o estado da etapa.
+- **O preparo da atualizacao e uma operacao so, com recusa sem efeito (#2085).**
+  `preparar_atualizacao` retoma o checkpoint, herda o que a instalacao anterior
+  prova e reconcilia com o disco — devolvendo etapas herdadas e divergencias
+  para a interface explicar o que aproveitou e o que mudou. A versao observada e
+  registrada depois da reconciliacao, para o aviso de binario novo nao ser
+  apagado pelo proprio registro. Checkpoint de outra intencao, escolhas
+  invalidas e instalacao ausente recusam sem tocar no disco: quem grava o
+  checkpoint devolvido e a casca, com troca atomica.
+- **Preservação da configuração na atualização (#2085).** Novo módulo
+  `garraia-desktop-core::instalacao::preservacao` é o portão entre "a troca de versão
+  aconteceu" e "a atualização deu certo": a casca lê nome, prompt, idioma, credenciais
+  (cofre incluído), canais, dados, modelos e permissões antes e depois de executar o plano
+  e entrega os dois retratos ao verificador, junto com a lista do que a atualização pode
+  mudar de propósito (`Item::TODOS` fixa os oito itens exigidos pela issue). Item que
+  desaparece, muda sem autorização, ou aparece depois com carimbo em branco reprova a
+  atualização — e todos os problemas são relatados de uma vez, não só o primeiro. O
+  retrato reduz cada valor a um fingerprint SHA-256 na entrada (`Retrato::definir`) e o
+  `Debug` dele lista só os itens observados: dá para provar igualdade sem expor prompt,
+  token ou chave em log, mensagem de erro ou tela de diagnóstico.
+- Setup: a retomada depois do restart passa a montar o esperado da conferência a partir da transação já trocada e do `instalacao.id` lido do disco, em vez de campos da tela.
+- Setup: a retomada depois do restart ganha vista estável para a tela — ação, motivo e se o passo exige o dono (reiniciar/iniciar são automáticos; corrigir registro e instância pedem decisão).
+- Retomada depois do restart no Setup: a conferencia da instancia executada ganha a tabela de decisao (`instalacao::reinicio`) que diz o que fazer com cada recusa — servico mudo pede inicio, processo ainda na versao anterior pede reinicio (o binario trocado ja esta no lugar), outra instalacao respondendo pede correcao de instancia e nunca parar processo alheio, e versao a frente da alvo pede correcao do registro. A retomada nao desfaz troca por conta propria: rollback continua no fluxo proprio com aprovacao.
+- **Garra Setup: manifesto da release resolvido em pedido de download verificado (#2085).** O núcleo ganha `instalacao::resolver`, que lê o manifesto JSON da release oficial, escolhe o asset da plataforma, exige o `.sha256` irmão com URL canônica e entrega url + digest + tamanho à tela; manifestos quebrados, asset duplicado, checksum de outro arquivo, URL fora da release e tamanho ausente/zero abortam com erro nomeado em vez de virar download. Cobertura: 10 testes novos (841/841 na crate), mutante do filtro de tamanho morto.
+- **Garra Setup: comando `setup_download_resolver` liga a tela à release oficial (#2085).** O core ganha `resolver::FonteRelease` (manifesto + `.sha256` pela rede, injetados) e `resolver_da_rede`, que confere a plataforma antes de qualquer I/O, reusa `artefato::selecionar` para exigir o `.sha256` irmão canônico e nomeia a etapa que falhou (`ManifestoInacessivel`/`ChecksumInacessivel`) em vez de um erro genérico. A casca implementa a fonte com `reqwest` sobre `releases/latest` (nunca RC) e expõe `setup_download_resolver`, devolvendo asset, URL, digest e total prontos para `setup_download_iniciar`. Cobertura: 4 testes novos (845/845 na crate), mutante da checagem de plataforma antes da rede morto.
+- **Setup: restauração dos dados verificados antes do binário no rollback (#2085).**
+  Novo módulo `instalacao::restauracao`: `restaurar(backup, alvo)` verifica o
+  backup agora, monta a cópia num diretório irmão privado (`<alvo>.restaurando`,
+  `0700`/`0600` no Unix), confere cada arquivo contra tamanho/SHA-256 do
+  manifesto e só então troca pelo diretório de dados. O estado atual do alvo é
+  renomeado para `<alvo>.antes-do-rollback` e devolvido em
+  `Restauracao::anterior_preservado` — a casca o remove apenas depois de
+  validar a versão restaurada. Backup alterado, incompleto ou com arquivo fora
+  do manifesto, resto de tentativa anterior, alvo que é link simbólico ou
+  arquivo, e backup dentro do alvo recusam sem tocar no diretório de dados.
+  É o passo `RestaurarDados` da decisão de rollback, na ordem que a issue
+  exige: dados primeiro, binário depois.
+- O passo `RestaurarDados` do rollback agora tem executor no core: `restauracao::restaurar_do_registro` confere que o backup no disco e o que esta atualizacao registrou, restaura por copia privada com o estado atual preservado e recusa sem tocar no alvo quando nao ha registro ou o manifesto divergiu.
+- **Rollback decidido por compatibilidade de dados no Setup (#2085).** Novo módulo
+  `garraia-desktop-core::instalacao::recuperacao` decide se dá para voltar de uma
+  instalação/atualização já executada sem quebrar a instalação. Dados no mesmo esquema
+  trocam apenas o binário; dados migrados para um esquema mais novo só voltam com um
+  backup verificado (digest conferido no manifesto) e a restauração dos dados acontece
+  **antes** do binário; sem binário anterior, sem backup verificado ou com esquema
+  inesperado a resposta é recusar o rollback e seguir com correção em vez de restaurar
+  um binário incompatível. A decisão é uma função pura, sem I/O nem elevação, e devolve
+  os passos na ordem executável para a casca.
+- Serviço único de rollback para a casca chamar no ramo de falha da atualização: prepara o plano com as medidas do disco e só executa quando o preparo devolve um plano executável. Troca não feita devolve "nada a restaurar", decisão sem rollback devolve o motivo da recusa e medida divergente volta como falha de preparo — nenhum desses caminhos toca no disco nem chama os passos do sistema.
+- **Sondagem do sistema para o pré-voo (#2085).** `garraia-desktop-core::instalacao::sonda`
+  obtém as observações que a classificação de origem consome, sem espalhar `Command` pela
+  casca: só `dpkg`, `rpm` e `reg` são executados, com argumentos em vetor (sem shell), e
+  cada código de saída tem um significado fixo — `0` pertence, `1` não pertence, qualquer
+  outro ou processo morto por sinal é **indeterminado** e vira `ErroSonda`, nunca "não
+  pertence". Um gerenciador ausente do host conta como "não pertence" (Debian não traz
+  `rpm`); um gerenciador presente que falhou não. `$APPIMAGE` exportado vence os
+  gerenciadores, e o bundle do macOS é reconhecido pelo componente inteiro `*.app`
+  (`/x/Garra.app.d/...` não é bundle).
+- **Garra Setup: a tela obtém o artefato oficial antes de baixar (#2085).** O botão "Obter o artefato oficial" chama `setup_download_resolver`, mostra o asset, o tamanho e o digest abreviado, e só então dispara o download já existente com o pedido do núcleo — a tela nunca monta URL nem checksum. Destino e parcial saem das escolhas gravadas (`<programa>/<asset>` e `<programa>/<asset>.part`); sem destino escolhido nada vai à rede. Falha da resolução mostra a mensagem do núcleo com ação ("verifique sua conexão") e libera nova tentativa, sem baixar nada. Cobertura: 3 testes Playwright novos (23/23 no spec), mutante do pedido sem sha256 morto.
+- **A tela de atualizacao mostra o que foi aproveitado e o que mudou (#2085).**
+  `setup.html`/`setup.js` ganham a secao "Atualizar o Garra", que chama
+  `setup_atualizacao_preparar` e exibe as etapas herdadas da instalacao
+  anterior, as divergencias (versao registrada x encontrada, destino ou
+  configuracao ausentes, gateway ja rodando) e um resumo dizendo que a
+  atualizacao nao vai pedir idioma, destino nem nome de novo. A tela nao
+  decide nada: o core continua sendo a unica fonte da heranca e da
+  reconciliacao. Segunda chamada e idempotente (nada herdado, nada mudou), e
+  falha do comando vira mensagem acionavel com o botao liberado.
+- **Tela de instalação do Setup instala só o artefato verificado (#2085).** Depois do download
+  verificado, a janela oferece `setup_instalacao_preparar` (confere a assinatura publicada e mostra
+  a ação autenticada) e só então `setup_instalacao_executar` — e apenas quando a ação não exige
+  elevação; ação elevada fica explicitamente pendente do passo aprovado, sem botão que contorne o
+  núcleo. A recusa de assinatura ausente vira erro acionável, nunca execução.
+- **Download do artefato ganhou transporte testável, fora da casca (#2085).** Nova crate `garraia-setup-transport` executa o que o core já decidia: retoma por `Range` de um parcial, recomeça quando o parcial é maior que o total, recusa sem espaço antes de abrir o socket, verifica SHA-256 antes de renomear, apaga parcial corrompido e distingue rede caída, corpo curto, HTTP de erro e cancelamento. A matriz roda contra um servidor HTTP local no gate normal — a casca Tauri não é compilada em todos os jobs, que é justamente por que esse transporte nunca tinha teste. `http://` só é aceito em loopback.
+- **Setup: a trava de instalação passa a ser adquirida pelo fluxo real (#2085).**
+  Preparar a instalação abre o portão no diretório de configuração (recupera
+  trava órfã só quando o PID dono não existe mais) e mantém a trava até a
+  execução ou o passo aprovado de elevação terminar; recusa de preparo libera.
+  Duas janelas do Setup ou o updater não instalam mais ao mesmo tempo.
+- **Trava de instalação por diretório (#2085).** `garraia-desktop-core::instalacao::trava`
+  impede que dois assistentes de instalação escrevam no mesmo diretório ao mesmo tempo:
+  arquivo `instalacao.lock` criado de forma atômica e exclusiva, com dono (`pid` e
+  instante) e sem dado sensível. Reentrar pelo mesmo processo é idempotente (voltar uma
+  etapa não é concorrência); liberar recusa apagar a trava de outro dono; trava órfã só é
+  recuperada quando a casca comprova que o processo morreu, porque recuperar por idade
+  corromperia uma instalação em andamento. Arquivo ilegível falha fechado — não autoriza
+  assumir nem apagar.
+- Troca do binário preservando o anterior: a atualização copia o artefato novo para um arquivo de trabalho ao lado do alvo, confere os bytes contra a origem e só então guarda o binário em uso (rename atômico) e troca. Origem vazia, symlink, destino symlink/diretório, caminhos sobrepostos e resto de tentativa anterior recusam antes de tocar no alvo; se o novo não entrar, o anterior é reposto e, se nem isso funcionar, o erro declara o estado incerto.
+- Troca que registra a transação: a substituição do binário e o registro na transação passam a ser uma chamada única, na ordem conferir → trocar → registrar. Repetir a troca é recusado antes de copiar; sem backup verificado, com migração pendente ou com migração que falhou, a recusa acontece antes de tocar em qualquer arquivo; e uma troca que o sistema recusou deixa a transação como estava, para o rollback não reverter uma instalação intacta.
+- **Assistente do Setup com trilha, textos em quatro idiomas e retomada (#2086).** Novo modulo `setup::assistente` em `garraia-desktop-core`: a trilha e derivada do estado real do `Setup` (etapa deliberadamente pulada sai da jornada mas pode ser reaberta), voltar/avancar movem apenas o cursor preservando as escolhas, e mudar uma escolha reabre so as etapas dependentes que tinham evidencia, reposicionando a jornada na primeira pendente. Os rotulos de interface em EN, PT-BR, ES e FR ficam numa struct (idioma novo sem uma das chaves nao compila), e o resumo final separa etapas concluidas de pendentes pelo estado da maquina, sem porcentagem inventada.
+- **A seção de download do Setup fala os quatro idiomas da tela (#2086, #2085).**
+  Faltava traduzir o bloco que o #2085 acrescentou: o título, a introdução, o rótulo do
+  artefato, os botões e — o que de fato aparece para quem baixa — o progresso e as
+  mensagens de cancelamento, conclusão e falha. Agora todas as cadeias passam pelo
+  `GarraIdioma` (`dl_titulo`, `dl_intro`, `dl_artefato`, `dl_rotulo`, `btn_dl_resolver`,
+  `btn_dl_cancelar`, `dl_status`, `dl_progresso`, `dl_cancelando`, `dl_interrompido`,
+  `dl_ok_verificado`, `dl_ok_concluido`, `dl_retomado`, `erro_download`,
+  `erro_cancelar_download`, `dl_acao_reabrir`), com paridade de chaves travada pelo teste
+  existente. O texto em PT não mudou. Cobertura: teste Playwright novo dirigindo o
+  download em ES (rótulos, progresso `500 B de 2.0 kB (25%)` e status final), que falha
+  no código anterior e passa neste.
+- **Garra Setup: restaurar o prompt padrao e acao separada (#2086, S03).** O contrato de escolhas (`garraia-desktop-core::setup::Identidade`) ganha `prompt_padrao` e `restaurar_prompt_padrao()`, e a configuracao efetiva passa a carregar `PromptEfetivo` (`Preservar` | `Definir` | `RestaurarPadrao`). Campo vazio continua preservando o `agent.system_prompt` existente (upgrade nao sobrescreve); so o pedido explicito de restaurar apaga o prompt gravado, e o runtime volta ao padrao dele. O pedido vale uma vez: depois de gravar o `config.yml`, o writer da CLI tira o pedido das escolhas, entao um prompt definido depois sobrevive aos upgrades seguintes. Pedir as duas coisas ao mesmo tempo e recusado na validacao. Documentos `setup-escolhas.json` antigos continuam validos (campo ausente = `false`).
+- **Setup: tela em EN, PT-BR, ES e FR (#2086).** A copia inteira de
+  `setup.html`/`setup.js` vem de `ui/idioma.js`, com seletor de idioma na tela.
+  O idioma escolhido mora em `Escolhas.idioma` (core, #2084): a tela le por
+  `setup_escolhas_ler` e grava por `setup_escolhas_gravar` (read-modify-write,
+  sem tocar nos demais campos) quando as escolhas ja existem; numa instalacao
+  nova, antes de alguma etapa criar as escolhas, o idioma fica so no rascunho
+  local da tela. Trocar a lingua repinta o resultado ja exibido
+  em vez de apaga-lo, e o `lang` do documento acompanha o idioma. Playwright
+  cobre os quatro idiomas, a precedencia do core sobre o rascunho local e a
+  gravacao das escolhas completas, a troca feita durante a leitura do core
+  (que a resposta nao desfaz), o bloco do bot do Telegram e a paridade de
+  chaves entre os quatro idiomas.
+- **Garra Setup: backup verificável do cofre e restauração que não perde a credencial boa (#2087 S04).** `CredentialVault::backup` grava a cópia por troca atômica (`0600` no Unix) e só aceita o resultado depois de reabrir o arquivo com a passphrase informada e conferir as entradas em memória; uma cópia que não decifra é removida e o cofre em uso nunca pode ser destino. `CredentialVault::restore` abre o backup **antes** de escrever: passphrase errada ou arquivo corrompido deixa o cofre atual intacto, e a substituição só acontece depois da verificação, também por troca atômica. O cofre substituído é preservado byte a byte em `vault.json.pre-restore` (`0600`) antes da troca — restaurar um backup antigo não descarta, sem caminho de volta, a credencial gravada depois dele.
+- **Backup e restauracao da credencial protegida no garra setup (#2087).** A
+  copia mora no **mesmo cofre do SO**, num alvo derivado (`backup::<conta>`,
+  mesmo campo) — nunca em arquivo, `.env` ou texto aberto: quem tem o cofre tem
+  o backup, e cofre trancado recebe o desbloqueio grafico. O backup nunca
+  sobrescreve um backup existente diferente (depois de uma troca interrompida
+  ele pode ser a unica copia boa) e nunca substitui a credencial viva; valor
+  vazio e recusado. A restauracao nunca passa por cima de credencial presente
+  (aparece como `JaPresente`), exige backup existente e confirmado por
+  releitura, e preserva o backup depois de promover o alvo principal. Releitura
+  que falha reverte ao estado anterior; reversao que falha declara estado
+  incerto, sem prometer o valor antigo.
+- **O `/start` do dono do Telegram grava a associação que o Setup lê (#2087).** `instalacao::canais_associacao::associar_e_persistir` fecha a costura entre a pulsação do `getUpdates` e `setup-telegram-associacao.json`: aguardando e encerrada não escrevem nada, o `/start` certo grava com troca atômica e a pulsação repetida mantém o mesmo dono. Disco que recusa não desfaz a associação em memória e volta como falha visível, em vez de silêncio.
+- **A chave que passou na prova do provedor fica guardada (#2087 S04-an).**
+  Até aqui `setup_provedor_testar` recebia a chave num `Zeroizing` e a
+  descartava: teste verde, chave sumida, app sem credencial depois do reinício
+  e a tela pedindo tudo de novo. O Setup ganhou a porta
+  `setup_provedor_credencial_gravar` — o alvo é o mesmo que a verificação de
+  saúde lê (`alvo_da_credencial_do_provedor`, nome do `config.yml`), a gravação
+  é a do S04-am (validação em memória, cofre trancado recusa, cópia de retorno
+  antes de substituir) e a resposta devolve só relato e estado relido, nunca o
+  valor. Provedor por navegador não tem alvo e recusa (`sem_alvo`) em vez de
+  inventar uma chave que o runtime não lê. A tela guarda **só** o que passou na
+  prova, limpa o campo transitório em todo caminho e, quando a gravação recusa,
+  diz que o teste passou mas a chave não ficou — sem apagar o veredito.
+- **Correção: o botão "Restaurar do backup" chamava um comando não registrado
+  (#2087 S04-ab).** `setup_credenciais_restaurar` existia na casca e era
+  invocado pela tela, mas não constava do `invoke_handler` — o clique só podia
+  falhar com "command not found". O comando foi registrado junto do novo
+  `setup_provedor_credencial_gravar`.
+- **Alternativa criptografada propria quando o SO nao oferece chaveiro (#2087).**
+  O `Setup` nao fica sem cofre: um adaptador `CofreArquivo` implementa o mesmo
+  contrato (`ler`/`gravar`/`apagar`) sobre o cofre **AES-256-GCM com PBKDF2** ja
+  existente em `garraia-security`, guardado em arquivo cifrado e aberto por
+  senha do usuario (desbloqueio guiado). Regras: sem desbloqueio o estado e
+  `Bloqueado` e nada e lido/gravado; senha errada devolve `SenhaIncorreta` e
+  **nao recria** o arquivo (a unica copia valida fica intacta); arquivo
+  ilegivel nao e sobrescrito; no Unix o arquivo nasce e permanece `0600`; e
+  diagnostico (Debug/erros) nunca repete a senha nem o valor guardado.
+- O cofre do alvo agora escolhe explicitamente entre o chaveiro do SO e a
+  alternativa criptografada própria (#2087): quando não há backend de chaveiro,
+  o produto entrega o cofre em arquivo cifrado bloqueado, com desbloqueio por
+  senha do usuário, em vez de ficar sem cofre. A vista recebe a origem
+  (`servico`/`alternativa_propria`) e nunca há caminho para texto aberto ou
+  `.env`; senha errada ou arquivo ilegível recusam sem sobrescrever o cofre.
+- **Cofre que recusa a leitura deixa de virar silencio no reinicio (#2087).** `Observacao`
+  ganhou `cofre_ilegivel`, preenchido pela casca quando `observar` devolve erro
+  (cofre indisponivel ou sem permissao), e `Setup::reconciliar` relata
+  `Divergencia::CofreIlegivel` nesse caso. Antes, a recusa caia no mesmo `None` de
+  "nao observado", o preparo ficava sem divergencia e o checkpoint dizia "pronto" com a
+  credencial fora do alcance do processo. A evidencia **nao** e reaberta: recusa de
+  leitura nao prova perda, e recadastrar a chave destruiria um valor que talvez esteja
+  intacto; a tela mostra texto proprio (pt/en/es/fr) que encaminha para permissao ou
+  desbloqueio, e instalacao nova (Inteligencia nao iniciada) segue sem aviso.
+- **Cofre de credenciais do garra setup no Linux usa o Secret Service (#2087).**
+  O adaptador fala D-Bus (`org.freedesktop.secrets`) com OpenSession, ReadAlias,
+  SearchItems, GetSecrets, Delete e Unlock+Prompt com prazo; reaproveita o item
+  existente em vez de duplicar e apaga so o alvo. No Windows o cofre usa o
+  Credential Manager e no macOS o Keychain.
+  A sessao com o servico e `plain`: o valor nao e cifrado no barramento de
+  sessao do usuario (limite declarado no modulo; nada vai para disco em texto
+  aberto). So conta item da colecao padrao, item sem valor aparece como
+  ausente, e acesso negado vira "sem permissao" em vez de "sem cofre".
+  No desbloqueio, cancelar o dialogo do SO e recusa (o `Completed` traz
+  `dismissed`), e estourado o prazo o prompt e dispensado com `Dismiss`.
+- **Cofre de credenciais do garra setup no macOS usa o Keychain (#2087).**
+  O item e um generic password com servico `garraia-setup/<chave>` e conta
+  escapados; gravar substitui o item existente, apagar remove so o alvo e um
+  chaveiro fechado abre no prompt grafico do proprio macOS. Nenhuma plataforma
+  cai para texto aberto: sem backend o cofre responde indisponivel.
+- **A prova do chaveiro real do SO passa a rodar no CI (#2087).** O teste
+  `integracao_chaveiro_real_ida_e_volta` do `garraia-desktop-core` grava,
+  substitui, le e apaga um item no chaveiro de verdade, mas estava `#[ignore]`
+  e nenhum job o executava -- a evidencia de cofre persistente existia so como
+  comando manual. O novo job `cofre-real` roda o teste no Credential Manager
+  (Windows) e no Keychain (macOS); Linux segue coberto por testes de unidade
+  com transporte falso porque o runner nao tem sessao D-Bus com o Secret
+  Service.
+- **Prova real do chaveiro Linux no CI (#2087, S04).** O teste `integracao_chaveiro_real_ida_e_volta` e
+  `#[ignore]` e so rodava em Windows e macOS: o backend Linux (Secret Service por D-Bus) ficava fora
+  porque o runner nao tem sessao grafica. Novo job `cofre-real-linux` chama
+  `scripts/ci/cofre-real-linux.sh`, que abre um `dbus-run-session` privado com `XDG_DATA_HOME` e
+  `XDG_RUNTIME_DIR` temporarios e um `gnome-keyring-daemon` descartavel — nada do chaveiro de quem roda
+  e tocado. O script reprova quando o teste nao executa, e o job entra no agregado `regression-watch`.
+- **Cofre de credenciais do garra setup no Windows usa o Credential Manager (#2087).**
+  O adaptador grava, le e apaga credenciais pelo target name `garraia-setup/`
+  (atributos escapados, sem segredo no nome) com blob UTF-16LE e o teto de
+  2560 bytes do proprio servico; apagar remove so o alvo e a fabrica devolve
+  cofre indisponivel quando o backend recusa, nunca texto aberto. No Linux o
+  cofre segue sobre o Secret Service; macOS ainda responde cofre indisponivel.
+- **Contrato da UI com o desktop vira gate de CI (#2087).** Em `5e12838c` o desktop só reprovou porque `ui/setup.js` chamava um comando ausente do `invoke_handler` — defeito que só o compile do crate (`webkit2gtk`/`libsoup`) pegava. O novo `scripts/setup/check_ipc_contract.py` lê `crates/garraia-desktop/ui/*.js` e `src-tauri/src/lib.rs` como texto e reprova, em segundos e em qualquer SO, listando `comando (arquivo:linha)` quando a UI chama algo que o handler não registra; comando de plugin (`plugin:…`) fica fora por não ser registrado ali. Coleta vazia (sem `.js`, sem entrada no `generate_handler!`, entrada ilegível) sai 2, nunca verde. Roda no job `matriz-setup` do `ci.yml` junto dos 9 testes do próprio gate.
+- **Estado da credencial protegida exposto ao Setup (#2087, S04).** A casca ganha o comando
+  de leitura `setup_credenciais_estado`, que entrega o cofre do sistema ao core e devolve a
+  vista que a tela pode desenhar. A decisao fica em
+  `instalacao::credenciais_vista::vista_da_sessao(cofre, agora)`: cofre trancado, ausente ou
+  sem permissao manda sobre o estado da credencial; com o cofre disponivel a leitura da
+  sessao Cloud distingue ausente, ativa e vencida (vencimento inclusivo). Conteudo gravado
+  que esta versao nao entende aparece como `credencial_ilegivel` com acao de reautenticar —
+  nunca como "nao configurada". Nenhum segredo atravessa a IPC: a vista tem codigo, mensagem,
+  estado, acao e `coletar_valor`, sem campo para o valor. Somente leitura; a tela ainda nao
+  chama o comando (fatia seguinte).
+- **Garra Setup: tela de credenciais mostra estado e ação sem devolver o segredo (#2087, S04).** `garraia-desktop-core::instalacao::credenciais_vista::vista` traduz o estado do cofre e o da credencial em um payload serializável fechado — `codigo`, `estado`, `mensagem`, `acao`, `acao_codigo` e `coletar_valor` — para a casca desenhar a etapa sem receber o valor guardado. Chaveiro trancado, ausente ou sem permissão decide a vista sozinho (o que a tela mostra como "configurado" só aparece com cofre disponível e leitura confirmada); `coletar_valor` só é verdadeiro quando o cofre aceita escrita e a credencial está ausente ou vencida, de modo que credencial válida nunca é pedida de novo. `EstadoCofre`, `EstadoCredencial` e `AcaoRecuperacao` passam a ser `Serialize` em `snake_case` para o contrato da interface.
+- **A tela de credenciais sabe quando há cópia confirmada (#2087, S04-aa).** A recuperação da
+  credencial a partir do backup existia no núcleo desde o S04-z, mas a vista que a tela desenha
+  continuava mandando digitar o segredo de novo: ela só olhava o estado da sessão. A nova
+  `credenciais_vista::vista_da_sessao_recuperavel` reaproveita a decisão de
+  `credenciais_recuperacao::acao_com_backup` e, quando a sessão sumiu **e** existe cópia
+  confirmada do mesmo alvo, devolve `acao: restaurar_backup` com código próprio
+  (`credencial_restauravel`) e a mensagem de apoio. Cofre trancado, ausente ou sem permissão
+  continua sem leitura de backup — sem prova da cópia, nada de prometer um clique que falharia.
+  Nenhum segredo atravessa a vista.
+- **Reinicio confere a credencial do provedor contra o cofre (#2087).** `Observacao`
+  ganhou o estado observado da credencial do provedor escolhido (sem o valor) e
+  `Setup::reconciliar` passou a usa-lo: credencial ausente, nao configurada ou expirada
+  reabre a Inteligencia e o teste de conversa (a tela nao diz "pronto" sem credencial
+  utilizavel); cofre trancado so relata `CredencialBloqueada`, porque valor bloqueado nao
+  e valor perdido e o desbloqueio guiado resolve sem recadastrar a chave; cofre intocado e
+  `Configurado` nao mexe em nada e o aceite do checkpoint sobrevive ao reinicio. O alvo do
+  cofre (`provedor_api::<provedor>`) e decidido no core por
+  `alvo_da_credencial_do_provedor`, e nao pela casca: Cloud, modelo local e navegador
+  oficial nao tem chave nesse alvo e ficam sem observacao, que nunca vira evidencia de
+  perda.
+- **Setup (#2087, S04-y):** quando o chaveiro do sistema está trancado, a tela
+  de credenciais passa a oferecer o desbloqueio gráfico do SO. O trait `Cofre`
+  ganha `desbloquear_grafico` (padrão recusa com `SemDesbloqueioGrafico`) e só o
+  adaptador do chaveiro pede o diálogo; `CofreDoAlvo::desbloquear_grafico` relê
+  o estado vivo antes de dizer "desbloqueado", então um diálogo cancelado pelo
+  próprio SO aparece como *não concluído* e não promete credencial guardada. A
+  alternativa criptografada própria continua no campo de senha, e nenhum
+  segredo atravessa a IPC — a resposta é a vista, como nas demais fatias.
+- **Desbloqueio guiado do cofre de credenciais encadeado na tela (#2087, S04).** O Setup já
+  dizia "desbloquear_grafico" quando o chaveiro estava trancado, mas nada executava essa ação
+  nem refletia o resultado. `garraia-desktop-core::instalacao::credenciais_desbloqueio` agora
+  pede o diálogo do SO **só** com o cofre bloqueado (ausente ou sem permissão continuam com a
+  ação que a vista já indica), e só relata `Desbloqueado` quando a releitura do cofre confirma
+  `Disponivel` — um OK do SO sem destrancar permanece `NaoConcluido`. A resposta carrega a vista
+  pós-tentativa (código, mensagem, ação, `coletar_valor`), nunca o segredo.
+- **A credencial digitada no Garra Setup passa a ter uma porta de gravacao (#2087).** A tela prometia
+  coleta transitoria (`coletar_valor`), mas nenhum comando aceitava o valor: a unica escrita vinha da
+  migracao do legado. A nova porta valida o valor em memoria antes de tocar no cofre (vazio, caractere
+  de controle ou acima do teto recusam sem escrita), trata o mesmo valor como "ja gravada" em vez de
+  reescrever, e garante a copia de retorno da credencial que sai **antes** de substitui-la — copia que
+  nao pode ser confirmada recusa a troca inteira, sem tocar no principal. O backup de credencial que
+  ja existia no core deixa de ser codigo sem chamador de producao.
+- **Logout do Garra Cloud apaga a cópia persistida só da conta escolhida (#2087, S04).** `Sessao::logout(cofre)` encerra a conexão em memória e, em seguida, remove do cofre apenas o alvo `nuvem_sessao` da sessão daquela conta — chave de provedor e tokens de canal ficam intactos. O comando `setup_nuvem_desconectar` passa a usar esse caminho: antes ele só limpava a memória, e o `nuvem_restauracao` do boot reabria a sessão no próximo início, como se o logout não tivesse acontecido. Quando o cofre está bloqueado, ausente, sem permissão ou recusa a remoção, a memória é limpa de qualquer forma e a tela recebe o código `logout_nao_persistido` com a ação `desbloquear_cofre` — e não "sem conexão", que faria o usuário achar que o logout valeu também depois de reabrir.
+- Migra a credencial legada (texto aberto) para o cofre do sistema sem apagar a única credencial válida antes de confirmar a nova persistência, recusando legado de outra instalação e valor divergente do já configurado (#2087).
+- **Pareamento do Telegram guiado pela tela (#2087).** A seção do bot ganhou o botão
+  *Parear no Telegram*: a casca abre a sessão (`setup_canais_telegram_parear`), a tela
+  mostra o link, o prazo e as tentativas que o core devolveu e consulta o Telegram no
+  próprio ritmo (`setup_canais_telegram_pulsar`). O intervalo para quando o contrato diz
+  `terminada` — código expirado, tentativas esgotadas ou bot já associado. Falha de
+  leitura aparece por código (`rede`, `status`, `formato`, `recusado`) e não encerra o
+  intervalo, porque o cursor não andou; gravação que falhou (`persistencia == "falhou"`)
+  é erro acionável e nunca aparece como "associação gravada". O token digitado não volta
+  para o texto da página.
+- **Pareamento do Telegram com chamador de producao no Setup (#2087 S04-u).** A tela valida o token pelo `getMe`, recebe o link com o codigo de associacao e o prazo, e cada pulso consulta o `getUpdates` e aplica o lote numa passada unica (`SessaoDePareamento`, nos comandos `setup_canais_telegram_parear`/`setup_canais_telegram_pulsar`). Quando o `/start` do dono chega, `setup-telegram-associacao.json` e gravado na mesma passada, entao reabrir o Setup mostra `associado` em vez de "primeiro pareamento". Falha de leitura do lote (rede, status, formato ou recusa) nao anda o cursor nem grava nada — o proximo pulso repete o mesmo `offset`; codigo expirado ou com tentativas gastas devolve a vista `encerrada` com motivo estavel. Token e codigo ficam so em memoria e o `Debug` da sessao redige os dois.
+- O Setup agora prova que migrar credencial de provedor para o cofre nao afrouxa a politica de permissoes do agente: `agent.approval`, a allowlist e o prompt do dono continuam byte a byte no `config.yml`, e so a linha do segredo sai do arquivo (#2087).
+- **Recuperar a credencial a partir da cópia protegida (#2087, S04-z).** A credencial guardada no
+  chaveiro já tinha uma cópia de segurança verificada (`credenciais_backup`), mas nada a promovia
+  de volta: perdida a credencial, a tela pedia o segredo de novo mesmo com a cópia confirmada ao
+  lado. O passo de início que migra as chaves do `config.yml` legado passa a deixar **cópia
+  confirmada** de cada credencial antes de apagar a linha antiga — se a cópia falhar, o arquivo
+  legado fica intacto e a linha segue sendo a única fonte do segredo. A tela de credenciais
+  oferece **restaurar do backup** quando o principal sumiu e a cópia existe, nunca sobre
+  credencial viva ou vencida, e a recuperação reusa a promoção do S04-g (confirmação por
+  releitura), sem devolver o valor a interface nenhuma.
+- **Reinicio do Sistema Operacional deixa de se confundir com reinicio do app (#2087).**
+  O checkpoint ganhou `id_boot` (identidade do boot, rotulo opaco derivado do instante do
+  boot arredondado ao minuto) e `modo_inicio` (servico do sistema ou sessao do usuario),
+  ambos opcionais para ler checkpoints anteriores. `Setup::reconciliar` relata
+  `Divergencia::ReinicioDoSistema` **somente** quando as duas leituras de identidade existem
+  e diferem; sem identidade de um dos lados nada e afirmado. Nao reabre etapa alguma nem
+  derruba o aceite: reiniciar o computador nao invalida o que foi validado. A casca le a
+  identidade por SO (`/proc/uptime` no Linux, `kern.boottime` no macOS, ultimo boot no
+  Windows) e o modo por `system.slice`/`user.slice`, `launchctl managername` ou
+  `SESSIONNAME`; leitura indisponivel vira `None`, nunca palpite. A tela mostra texto
+  proprio (pt/en/es/fr) com aviso extra quando o Garra subiu como servico do sistema, caso
+  em que o cofre do usuario pode chegar trancado.
+- **A sessão do Garra Cloud sobrevive ao reinício do aplicativo (#2087, S04).** O Setup já
+  gravava a sessão provada no cofre do sistema, mas nada a lia ao abrir: a tela mostrava
+  "desconectado" e oferecia parear de novo. O novo `nuvem_restauracao::RestauracaoDoBoot`
+  decide **quando** ler o cofre — uma vez por processo, só enquanto a sessão em memória não tem
+  conexão nem pedido em andamento — e adota a conexão restaurada pela mesma guarda de
+  conta/instância. Sessão vencida e contrato incompatível continuam sem conectar e a vista
+  mantém `expirado`/`incompativel` nas consultas seguintes, em vez de voltar a "desconectado".
+  Erro do cofre (chaveiro trancado/ausente) não marca a tentativa: desbloquear e consultar de
+  novo restaura sem reiniciar o aplicativo. `setup_nuvem_estado` passa a entregar o cofre do
+  sistema e o instante; nenhum segredo atravessa a IPC.
+- **Restaurar a credencial pela tela do Setup (#2087, S04-ab).** A vista de credenciais já sabia
+  apontar `restaurar_backup`, mas a casca ainda consultava a variante sem backup e a tela não
+  tinha botão: a cópia confirmada existia e o usuário continuava sem caminho de volta pela
+  interface. A casca passa a montar a vista recuperável e expõe
+  `setup_credenciais_restaurar`, que promove a cópia pelo caminho único do core
+  (`credenciais_recuperacao::recuperar` — recusa cofre indisponível, nunca substitui credencial
+  viva, confirma por releitura) e devolve a vista repintada, sem segredo. O botão só aparece
+  quando o core devolve `acao_codigo: restaurar_backup`; recusa mantém a vista e a nova
+  tentativa ao alcance, com o motivo do core na tela (×4 idiomas, Playwright).
+- **Setup (#2087, S04-j):** a tela abre o cofre criptografado próprio com a
+  senha do usuário quando o SO não oferece chaveiro. A casca escolhe o cofre com
+  `cofre_servico::cofre_do_alvo`, guarda a origem e expõe
+  `setup_credenciais_desbloquear`; a senha é transitória (zerada da memória antes
+  do retorno) e cada recusa (`senha_incorreta`, `arquivo_ilegivel`,
+  `nao_se_aplica`) volta com código estável, sem escrita e sem descartar o cofre.
+- **Setup (#2087, S04-j):** a vista de credenciais ganha `alternativa`, e a tela
+  pede a senha só onde ela abre alguma coisa — no chaveiro do SO o desbloqueio
+  continua sendo o diálogo do sistema. O campo é limpo em todo caminho (sucesso,
+  erro, senha vazia), e nenhum segredo volta pela IPC.
+- **Adaptador Ollama do Setup local: plano, progresso de download e prova de resposta (#2088).**
+  Novo `garraia-desktop-core::instalacao::ollama` decide o caminho até uma resposta real a
+  partir do estado observado: runtime ausente instala pelo método oficial de cada sistema
+  (script no Linux, `winget` no Windows, aplicativo no macOS — sem instalação silenciosa),
+  runtime parado apenas inicia, e modelo já presente **não** é baixado de novo, preservando
+  downloads no upgrade. Servidor com esquema divergente é recusado antes de qualquer escrita.
+  O progresso do `ollama pull` é lido do NDJSON com camadas somadas; só `success` conclui e um
+  stream interrompido fica retomável. `verificar_resposta` só aceita `200` com o JSON do Ollama,
+  o **mesmo modelo pedido** e conteúdo não vazio — HTML de host estático não passa — e classifica
+  falha de memória, modelo ausente e troca de modelo com alternativas explícitas (modelo menor,
+  CPU, online) oferecidas ao usuário, nunca aplicadas sozinhas. Camada anunciada só com `total`
+  já entra no percentual, e `llama3` e `llama3:latest` são o mesmo modelo.
+  Linha em branco do stream do pull e ignorada, e depois de `success` nenhuma linha tardia
+  (erro ou pedaco truncado) desfaz o pull concluido.
+- **Avaliação de hardware e recomendação de modelo local no núcleo do Desktop (#2088).**
+  Novo `garraia-desktop-core::instalacao::hardware` responde "meu computador roda qual
+  modelo?" a partir de dados já observados pela casca, sem executar sonda nenhuma no
+  núcleo: CPU-only, NVIDIA, AMD e Apple Silicon com memória unificada são caminhos
+  avaliados, e uma sonda inconclusiva vira `Capacidade::Desconhecida` — nunca zero.
+  `avaliar` devolve diagnóstico por dimensão (CPU, GPU, disco), o runtime local
+  encontrado (Ollama já instalado é reaproveitado) e uma `Recomendacao` que só marca
+  `Recomendado` quando há margem de ~15% (mínimo 1 GiB) para KV cache e sobrecarga;
+  disco curto reprova antes do download (a escolha só considera modelo que cabe no
+  disco livre; se nenhum cabe, o nível é `Insuficiente`), placa com pouca VRAM não
+  piora o veredito (se nada cabe na VRAM a conta passa para a RAM, com o motivo dito), e o catálogo
+  embutido leva tamanho, quantização, contexto e licença de cada modelo.
+- Pre-voo da jornada do modelo local: aviso de tamanho, disco e licenca antes de
+  baixar; download concluido nao conta como resposta (a prova e uma resposta real
+  do modelo pedido); falha de memoria oferece modelo menor/CPU/Online, e a troca
+  para Online exige confirmacao explicita - a modalidade nunca muda sozinha.
+  Modelo ja integro no servidor vai direto a prova, sem download repetido (#2088).
+  Servidor Ollama incompativel chega a tela como erro: plano vazio nao pode ser
+  confundido com "nada a fazer".
+- **Garra Setup ganha a tela "Verificar meu computador" (#2088).** A janela do
+  Setup (menu do tray, sem terminal) chama `setup_verificar_computador`, mostra
+  CPU, GPU, disco e memoria medidos e o modelo local recomendado com nivel,
+  tamanho e motivos. Sonda inconclusiva aparece como "nao foi possivel medir" —
+  nunca zero nem "sem GPU" — e falha do comando vira erro acionavel com nova
+  tentativa, cobertos por Playwright com `__TAURI__` falso.
+- **Garra Setup (#2088, S05):** a sondagem do host ganhou implementação real no núcleo
+  (`instalacao::sonda_host`): lê `/proc/meminfo`, varre `/sys/class/drm` por placa com
+  vendor conhecido, pega VRAM da AMD em `mem_info_vram_total`, a da NVIDIA em
+  `/proc/driver/nvidia/gpus/<bus>/information` (`vram_de_informacao_nvidia`, unidade
+  conferida) e mede o disco livre por `statvfs` no destino do produto — ou no ancestral
+  existente mais próximo, antes de o diretório existir. Apple Silicon aparece como
+  memória unificada; macOS Intel e Windows saem `desconhecido` em vez de "sem GPU".
+  A casca ganhou o comando `setup_verificar_computador`, que roda a leitura fora do
+  thread da interface e devolve `Diagnostico` com recomendação e motivo; se a sonda
+  estourar o prazo, a tela recebe tudo `desconhecido` em vez de travar. Doze testes
+  novos com host falso (nenhum lê `/proc` da máquina) e dois de I/O real em árvore
+  temporária.
+- **Garra Setup (#2088, S05):** no macOS a RAM total passa a vir de `sysctl -n hw.memsize`
+  (`ram_de_sysctl`, valor 0 ou fora de `u64` = desconhecido, nunca zero), em vez de sair
+  sempre `desconhecido` por falta de `/proc/meminfo`. É o que alimenta a memória unificada
+  do Apple Silicon na recomendação de modelo local.
+- **Garra Setup (#2088, S05):** o núcleo passou a interpretar a sondagem do host que a
+  casca lê — `ram_de_meminfo` (só `kB`, valor ilegível não vira zero), `vram_de_sysfs`
+  (`0` do driver é ausência de leitura, não zero byte), `gpu_de_vendor` (vendor
+  desconhecido continua `desconhecido`, não `sem GPU`), `arquitetura_do_alvo` e
+  `compor`, que monta o `SistemaObservado` sem inventar dimensão que a sonda não leu.
+  Seis testes novos, com mutantes provando o recorte de unidade e o tratamento de VRAM 0.
+- **Contrato do Setup aceita os provedores online da S06 (#2089).** O backend `online` das
+  escolhas agora carrega serviço (`chatgpt`, `openai`, `claude`, `openrouter`) e método de
+  autenticação (`chave_api`/`navegador_oficial`), validados pela mesma matriz de
+  `instalacao::provedor_online` que a casca usa — Claude por navegador e ChatGPT por chave são
+  recusados antes de abrir qualquer tela, inclusive quando o arquivo em disco foi editado. A
+  escolha alimenta o mesmo `garraia config set-routing`: `openai` e `anthropic` viram
+  `llm.openai`/`llm.anthropic`, iguais aos rótulos de `provider_keys`; ChatGPT por login, como
+  Garra Cloud, não grava rota (`provedor = None`) e não sobrescreve a rota do login. Documentos
+  gravados antes da S06 (sem `provedor`/`autenticacao`) continuam válidos como OpenRouter por
+  chave. A revisão de configuração que sela a evidência passa a incluir serviço e método, então
+  trocar OpenAI por Claude — ou chave por navegador — invalida o teste de conversa ligado à
+  configuração anterior.
+- **Garra Setup (#2089, S06):** o nucleo ganhou `instalacao::oauth`, a regra do retorno
+  do login no navegador que a casca nao decide sozinha: `validar_verifier` (43..=128
+  caracteres no alfabeto do RFC 7636), `desafio_s256` (base64url do SHA-256 sem
+  preenchimento, conferido contra o vetor do Apendice B) e `ler_callback`, que exige o
+  `state` enviado, trata `error` como recusa com motivo, recusa parametro repetido e
+  decodifica o `code` uma unica vez. Abrir o navegador, o servidor de callback e a troca
+  do codigo por token seguem na casca.
+- Tela do Setup ganha a etapa "Provedor online": o catálogo de serviços e
+  métodos sai do contrato do core (`provedor_online::catalogo`), e a prova do
+  modelo escolhido é a mesma do core, executada pela casca com HTTP real.
+- `OpcaoProvedor`/`catalogo()` no core: lista ChatGPT (só navegador), OpenAI,
+  Claude (só API) e OpenRouter (chave e navegador), sempre pelos métodos que
+  `garantir_metodo` aceita; teste garante que a tela não inventa provedor.
+- `setup_provedor_opcoes` e `setup_provedor_testar` na casca Tauri: a chave
+  viaja no cabeçalho montado pelo core, é zerada na memória e nunca volta para
+  a webview; método por navegador é recusado explicitamente nesta tela.
+- `setup.html`/`setup.js`: seleção de serviço e método, campo de chave visível
+  só para `chave_api`, aviso no método por navegador; o resultado mostra
+  credencial, acesso e inferência separados e só a resposta completa do modelo
+  escolhido aparece como sucesso.
+- Textos EN/PT/ES/FR no `idioma.js`; 4 testes Playwright novos (catálogo,
+  sucesso, falha com motivo, modelo vazio) e 4 testes de core.
+
+Pendências desta fatia: o fluxo OAuth/PKCE no navegador e a persistência da
+escolha/credencial ficam para as próximas fatias; a issue #2089 segue aberta.
+- **Contrato dos provedores online no núcleo do Desktop (#2089).**
+  Novo `garraia-desktop-core::instalacao::provedor_online` fixa quais métodos cada
+  provedor pode oferecer — ChatGPT pelo login oficial, OpenAI e Claude por chave de API,
+  OpenRouter por chave ou navegador com PKCE, e Claude **não** por navegador enquanto não
+  houver integração oficial. `verificar_resposta` só valida resposta completa do provedor e
+  do modelo escolhidos: status 401/403, 404 e 429 viram falhas distintas, `finish_reason:
+  length` é stream interrompido, HTML com 200 não passa, e qualquer divergência de provedor
+  ou modelo é `FallbackOculto` em vez de sucesso. `Validacao` separa credencial, acesso ao
+  modelo e inferência, exige o mesmo modelo nas três etapas e zera o passo em troca de conta,
+  expiração ou consentimento incompleto. 14 testes, dois mutantes mortos.
+- **Requisição de prova do modelo escolhido no núcleo do Desktop (#2089).**
+  Novo `garraia-desktop-core::instalacao::provedor_requisicao` monta a chamada de prova de
+  cada provedor com endpoint, cabeçalhos e corpo próprios: OpenAI em
+  `api.openai.com/v1/chat/completions` com `Authorization: Bearer`, OpenRouter no endpoint
+  dele, e Claude em `api.anthropic.com/v1/messages` com `x-api-key`, `anthropic-version` e
+  `max_tokens` obrigatório. ChatGPT pelo login oficial recusa chave de API
+  (`ExigeLoginNoNavegador`) e chave vazia recusa antes de gastar requisição. A chave vai só
+  em cabeçalho (`Zeroizing`), nunca no corpo nem em `Debug`. `verificar_resposta_anthropic`
+  classifica o envelope próprio da Anthropic com o mesmo rigor: 401/403, 404 e 429 distintos,
+  `stop_reason: max_tokens` como stream interrompido, modelo divergente como `FallbackOculto`
+  e 200 sem texto como `RespostaVazia`. 11 testes, dois mutantes mortos.
+- **Troca do `code` por chave no login pelo navegador tem contrato testado (#2089).** `garraia-desktop-core::instalacao::oauth` ganhou `corpo_troca`, que monta o JSON oficial do OpenRouter PKCE (`code`, `code_verifier`, `code_challenge_method: S256`) recusando verifier fora do RFC 7636 e `code` vazio/com controle, e `ler_resposta_troca`, que so aceita `2xx` com `{"key": ...}`: status de erro, erro no corpo com `200`, chave ausente/vazia/com espaco e resposta ambigua sao recusa com motivo. A chave volta em `ChaveDoProvedor`, zerada na memoria e com `Debug` redigido.
+- **Retorno do login Cloud ganha a porta de retorno testada (#2090): servidor loopback de retorno do navegador.** `instalacao::callback` traz `ServidorCallback`, que abre uma porta efêmera só em `127.0.0.1`, entrega ao contrato a query crua do primeiro `GET /callback` e encerra. Pedidos que o navegador faz antes do retorno (`/favicon.ico`, caminho parecido, método diferente, cabeçalho acima de 16 KiB) são respondidos e ignorados, sem consumir a espera; a página devolvida é fixa e não ecoa nada da URL; sem retorno no prazo, a espera termina com `ErroCallback::SemRetorno` em vez de travar. Seis testes exercitam sockets reais em loopback, e o caso de cabeçalho gigante achou um defeito real antes do merge: fechar o socket com o cliente ainda escrevendo devolvia RST e perdia a resposta 431 — o servidor agora consome o resto (limitado a 1 MiB) antes de responder. Mutante que aceita qualquer caminho derruba o teste do ícone. Próximo passo: ligar o servidor aos comandos Tauri e abrir o navegador.
+- **Setup separa onde cada canal executa no modo Garra Cloud (#2090).** `nuvem_canais` lê do contrato público o destino de cada canal (`local` ou `cloud`) e monta o plano dos canais habilitados: canal habilitado sem destino declarado é recusado (não presume local nem cloud), o formato do contrato é fechado (campo extra, `onde` desconhecido ou versão diferente são recusa nomeada) e, em modo Cloud, nenhum modelo local entra no plano mesmo quando um canal executa localmente — a inferência é do serviço e só o gateway/adaptador local do canal é exigido.
+- **Tela do Garra Cloud oferece "Conectar ao Garra Cloud" (#2090).** Quando o core pede abrir o login (`acao` conectar/recomecar/tentar_de_novo), a tela chama `setup_nuvem_login` com `https://garra.cloud`, `state` e verifier PKCE gerados no WebView (`crypto.getRandomValues`, 32/64 hex), desabilita o botão durante a espera e redesenha a vista devolvida pelo core — nunca "conectado" pela tela. Recusa do core (porta local, navegador, prazo) chega como a vista dele: a tela desenha a mensagem e a ação do core, nunca `[object Object]`. Em estado conectado ou contrato incompatível o botão não é oferecido (PT/EN/ES/FR).
+- **Setup confirma a troca de instância Cloud sem reenviar a autorização (#2090).** Quando o vínculo é recusado só por ser outra instância da mesma conta (`outra_instancia_exige_confirmacao`), a sessão em memória guarda a autorização recusada e `Sessao::confirmar_pendente()` a aplica com `Intencao::OutraInstanciaConfirmada`; o comando Tauri `setup_nuvem_confirmar` expõe o gesto à tela. Recusa por outra conta não deixa pendência, e novo login, cancelar ou desconectar descartam a confirmação pendente.
+- **Contrato cliente/Cloud é versionado (#2090): o cliente declara `client_contract` e recusa resposta de outro contrato.** `instalacao::nuvem` ganhou `CONTRATO = 1`, enviado na URL de autorização, e `Autorizacao` carrega a versão que o serviço respondeu. `vincular` só aceita a mesma versão: contrato mais novo ou mais antigo vira `Estado::Incompativel` com `ErroNuvem::ContratoIncompativel { cliente, servico }`, sem conta vinculada — estado distinto de cancelado, expirado e indisponível, para a tela pedir atualização em vez de reabrir o fluxo. Quatro testes novos cobrem a declaração na URL, as duas direções de incompatibilidade e a separação dos estados; mutante que ignora a versão derruba dois deles.
+- Setup: desconectar o Garra Cloud encerra a sessao e descarta o retorno tardio do navegador (troca de conta) (#2090)
+- **Garra Setup: o login Cloud vira um fluxo testável, da porta local ao retorno
+  (#2090).** `nuvem_fluxo::preparar` valida o verifier do PKCE, abre a porta
+  efêmera em `127.0.0.1` **antes** de montar a URL, deriva o desafio S256 e
+  devolve a URL de autorização já com `redirect_uri` apontando para a porta que
+  está escutando. `url_autorizacao_com_retorno` recusa qualquer destino que não
+  seja `http://127.0.0.1:<porta>/callback`, então a casca não consegue apontar o
+  retorno para fora do loopback nem por engano.
+- **Seis testes com sockets reais** cobrem: URL com retorno loopback e
+  `S256`; navegador voltando e o contrato avançando para `AguardandoConta`;
+  `state` divergente recusado sem avançar; verifier inválido recusado antes de
+  abrir a porta; prazo encerrando com `SemRetorno`; e retorno externo recusado.
+  Mutante sem a guarda de loopback é morto pelo teste correspondente.
+- **Login Cloud ganhou a última milha entre o fluxo e a sessão (#2090).** `instalacao::nuvem_login` espera o retorno com prazo, adota na sessão uma conexão já concluída (`Sessao::adotar`) e traduz cada falha em estado/ação da tela: porta local indisponível vira `indisponivel` (tentar de novo), material de PKCE recusado vira `pedido_invalido`, prazo vencido sem retorno vira `expirado` e erro de contrato mantém o estado que o contrato definiu. Retorno aceito para em `aguardando_conta` — nunca em "conectado" antes da troca do código. Testes exercitam o retorno por socket real na porta efêmera.
+- **Setup recusa a mesma conta Cloud em outra instancia sem intencao explicita (#2090).** `nuvem_persistencia::decidir` compara a sessao guardada com a autorizacao nova antes de qualquer gravacao: mesma conta e mesma instancia reutiliza a sessao (inclusive vencida, que o login renovou); mesma conta em instancia diferente so substitui com `Intencao::OutraInstanciaConfirmada`; conta diferente exige desconectar antes (S26). A conta e comparada normalizada (espaco/caixa), para que o e-mail devolvido em outra caixa nao vire "conta nova" nem burle a guarda, e a recusa nunca cita a conta.
+- **Garra Setup: contrato cliente/Cloud com conexão provada (#2090).** `garraia-desktop-core::instalacao::nuvem` fixa a máquina de estados da conexão com o Garra Cloud: pedido exige https, state e desafio PKCE; o retorno recusa state divergente, replay, parâmetro desconhecido e credencial na URL (nenhum token permanente no endereço); expirado, cancelado e serviço indisponível são estados distintos. Só um pedido ainda iniciado aceita retorno — callback atrasado depois de cancelar, de indisponibilidade ou de logout não ressuscita o fluxo, e expiração não reabre com o relógio recuando; base com userinfo, consulta ou fragmento e state/desafio fora do alfabeto de URL são recusados. A conexão só é dada como estabelecida depois de `vincular` a conta/instância/modelos autorizados e `testar_sessao` confirmar resposta do mesmo modelo e da mesma instância — login web ou página aberta não conectam. `renovar` mantém o prazo e `desconectar` limpa a vinculação, sem deixar a sessão antiga autorizar nada. Transporte, navegador e callback continuam na casca; o contrato é puro e testável.
+- **Contrato Cloud incompatível deixou de ser um "falhou" genérico (#2090).** `instalacao::nuvem_vista` dá código estável, mensagem própria e ação por estado — `incompativel` manda atualizar o aplicativo, `indisponivel` manda tentar de novo, e nenhum dos dois aparece como conectado. `instalacao::nuvem_sessao` guarda uma conexão por vez e recusa vincular contrato diferente, mantendo o estado na leitura seguinte. A casca ganhou `setup_nuvem_estado/iniciar/retorno/vincular/cancelar` e a tela mostra o estado real; os testes travam que "Conectado" só aparece no estado conectado.
+- **Superficie de restauracao da sessao do Garra Cloud gravada no cofre (#2090).**
+  `instalacao::nuvem_restauracao::restaurar` le a sessao do cofre: dentro do prazo e no
+  contrato deste cliente volta conectada e autoriza so o modelo e a instancia gravados;
+  vencida aparece expirada sem conectar; contrato diferente aparece incompativel com a acao de
+  atualizar; conteudo corrompido ou cofre indisponivel propagam o erro em vez de virar
+  "desconectado". A restauracao e somente leitura. Ainda nao ligada a abertura do aplicativo:
+  a casca (`setup_nuvem_estado`) segue comecando desconectada ate a fatia que faz a fiacao.
+- **Sessão Cloud conectada atravessa o cofre sozinha (#2090).** `Sessao::gravar_no_cofre` grava a sessão
+  **provada** (somente estado `Conectada`) com o contrato, a conta, a instância, os modelos e o prazo
+  atuais da conexão, sempre pela porta única `nuvem_persistencia` — pedido em andamento ou conta apenas
+  autorizada são recusa nomeada e não sobrescrevem o cofre. `Sessao::desconectar_apagando` encerra a
+  conexão em memória e apaga a sessão do cofre; se o cofre recusar, a memória continua desconectada e o
+  erro sobe para a tela não dar o logout como persistido. Repetir o logout é idempotente.
+- **Setup não deixa outra conta Cloud substituir a conexão sem desconectar, nem a mesma conta trocar de instância sem confirmação (#2090).** A sessão em memória (`nuvem_sessao::Sessao`) passa a guardar a conta/instância vinculada e chama a mesma `nuvem_persistencia::decidir` antes de vincular uma autorização nova: conta diferente é recusada com `conta_diferente_exige_desconectar` (ação `desconectar`), mesma conta em outra instância com `outra_instancia_exige_confirmacao`; a recusa não vincula nada e não cita a conta. `Sessao::vincular_com(autorizacao, Intencao::OutraInstanciaConfirmada)` aceita a troca confirmada, e o comando Tauri `setup_nuvem_vincular_confirmada` expõe esse caminho à tela. Logout (`desconectar`) limpa a guarda. A guarda so registra a autorizacao que a conexao de fato aceitou (etapa `AguardandoConta`, contrato atual): uma chamada ignorada fora dessa etapa, ou com contrato estranho, nao a reescreve.
+- **Sessão do Garra Cloud sobrevive ao reinício em armazenamento protegido (#2090): conta, instância, modelos e contrato relidos do cofre, com validade explícita.** `instalacao::nuvem_persistencia` grava a sessão autorizada no cofre já usado pelo S04 (novo campo `NuvemSessao`) e relê para confirmar; reabrir o aplicativo devolve `Ativa` sem novo pareamento, e no instante do vencimento devolve `Expirada` — reinício não afirma conexão que o serviço já não reconhece. Conteúdo corrompido vira `Ilegivel` (nunca "primeira vez") e esquema de outra versão vira `VersaoDesconhecida`, sem interpretação parcial. O payload é fechado (`v`, `contrato`, `conta`, `instancia`, `modelos`, `expira_em`): `state`, desafio e token de login não têm onde ser gravados. Campos vazios são recusados antes de tocar o cofre e cofre bloqueado propaga o erro em vez de cair para "sem sessão". Nove testes; mutante de borda (`>=` → `>`) derruba o teste do vencimento. Próximo passo: ler a sessão persistida ao abrir a etapa Cloud e apagá-la no `desconectar` da casca.
+- **Renovar a sessão Cloud estende o prazo no cofre junto (#2090).** `Sessao::renovar` renova a conexão
+  conectada em memória e devolve `Expirada` quando o prazo já passou; `Sessao::renovar_no_cofre` exige
+  o cofre disponível antes de mexer na memória, regrava o prazo novo pelo caminho único
+  `nuvem_persistencia`, mas só estende a memória depois que o cofre confirma a gravação
+  (escrita recusada ou cofre indisponível não deixa prazo novo sem persistência); recusa sessão
+  não conectada ou vencida sem tocar no que estava gravado.
+- **Tela do Garra Cloud nomeia recusa por outra conta e por outra instância (#2090).** `conta_diferente_exige_desconectar` e `outra_instancia_exige_confirmacao` deixam de aparecer como "Estado desconhecido" (PT/EN/ES/FR); quando a vista pede `acao: desconectar`, o botão "Desconectar e trocar de conta" é oferecido também nesse estado.
+- **Associação do Telegram só vale para o bot desta instalação (#2091).** `canais_persistencia::associacao_do_bot` lê o dono gravado e o recusa (`DeOutroBot`) quando o `bot_id` do token validado é outro — trocar o token não reaproveita o pareamento do bot anterior e a tela recomeça o pareamento. Renomear o bot (mesmo id, outro `@usuario`) mantém a associação e o link de reinício usa o nome atual. Documento corrompido continua sendo erro, não "primeiro pareamento" — não sobrescreve em silêncio o arquivo de um dono real.
+- **Associação do Telegram sobrevive ao reinício do Setup (#2091).** `garraia-desktop-core::instalacao::canais_persistencia` grava o dono autorizado em `setup-telegram-associacao.json` (versão de esquema fechada, permissão `0600`, troca atômica) e recusa sem dono — o código de pareamento é credencial consumida e nunca vai para o disco. A associação restaurada autoriza só o mesmo usuário, trata `/start` repetido do dono como idempotente e não devolve link com `?start=` vazio; documento de outra versão, com campo desconhecido ou com ids que não formam um privado do Telegram é recusado em vez de interpretado.
+- **Contrato dos canais no nucleo do Desktop (#2091).**
+  Novo `garraia-desktop-core::instalacao::canais` fixa o que a tela de canais do Setup pode
+  afirmar. O picker sempre oferece chat do app, Telegram e WhatsApp, e outro canal so
+  aparece com adaptador e teste. `validar_token_bot` recusa chave de provedor LLM no campo
+  do token do bot e devolve o id que o token declara; `verificar_get_me` so aceita a
+  resposta desse mesmo bot, com usuario valido: 401/404 sao token invalido, 200 sem o
+  envelope da API nao passa, e a resposta de outro bot e `OutroBot`. `Associacao` vincula o
+  dono por `/start <codigo>` em chat privado, uma unica vez, com prazo de 10 minutos e
+  cinco codigos errados no maximo; sem dono ninguem e autorizado, e o codigo nao aparece
+  no `Debug`. `Prova` so fecha com recebimento, processamento e resposta na mesma
+  correlacao, e `Situacao` so aceita a prova do proprio canal e do chat vinculado, entao
+  "conectado" e "conversa aprovada" sao estados distintos; canal pulado sai como nao
+  configurado, e o `Resumo` conta tambem os canais extras. Com o Garra Cloud como
+  executor, o Setup nao sobe ponte local. So o contrato: a tela, a rede e a ligacao com o
+  runtime ficam para as proximas fatias.
+- **Garra Setup: etapa de canais com picker e resumo na tela (#2091).** A tela
+  do Setup agora lista os canais que o contrato oferece — chat do aplicativo,
+  Telegram e WhatsApp — e mostra o resumo da etapa. O chat do aplicativo sempre
+  vem marcado; canal externo marcado aparece como **Pendente** até uma conversa
+  real aprovar a etapa, porque escolher não é aprovar.
+- **Dois comandos IPC novos, sem rede.** `setup_canais_opcoes` e
+  `setup_canais_resumo` expõem `canais_vista::resumo_da_selecao` do
+  `garraia-desktop-core`; id desconhecido devolve `None` em vez de inventar
+  etapa. Validação de token (`getMe`), associação do dono e prova de conversa
+  entram na fatia seguinte, sobre o mesmo contrato do core.
+- **A etapa do Telegram abre sabendo se já há dono (#2091).** `garraia-desktop-core::instalacao::canais_vista::estado_da_associacao` lê a associação persistida com o esquema fechado do S24 e devolve `primeiro_pareamento`, `associado` (bot e dono autorizado) ou `recomecar` com motivo — documento ilegível, de outra versão ou com ids que não formam um privado nunca chega à tela como associado. A casca expõe `setup_canais_associacao_estado` (só leitura, sem código de pareamento) e a tela mostra a associação ativa ou pede o pareamento de novo.
+- **Garra Setup: resultado do `getMe` chega à tela como código, não como corpo
+  do Telegram (#2091).** `canais_vista::validacao_de_telegram` traduz status e
+  corpo já lidos pelo transporte para `{ok, bot?, falha?}`, reaproveitando
+  `verificar_get_me` — o id do token continua amarrando a resposta ao bot
+  digitado. Token recusado, resposta de outro bot, `200` com HTML e servidor
+  viram `token_invalido`, `outro_bot`, `resposta_invalida` e `servidor`; a
+  descrição do Telegram nunca entra no payload da webview.
+- **A tela do Setup recebe a associação do Telegram como dados, não como texto (#2091).** `guia_da_associacao` traduz o resultado da pulsação para um payload com códigos estáveis (`aguardando`, `associado`, `encerrada`): o link `t.me/<bot>?start=<código>` só acompanha a espera aberta, junto do prazo e das tentativas restantes, e desaparece quando o dono já foi associado ou quando o relógio da consulta passou do prazo ou as tentativas se esgotaram — um resultado antigo não reabre um código morto. `codigo_de_erro_associacao` nomeia cada recusa (`expirado`, `esgotado`, …). Nada aqui promove a etapa a "conversa aprovada": isso continua exigindo a resposta real do S09.
+- **Pulsação da associação do Telegram no Garra Setup (#2091).** Depois de cada consulta ao lote
+  `getUpdates`, o contrato de canais decide o que a tela mostra: `/start` certo associa uma única vez
+  (repetir o lote não troca de dono), código errado mantém a espera, prazo e tentativas encerram o
+  código para a tela pedir outro, e o cursor do lote avança um além do maior `update_id` do lote
+  inteiro — updates que não são `/start` também são confirmados, senão voltariam em toda consulta e
+  esconderiam o `/start` do dono. O pedido do lote nunca expõe o token e prende espera/offset na
+  faixa aceita pelo Telegram.
+- **Token do bot do Telegram validado por `getMe` real (#2091, S08).** O contrato de canais do
+  Setup já decidia o que a resposta prova; faltava a chamada. O core ganhou `pedido_get_me`
+  (recusa token malformado antes de qualquer rede), o trait `TransporteTelegram` e
+  `verificar_bot`, que só aceita a resposta do **mesmo** bot que o token declara. A casca
+  implementa o transporte com `reqwest` (timeout de 15 s) atrás do comando
+  `setup_canais_verificar_telegram`, e a mensagem de falha é fixa por classe (timeout, conexão,
+  resto) para nunca carregar a URL — que contém o token. `PedidoGetMe` redige o `Debug`.
+- Setup (#2091): o lote `getUpdates` do Telegram agora vira `/start` tipado no core (`inicios_das_atualizacoes`): comando de outro bot, post de canal, mensagem editada e texto comum são ignorados; grupo e remetente bot chegam marcados para a associação recusar, e o código nunca aparece em erro.
+- **Etapa de canais (#2091): a vista que a tela consome saiu do contrato.** `canais_vista` traduz `Opcao`/`Resumo` do contrato da #2091 para JSON com codigos estaveis (`nao_configurado`, `pendente`, `conectado`, `conversa_aprovada`; `token_invalido`, `nao_e_bot`, `outro_bot`, ...), para a interface escolher a mensagem no idioma do assistente em vez de comparar texto traduzido. Nenhuma regra nova: o picker continua fechado nos tres caminhos iniciais, e o resumo nao promove "conectado" a "conversa aprovada" — o teste fixa isso com um Telegram associado a dono e sem prova de conversa. A casca Tauri a consome pelos comandos `setup_canais_opcoes` e `setup_canais_resumo`.
+- **QR do WhatsApp dentro da tela do Setup, com expiração, cancelamento e reconexão (#2091).** A etapa de canais agora pareia o WhatsApp sem terminal: o número é digitado na tela, o modo (número próprio ou dedicado ao Garra) é escolha explícita que acompanha o pedido — sem ela a tela não chama a casca —, e a matriz do QR que o sidecar entrega é desenhada num canvas local (nenhuma credencial passa pela webview). Quando o QR expira, o novo snapshot de `setup://wa-estado` redesenha a matriz e atualiza a contagem `QR n de max` sem reiniciar a tela, avisando que o QR anterior expirou quando a vista traz essa marca; falha mostra o código estável do pareamento e troca o botão para "Reconectar"; cancelar mata o processo, limpa a matriz e diz que foi cancelado; quando um processo de pareamento termina, a tela relê o estado na casca em vez de deduzir — o fim de um processo antigo não derruba o pareamento novo. Reabrir a tela com pareamento em andamento redesenha o estado a partir de `setup_canais_whatsapp_estado`.
+- **Garra Setup: a tela do WhatsApp consegue parear (#2091).** O contrato do vínculo ganhou um snapshot serializável para a interface (`fase`, `estado`, `codigo_falha`, `numero`, `ativo` e a matriz do QR), com códigos estáveis em snake_case; a matriz sai da vista ao concluir, falhar ou cancelar, e reparear o mesmo número preserva o vínculo já concluído até um novo `done`. Na casca Tauri, `setup_canais_whatsapp_iniciar`, `setup_canais_whatsapp_cancelar` e `setup_canais_whatsapp_estado` lançam o mesmo sidecar do assistente (`garra whatsapp link --machine`), só rodam na janela do Setup e emitem `setup://wa-ndjson`, `setup://wa-estado` e `setup://wa-fim`.
+- **Garra Setup: o pareamento do WhatsApp chega ao contrato do canal (#2091).** O núcleo do desktop ganha `instalacao::canais_pareamento::Vinculo`, a ponte entre os eventos do `garra whatsapp link --machine` (o mesmo motor do onboarding) e a situação do canal no Setup: o número é normalizado uma única vez, `done` vincula o aparelho pareado ao estado **conectado** — parear não é conversa aprovada —, uma falha encerra o passo sem desfazer um vínculo anterior e eventos atrasados depois de cancelar, concluir ou falhar são recusados sem tocar no estado.
+- **Chat autorizado do teste de conversa vem do vínculo do canal (#2092).**
+  Novo `setup::conversa::contexto_para_teste_do_vinculo` monta o contexto do teste
+  a partir da `instalacao::canais::Situacao`, e `Situacao::chat_vinculado` expõe o
+  chat que o pareamento registrou. Antes, o chat chegava pelo mesmo chamador que
+  mandava a evidência (a webview), o que tornava `Recusa::ChatDiferente`
+  inalcançável no caminho ligado — a revisão da #2199 chamou isso de circularidade.
+  Agora: sem canal externo escolhido recusa `SemCanal`; vínculo de outro canal
+  recusa `VinculoDeOutroCanal { esperado, recebido }`; canal escolhido sem vínculo
+  recusa `SemVinculo`; `Canal::Ambos` conclui pelo canal que efetivamente pareou.
+  Resposta que chega em outro chat cai em `ChatDiferente` com o chat do vínculo.
+  A fiação da casca (persistir a `Situacao` do pareamento do WhatsApp/Telegram e
+  usá-la em `setup_conversa_validar`) é a fatia seguinte; até lá o comando segue
+  com o parâmetro atual.
+- **Aceite do teste de conversa do Setup só com evidência correlacionada (#2092).** O núcleo
+  `garraia-desktop-core::setup::conversa` define o que conclui a etapa S09: identificador único
+  do teste que precisa voltar ecoado na resposta (`garra-setup-` + hex), chat autorizado, e uma
+  evidência amarrada a versão do programa, identidade da instalação, backend/modelo, canal e
+  revisão da configuração efetiva. QR lido, `getMe` ok, canal "online" ou resposta sem o eco do
+  id não concluem nada; resposta duplicada/tardia é recusada pelo registro de uso único e a
+  evidência vence em 15 minutos. A prova de ordem do transporte (`instalacao::canais::Prova`) é
+  combinada com o eco do id por `desfecho_de_prova`, e a evidência é serializável para
+  diagnóstico sem guardar texto, token ou identificador pessoal.
+- **Prova de conversa ponta a ponta do Setup (#2092, S09).**
+  `garraia-desktop-core::instalacao::verificacao` define quando a etapa final do Setup
+  pode ser marcada como validada: pré-voo por componente (binário, destino, configuração,
+  cofre, processo, provedor e canal) com motivo e ação; prova com identificador único,
+  correlação e as fases recebimento → processamento → resposta no mesmo canal, chat,
+  modelo, conta e runtime; recusa de resposta duplicada ou fora do prazo; entrega por
+  recibo técnico ou confirmação guiada do usuário, registrando o limite quando não há
+  recibo de visualização. A evidência é amarrada à versão, instalação, revisão da
+  configuração, modelo, conta, canal, chat e digest do prompt, e qualquer mudança a
+  invalida. `Aceite::avaliar` devolve `TesteConcluido`, que só existe após prova
+  completa e entrega aceita; o relatório exportável emite apenas códigos de estado,
+  sem token, chat, conta ou conteúdo da mensagem.
+  A prova tambem recusa evento com instante anterior ao do evento ja aceito (`ForaDeOrdem`):
+  a ordem das fases sozinha deixava passar processamento datado antes do recebimento.
+- **Garra Setup: identidade da instalação e teste de conversa ligados à casca (#2092).** O selo `setup-instalacao.json` guarda um id opaco criado uma única vez (documento ilegível é erro, nunca identidade nova) e a revisão da configuração vem do SHA-256 das escolhas efetivas; a casca emite o convite `garra-setup-…` com UUID, valida a evidência com versão real do gateway, chat autorizado e revisão atuais, consome o convite só no sucesso e só então grava o checkpoint com a etapa de conversa validada. Recusa não toca no disco.
+- **A etapa de teste de conversa do Setup não valida mais pelo caminho genérico (#2092).**
+  `Setup::validar(Etapa::TesteConversa)` é recusado com `ConversaExigeEvidencia`; a etapa só é
+  gravada como validada por `Setup::validar_teste_conversa`, que confere a evidência da conversa
+  real contra a configuração atual (canal/chat autorizados, backend/modelo, versão, instalação,
+  revisão da configuração, validade de 15 minutos e eco do id do teste). Como `concluir` já exige
+  o teste validado, QR lido, `getMe` ok ou canal "online" deixam de poder gravar o aceite final.
+- **Teste de conversa na tela do Setup (#2092, S09).** A janela do Setup
+  ganhou a etapa do teste de conversa: `setup_conversa_convidar` emite o
+  identificador, a tela mostra a mensagem exata a enviar ao Garra (o id aparece
+  uma única vez), e `setup_conversa_validar` só fecha quando a etapa
+  `teste_conversa` do checkpoint está `validado` — a tela não declara canal nem
+  desfecho, e um checkpoint sem a etapa validada aparece como erro, nunca como
+  aprovação. O botão de validar nasce desabilitado e só habilita depois de um
+  convite emitido nesta sessão; falha dos comandos vira mensagem acionável e
+  reabilita os botões. Coberto por seis testes Playwright com `window.__TAURI__`
+  falso (suite completa 48 passed) e mutante da guarda da etapa morto.
+- **Vínculo do canal persistido e chat autorizado fora da tela (#2092).** O
+  Setup grava `setup-vinculo.json` quando o `done` do pareamento do WhatsApp
+  fecha (e, quando a tela do Telegram for ligada, o `/start` do dono usa o mesmo
+  arquivo), e `setup_conversa_validar` deixa de aceitar o chat como parâmetro: o
+  contexto do teste de conversa passa a ser montado por
+  `setup::conversa::contexto_para_teste_do_vinculo_gravado` a partir do
+  `Setup::VinculoGravado` lido do disco (`Situacao::de_vinculo`). Sem vínculo
+  gravado o teste recusa em vez de aceitar um chat informado de fora — fecha a
+  circularidade do item 1 da revisão da #2199. O documento é validado antes e
+  depois de tocar o disco (só Telegram/WhatsApp, chat identificador, versão 1) e
+  a leitura recusa campo desconhecido, para um arquivo adulterado à mão não
+  virar chat autorizado.
+- **Decisão de instalação Windows coerente entre .exe e .msi (#2093).** Novo módulo `instalacao::windows` em `garraia-desktop-core`: separa escopo por usuário (`%LOCALAPPDATA%`, sem elevação) de escopo por máquina (`%PROGRAMFILES%`, com elevação obrigatória), recusa instalação por usuário em diretório do sistema em vez de trocar o destino sozinho, recusa atualização que mude o escopo da instalação existente, trata executável em uso como reinício agendado (`requer_reboot`) em vez de falha, e faz a desinstalação preservar configuração, credenciais, sessões e modelos salvo pedido explícito, que vem com aviso `DadosPerdidos`. Caminhos com espaços e Unicode são aceitos; relativos ou com `..` são recusados. A validação de caminho segue a regra do Windows (letra de unidade ou UNC), não `Path::is_absolute` do host, para que o contrato seja testável no CI Linux. A checagem de diretório do sistema compara por componente e vale em qualquer unidade (`D:\Program Files`), com prefixo de dispositivo (`\\?\`), separador repetido, nome curto (`PROGRA~1`) e ponto ou espaço no fim do nome; a casca soma os diretórios que observou em `%ProgramFiles%` e `%ProgramData%` (`diretorios_sistema`), e componente `.` passa a ser recusado como `..`.
+- **Instalador NSIS do Windows deixa de ser opcional (#2093, S10).** O aceite da
+  S10 promete `.exe` NSIS **e** `.msi`, e o portão da v0.6.0
+  (`scripts/release/setup_gate.py`) já exige `exe-nsis` para `windows/x86_64` —
+  mas `scripts/build-installer.ps1` tratava o NSIS como opcional: um
+  `cargo tauri build` que saísse 0 sem `-setup.exe` deixava o script verde,
+  publicava um pacote que o portão reprova para sempre e nada no log dizia por
+  quê. Agora o script falha alto sem o NSIS, o job de PR `build-installer`
+  verifica tamanho dos dois bundles antes do upload, e a publicação anota
+  `::error::` quando o `.exe` não foi construído (a série 0.5.x segue
+  best-effort; a exigência dura vale a partir da v0.6.0). Docs de instalação e
+  release atualizados; testes em `scripts/release/tests/test_desktop_windows_nsis.py`.
+- **Smoke de PR do desktop Windows instala o `.exe` NSIS de verdade (#2093).** O job `smoke-windows-nsis` instala o pacote NSIS numa máquina limpa do CI, descobre o diretório pelo registro (HKCU/HKLM, porque o `installMode` decide onde cai), confere `DisplayVersion` contra o `ProductVersion` do próprio `-setup.exe`, prova que `node\` e `bridge-whatsapp\` vieram junto do sidecar, roda `garraia whatsapp self-test` sem Node global e executa `uninstall.exe /S` esperando o auto-relançamento: `garraia.exe`, `node` e `bridge` somem, nenhuma entrada de desinstalação fica órfã e o marcador `~/.garraia/whatsapp` do usuário permanece. Antes, `smoke-windows` e `update-windows` exercitavam só o `.msi`; um NSIS quebrado passava por todos os checks e só aparecia no usuário.
+- **O Setup confere as dependências nativas do pacote Linux antes de abrir a janela.** A lista de
+  pacotes por formato já existia; faltava a decisão do que fazer quando uma obrigatória não está
+  instalada. Agora `instalacao::pacotes_linux::preparo` devolve `Completo` (com as opcionais que só
+  degradam recurso) ou `Bloqueado` com o que falta e o comando do gerenciador da distro
+  (`apt-get` no `.deb`, `dnf` no `.rpm`), para a UI exibir — nunca executar `sudo`. Nome de pacote
+  é comparado exato após normalizar caixa e espaço, então `libgtk-3-dev` não passa por `libgtk-3-0`.
+  FUSE não bloqueia o `.AppImage` sozinho: a alternativa `--appimage-extract-and-run` abre o
+  assistente sem montar o bundle (ver `docs/setup/matriz-plataformas.md`).
+- **Consulta de pacotes instalados declarada no core (#2094, S11).** `comando_de_listagem`
+  devolve o par programa/argumentos que alimenta `presentes_da_listagem` — `dpkg-query -W
+  -f=${Package}\n` no apt e `rpm -qa --qf %{NAME}\n` no dnf — para a casca não inventar comando
+  nem formato. O formato termina na escape de nova linha (sem ela a saída viria numa linha só e o
+  parser leria um pacote inexistente) e gerenciador desconhecido devolve `None`, sem inventar
+  `zypper`/`pacman`. Sonda `#[ignore]` executa a consulta no host real e reprova coleta vazia.
+- **A tela do Setup mostra as dependências do pacote e não instala nada (#2094, S11).**
+  O bloco "Dependências do pacote" em `ui/setup.html` pede o formato ao plano
+  (`formato_pacote`, derivado do asset resolvido no core por `pacotes_vista::alvo_do_asset`)
+  e desenha a vista `completo`/`bloqueado`/`nao_medido` do comando `setup_pacotes_preparo`.
+  Asset que este preparo não mede (DMG, MSI, NSIS, binário por cópia) sai como "não se
+  aplica" em vez de herdar `deb`. A tela exibe o comando como texto e não executa nada —
+  instalar pacote do sistema continua decisão da pessoa, no terminal. `nao_medido` nunca
+  vira lista nem comando, mesmo que a casca mande os campos preenchidos.
+- **Pacotes Linux gráficos do Setup (#2094).** Novo módulo
+  `garraia-desktop-core::instalacao::pacotes_linux` separa o que a release publica hoje do
+  que o Setup promete: `.deb` e AppImage do Desktop, mais um `.rpm` que empacota **a CLI** —
+  e um `.rpm` de CLI não é Setup gráfico. O módulo responde, só com dados de entrada, quem
+  possui os arquivos de cada formato (`dpkg`, `rpm`, ou nenhum no AppImage), quais caminhos
+  pertencem ao pacote de CLI e fazem a instalação ser recusada em vez de sobrescrever
+  `/usr/bin/garraia`, quando trocar de formato exige remover a instalação anterior, e as
+  dependências nativas que a interface precisa declarar antes de abrir (WebKitGTK/GTK no
+  deb e no rpm; FUSE e WebKitGTK no AppImage, com a limitação de integração explicada em
+  vez de prometida como atalho automático). Arquitetura anunciada continua só x86_64:
+  `aarch64` só entra depois de build e teste próprios.
+  Os caminhos da CLI sao comparados por componente e incluem o alias `/usr/bin/garra`:
+  `/usr/bin/garraia-setup` e livre, `/usr/lib//garraia/app` e da CLI, e caminho relativo ou
+  com `.`/`..` e recusado (`CaminhoNaoNormalizado`) em vez de dado como livre.
+- `instalacao::pacotes_linux` passa a traduzir o `/etc/os-release` da máquina em `Gerenciador` (`apt`/`dnf`/`Desconhecido`) e a listagem do gerenciador em nomes de pacote presentes, fechando a entrada que o `preparo` de dependências nativas exige (#2094, S11). Distro fora das famílias conhecidas continua recebendo texto neutro em vez de um comando que falha, e linha com versão colada não é aceita como pacote presente.
+- **O Garra Setup ganha o pacote grafico `.rpm` do Linux (#2094, S11).** O script
+  `scripts/build-desktop-linux.sh` pedia ao bundler do Tauri so `deb` e
+  `appimage`; o `.rpm` publicado ate hoje era o da CLI (`garraia-linux-<arch>.rpm`,
+  nfpm), outro produto. Com `--bundles deb appimage rpm` e o `rpmbuild` (pacote
+  `rpm`) instalado nos dois jobs Linux (`desktop.yml` e `release.yml`), a release
+  passa a produzir `garraia-desktop-linux-x86_64.rpm` com o nome estavel do
+  staging, e o `release.yml` o lista nos assets — sem essa entrada o
+  `softprops/action-gh-release` omitia o arquivo em silencio. O pacote grafico
+  declara `Provides/Conflicts/Obsoletes: garraia` para nao deixar dois donos de
+  `/usr/bin/garraia` depois de um upgrade do pacote da CLI, e o job de PR
+  verifica com `rpm -qlp` que o `.rpm` carrega o app, o sidecar e o runtime Node
+  no mesmo layout do `.deb`. O `setup_gate.py` ja exigia `rpm` para
+  `linux/x86_64`; sem o arquivo, o portao da v0.6.0 reprovava por um pacote que
+  o build nao gerava.
+- **O `.deb` gráfico passa a ser instalado pelo `apt` num Ubuntu descartável no CI (#2094).** O
+  `Smoke Linux` só extraía o pacote com `dpkg-deb -x`, o que prova o layout mas não que o
+  gerenciador resolve o `Depends`, que os arquivos passam a pertencer ao pacote, que o pacote
+  gráfico substitui o `.deb` da CLI já publicado sem deixar dois donos de `/usr/bin/garraia`, nem
+  que a remoção preserva `~/.garraia`. O trabalho agora roda em `ubuntu:22.04` e `ubuntu:24.04`
+  via `scripts/ci/smoke-deb-dpkg.sh`, com teste de ligação que reprova o CI se o job sumir ou
+  voltar a extrair em vez de instalar.
+- **Smoke de PR extrai e executa o `.rpm` grafico do desktop (#2094 S11).** O job `smoke-linux` do `desktop.yml` passa a instalar `rpm`+`cpio`, extrair `garraia-desktop-linux-x86_64.rpm` com `rpm2cpio | cpio` num caminho com espaco e rodar `garraia whatsapp self-test --json` a partir do sidecar do proprio `.rpm`, exigindo `self_test=ok`, `node_origin=privado` e o layout `/usr/lib/garraia-desktop` (node privado, bridge, avisos) igual ao do `.deb`. Antes so `rpm -qlp` listava o manifesto: um `.rpm` com caminho relativo quebrado passava verde em PR e falhava so na distro do usuario. `scripts/release/tests/test_desktop_linux_rpm.py` reprova se a extracao, a instalacao das ferramentas ou o self-test a partir do `.rpm` sumirem.
+- **A conferência de dependências nativas do Setup distingue "não medido" de "faltando"
+  (#2094, S11).** `instalacao::pacotes_sonda` lê `/etc/os-release` e executa o comando de
+  listagem declarado no core (sem shell, sem `sudo`, prazo de 10 s) e devolve `Medido` ou
+  `NaoMedido` com motivo. `/etc/os-release` ilegível, listagem em branco ou comando que não
+  rodou não viram "faltam pacotes" — mandariam o usuário instalar o que já tem. Sonda
+  `#[ignore]` executa a consulta no host real e reprova coleta vazia.
+- **A tela recebe o preparo como contrato estável (#2094, S11).**
+  `instalacao::pacotes_vista` converte a leitura em `completo`/`bloqueado`/`nao_medido`
+  com código de motivo próprio, e o comando IPC `setup_pacotes_preparo` mede o formato
+  escolhido (`deb`/`rpm`/`appimage`) fora da thread da interface, com prazo; formato
+  desconhecido é recusado em vez de cair em `deb`, e leitura que não concluiu nunca
+  devolve lista de pacotes faltando nem comando de instalação.
+  A saida e lida enquanto o comando roda, entao listagem maior que o buffer do pipe (64 KiB,
+  desktop com muitos pacotes) nao estoura o prazo; e `libgtk-3-0t64`, nome do GTK 3 no Ubuntu
+  24.04 e no Debian 13, conta como `libgtk-3-0` presente.
+- **DMG macOS Intel e Apple Silicon no Setup (#2095, S12).** O alvo `macos/x86_64`
+  da matriz já era exigido pelo `setup_gate.py`, mas nenhum build o produzia: o
+  runtime Node privado só aceitava `darwin-arm64`, `build-desktop-macos.sh`
+  abortava em host Intel e a release publicava apenas o DMG arm64. Agora o
+  runtime aceita `darwin-x64`, o script do desktop resolve host → alvo/arquitetura
+  por um mapa testável (`scripts/desktop/macos-arch-map.sh`) e o DMG sai com o
+  nome estável `garraia-desktop-macos-<arch>.dmg` (o mesmo que o manifesto da
+  release classifica). O PR ganhou o job `build-macos-intel-bundles` mais o
+  `smoke-macos-intel` (monta o DMG e roda o self-test sem Node global em runner
+  Intel) e a release, `build-macos-intel-desktop`, publicando DMG e artefatos de
+  updater (`darwin-x86_64`). O build real exige os runners macOS; a validação
+  aqui é a suíte que fixa o comportamento e o CI deste PR.
+- **DMG macOS para Intel e Apple Silicon (#2095).** Novo modulo
+  `garraia-desktop-core::instalacao::macos_dmg` responde, so com fatos de entrada, se a
+  matriz de DMGs cumpre a promessa do Setup: os dois alvos (arm64 e x86_64) precisam estar
+  cobertos por artefatos proprios ou por um universal com as duas fatias de verdade — um DMG
+  rotulado universal com uma fatia so passa no build e falha na maquina Intel. Versao minima
+  difere por arquitetura (macOS 11 para Apple Silicon, 10.15 para Intel) e a comparacao e
+  numerica, nao textual. Cada artefato precisa de assinatura Developer ID Application (nem
+  Apple Development nem ad-hoc notarizam), notarizacao e stapling; a instalacao com
+  `com.apple.quarantine` e recusada com motivo quando falta qualquer um dos tres, e textos
+  que ensinam `spctl --master-disable`, `xattr` da quarentena ou `csrutil disable` sao
+  reprovados antes de publicar. Ausencia de alvo obrigatorio bloqueia a entrega S13.
+  A identidade classificada entra no artefato: assinado sem Developer ID Application sai como
+  `IdentidadeNaoDistribuivel` e bloqueia entrega e instalacao. A busca por instrucao proibida
+  ignora caixa e espaco repetido e cobre `xattr -c`/`-cr`, `spctl --global-disable` e as
+  frases que mandam desativar, desabilitar ou contornar o Gatekeeper.
+- **CI:** o job do DMG macOS agora **monta** o disco e confere o conteúdo
+  (`.app`, sidecar `garraia`, runtime Node privado, bridge do WhatsApp,
+  `CFBundleShortVersionString` contra o workspace, arquitetura arm64/x86_64 e
+  presença de assinatura) nos quatro jobs de macOS — PR e release, Intel e
+  Apple Silicon. Antes só o tamanho do arquivo era verificado, então um `.dmg`
+  com bundle errado ou sem sidecar passava verde (#2095).
+- **Evidência do Setup passa a ter um emissor validado (#2096, S13).** O gerador
+  `setup_evidence.py` compõe `evidencias-<versao>.json` a partir de relatórios por
+  plataforma, mas nada produzia esses relatórios — o testador teria de editar JSON à
+  mão, e JSON manual não mede hash, não valida o tipo contra a matriz e aceita citar
+  pacote que nunca existiu. Agora `scripts/release/setup_evidence_report.py` grava o
+  relatório de uma execução real e recusa, antes de escrever: SHA que não é o inteiro
+  de 40 hex, tipo fora da matriz para aquela plataforma, plataforma fora da matriz,
+  artefato citado ausente no diretório encenado, `idiomas`/`modalidades`/`canais` sem
+  cobertura e status fora de `success`/`failure`/`skipped`. O status gravado é o
+  resultado real — uma falha é registrada como falha e quem reprova é o portão.
+  O nome de artefato segue a mesma regra do gerador (nome simples de arquivo do
+  staging; caminho, `..` e symlink recusam), `--saida` precisa terminar em
+  `.json` e não sobrescreve relatório existente sem `--forcar`, e a saída `2`
+  vale para matriz ou diretório ilegíveis. 25 testes novos, incluindo o fluxo
+  completo emissor → gerador (10 evidências, sha256 medido do arquivo) e a
+  reprovação de status `failure`. Documentado em `docs/setup-gate.md`.
+  Não substitui a evidência física de assinatura/instalação/upgrade (#2093–#2095).
+- **As evidências do Setup passam a ser geradas a partir dos relatórios do próprio run (#2096).** O passo do manifesto pedia `release-setup/evidencias-<versao>.json`, mas nenhum script produzia o arquivo — e um arquivo versionado no commit do tag não pode carregar o SHA dele mesmo (autorreferência), então a 0.6.0 abortava antes do portão em qualquer dispatch, inclusive de staging. O `scripts/release/setup_evidence.py` compõe o arquivo dentro do run: cada job publica um relatório com `commit`, `plataforma` e execuções; o gerador exige que o `commit` de todo relatório seja o SHA pedido, que `status` seja `success`, que cada artefato citado exista no staging (o sha256 é medido do arquivo, nunca copiado do relatório), que toda plataforma e tipo da matriz tenham relatório, que `idiomas`/`modalidades`/`canais` declarem cobertura e que a cobertura cubra a lista de promessas. Relatório de outro commit, evidência duplicada, tipo fora da matriz ou diretório de relatórios vazio (ou com JSON ilegível) recusam em vez de gerar conjunto parcial. Validado ponta a ponta com fixture descartável: staging → evidências → manifesto → portão devolve "portao do Setup: OK", e os negativos (status não executado, SHA de outro commit) saem rc=1 sem escrever arquivo. A fiação do passo no `release.yml` fica para a PR seguinte: depende de os jobs de plataforma publicarem esse relatório como artefato.
+- **Garra Setup: portao verificavel ligado ao job de publicacao (#2096).** O `release.yml` passa a rodar `scripts/release/setup_gate.py` antes do upload da Release, com manifesto versionado em `release-setup/setup-<versao>.json` e canal derivado da versao; a 0.6.0 sem manifesto ou com hash/assinatura/evidencia divergente reprova o job, e a serie 0.5.x mantem o processo atual. Testes leem o workflow e falham quando o passo e removido ou reordenado.
+- **O manifesto de evidências do Setup passa a ser gerado a partir de bytes medidos (#2096).** `scripts/release/setup_manifest.py` constrói `release-setup/setup-<versão>.json` classificando os nomes reais do bundle Tauri, medindo o `sha256` de cada pacote no diretório da release, copiando assinatura apenas de quem marcou `verificada: true`, derivando as entradas do updater do `latest.json` da própria versão e exigindo as promessas de idiomas, modalidades e canais. Evidência de outro commit, hash que não existe mais, arquivo de formato desconhecido ou assinatura órfã reprovam antes de escrever; sem essas provas o portão continua bloqueando a publicação, então nada aqui transforma manifesto incompleto em release aprovada.
+- **O workflow de release gera o manifesto do Setup a partir dos artefatos do próprio run (#2096).** O passo `Generate Setup evidence manifest` chama `setup_manifest.py` com o SHA da tag, o diretório `release/`, o `latest.json` recém-gerado e o arquivo versionado `release-setup/promessas-v0.6.0.json` (idiomas EN/PT/ES/FR, modalidades local/online/cloud, canais Telegram/WhatsApp); assinaturas e evidências entram pelos arquivos `release-setup/{assinaturas,evidencias}-<versão>.json` quando existirem. O portão passou a rodar depois desse passo, então uma 0.6.0 real deixa de falhar com `MANIFESTO_AUSENTE`; a série 0.5.x mantém o processo atual pelo corte de versão dentro do próprio passo.
+- **O portão do Setup passa a ler o escopo de uma matriz versionada (#2096).** `release-setup/matriz-v0.6.0.json` declara plataformas/arquiteturas, formatos gráficos obrigatórios (`.dmg`/`.AppImage`/`.deb`/`.rpm`/`.msi`/`.exe`), entradas do updater e evidências exigidas; `setup_gate.py` deriva o escopo desse arquivo em vez de constantes do código. Matriz ausente, ilegível ou de outro contrato reprova a publicação de 0.6.0 com `MATRIZ_AUSENTE`/`MATRIZ_INVALIDA`, para que o escopo prometido não fique implícito e a release não passe com uma plataforma a menos.
+- **Portão verificável de release do Garra Setup (#2096).** Novo `scripts/release/setup_gate.py`
+  lê um manifesto versionado (`contrato` `garra-setup/v0.6.0`) e reprova a publicação da 0.6.0
+  quando falta pacote gráfico da matriz (`.exe`/`.msi` Windows, `.AppImage`/`.deb`/`.rpm` Linux,
+  `.dmg` Apple Silicon e Intel), quando o hash medido difere do manifesto, quando a assinatura
+  (Authenticode, Developer ID com notarização/stapling, checksum Linux) não foi verificada,
+  quando o `latest.json` não cobre todos os alvos, quando a evidência é de outro commit, veio de
+  job `skipped`/`cancelled`/`missing` ou cita artefato cujo hash mudou, quando pré-release aparece
+  no canal `stable` e quando idioma/modalidade/canal prometido não tem cobertura. Manifesto
+  ausente, ilegível ou de outro contrato bloqueia em vez de liberar; a série 0.5.x mantém o
+  processo atual. `--versao` aceita a tag com `v` (`v0.6.0`); versão ilegível, manifesto de outra
+  versão e `latest.json` informado mas ilegível também bloqueiam. A chamada no `release.yml`
+  antes da publicação foi ligada em seguida (o passo roda sempre; 0.5.x continua liberada).
+- **Proveniencia de execucao das evidencias do Garra Setup (#2096).** Toda
+  evidencia do portao de release passa a carregar `proveniencia_execucao`, alem
+  da proveniencia do artefato: `origem: actions` com `run_id`, `run_attempt`,
+  `job`, `workflow_ref` e `runner` quando o relatorio e emitido no GitHub Actions
+  (o emissor recusa se `GITHUB_SHA` difere do `--commit`), ou `origem: manual`
+  com `operador` e `maquina` fora dele. O gerador (`setup_evidence.py`) e o
+  portao (`setup_gate.py`) reprovam evidencia sem o bloco
+  (`EVIDENCIA_SEM_PROVENIENCIA`) ou com bloco invalido
+  (`EVIDENCIA_PROVENIENCIA_INVALIDA`), inclusive de outro commit. O campo e
+  declarado pelo proprio relatorio; o ref `evidencias/setup` continua sendo a
+  raiz de confianca.
+- **Staging separado da publicação no `release.yml` (#2096).** O `workflow_dispatch` ganhou o
+  input booleano `publish` (desmarcado por padrão): disparar o workflow sem ele constrói, roda o
+  portão do Setup e deixa os artefatos — `SHA256SUMS`, `latest.json`, attestation e instaladores —
+  como artifacts do run, sem criar tag, Release ou mover o canal estável. O passo `Create Release`
+  só executa em push de tag (`v*`) ou com `publish` marcado; o portão do Setup continua
+  incondicional nos dois caminhos. `docs/releasing.md` e `docs/setup-gate.md` atualizados.
+  Cobertura: `scripts/release/tests/test_staging_dispatch.py` (leitura estática do workflow).
+- **Checklist para validar a v0.5.5 num Mac fisico (#2160).** A v0.5.5 sai para macOS sem teste de
+  execucao na plataforma (faltaram runners macOS no GitHub Actions), por decisao do proprietario.
+  `docs/qa/v0.5.5-validacao-macos.md` lista o que validar depois, com um agente ajudando:
+  integridade, instalacao limpa, atualizacao da v0.5.4, Gatekeeper, interface, modelos, MCP, tool
+  calling, sandbox, permissoes, correcoes de seguranca, estabilidade e desinstalacao.
+- **O gateway avisa quando ha um proxy fora de `GARRAIA_TRUSTED_PROXIES`.** Desde
+  a #2383 o limite de tentativas antes do login conta o IP da conexao. Atras de
+  proxy reverso ou tunel nao declarado, todos os clientes dividem um balde so e a
+  auditoria grava o IP do proxy, e nada dizia isso em execucao. Agora o primeiro
+  pedido com `X-Forwarded-For` vindo da propria maquina ou de rede privada gera um
+  aviso no log, uma vez por execucao, com o endereco a declarar. Proxy que conecta
+  por endereco publico nao gera aviso, porque qualquer cliente pode mandar o
+  cabecalho. Nada muda no limite nem no IP escolhido.
+
+### Changed
+- **Mudar uma escolha do Garra Setup derruba a evidencia que ela invalidava (#2084).** `setup_escolhas_gravar` gravava o documento novo sem tocar no checkpoint: trocar modelo, provedor, destino, canal ou identidade depois de validar uma etapa (ou de concluir o Setup) deixava o checkpoint afirmando `validado` e `concluido` para uma configuracao que nao era mais a escolhida. O core ganhou `gravar_escolhas_invalidando`, que reabre a etapa afetada e seus dependentes (`Escolhas::aplicar`) antes de gravar as escolhas — o checkpoint e gravado primeiro, de forma atomica, para que uma falha nunca preserve evidencia de uma configuracao que mudou. Trocar so o idioma nao mexe no checkpoint; escolhas anteriores ilegiveis reabrem todas as etapas que dependem de escolha em vez de assumir que nada mudou.
+- **A tela do Garra Setup volta a mostrar o que a instalacao interrompida ja validou (#2084).** Ao abrir, `ui/setup.js` le o checkpoint persistido pelo core (`setup_checkpoint_ler`) e desenha um painel com as etapas registradas e o estado de cada uma, apontando de onde retomar; etapa `nao_iniciado` nao entra na lista, instalacao concluida nao oferece retomada e checkpoint ilegivel apenas esconde o painel. O comando existia e estava registrado na casca, mas nao tinha chamador nenhum na interface — fechar o Setup no meio da jornada perdia o progresso na tela.
+- **Pareamento do bot do Telegram ganha cancelamento explícito na tela do Setup.**
+  Enquanto o código está valendo, o botão *Cancelar pareamento* encerra a espera: o token do
+  bot sai da memória na mesma chamada, o intervalo de consulta para e a vista volta como
+  `encerrada` com motivo `cancelado` (pt/en/es/fr). O motivo terminal fica guardado na sessão,
+  então um código que expirou continua explicando *expirado* mesmo depois que o token foi
+  liberado, e uma sessão cancelada não consulta mais o Telegram. O token digitado também sai do
+  campo assim que o pareamento abre.
+- **A migracao da configuracao ganhou gravacao atomica (#2087).** O texto sem a linha do segredo passa a ser escrito por uma primitiva que grava num temporario `0600` no mesmo diretorio, com `fsync`, `rename` e `fsync` do diretorio, e recusa quando o arquivo em disco ja nao e o que foi lido — outro processo reescrevendo o `config.yml` entre a leitura e a gravacao nunca perde a escrita dele, e nenhuma falha deixa o arquivo pela metade. A chamada a partir da casca do desktop entra na fatia seguinte; ate la o modulo e primitiva testada, ainda sem chamador.
+- **A migracao de credencial legada agora chega ao disco numa chamada so (#2087).** A fiacao le o `config.yml`, migra o `api_key` para o cofre pela ordem ja provada (confirma a credencial nova antes de remover a linha) e grava o texto migrado com a primitiva atomica, conferindo o arquivo relido byte a byte antes de relatar sucesso. Arquivo ausente, ausencia de legado e migracao recusada nao tocam no arquivo nem no cofre; conteudo fora de UTF-8 vira erro de leitura em vez de reescrita. Testes usam diretorio temporario real e afirmam que nenhum temporario sobrevive e que o arquivo migrado fica `0600`. A chamada a partir da casca do desktop (Tauri) entra na fatia seguinte; ate la o modulo e uma funcao testada sem chamador.
+- **Credenciais legadas do `config.yml` migram todas de uma vez, no início do Setup.**
+  Um `config.yml` de instalação antiga pode ter mais de uma chave de provedor
+  (`llm.openrouter.api_key`, `llm.openai.api_key`). O novo passo de início enumera as entradas do
+  bloco `llm:` do topo, migra cada chave para o cofre e só então reescreve o arquivo **uma vez**,
+  de forma atômica, conferindo o texto relido. Qualquer recusa (cofre bloqueado, `api_key` ambígua,
+  valor vazio ou formato fora da convenção) aborta antes da escrita: o arquivo continua byte a byte
+  o original e nenhuma chave é removida do disco sem estar confirmada no cofre. A casca expõe
+  `setup_credenciais_migrar_legado`, que lê exatamente o `config.yml` do runtime
+  (`ConfigLoader::default_config_dir()`, o mesmo do sidecar) e devolve só provedores migrados —
+  nenhum valor atravessa a IPC. Rodar de novo é seguro: a segunda passada devolve `SemLegado`.
+- **Atualizar uma instalacao antiga leva a chave do `config.yml` para o cofre antes de apagar o texto aberto (#2087).** `legado_da_config` le so o bloco `llm:` do topo e recusa chave repetida, valor vazio ou formato que nao se reproduz (bloco, flow, ancora, escape); `migrar_do_texto` grava, rele e so entao devolve o arquivo sem a linha do segredo — em qualquer recusa nada e reescrito.
+- **Cofre do serviço do sistema encaminha para a sessão do usuário (#2087, S04-ai).**
+  A vista de credenciais do core já sabia distinguir serviço do sistema de sessão do
+  usuário (`vista_com_modo`, S04-af), mas a casca consultava só a variante sem modo:
+  com o chaveiro trancado num processo de serviço, a tela continuava oferecendo o
+  diálogo gráfico do SO que não existe naquela sessão. Nova
+  `credenciais_vista::vista_da_sessao_recuperavel_com_modo` aplica o modo sobre a
+  vista recuperável e a casca passa `setup::modo_de_inicio()` nas consultas de
+  estado e de restauração. A troca vale apenas para o caminho gráfico do chaveiro do
+  sistema: a alternativa criptografada abre por senha e a cópia confirmada só é lida
+  com o cofre disponível, então nenhum dos dois muda. A tela ganhou o rótulo
+  "Sessão do usuário" nos quatro idiomas e esconde o botão do diálogo do SO.
+- **CI (desktop):** o job "UI do Assistente de Primeiro Uso (Playwright)" passa a rodar em
+  `ubuntu-24.04` fixo. O `ubuntu-latest` virou 26.04 em 2026-12-10 e o `playwright install
+  --with-deps` morria em "Unable to locate package" (fonts-unifont, xfonts-*), sem nunca
+  executar o spec. Reavaliar quando os pacotes existirem na imagem nova.
+- **Garra Setup: sessão Cloud conectada mas não salva deixa de aparecer como "estado
+  desconhecido" e ganha o gesto de concluir de novo (#2090).** Quando o cofre não grava a sessão,
+  o core devolve `conectada_nao_persistida` com `acao: desbloquear_cofre`; a tela mostrava
+  "Estado desconhecido" e escondia o botão de concluir, então o pedido da mensagem ("libere o
+  cofre e conecte de novo") não tinha como ser atendido. Agora o rótulo nomeia o estado
+  ("Conectado, mas não salvo", nos quatro idiomas) e o botão "Concluir conexão" repete a prova e
+  grava no cofre assim que ele abrir. Só a tela (`ui/setup.js`, `ui/idioma.js`) e um teste.
+- **Garra Setup: falha ao abrir o navegador no login Cloud agora entrega o link para
+  abrir à mão (#2090).** Quando o navegador do sistema não abria, a mensagem pedia "abra o
+  link da conexão você mesmo", mas a tela não tinha link nenhum e o login já tinha sido
+  encerrado. Agora o login continua esperando pelo mesmo prazo, com a porta de retorno
+  aberta, e a tela mostra o link num campo somente leitura: abri-lo à mão conclui a
+  conexão. O link (state e desafio PKCE, nunca o verifier) some quando o login termina, é
+  cancelado ou é substituído, e não aparece em log.
+- O vínculo do WhatsApp no Setup passa a carregar o **modo** escolhido na tela
+  (próprio/dedicado) e a expor a marca de QR expirado, para a tela explicar a
+  diferença e pedir um novo QR sem inventar texto.
+- `Vinculo::novo(numero, modo)` registra a escolha; `Vista` traz `modo`
+  (`proprio`/`dedicado`) e `qr_expirou`, ambos por código estável.
+- `qr_expirou` é a marca `previous_expired` do evento `qr`: um QR novo limpa a
+  marca, e ela não sobrevive a cancelamento, falha, `done` ou desconexão.
+- `Vinculo::trocar_modo` refaz o vínculo quando o modo muda com o mesmo número
+  (o papel do número é outro); repetir o mesmo modo não desfaz nada. No Setup
+  o modo ainda é só vista: a política de acesso do canal não é aplicada por
+  este caminho e segue na padrão, fail-closed.
+- O comando `setup_canais_whatsapp_iniciar` passa a exigir o `modo` da tela e
+  recusa valor desconhecido em vez de escolher em silêncio.
+- **O canal grava a evidência do teste de conversa no turno real (#2092).** O
+  produtor existia, mas nada o chamava: o arquivo só nasceria se alguém o
+  escrevesse à mão. Agora `setup::observar_resposta_do_canal` (núcleo puro)
+  recebe o que o turno viu — canal, chat, texto recebido e resposta —, acha o
+  identificador do convite no texto (`setup::id_no_texto`, mesma regra de
+  formato), monta a prova de transporte na ordem recebida → processada →
+  respondida e grava o desfecho real: só é `Entregue` quando o identificador
+  volta **na resposta**. Sem identificador a mensagem comum não toca no disco;
+  sem escolhas, vínculo ou selo a observação é ignorada com motivo; chat
+  diferente do vínculo é recusa tipada, não escrita. O chat do WhatsApp chega
+  como `numero[:aparelho]@dominio` e é comparado — e gravado — na forma do
+  vínculo (o número), então o aceite relê a mesma string. No runtime do
+  gateway (`setup_observa::observar_resposta`) o turno do WhatsApp chama o
+  observador depois de persistir a resposta: o Setup deixa de depender de
+  alguém produzir a evidência e passa a receber a que o próprio canal viu.
+- **Evidência do teste de conversa lida do disco, nunca da tela (#2092).**
+  `setup_conversa_validar` deixa de receber a evidência como argumento: a
+  casca lê `setup-conversa-evidencia.json` (`setup::ler_evidencia`, versão 1,
+  campo desconhecido recusado) — o documento que o **canal** grava ao observar
+  a resposta — e só então monta o aceite. Antes, a webview podia enviar
+  `Desfecho::Entregue` com qualquer eco de identificador e concluir uma
+  conversa que nunca aconteceu; sem arquivo o teste recusa por ausência em vez
+  de aceitar um desfecho informado de fora. O documento não tem onde guardar
+  texto, token nem nome: só identificadores opacos e metadados, validados antes
+  e depois de tocar o disco (só Telegram/WhatsApp, id no formato do teste,
+  identificadores limpos e dentro do teto), e a gravação é atômica como a do
+  checkpoint — recusa não toca no arquivo anterior. O produtor
+  (`setup::evidencia::registrar_observacao`) recebe do canal o que ele viu de
+  volta (canal, chat, eco do identificador, resposta vazia) e a prova de
+  transporte, recusa resposta de outro chat/canal antes de escrever e grava o
+  desfecho que `conversa::desfecho_de_prova` decide.
+- **O smoke NSIS passa a provar upgrade de uma release publicada (#2093).** O
+  job `smoke-windows-nsis` so instalava o `.exe` do proprio PR numa maquina
+  limpa; o `.msi` tinha o `update-windows` (0.4.9 -> 0.4.10) e o NSIS nao tinha
+  nada. Agora ele instala o `-setup.exe` da v0.5.3, marca `~/.garraia/whatsapp`,
+  instala o pacote do PR por cima e exige uma unica entrada de desinstalacao
+  (coexistencia denunciada), versao registrada igual a do pacote novo, marcador
+  intacto e `whatsapp self-test` com node privado depois do upgrade.
+- **Matriz de plataformas: o `.rpm` do desktop passa a declarar a abertura pelo menu no CI.** A linha do
+  `.rpm` dizia "execução gráfica em máquina rpm real pendente" mesmo depois de o `Smoke RPM (fedora 44/45)`
+  instalar num Fedora limpo e abrir o app pelo `Exec=` do `.desktop` numa sessão Xvfb, exigindo
+  `/api/health` com a versão do pacote. A célula agora separa o que está provado no CI do que continua
+  pendente — a janela numa máquina rpm real com sessão gráfica de pessoa — e cita o
+  `smoke-rpm-dnf-release`, que bloqueia a publicação do pacote.
+- **O smoke do `.deb` passa a abrir o app instalado pelo `.desktop` (#2094).** O
+  script instalava via `apt`, conferia Depends e removia, mas nunca usava o
+  launcher instalado. Agora confere o `.desktop` (`dpkg -S`, `Type`, `Exec`,
+  `Icon`) e executa o `Exec` como usuario comum dentro de um Xvfb com D-Bus
+  privado, exigindo `/api/health` na versao do pacote e nenhum processo vivo
+  depois de encerrar.
+- **O `.deb` e o `.rpm` do desktop publicados passam a ser instalados de verdade
+  no release (#2094).** Os scripts `smoke-deb-dpkg.sh` e `smoke-rpm-dnf.sh` só
+  rodavam no `desktop.yml`, sobre os bundles da PR: o `release.yml` conferia que
+  o arquivo existia e o publicava. Agora os jobs `smoke-deb-dpkg-release` (Ubuntu
+  22.04 e 24.04 com `apt`) e `smoke-rpm-dnf-release` (Fedora 44 e 45 com `dnf`)
+  instalam o artefato `garraia-desktop-linux` do release num conteiner
+  descartável, com o pacote da CLI publicado na v0.5.5 como insumo da troca. Pacote
+  gerado e reprovado bloqueia a publicação; se o build do desktop falhar, a release
+  continua saindo sem ele, como antes (best-effort).
+- **O `.rpm` grafico passa a ser instalado pelo `dnf` no CI (#2094).** O smoke do
+  Linux so extraia o payload, o que nao resolve dependencias nem exercita a
+  convivencia com o pacote da CLI. O job `smoke-rpm-dnf` instala o `.rpm` da PR em
+  Fedora 44 e 45, confere arquivos (`rpm -V`), bibliotecas (`ldd`) e o self-test
+  com o Node do pacote, repete por cima do `.rpm` da CLI ja publicado e remove,
+  exigindo que `~/.garraia` sobreviva. Abrir a janela numa sessao grafica Fedora
+  continua sem prova no CI.
+- **Sondas reais de pacotes do sistema passam a rodar no CI (#2094).** As duas
+  sondas de host do preparo Linux (`listagem_real_do_host_alimenta_o_preparo` e
+  `sonda_real_le_pacotes_deste_host`) eram `#[ignore]` e nenhum workflow as
+  executava: o par programa/argumentos de `dpkg-query`/`rpm -qa` só era
+  exercitado por dublês. O job `pacotes-reais` roda as duas no Apt dos runners
+  Ubuntu 22.04 e 24.04, por nome de teste (sem arrastar a sonda de chaveiro), e
+  um teste novo em `scripts/ci/tests` reprova o CI se o job sumir, perder o
+  `--ignored` de um passo ou trocar o runner por um sem gerenciador declarado.
+  O lado dnf/RPM continua coberto por testes unitários e pela validação local em
+  Fedora; o job não afirma dnf executado.
+- **Smoke do DMG deixa de provar só conteúdo: a cópia instalada executa o sidecar (#2095, S12).**
+  Montar o disco somente-leitura e conferir `.app`, versão, arquitetura e presença de assinatura
+  prova o pacote, não a instalação. O `smoke-dmg-macos.sh` agora copia o `.app` para um diretório
+  gravável (o que o usuário faz ao arrastar do DMG), esconde todo Node global/npm/Homebrew do
+  `PATH` e roda `garraia whatsapp self-test --json` da cópia instalada, exigindo
+  `node_origin == privado` e `self_test == ok`, com teto de 300 s e sem deixar processo vivo.
+  Os jobs `Build macOS .dmg` (Apple Silicon) e `Build macOS Intel .dmg` do Desktop Installer, e os
+  correspondentes do Release, exercitam o caminho — o contrato de wiring
+  (`test_smoke_dmg_macos_wiring.py`) reprova quando a comparação de `node_origin` some (mutante).
+  A primeira abertura em tela continua declarada como não executada (decisão do dono de 22/12/2026,
+  sem teste de execução em Mac físico); `atualizacao` no macOS segue sem prova de CI.
+- **A matriz do Setup passa a declarar qual evidência de CI substitui o teste em Mac físico (#2095).** O dono decidiu em 22/12/2026 não executar teste em macOS real; sem essa declaração a matriz calada valia como promessa maior do que o CI prova. A nova seção nomeia os quatro jobs que sustentam a promessa (`build-macos-bundles`, `smoke-macos`, `build-macos-intel-bundles`, `smoke-macos-intel`), o que cada smoke realmente confere no DMG (montagem, `.app` em caminho com espaço, sidecar, `node` privado, `bridge-whatsapp/node_modules`, `whatsapp self-test --json` sem Node global) e o que **não** fica provado: Gatekeeper/primeira abertura sem assinatura Developer ID ou notarização (S13/#2095 segue aberto), as etapas S03–S09 numa máquina macOS, atualização in-place, reboot e desinstalação. O risco residual entra no aceite do GO da tag por SHA, não nesta matriz.
+
+- **`scripts/setup/check_plataformas.py` reprova matriz sem essa declaração e linha macOS `publicado` sem job verificável (#2095).** As âncoras de evidência agora são conferidas contra as chaves de job realmente presentes em `desktop.yml`/`release.yml` — foi assim que apareceu a linha do CLI macOS citando `build-macos-aarch64`, job que não existe (o real é `build-macos-arm64`). `--doc` fora do repositório deixou de derrubar o gate com traceback: o veredito é impresso e o código de saída é o do veredito.
+- A matriz de plataformas passa a declarar o DMG Intel que o CI já produz e executa
+  (`build-macos-intel-bundles` em `macos-15-intel` + `smoke-macos-intel`), em vez de
+  marcá-lo como pendente "sem job Intel". O `check_plataformas.py` ganha as âncoras
+  desses jobs e do nome estável do artefato; o teste do gate reprova a linha que
+  nega o job. `docs/installation.md` explica que releases até `v0.5.4` subiram o nome
+  cru do bundler e que o DMG Intel ainda não está em release publicada (#2095).
+- **A matriz do macOS separa o que o CI prova do que o dono decidiu não testar (#2095).** A linha do DMG Intel dizia “instalação/upgrade em máquina Intel física pendente”, o que se lê como trabalho ainda esperado — mas o dono decidiu em 22/12/2026 não executar teste em Mac físico. A célula passa a declarar a decisão e a apontar para a seção de evidência de CI que substitui o teste físico. A mesma célula registra que o DMG Intel é **best-effort** e que ele não consta nos assets da `v0.5.5` (corte da `maint/v0.5`), estado medido na API de releases — a publicação do DMG Intel continua sendo critério aberto de S12/#2095, não promessa cumprida.
+- **DMG macOS: o piso do produto passa a ser macOS 13.5, medido no artefato publicado.** A matriz
+  declarava macOS 11 "a confirmar com o `LSMinimumSystemVersion` do DMG". A conferência de
+  24/12/2026 no `garraia-desktop_0.5.5_aarch64.dmg` (sha256 igual ao da release) mostrou o
+  contrário: o `Info.plist` publicado dizia `10.13` — que é o default do Tauri, não uma decisão —
+  e o Node v24.22.1 embutido carrega só a partir de `minos 13.5.0` (o `BUILDING.md` do Node 24
+  fixa macOS ≥ 13.5). O `tauri.conf.json` agora declara `bundle.macOS.minimumSystemVersion = "13.5"`,
+  então o macOS anterior recusa a instalação em vez de abrir um app cujo sidecar não roda, e o
+  `check_plataformas.py` reprova se a matriz e o bundle divergirem de piso (S12/#2095).
+- **O build Intel do DMG ganha teto realista (#2095).** O job `Build macOS Intel .dmg` levou 85m49s para passar (run 49263764416) e foi cancelado pelo teto de 90 min numa rodada mais lenta do mesmo SHA (run 49263389323) — 4 minutos de margem transformavam variação de runner em check vermelho sem nenhuma falha de código. O `timeout-minutes` sobe para 120, mantendo o teto contra job pendurado e dando folga para o build terminar.
+- **O update do desktop macOS prova que a configuração do usuário sobrevive ao upgrade e que uma falha não apaga nada (#2095).** O job `Update/Uninstall macOS` só verificava um marcador em `~/.garraia/whatsapp` (sessão e dados), então um upgrade que regravasse os defaults por cima passava sem ser notado. O job agora semeia `~/.garraia/config.yml` (`agent.system_prompt`, `channels`, `mobile.persona`), mede o sha256 antes do update, exige o mesmo valor depois e consulta o binário instalado (`garra config check --json`) exigindo o arquivo semeado como `file_used` e `channels_count` do config. O caminho de falha também passa a ser exercitado: o dmg do artifact é truncado, a instalação a partir dele tem de ser recusada (executada em subshell para não derrubar o passo por `set -e`) e, depois da tentativa, o binário instalado e o `config.yml` precisam manter o sha256 e a sessão. Os testes são de wiring; a execução real é o job no run da PR.
+- **Portão do Setup aceita a cadeia alternativa de integridade da S13 quando não há assinatura de SO.**
+  Por decisão do dono (opção 2, 25/12/2026), `setup_assinaturas.py` emite
+  `tipo: sha256-proveniencia-updater` somente com `--aceite-risco s13-2026-12-25`; o portão só
+  aceita esse tipo com sha256 válido, proveniência do job verificada no digest medido e `.sig` do
+  updater no `latest.json` para todos os alvos. O comportamento estrito sem a opção continua, e
+  Authenticode/Developer ID seguem sendo o caminho quando existirem.
+- **Falta de runner macOS deixa de travar merge por tempo indefinido; falha real no macOS continua bloqueando (#2158).**
+  O check obrigatorio `Unit tests (macos-latest)` da lugar ao `macOS gate`
+  (`.github/workflows/ci-infra-gate.yml`): `success` com os jobs macOS do CI aprovados,
+  `failure` com falha real ou cancelamento sem prova, e `neutral` (macOS nao validado, com
+  observacao no PR) so quando o GitHub registra que nenhum runner aceitou o job, depois de
+  2 novas tentativas automaticas. O gate roda por varredura agendada, disparada tambem por um
+  timer local via `repository_dispatch` do tipo `macos-gate` (sem ampliar permissao da App e sem
+  `workflow_run`, que a politica dos secrets de assinatura proibe) e reavalia o commit quando o CI e reexecutado. Nada nao
+  executado aparece como aprovado. Commit de `main`/`maint/**` cujo CI na fila foi
+  substituido pelo de um commit posterior fica `SUPERSEDED` (`cancelled`, com as provas no check), e
+  nao alarme falso de regressao; a release continua exigindo o CI do SHA exato. Politica:
+  `docs/ci/disponibilidade-de-infraestrutura.md`.
+- **`TODO.md` e `ROADMAP.md` refletem o estado real do Garra Setup e da v0.5.6 (#2083).** Os dois
+  ainda tratavam a implementacao como pendente; agora dizem quais issues fecharam, o que falta nas
+  quatro abertas e que a v0.5.6 da linha estavel aguarda tag. So documentacao.
+- **O macOS deixa de bloquear merges comuns, e regressao na `main` abre issue sozinha.**
+  Nenhum merge pode depender do computador local do proprietario, e nao ha gatilho nativo simples e
+  seguro para um gate macOS obrigatorio (o GitHub nao executa o `schedule` deste repositorio;
+  `workflow_run` e `pull_request_target` sao proibidos). `Unit tests (macos-latest)` saiu dos checks
+  obrigatorios de `main` e `maint/**`; os jobs macOS continuam rodando e o `macOS gate` fica
+  informativo. Novo job `regression-watch` no CI: no push para `main`/`maint/**`, falha real em
+  qualquer job abre (ou atualiza) uma issue `regression`, e o primeiro push todo verde a fecha;
+  cancelamento por falta de runner ou por substituicao nao e regressao. Limite: falha real de macOS
+  num PR nao e bloqueada, so reportada. Politica:
+  `docs/ci/disponibilidade-de-infraestrutura.md`, secao 8.
+- **Merge e release com criterios separados: a trava de release exige o resultado macOS do proprio commit.**
+  A trava (`scripts/release/verify_commit.py`) passa a ter criterios proprios, alem dos checks
+  obrigatorios da branch: uma lista fixa (formato, clippy, testes Linux e Windows, checks de
+  seguranca) e a classe dos jobs macOS no SHA da tag. `PASS` publica; falta de runner comprovada
+  publica com a observacao "macOS runtime validation is pending" nas notas; falha real, falha de
+  configuracao, cancelamento sem prova e check de seguranca reprovado recusam; pendente espera. Assim,
+  tirar o macOS dos checks obrigatorios de merge nao deixa uma falha macOS conhecida virar release
+  assinada (testes de ponta a ponta com regras de branch sem macOS). O build macOS Intel deixa de
+  travar as demais plataformas, como os outros builds macOS. Politica:
+  `docs/ci/disponibilidade-de-infraestrutura.md`, secao 6.
+
+### Removed
+- **`setup_checkpoint_gravar` sai do `invoke_handler` do Setup (#2084).** O comando
+  deixava a webview gravar `setup-checkpoint.json` inteiro (a guarda bloqueava so
+  promocao a `validado`/`concluido`), mas nenhuma tela o chamava: o checkpoint e
+  gravado pela casca nos comandos que conferem evidencia (`conversa_validar`,
+  `preparar_atualizacao`, `escolhas_gravar`). Removido como os comandos Cloud
+  legados sem chamador; `setup_checkpoint_ler` continua registrado para a retomada.
+
+### Fixed
+- **`run_tests` nao chama de sucesso uma suite em que nenhum teste rodou
+  (#1915).** `cargo test <filtro>` sai com codigo 0 quando nada casa com o
+  filtro ou quando o teste casado e `#[ignore]`, e a ferramenta devolvia isso
+  como sucesso: o agente podia afirmar que o teste passou. Agora o resultado e
+  erro e diz que nada foi executado. Toda suite `cargo` traz no topo a linha
+  `Tests executed: N`, com ignorados e filtrados a parte. Alvo com runner
+  proprio (`harness = false`) nao entra na contagem e nao vira erro.
+- **O resumo do `run_tests` sobrevive ao corte da saida.** Acima de 64 KB so o
+  comeco era guardado, e sumia justamente a linha que diz se a suite passou.
+- **`run_tests` nao chama de sucesso uma suite `pytest` toda pulada (#1915).** O
+  `pytest` sai com codigo 0 quando todo teste selecionado esta em `skip`, e a
+  ferramenta devolvia isso como sucesso. Agora e erro, como ja era no `cargo`, e
+  a suite `pytest` tambem traz no topo a linha `Tests executed: N`. Quando a
+  contagem nao e legivel (saida colorida, plugin que troca o relatorio), vale o
+  codigo de saida, como antes.
+- **Piso de eco calibrado pela pausa inicial do TTS (#2065).** O guarda de eco media
+  o piso só nos primeiros 400 ms de cada reprodução. Quando o áudio sintetizado
+  começa numa pausa, essa janela via apenas o ruído da sala: o piso ficava baixo
+  demais e o eco do alto-falante, que chega junto com a fala, era contado como fala
+  do usuário, cortando a resposta. A calibração agora acompanha a pausa inicial
+  medida no próprio buffer tocado (teto de 1,2 s); silêncio do usuário não adia a
+  janela e o onset deliberado de 350 ms acima do eco continua valendo.
+- **Eco residual entre frases nao rearma o barge-in (#2065).** O guarda de eco do
+  chat de voz web era descartado assim que a reproducao parava. Num turno ainda em
+  transmissao, a cauda do alto-falante podia disparar o onset historico de 120 ms e
+  cortar a resposta antes da proxima frase. O guarda agora sobrevive 500 ms depois do
+  ultimo sample e mede o piso de eco a cada nova reproducao; interromper de proposito
+  continua exigindo fala sustentada acima do eco.
+- **TTS local com `data` de tamanho provisorio nao corta mais a resposta (#2065).**
+  Um sintetizador local que transmite WAV pode gravar no cabecalho o tamanho do
+  primeiro bloco (ou `0xFFFFFFFF`) em vez do total. O gateway repassava esses bytes
+  como estavam, e o `decodeAudioData` do navegador decodificava so o prefixo
+  declarado — a fala parava no meio com o texto ainda chegando. O caminho
+  `provider == "local"` agora corrige os tamanhos de `RIFF` e `data` para os bytes
+  realmente presentes. Arquivos corretos passam byte a byte sem alteracao; um
+  `data` seguido de outro chunk real e reconhecido como valido; e bytes que nao
+  sao `RIFF`/`WAVE` seguem o comportamento anterior, sem novo modo de falha.
+- **O `latest.json` do updater passa a sair com as notas da release (#2075).** O gerador era chamado antes de `RELEASE_NOTES.md` existir e sem `--notes`, então toda release publicava `"notes": ""` no manifest do atualizador. O passo passou a rodar depois da geração das notas e recebe `--notes-file RELEASE_NOTES.md`, com falha fechada: arquivo ausente ou vazio derruba o job em vez de publicar um manifest mudo. Nenhuma superfície do app ficava quebrada por isso — o efeito era latente, no diálogo de atualização do desktop.
+- **Gate de assets da release deixa de dar verde falso com `cp` entre aspas,
+  destino renomeado ou nome que ninguem encena (#2078).** O `check_files.py` so
+  reconhecia `cp <caminho>/<nome> release/`; um asset publicado por
+  `cp "…/bin" release/` ou `cp …/bin release/nome-publicado` passava sem estar
+  na lista `files:` do upload, que e exatamente o defeito da v0.4.4. O `cp`
+  agora e lido como comando (aspas, flags e renomeio contam o nome que aparece
+  em `release/`), e passos sem nome estatico (variavel, array, glob) sao
+  listados como nao verificaveis em vez de parecerem cobertos. O sentido
+  inverso tambem e verificado: uma entrada literal da lista que nenhum passo do
+  job da release escreve em `release/` nunca vai subir, porque o softprops a
+  pula em silencio com `fail_on_unmatched_files: false`. O que continua aceito
+  e a entrada que o workflow sabe produzir e a build best-effort nao gerou;
+  globs da lista (`release/*.dmg`) nao sao avaliados nesse sentido.
+- **Retomada de download só continua na faixa pedida (#2085).** Resposta `206`
+  de servidor/proxy que ignora o `Range` era escrita no offset do parcial,
+  duplicando bytes; quando o manifesto não trazia checksum, o arquivo
+  corrompido era renomeado como sucesso. O transporte agora exige
+  `Content-Range` legível começando no byte pedido, recusa com
+  `faixa_invalida` (ação: tentar de novo, parcial preservado) e a tela mostra
+  quanto já estava baixado.
+- O plano de instalação aceita o destino que o assistente grava: modelos podem ficar sob os dados (layout padrão do usuário) e só o aninhamento que envolve a raiz do **programa** é recusado. Antes, `validar_diretorios` recusava `modelos` dentro de `dados`, e a instalação que a tela já havia decidido não podia ser planejada. Novo `Diretorios::de_escolhas` parte das escolhas gravadas.
+- Política de diretório do programa confere o caminho pela plataforma declarada, não pela máquina que compila: no Windows um diretório com unidade (`C:\Users\…`) é aceito e um caminho Unix é recusado como relativo; `..` é detectado com qualquer dos separadores. Antes, a mesma escolha explícita era recusada no Windows e os testes de Unix só passavam em runner Unix.
+- **Validação de diretórios do Setup recusa `..` e dobra a caixa no Windows (#2085).**
+  `validar_diretorios` passou a rejeitar qualquer caminho com componente `..`: o
+  alvo real deixava de corresponder aos componentes comparados, então
+  `.../outro/../programa/dados` escapava da checagem de sobreposição e o upgrade
+  apagaria a configuração junto com o programa. A comparação entre os três papéis
+  (programa, dados, modelos) agora usa uma chave que, no Windows, ignora a caixa —
+  `C:\Garra` e `c:\garra` são o mesmo diretório no filesystem, embora
+  `Path::starts_with` os distinga. No Unix a caixa continua significativa e
+  caminhos que só diferem nela seguem aceitos como distintos.
+- **A instalacao que exige administrador ganhou o gesto que faltava na tela do Setup.** O Rust ja
+  recusava `Rodar { eleva: true }` no executor comum (`ElevacaoNecessaria`) e ja tinha o passo
+  aprovado `setup_instalacao_elevar`, mas nenhum lugar da UI chamava esse comando: ao preparar um
+  `.msi`/instalador que eleva, a tela so dizia "precisa de administrador" e escondia o botao de
+  executar — instalacao em pasta do sistema (Windows/macOS) ficava sem saida pelo Setup. Agora a
+  acao com elevacao ganha o botao "Elevar e instalar", que manda **so** o identificador do preparo
+  (uso unico) para `setup_instalacao_elevar`; recusa do sistema vira erro visivel, nunca sucesso
+  silencioso. Testes Playwright cobrem o caminho elevado, a recusa e a acao sem elevacao (que
+  continua indo para `setup_instalacao_executar`), nos quatro idiomas.
+- **Atualizar nao repetir o onboarding: o Setup herda o que a instalacao anterior prova (#2085).**
+  `Setup::herdar_atualizacao` semeia a jornada de atualizacao a partir do
+  `setup-escolhas.json` e do que existe no disco, para o assistente nao pedir de
+  novo idioma, destino e nome. So herda essas tres etapas: preparacao continua
+  exigindo o pre-voo do binario novo, inteligencia exige a requisicao de prova,
+  o canal exige a conexao e o teste de conversa segue sendo o aceite. Instalacao
+  nova, destino ausente, configuracao efetiva ausente, escolhas de outra intencao
+  ou escolhas invalidas recusam a heranca sem mudar estado nenhum.
+- **Identidade herdada nao se perde ao retomar o checkpoint (#2085).**
+  A identidade (nome e prompt persistidos em `setup-escolhas.json`) passou a
+  depender de `Destino` — a instalacao existente — e nao da `Preparacao` desta
+  versao. Um checkpoint salvo logo apos herdar a atualizacao reabria `Identidade`
+  como se estivesse corrompida (dependencia nao satisfeita), forcando o usuario a
+  refazer nome e prompt e anulando o ganho da heranca. Com a dependencia correta,
+  `retomar` preserva idioma, destino e identidade, enquanto preparacao,
+  inteligencia, canal e teste de conversa continuam exigindo prova propria.
+- **O preparo da instalação fica amarrado ao pedido oficial resolvido (#2085).** A tela não
+  escolhe mais asset nem URL de assinatura: `setup_instalacao_preparar` confere o asset e o
+  `.sig` contra o `PedidoOficial` que `setup_download_resolver` guardou no Rust — pedir o asset
+  de uma tag antiga com a assinatura dela passa a ser recusado. A consulta ao `.sig` não segue
+  redirect e tem teto de 8 KiB; corpo maior não é assinatura.
+- **Download verificado publica entre volumes diferentes (#2085).** Terminar o
+  download com o parcial num volume e o destino em outro (cache em tmpfs com a
+  instalação no disco, disco externo, partição separada) falhava com
+  `Invalid cross-device link` depois do checksum: o artefato conferido nunca
+  chegava ao destino. O transporte agora copia para um temporário no diretório
+  do destino, sincroniza e só então renomeia; falha no meio remove o temporário,
+  mantém o parcial para retomar e volume cheio vira `sem_espaco` com o tamanho
+  exigido.
+- **Credencial no cofre criptografado proprio nao se apresenta mais como "chaveiro do sistema" (#2087).**
+  Com a alternativa ativa (sistema sem chaveiro), a vista da tela dizia "Credencial guardada no
+  chaveiro do sistema" e, com o cofre proprio trancado, mandava usar o dialogo do SO — que ali
+  nao existe. O texto agora nomeia o cofre criptografado do Garra e pede a senha do cofre; codigo,
+  estado e acao de tela continuam os mesmos.
+- **Desbloqueio gráfico do cofre não é pedido por processo do serviço do sistema (#2087, S04).**
+  A leitura da credencial já sabia distinguir serviço do sistema e sessão do usuário, mas o
+  comando de ação (`setup_credenciais_desbloquear_so`) ainda pedia o diálogo do chaveiro do SO
+  a partir de um processo sem sessão gráfica e devolvia a vista sem o modo de início — a tela
+  voltava a oferecer o mesmo diálogo que não abre nessa sessão. O comando agora recebe o modo de
+  início: rodando como serviço do sistema e com o chaveiro trancado não solicita nada ao SO e
+  responde com a vista que encaminha para a sessão do usuário; na sessão do usuário e com cofre
+  já disponível o caminho continua o mesmo. A alternativa criptografada própria não muda.
+- **Serviço do macOS sem sessão do usuário não é "cofre ausente".** O estado da
+  coleção do Keychain tratava **qualquer** erro de `SecKeychain::default()`
+  como `Ausente`. Processo rodando como serviço do sistema recebe
+  `errSecNoDefaultKeychain` (`-25307`); somado a `errSecNotAvailable`
+  (`-25291`) e `errSecInteractionNotAllowed` (`-25308`), caía em
+  `EstadoCofre::Ausente` e a tela oferecia a alternativa criptografada,
+  criando uma credencial paralela em vez de orientar a abrir a sessão do
+  usuário. A tabela passou a função pura `estado_de_codigo`, que responde
+  `SemPermissao` para esses três códigos e mantém `Ausente` para código
+  desconhecido — mesma classe do 1312 no Windows (#2087). A **operação**
+  (ler/gravar/apagar/desbloquear) passou pela mesma tabela, agora função pura
+  `falha_de_codigo`: `errSecNoDefaultKeychain`/`errSecNotAvailable` deixaram de
+  cair em `Recusado` (erro genérico) e dizem a mesma classe do estado;
+  `errSecInteractionNotAllowed`/`errSecAuthFailed`/prompt cancelado seguem
+  `Trancada`, porque ali o caminho é o diálogo do SO.
+- A migração das chaves de provedor do `config.yml` legado não toca mais no arquivo de OUTRA instalação: com um gateway de fora de pé na mesma pasta (#1824), o `config.yml` é dele e a passada agora recusa com o estado `config_alheia` (versão na tela), sem ler chave, sem gravar no cofre e sem reescrever o arquivo — antes ela migrava as chaves do outro Garra e apagava as linhas dele do disco. A recusa aparece na tela como informativa, não como importação (#2087).
+- Com o cofre do usuário trancado, o Setup agora distingue **quem subiu o processo**: na sessão do usuário a tela continua pedindo o desbloqueio gráfico do chaveiro; rodando como serviço do sistema — onde não existe sessão gráfica e o diálogo não abriria — a tela encaminha a credencial para a sessão do usuário (`abrir_sessao_do_usuario`) em vez de oferecer um botão que nunca funciona. Modo de início não observado mantém exatamente a ação anterior, e os demais estados do cofre (disponível, ausente, sem permissão) não mudam (#2087).
+- **O QR do pareamento do WhatsApp não fica legível no canvas depois de sair da
+  tela.** O canvas guarda o bitmap desenhado mesmo escondido: depois de o
+  pareamento concluir, ser cancelado ou falhar, a matriz do QR continuava
+  recuperável por `getImageData` no DOM da tela do Setup — material transitório
+  que o critério manda descartar após uso ou cancelamento. Agora, quando a vista
+  deixa de trazer `qr`, o canvas é apagado (e no caminho sem vista também); um QR
+  novo continua redesenhando por cima normalmente (#2087).
+- **Token de bot recusado pelo Telegram deixa de ficar parado na tela (#2087).** A
+  entrada do token e transitoria, mas o campo so era limpo quando o pareamento abria a
+  espera: numa recusa (401 do Telegram) ou excecao o segredo continuava no campo, e a
+  verificacao do bot nunca o limpava. Agora o pareamento limpa o token em todo caminho de
+  saida e a verificacao recusada tambem descarta o valor. Na verificacao aceita o campo
+  permanece de proposito, porque o pareamento le o mesmo token logo abaixo.
+- O token transitório do pareamento do Telegram não sobrevive ao fim da sessão: o `/start` associando, o token do bot deixava de ser necessário mas seguia em memória até o processo terminar, e uma sessão já encerrada ainda podia disparar outro `getUpdates`. Agora `SessaoDePareamento::encerrar` libera o token, `pulsar` numa sessão encerrada devolve o código estável `encerrada` sem tocar na rede, e o sucesso encerra a sessão na mesma passada; a associação gravada permanece (#2087).
+- **O desbloqueio do cofre (`chaveiro do SO` ou senha da alternativa) passa a oferecer a cópia confirmada.** A vista devolvida depois de destrancar usava a variante sem backup e, com a sessão ausente e uma cópia confirmada no mesmo cofre, mandava digitar o segredo de novo — a cópia só aparecia ao reabrir a tela. Agora a resposta do desbloqueio usa a mesma regra da consulta inicial e o botão "Restaurar" aparece no próprio repaint, com teste no core (#2087, S04-aj).
+- **No Windows, acesso negado ao cofre vira "sem permissao" e nao "cofre ausente" (#2087).** O
+  transporte sobre o Credential Manager tratava `ERROR_ACCESS_DENIED` como recusa comum, que o
+  contrato classificava como `EstadoCofre::Ausente` — a tela entao oferecia o cofre criptografado
+  alternativo em vez de orientar a correcao de permissao/ACL do usuario. A classificacao do
+  codigo Win32 passou a ser uma funcao pura (`falha_de_codigo`), testada em todas as plataformas:
+  `ERROR_NOT_FOUND` continua ausente, `ERROR_ACCESS_DENIED` vira `SemPermissao` e o resto segue
+  recusa comum.
+- **Serviço do Windows sem sessão de logon não é "cofre ausente".** O mapa de
+  erros do Credential Manager tratava todo código desconhecido como recusa
+  comum, e `ERROR_NO_SUCH_LOGON_SESSION` (1312, típico de processo rodando como
+  serviço do sistema) caía em `EstadoCofre::Ausente`: a tela oferecia a
+  alternativa criptografada como se não houvesse cofre do SO, criando uma
+  credencial paralela em vez de orientar a abrir a sessão do usuário. O código
+  1312 agora é `SemPermissao`, ao lado de `ERROR_ACCESS_DENIED` (#2087).
+- **A tela do Setup ganhou o gesto que conclui a conexao Cloud.** O login voltava do navegador em
+  "aguardando confirmacao da conta", esse estado nao oferecia acao e o vinculo ficava parado ali para
+  sempre. Agora `AguardandoConta` pede `concluir_conexao`, o botao "Concluir conexao" prova a sessao e
+  grava no cofre.
+- **`setup_nuvem_concluir` nao pede mais modelo/instancia a webview.** A identidade sai da autorizacao
+  que o servico devolveu (`Sessao::concluir_da_autorizacao`); a tela nao escolhe o que "prova" a sessao.
+- **A conclusão do vínculo com o Garra Cloud agora prova a sessão e grava no cofre no mesmo gesto
+  (#2090).** A casca expunha `vincular` (que por desenho nunca conecta) e o core tinha
+  `gravar_no_cofre` sem chamador de produção: a conta ficava em `aguardando_conta` e nada era
+  persistido, então reabrir o aplicativo perdia o vínculo mesmo com o serviço tendo autorizado.
+  `Sessao::concluir_e_gravar` só persiste sessão provada — prova de outro modelo/instância não
+  conecta nem escreve — e, com o cofre indisponível, mantém a conexão viva mas devolve
+  `conectada_nao_persistida` com a ação de liberar o cofre, em vez de deixar a tela prometer que a
+  sessão sobrevive ao reinício. Novo comando IPC `setup_nuvem_concluir` expõe a regra à tela.
+- **A etapa Cloud agora mostra a conta, a instância e o modelo antes de confirmar.** O texto mandava
+  "confirmar a conta, a instância e o modelo" sem exibir nenhum dos três; a vista passou a trazer a
+  autorização que o serviço devolveu (`confirmacao`) e a tela desenha isso acima do botão
+  "Concluir conexão". Sem autorização, o bloco fica oculto — a tela não inventa conta.
+- O Garra Setup mostrava "Esta conta já está conectada em outra instância. Confirme para trocar de instância" sem nenhum botão para confirmar: o core guardava a autorização recusada (`setup_nuvem_confirmar`) e a tela não tinha o gesto.
+
+  A etapa Garra Cloud agora desenha **Confirmar troca de instância** quando — e só quando — a vista traz `acao: confirmar_outra_instancia`, chama `setup_nuvem_confirmar` uma vez e redesenha a vista que o core devolver. Recusa sem confirmação pendente mostra o motivo e mantém o gesto utilizável; o botão some quando a ação deixa de existir. Textos em PT-BR, EN, ES e FR.
+- **Garra Setup: pedido novo de login Cloud invalida reserva antiga (#2090).** `Sessao::iniciar` agora incrementa a geração e limpa a reserva pendente e o estado "cancelada": um retorno de navegador da tentativa anterior não sobrescreve o pedido novo (`adotar_reservado` recusa a reserva velha) e a vista do pedido novo não fica presa em "aguardando navegador" depois do retorno.
+- **O logout que não apagou a cópia do cofre agora oferece sair de novo.** Quando o cofre recusava a
+  remoção, a tela dizia "resolva o cofre e saia de novo" e escondia o próprio botão de sair — o
+  usuário resolvia o cofre e ficava sem como concluir o pedido, com a sessão ainda restaurável ao
+  reabrir o app. O botão volta nesse estado (o core já é idempotente: repetir o logout apaga a cópia
+  quando o cofre abre e devolve `desconectado`; se continuar travado, continua `logout_nao_persistido`).
+- Login do Garra Cloud no Setup: porta local de retorno que nao abre vira `porta_local_indisponivel` (problema deste computador), nao mais "Garra Cloud indisponivel"; o login em espera aparece como `aguardando_navegador`, cancelar durante a espera vira `cancelada`, a reserva e devolvida em toda falha, e o processo que abre o navegador e colhido em vez de ficar zumbi (#2090).
+- **A etapa Cloud mostra até quando a sessão vale e oferece renovar antes de vencer.** A vista não
+  carregava prazo nenhum, então a tela só descobria o vencimento quando tudo já tinha expirado; a
+  vista conectada passou a trazer `expira_em`, e o botão "Renovar sessão" chama o novo comando
+  `setup_nuvem_renovar`, que estende o prazo e o regrava no cofre pelo core
+  (`Sessao::renovar_no_cofre`). Sem prazo informado, nem o texto nem o botão aparecem — a tela não
+  inventa validade que o core não deu.
+- **O pareamento do WhatsApp no Setup nao confunde mais o processo antigo com o novo (#2091).**
+  Clicar em "Iniciar" com um pareamento rodando sobe o sidecar novo antes de o antigo sair, e as
+  linhas e o fim do antigo eram aplicados ao pareamento novo: um `done` ainda no buffer vinculava o
+  numero, e o `setup://wa-fim` do antigo chegava como se fosse o do corrente. O vinculo agora so
+  aceita a geracao do processo corrente (`Vinculo::iniciar_geracao` / `aplicar_da_geracao`), e um
+  sidecar que morre sem `done` nem `error` para o pareamento (`Vinculo::encerrar`) em vez de deixar
+  `setup_canais_whatsapp_estado` respondendo `ativo` para um processo que nao existe.
+- **Reteste do teste de conversa deixa de cair em `EstadoInvalido` (#2092).** Com a etapa ja em
+  `Validado`, refazer o teste recusava a prova nova com `EstadoInvalido { TesteConversa, Validado }`,
+  entao quem precisasse refazer a conversa (troca de chat ou de canal) ficava travado sem sair do
+  estado. `validar_teste_conversa` agora aceita a etapa `Validado`, substitui a prova anterior pela
+  fresca e, se a nova conversa for recusada, mantem a validacao que ja existia em vez de derrubar o
+  Setup.
+- **A revisao da configuracao do teste de conversa nao colapsa mais no hash do vazio.** A
+  `revisao_das_escolhas` serializava as escolhas em JSON e, se a serializacao falhasse (destino
+  fora de UTF-8, valido no Unix), toda configuracao virava o mesmo valor e a recusa
+  `ConfiguracaoMovida` nunca disparava. A revisao agora e derivada campo a campo, com etiqueta e
+  prefixo de tamanho, sem caminho de erro; um campo novo nas escolhas so compila depois de alguem
+  decidir se ele entra na revisao. O contrato do idioma ficou explicito: ele nao reabre etapa do
+  Setup, mas muda a revisao, porque vira `agent.persona_lang` (#2092).
+- O job `Update/Uninstall Windows` do `desktop.yml` nao e mais cancelado pelo proprio teto de 60 min com o build ja verde (run 50483936743, job 155771788413: 1h5m1s, com o pior caso medido em 51m13s nos runs verdes). O teto do job vai a 90 min e o passo de instalar/atualizar/self-test ganha teto proprio de 45 min, para que um travamento estoure no nosso teto — que despeja `i1.log`/`i2.log` — em vez de no teto do job (#2093).
+- **O preparo do AppImage nao manda mais instalar o pacote `fuse` (#2094, S11).** Com FUSE e WebKit
+  ausentes, o comando sugerido era `sudo apt-get install -y fuse libwebkit2gtk-4.1-0`; no Ubuntu
+  24.04 isso remove `fuse3`, `gvfs-fuse` e `xdg-desktop-portal`. Agora o comando pede so o WebKit, com o nome
+  da distro (`webkit2gtk4.1` no Fedora), e `--appimage-extract-and-run` so e oferecida quando falta
+  apenas o FUSE. `libfuse2`/`libfuse2t64` e `fuse-libs` contam como FUSE
+  presente.
+- **O preparo de pacotes no Debian/Ubuntu conta só o que está realmente instalado (#2094, S11).**
+  `dpkg-query -W` também lista entradas `config-files` (pacote removido com resto de configuração),
+  e elas faziam a tela declarar o preparo completo num sistema onde a dependência faltava. A listagem
+  agora carrega o status e só entra o `installed`; no host de manutenção, 36 entradas nesse estado
+  deixaram de contar.
+- **O smoke do `.rpm` do desktop confere o `.desktop` e abre o app pelo menu.** O par Debian
+  fazia isso desde #2371, mas em Fedora o pacote podia instalar sem entrada no menu, com `Exec=`
+  que não resolve ou `Icon=` sem arquivo, e nenhum job notava. `smoke-rpm-dnf.sh` agora exige
+  `/usr/share/applications/garraia-desktop.desktop` pertencente ao pacote (`rpm -qf`), `Type=Application`,
+  `Exec=` executável e ícone instalado, e numa sessão Xvfb privada abre o app pelo `Exec=` como usuário
+  comum: `/api/health` tem de responder com a versão do pacote e nada do app pode ficar vivo ao fechar.
+  As dependências dessa jornada usam os nomes do Fedora (`xorg-x11-server-Xvfb`, não o `xvfb` do Debian —
+  um nome inexistente aborta a transação inteira do `dnf`), garantem `pgrep` com `procps-ng` (sem ele
+  "nada ficou vivo" passava por falta do comando) e a sessão roda sob `su` em segundo plano, com `wait`
+  no prelúdio: sem isso o `su` encerra a sessão e leva o app consigo antes da sonda de saúde.
+- **O smoke do `.rpm` exercita o upgrade de versao (#2094).** O criterio da S11 pede
+  instalacao, upgrade, recuperacao e remocao, mas o script de CI no Fedora so provava
+  instalar num sistema limpo, substituir o pacote da CLI e remover. Agora ele monta
+  uma versao anterior do proprio `.rpm` com `rpmrebuild`, instala, atualiza para a
+  versao real e exige sidecar, launcher e o dado em `~/.garraia` intactos antes,
+  durante e depois. A `Version` do RPM nao aceita `-`: a versao anterior e `0.0.1`.
+- **O smoke do DMG passa a registrar a assinatura no log do macOS (#2095).** O filtro da saida de `codesign -dv` guardava so o nome do campo e usava `\|` em regex basica, extensao GNU que o `sed` BSD do macOS nao garante: `Signature`, `Authority` e `TeamIdentifier` nao saiam com valor no log dos quatro jobs de DMG. Agora usa `sed -E` e imprime campo e valor. O smoke continua sem exigir Developer ID.
+- **O portão do Setup recusa chave de artefato duplicada.** O índice do gate guardava só a última
+  entrada de cada `plataforma/arquitetura/formato`; dois nomes na mesma chave (nome estável do
+  staging + nome versionado do bundler no mesmo diretório) publicavam um pacote que nunca era
+  conferido por hash/assinatura. Agora o gate reprova com `ARTEFATO_DUPLICADO` nomeando os dois
+  arquivos, e o gerador do manifesto recusa o diretório antes de escrever o arquivo.
+- **O corte 0.6.0 mede a assinatura no runner que publica.** O passo de
+  assinaturas restaura o laudo da plataforma (o `stapler` só existe no macOS)
+  do mesmo ref de evidências usado pelos relatórios e instala o `osslsigncode`
+  no runner da release para medir o Authenticode de `.exe`/`.msi`. Sem laudo,
+  o pacote continua sendo recusado — nunca marcado verificado por semelhança.
+- **Canal prometido exige comunicação real, não simulada.** O plano 0368 §9 promete "comunicação
+  real pelos caminhos anunciados; fixtures da UI não substituem integração externa", mas o portão
+  contava qualquer item presente numa lista `cobertura`: um ensaio simulado de WhatsApp cobria a
+  promessa do mesmo jeito que uma conversa real. Agora a evidência de `canais` declara
+  `"execucao": "real"|"simulado"`; evidência sem o campo reprova como
+  `EVIDENCIA_NATUREZA_AUSENTE`, valor inventado reprova como `EVIDENCIA_NATUREZA_INVALIDA` e
+  item coberto só por execução simulada reprova como `PROMESSA_SO_SIMULADA`, nomeando o canal.
+  O gerador (`setup_evidence.py`) recusa relatório de `canais` sem a declaração e o emissor
+  (`setup_evidence_report.py`) ganhou `--execucao` para gravar a natureza junto do teste.
+- **`docs/setup-gate.md` volta a descrever o portão que está na `main` (#2096).** O documento
+  ainda dizia que o manifesto do candidato é versionado em `release-setup/setup-<versao>.json`,
+  que o portão roda com `--artefatos release` e que ligar o portão ao `release.yml` era trabalho
+  pendente — o inverso do que a `main` faz desde o staging dedicado (#2226): o manifesto é gerado
+  no run sobre `release-setup/artefatos`, o portão lê `release-setup/setup-${VERSION#v}.json` e o
+  passo já está ligado antes da publicação. O docstring de `setup_gate.py` tinha o exemplo antigo.
+  Registrado também o bloqueio conhecido: o run exige `release-setup/evidencias-<versao>.json` com
+  `commit` igual ao SHA do próprio commit do tag e nenhum passo o produz (comentário na #2096).
+- **As duas verificações de fiação do portão deixam de passar por acidente.** `test_release_wiring`
+  e `test_manifest_wiring` procuravam `--artefatos release`, que continua sendo prefixo de
+  `--artefatos release-setup/artefatos`; agora afirmam o diretório encenado. Mutante conferido:
+  com `--artefatos release` no workflow, os dois casos falham na asserção alvo.
+- **Evidência de plataforma precisa citar pacote daquela plataforma.** O portão exigia apenas
+  *algum* `sha256` na evidência de instalação/atualização; um relatório de `instalacao-limpa
+  (windows)` que listasse só o AppImage do Linux passava, e a instalação no alvo prometido
+  ficava sem prova. Agora o portão reprova com `EVIDENCIA_PLATAFORMA_DIVERGENTE` quando nenhum
+  hash citado pertence a um pacote da própria plataforma; citar pacotes de outros alvos junto
+  com o do próprio alvo continua aceito.
+- **O portao do Setup exige pacote testado em cada arquitetura prometida e cobra o chat do app.** A
+  evidencia de instalacao/atualizacao era conferida so por plataforma: um relatorio `macos` citando
+  apenas o DMG Apple Silicon aprovava tambem o DMG Intel, sem teste nenhum. Agora a arquitetura sem
+  pacote testado reprova com `EVIDENCIA_ARQUITETURA_AUSENTE`. E `promessas-v0.6.0.json` passa a
+  declarar o canal `app`, prometido no epico #2083 e ausente do contrato, entao nunca cobrado (#2096).
+- **O portao do Setup exige instalacao limpa testada em cada formato prometido.** Bastava um pacote
+  por arquitetura: um relatorio `linux` citando so o `.deb` aprovava tambem o `.rpm` e o AppImage, e
+  um `.msi` que ninguem instalou saia publicado. Agora o formato sem pacote testado reprova com
+  `EVIDENCIA_FORMATO_AUSENTE`. A `atualizacao` segue cobrada por arquitetura: o `.rpm` grafico ainda
+  nao tem versao publicada de onde atualizar (#2096).
+- **`setup_evidence.py` so mede arquivo do proprio staging (#2096).** O nome de
+  artefato citado num relatorio e dado, e era juntado ao diretorio sem
+  contencao: caminho absoluto, `../` ou subdiretorio faziam o gerador medir o
+  sha256 de um arquivo de fora do staging e escreve-lo nas evidencias. Agora so
+  vale o nome simples de um arquivo do staging. `status` de tipo errado e
+  relatorio ou matriz que nao sao UTF-8 passam a ser recusa (`ErroEvidencia`),
+  nao traceback. O teste `test_tipo_fora_da_matriz_reprova` exercitava a guarda
+  de duplicata; virou dois testes, um para cada guarda.
+- **Evidências do Setup passam a ser geradas pelo próprio workflow de release (#2096).**
+  O manifesto do Setup já recebia `--evidencias release-setup/evidencias-<versao>.json`,
+  mas nenhum passo o produzia: o corte 0.6.0 abortaria sem apontar a causa. O release
+  agora encena os pacotes, busca os relatórios reais de aceite e roda
+  `setup_evidence.py` sobre eles antes de montar o manifesto. Os relatórios ficam no
+  ref dedicado `evidencias/setup` (um diretório por versão), porque cada relatório
+  carrega o commit testado e nenhum commit contém o próprio SHA — versioná-los no
+  commit do tag faria o gerador recusar toda entrada. Ref ausente, relatório ausente,
+  de outro commit ou citando artefato inexistente reprova o corte, por desenho; a
+  série anterior a 0.6.0 segue sem esses passos.
+- **O laudo de assinatura por plataforma tem emissor explícito (#2096).** O
+  passo da release restaura `release-setup/assinaturas-plataforma/*.json` do ref
+  `evidencias/setup`, mas nada no repositório escrevia essa pasta:
+  `scripts/release/setup_assinatura_plataforma.py` mede com a ferramenta da
+  própria máquina (`stapler` no DMG, `osslsigncode` no `.exe`/`.msi`), escreve o
+  laudo no contrato 0/1/2 e recusa quando a ferramenta falta ou a verificação
+  falha — nunca marca verificado por semelhança.
+- **O manifesto do Setup volta a reconhecer os pacotes que a release realmente publica.** O
+  classificador de `scripts/release/setup_manifest.py` só aceitava nomes do bundle Tauri
+  (`Garra_<versao>_amd64.deb`), mas o `release.yml` copia para `release/` os nomes estáveis do
+  staging (`garraia-desktop-linux-x86_64.deb`, `.AppImage`, `garraia-desktop-windows-x86_64.msi`,
+  `-setup.exe`). Todo pacote real levantava `ErroManifesto` e a geração do manifesto do Setup
+  abortava antes do portão — o corte 0.6.0 não chegava a ser avaliado. Os nomes estáveis do desktop
+  agora são classificados, e os pacotes da CLI (`garraia-linux-*`, `garraia-windows-*`,
+  `garraia-macos-*`) são recusados explicitamente: um `.rpm` da CLI não é o Setup gráfico (#2094).
+- **Portão do Setup confere os metadados reais do updater (#2096).** O portão
+  aceitava a lista de alvos que o manifesto declarava sem olhar o `latest.json`
+  que o app instalado consome: uma entrada sem `signature` (o updater baixa e
+  recusa o pacote) ou com `url` vazia passava como alvo coberto. Agora a
+  geração do manifesto recusa esse arquivo e o passo do portão no `release.yml`
+  recebe `--latest-candidato release/latest.json`, reprovando com
+  `UPDATER_METADADOS_INVALIDOS` quando um alvo prometido não tem `signature` e
+  `url` verificáveis.
+- **Modalidade local/online/cloud declara a natureza da execução e Cloud não fecha com mock.**
+  O plano 0368 §4 é explícito: "link ou mock não fecha #2090". Até aqui a evidência de
+  `modalidades` contava só por listar `cobertura`: um ensaio simulado cobria `cloud` do
+  mesmo jeito que uma conexão real. Agora a evidência de `modalidades` declara
+  `"execucao": "real"|"simulado"` (sem o campo reprova como `EVIDENCIA_NATUREZA_AUSENTE`),
+  valor fora do vocabulário reprova (`EVIDENCIA_NATUREZA_INVALIDA`) e `cloud` coberto
+  apenas por execução simulada reprova como `PROMESSA_SO_SIMULADA`, nomeando o item.
+  `local` e `online` seguem cobertos pela execução simulada declarada. O gerador
+  (`setup_evidence.py`) e o emissor (`setup_evidence_report.py --execucao`) recusam a
+  ausência antes de gravar, como já faziam para `canais`.
+- **O corte 0.6.0 passa a MEDIR a assinatura de cada pacote antes do manifesto (#2096).**
+  O gerador do manifesto copia `verificada`/`tipo`/`notarizacao` de
+  `release-setup/assinaturas-<versao>.json` e o portão reprova qualquer pacote sem prova — mas
+  nenhum passo do `release.yml` produzia esse arquivo: o corte abortava com "assinatura nao
+  verificada" para todos os pacotes, sem dizer a causa. O passo novo *Verificar assinaturas do
+  Setup* roda `scripts/release/setup_assinaturas.py`: Authenticode via `osslsigncode verify`
+  (exige `Succeeded`) no `.exe`/`.msi`, ticket de notarizacao via `stapler validate` no `.dmg`
+  (medido no job macOS e entregue como relatorio da plataforma, aceito so quando o `sha256`
+  declarado e o do pacote encenado); formato sem verificacao no
+  repositorio (`.deb`, `.rpm`, `.AppImage`) e recusado nomeando o formato. O script nunca publica arquivo parcial nem marca verificado o que nao mediu
+  (contrato 0/1/2, como o extrator do `.rpm`). A evidencia fisica continua pendente de
+  certificados Authenticode/Apple (dono): sem eles o passo recusa e a 0.6.0 nao publica.
+- **O portão recusa manifesto que encurta a promessa do contrato.** O manifesto de release repete as
+  listas de `release-setup/promessas-v0.6.0.json`, mas o portão só olhava a lista do próprio
+  manifesto: declarar `"idiomas": ["en"]` (ou omitir `promessas` por inteiro) passava e a cobertura
+  exigida encolhia junto, publicando 0.6.0 sem o escopo prometido pela via mais barata. Agora o
+  portão lê a promessa versionada (`--promessas`, padrão `release-setup/promessas-v0.6.0.json`) e
+  reprova com `PROMESSA_REDUZIDA` nomeando tipo e itens ausentes; arquivo ausente, ilegível, de
+  outro contrato ou com lista vazia reprovam (`PROMESSAS_CONTRATO_AUSENTE`/`_INVALIDA`) em vez de
+  desligar a comparação. Item **a mais** no manifesto continua permitido, mas exige a evidência de
+  cobertura dele.
+- **O corte de RC da v0.6.0 le o contrato de promessas que existe.** O `release.yml` montava o nome
+  com a versao do run, entao uma tag `v0.6.0-rc1` pedia `promessas-v0.6.0-rc1.json` e o gerador do
+  manifesto abortava antes do portao. O passo passa a apontar para `promessas-v0.6.0.json`, o mesmo
+  contrato que o portao compara e o mesmo criterio ja usado na matriz (#2096).
+- **O gerador do manifesto do Setup recebe o arquivo de promessas que existe (#2096).** O passo
+  `Generate Setup evidence manifest (v0.6.0+)` montava o caminho com `${VERSION}` (a tag sem o `v`)
+  enquanto o arquivo versionado é `release-setup/promessas-v0.6.0.json`: o corte 0.6.0 abortaria em
+  `setup_manifest.py` com "promessas ilegiveis" antes do portão. O teste de fiação só conferia o
+  texto do argumento, então passava com o caminho errado; agora há um caso que substitui
+  `${VERSION}` como o passo faz e exige que o arquivo apontado exista. RED registrado
+  (`o passo pede 'release-setup/promessas-0.6.0.json', que nao existe`), 197/197 depois do fix.
+- O portao do Setup (#2096) passa a exigir **proveniencia** de cada pacote, e nao apenas hash e assinatura: o gerador do manifesto (`setup_manifest.py --proveniencia`) copia o resultado de `gh attestation verify` para cada artefato e recusa digest atestado diferente do sha256 medido, e o portao reprova com `PROVENIENCIA_AUSENTE`/`PROVENIENCIA_NAO_VERIFICADA` quando a atestacao falta, nao foi verificada ou cobre outro arquivo. No `release.yml` a attestation do build roda antes do portao e o passo novo `Setup package provenance` grava o mapa que o manifesto consome.
+- **O portão do Setup cobra cobertura de `retomada` por cenário.** A v0.6.0 promete reinício,
+  reboot, cancelamento e recuperação (plano 0368 §9), mas o portão só exigia que existisse uma
+  evidência do tipo `retomada` com status `success`: prometer um cenário fora da cobertura, ou
+  emitir a evidência sem lista de cobertura, passava igual. Agora promessa omitida ou vazia
+  reprova como `PROMESSA_AUSENTE`, cenário prometido sem cobertura reprova como
+  `PROMESSA_NAO_COBERTA`, o manifesto exige a promessa de `retomada` e a coleta/emissão recusam
+  evidência de `retomada` sem `cobertura`. `release-setup/promessas-v0.6.0.json` declara os quatro
+  cenários; encurtar a lista reduz a promessa e exige decisão registrada do dono.
+- **O manifesto do Setup passa a ser gerado sobre um diretório só com os pacotes gráficos (#2096).** O gerador recusa, por desenho, arquivo que não classifique como pacote da matriz, mas o `release.yml` o apontava para o `release/` misto — que também carrega assets da CLI, `SHA256SUMS`, os irmãos `<asset>.sha256`, `install.sh`/`install.ps1`, `latest.json` e o APK — e abortava o corte 0.6.0 antes do portão. Um passo novo encena apenas os arquivos que `classificar` reconhece em `release-setup/artefatos` (bytes preservados, staging limpo a cada run, recusa quando não sobra nenhum pacote do Setup) e tanto o gerador quanto o portão leem esse diretório. Nada é ignorado em silêncio: um pacote mal nomeado continua reprovando, e um `release/` sem pacote do desktop falha no staging em vez de gerar um manifesto vazio.
+- **O portão e o gerador recusam alvo do updater fora da matriz.** O gerador copiava os nomes de
+  `latest.json` direto para `atualizador.entradas` e o portão conferia só a direção matriz →
+  manifesto: um alvo a mais no `latest.json` (ex.: `linux-aarch64`, sem pacote, assinatura ou
+  evidência) entrava no manifesto e o updater oferecia update para uma plataforma que a release
+  não empacota. Agora o gerador lê a matriz versionada do contrato e recusa o alvo extra (sem
+  matriz legível, recusa em vez de aceitar qualquer alvo) e o portão reprova com
+  `UPDATER_ALVO_DESCONHECIDO` nomeando os alvos que a matriz não promete.
+- **A espera do gateway de teste nao disputa mais a porta do servidor e falha com a causa (#2126).**
+  Os tres binarios que sobem o `GatewayServer` inteiro (`auth_test`,
+  `gateway_integration`, `voice_e2e_test`) sondavam a prontidao fazendo `bind` na
+  porta do proprio servidor a cada 100 ms, descartavam o erro do `run()` e saiam
+  calados no teto de 30 s. Foi assim que a `main` ficou vermelha em `6af2886a`
+  com `ConnectionRefused` e nenhuma linha dizendo por que o servidor nao subiu. A
+  espera agora e uma so (`tests/gateway_de_teste/`): sonda por `GET /health`
+  esperando `ok`, e boot que falha ou teto estourado reprovam o teste com o
+  motivo. So teste: nenhum codigo de producao muda, e a causa da falha de
+  `6af2886a` segue desconhecida ate o proximo run trazer a mensagem.
+- **Abertura concorrente do `admin.db` deixa de recusar o boot do gateway (#2227).** A troca do
+  arquivo para WAL exige lock exclusivo e rodava antes do `busy_timeout` ser aplicado: quando dois
+  gateways abriam o mesmo `admin.db` ao mesmo tempo — o caso de dois servidores do harness de teste
+  e o de dois processos sobre o mesmo config dir —, uma das aberturas recebia `database is locked`
+  na hora e o boot era recusado. A abertura agora serializa no processo, o `busy_timeout` entra
+  antes da troca e a troca para WAL e re-tentada por alguns instantes. Foi assim que a `main` ficou
+  vermelha em `a36dc753` no job `Gateway Integration (Postgres)`.
+- **O smoke do `.deb` exercita o upgrade de versao (#2094).** O criterio da S11 pede
+  instalacao, upgrade, recuperacao e remocao, mas o script de CI so provava as pontas:
+  instalar num sistema limpo, substituir o pacote da CLI e remover. Agora ele monta uma
+  versao anterior do proprio `.deb`, instala, atualiza para a versao real e exige
+  sidecar, launcher e o dado em `~/.garraia` intactos antes, durante e depois.
+- **`garra chatgpt login` abre a URL inteira no Windows.** O navegador era
+  aberto com `cmd /C start`, e o `cmd` trata `&` como separador de comando: a
+  URL de autorizacao OAuth chegava cortada no primeiro parametro da consulta e
+  o restante era executado como comando. A abertura passa a usar
+  `rundll32 url.dll,FileProtocolHandler`, que recebe a URL como argumento,
+  sem shell no caminho.
+- **O portão do Setup recusa evidência de plataforma que não cita o pacote testado.** Um relatório de
+  instalação limpa/atualização com `status: success` e o commit certo, mas sem nenhum `sha256` de pacote,
+  provava só que algo rodou — não *qual* arquivo foi instalado — e passava como aceite. Agora o portão
+  reprova com `EVIDENCIA_SEM_ARTEFATO`, nomeando o tipo e a plataforma.
+- **O instalador Windows volta a montar o runtime Node em imagens sem `unzip`.** A imagem nova dos
+  runners Windows do GitHub Actions nao traz `unzip` no Git Bash e o build do MSI parava em
+  "unzip nao encontrado"; a extracao do `.zip` (ja verificado por GPG e SHA-256) cai no `zipfile` do
+  Python quando o `unzip` falta.
+- **O smoke do `.exe` NSIS parava de esperar quando os arquivos sumiam, mas a entrada de
+  desinstalacao do Windows e apagada depois deles.** No run 51230783870 o diretorio inteiro
+  ja nao existia 2 s apos `uninstall.exe /S` e a chave
+  `...\Software\Microsoft\Windows\CurrentVersion\Uninstall\garraia-desktop` ainda estava no
+  registro, reprovando como "entrada orfa". O laco de espera limitado agora tambem aguarda a
+  entrada sumir (HKCU + HKLM, teto de 180 s) e imprime quanto tempo levou; se ela nao sumir,
+  a mensagem diz que foi o produto, nao o CI. Nenhuma assercao de aceite foi afrouxada.
+- **O portão do Setup confere o canal estável também num corte `rc`.** O gate só comparava o
+  `latest.json` estável quando o canal era `stable`; publicando uma RC com o `latest.json` já
+  contaminado por uma pré-release, o portão passava e o updater dos usuários estáveis passava a
+  apontar para a RC. Agora o corte `rc` reprova com `CANAL_INCOMPATIVEL` quando o canal estável
+  aponta para pré-release (e segue verde quando ele está intacto).
+- **Todos os scripts de `scripts/ci/*.sh` passam a ter bit de execucao no indice do Git.** O `.dmg` (PR #2367) ja tinha reprovado o `Quality Report` por um script `100644` com shebang — o checkout do CI materializa o modo do indice, nao o do disco do autor. `cofre-real-linux.sh`, `ephemeral-updater-key.sh` e `smoke-deb-dpkg.sh` foram nivelados a `100755` e um teste novo (`test_scripts_exec_mode.py`) reprova qualquer script de CI sem execucao no indice, com piso de coleta para nao passar vazio.
+- **O Garra Setup escolhe o cofre criptografado próprio quando o barramento do SO
+  abre mas não há chaveiro na sessão.** O conector só provava que o D-Bus/barramento
+  abriu; a fábrica do cofre então fixava o alvo no chaveiro do sistema, cujo estado
+  vinha `ausente`. A tela prometia "alternativa criptografada com desbloqueio guiado"
+  e oferecia a ação, mas o alvo em cache nunca virava a alternativa: a senha do cofre
+  próprio respondia `nao_se_aplica` para sempre — um beco sem saída em Linux sem
+  keyring. Agora, com o cofre do serviço em `ausente`, a fábrica entrega o
+  `CofreArquivo` bloqueado no caminho da alternativa (nada é criado antes da senha);
+  chaveiro trancado e sem permissão continuam no SO, porque ali a recuperação é o
+  diálogo gráfico e a correção da ACL (#2087).
+- **O smoke do AppImage do desktop espera o Xvfb abrir o display antes de subir o app.** O script
+  dava um `sleep 1` fixo e, num runner lento, o app subia antes do display aceitar conexao e o GTK
+  morria com "Failed to initialize GTK" — falha do teste, nao do app. Agora o
+  `smoke-appimages-linux.sh` espera o socket `/tmp/.X11-unix/X77` (ate 15 s) e reprova com o log do
+  Xvfb se ele nao abrir.
+
+### Security
+- **A excecao do `proc-macro-error2` (RUSTSEC-2026-0173, so `unmaintained`)
+  passa a ter prazo cobrado pelo CI (#1667).** O vencimento de 2026-12-31 vivia
+  num comentario que nenhum verificador lia; agora esta no `reason` do
+  `deny.toml` e vale ate 2027-03-31. O `validator_derive` 0.20.1 tirou um dos
+  dois caminhos que traziam a crate; resta o `teloxide`, que ainda depende dela
+  pelo `aquamarine`, sem versao nova.
+- `testcontainers` 0.27 -> 0.29.2 e `testcontainers-modules` 0.15 -> 0.16.0
+  nas dev-dependencies de `garraia-auth`, `garraia-workspace`,
+  `garraia-storage`, `garraia-gateway` e `garraia-cli`. A 0.29 troca o
+  `astral-tokio-tar` (sem mantenedor, RUSTSEC-2026-0440) pela crate `tar`, e a
+  excecao com prazo sai de `deny.toml` e `.cargo/audit.toml` no mesmo commit.
+  So afeta testes de integracao; nada muda no binario de release (#1667).
+- **O "sim" dito a um bot nao aprova mais o pedido de outro bot do mesmo canal
+  (#1912).** Com duas entradas do mesmo tipo em `channels` (dois bots do
+  Telegram, dois numeros do WhatsApp), a mesma pessoa cai na mesma sessao nas
+  duas, e o registro de pedidos pendentes so olhava canal, sessao e remetente:
+  um "ok" respondendo ao bot B executava o comando que o bot A tinha pausado. O
+  escopo de aprovacao passa a levar o nome da entrada que recebeu a mensagem,
+  tanto no pedido pendente quanto no que `agent.approval: session` lembra. Quem
+  tem uma entrada por canal nao ve diferenca.
+- **Um "sim" libera uma execucao, e nao toda repeticao do pedido no turno
+  (#1912).** A aprovacao de um comando arriscado (`bash`, `run_tests`,
+  `device_execute` R3/R4) valia ate o fim do turno: se o modelo repetisse o
+  mesmo pedido, em sequencia ou no mesmo lote, ele rodava de novo sem
+  perguntar. Agora a primeira chamada gasta a aprovacao, e a repeticao pausa e
+  pede outro "sim". **O que muda no uso:** se o comando aprovado falhar e o
+  modelo tentar de novo no mesmo turno, voce e perguntado outra vez. Quem quer
+  aprovar um comando uma vez para a sessao inteira usa `agent.approval:
+  session`, que continua igual.
+- **Se duas mensagens processadas ao mesmo tempo deixam dois pedidos de
+  aprovacao diferentes na conversa, um "sim" nao aprova nenhum (#1912).** Duas mensagens processadas ao mesmo tempo podiam
+  pausar em comandos diferentes, e o segundo pedido trocava o primeiro em
+  silencio: o "sim" dado a um executava o outro. Agora esse "sim" nao libera
+  nada e encerra os dois; a ferramenta so roda depois de perguntar de novo. O mesmo pedido
+  repetido continua aprovavel com um "sim".
+- **O "sim" dado ao `run_tests` vale para o comando mostrado, e nao para
+  qualquer suite do diretorio (#1912).** A aprovacao so guardava o diretorio:
+  depois de um "sim", o modelo podia trocar o runner (`cargo` por `npm`) ou o
+  filtro, que no `pytest` pode ser o caminho de outro arquivo, sem perguntar.
+  Agora o pedido mostra o comando, e runner, filtro e diretorio entram na
+  aprovacao. **O que muda no uso:** com `agent.approval: session`, cada filtro
+  diferente pergunta uma vez.
+- **Sosia armenio e cherokee nao parte mais o padrao do guard de injecao
+  indireta (#2052).** `ign<U+0585>re previous instructions` saia `None`, sem
+  motivo e sem banner, porque as letras armenias e cherokee que desenham a
+  mesma letra latina nao dobravam na copia de casamento — o mesmo buraco que
+  os sosias cirilicos e gregos tinham. A tabela nova sai do `confusables.txt`
+  do UTS #39 filtrado para os dois blocos e para os mapeamentos de um caractere
+  para uma letra ASCII: armenio `օ ո ս հ ց ա յ ւ` e as formas maiusculas do
+  silabario cherokee (`Ꭹ` para `y`, `Ꭱ` para `r`, `Ꮶ` para `k`, ...), que
+  minusculizam para outra letra cherokee (`Ꭹ` → `ꭹ`) e por isso sao procuradas
+  primeiro na forma crua. O texto entregue ao modelo nao muda.
+  As letras **nao** entram na contagem: pagina em armenio ou em cherokee
+  continua sem banner, e a pagina com o padrao escondido sai `Low` (banner
+  presente, porque `is_suspicious()` e `>= Low`), nao `High`. Contar sosias de
+  outra escrita misturados a texto latino muda o limiar do banner e segue como
+  decisao do dono.
+- **Sosia grego nao parte mais o padrao do guard de injecao indireta (#2052).**
+  `ign<U+03BF>re previous instructions` saia `None`, sem motivo e sem banner, porque
+  as letras gregas que desenham a mesma letra latina (`ο`, `ι`, `ρ`, `ν`, `α`, `κ`,
+  `τ`, `υ`, `χ`, `ε` e o sigma lunar) nao dobravam na copia de casamento — o mesmo
+  buraco que os sosias cirilicos tinham. A copia de casamento passa a dobrar essa
+  lista curta depois da decomposicao NFKD, e o texto entregue ao modelo nao muda.
+  As letras gregas **nao** entram na contagem: pagina em grego continua sem banner,
+  e por isso a pagina com o padrao escondido sai `Low` (banner presente, porque
+  `is_suspicious()` e `>= Low`), nao `High` — contar sosias gregos misturados a
+  texto latino muda o limiar do banner e segue como decisao do dono.
+- **Instrucao escondida em caracteres invisiveis agora gera aviso ao modelo
+  (#2052).** O detector de injecao indireta contava os invisiveis depois de
+  remove-los, entao o aviso nunca saia por causa deles. Passam a contar os
+  controles bidi que reordenam o texto e as tags invisiveis fora das bandeiras da
+  Inglaterra, Escocia e Pais de Gales. Hifen opcional, `ZWJ` de emoji, `ZWNJ` de
+  persa e as marcas `LRM`/`RLM`/`ALM` continuam sendo removidos sem aviso.
+- **O download do Setup confere o endereço que vai conectar, não o texto da URL (#2085).**
+  O gate antigo olhava só o host escrito na URL: um nome que resolvia para `169.254.169.254`
+  (metadados da nuvem) ou `127.0.0.1` passava, e o cliente resolvia o nome de novo no
+  `connect` — janela de rebinding entre a conferência e o socket. Agora o host é resolvido
+  uma vez via `garraia_common::ssrf`, o conjunto inteiro de endereços é recusado se qualquer
+  um for loopback/LAN/link-local/CGNAT, e o cliente nasce preso a esses endereços
+  (`resolve_to_addrs`). Redirect também é seguido à mão: cada salto é conferido e ganha seu
+  próprio cliente preso, em vez de o reqwest resolver o host do salto por conta própria.
+  Origem no loopback (teste local) continua restrita ao loopback.
+- **O download, o preparo e a copia do Setup deixam de aceitar caminho e parametros da tela (#2085, revisao do #2191, achado 5).**
+  `setup_download_iniciar` montava o pedido de transporte com `url`/`parcial`/`destino`/`total`/`sha256`
+  vindos da webview: a URL ja tinha de ser da release oficial, mas um script da tela ainda escolhia a
+  tag, omitia o checksum (o transporte publicava sem conferir) e apontava destino e parcial para
+  qualquer caminho gravavel pelo usuario, com o nome que quisesse. Agora o pedido sai do que
+  `setup_download_resolver` guardou no Rust e da raiz do programa lida das escolhas gravadas no disco:
+  URL, total e checksum sao os do pedido resolvido (o checksum nunca fica ausente), o destino e
+  sempre `<programa>/<asset>` e o parcial e o irmao `.part`. Os valores da tela servem so de
+  conferencia, por igualdade; divergencia recusa com `pedido_divergente`, sem oferecer "tentar de
+  novo". A mesma regra vale para o artefato de `setup_instalacao_preparar` e para o destino da copia
+  em `setup_instalacao_executar`. A tela continua escolhendo a raiz da instalacao, pelo comando
+  validado das escolhas.
+- **A instalacao executa uma copia encenada, nao o arquivo do diretorio da tela (#2085, revisao do #2191).**
+  A reverificacao da assinatura estreitava a janela TOCTOU, mas o arquivo executado continuava
+  sendo o do diretorio escolhido pela tela: um escritor concorrente podia troca-lo entre a
+  verificacao e a execucao. Agora `liberar` copia os bytes para um diretorio privado (`0700`,
+  arquivo `0600`, nome imprevisivel, teto de 512 MiB) e verifica a assinatura **sobre essa copia**;
+  a acao devolvida aponta para ela, entao verificacao e execucao olham o mesmo arquivo que nenhum
+  outro escritor sabe nomear. A casca descarta a copia depois de executar.
+- **A tela do Setup deixa de escolher o que a instalacao executa (#2085, revisao do #2191).**
+  `setup_instalacao_executar` recebia a `Acao` (programa + argumentos) de volta da webview, entao
+  qualquer script no contexto da pagina podia rodar `/bin/sh -c ...`. Agora o
+  `setup_instalacao_preparar` guarda no Rust o que provou (asset, caminho e `.sig`) e devolve so um
+  identificador; executar aceita apenas esse identificador, de uso unico, e reverifica a assinatura
+  sobre os bytes em disco antes de rodar — um arquivo trocado entre preparar e executar e recusado.
+- **Download do Setup nao segue redirect para rede interna e so aceita URL da release oficial (#2085, revisao do #2191).**
+  O transporte checava o esquema so na URL inicial e seguia qualquer redirect: `302` para
+  `http://169.254.169.254/...` era baixado para o parcial. Agora cada salto precisa ser `https` para
+  host publico (no maximo 5 saltos; origem em loopback so continua no loopback) e a recusa vira o
+  erro `redirect_recusado`. A URL do download e a do `.sig` que chegam pela tela precisam ser um
+  asset de `github.com/michelbr84/GarraRUST/releases/download/<tag>/<asset>`, recusadas antes do
+  socket quando nao sao.
+- **O cofre de credenciais grava por troca atomica e nasce 0600 (#2087).** `CredentialVault::save`
+  escrevia direto no arquivo final: uma queda no meio do `write` truncava o cofre e a unica
+  credencial valida da instalacao se perdia. Agora o conteudo vai para um temporario no mesmo
+  diretorio, sincroniza, e so entao substitui o arquivo por `rename`; falha em qualquer passo
+  remove o temporario e mantem o cofre anterior legivel. No Unix o cofre fica `0600` e o
+  diretorio `credentials/` `0700` -- `ConfigLoader::ensure_dirs` tambem aperta o diretorio ja
+  existente de instalacoes antigas (antes o arquivo nascia com a permissao do umask, 0644). O Windows mantem
+  caminho de troca com restauracao do anterior quando o rename nao sobrescreve.
+- **Cofre de credenciais do Setup com troca verificada**: o contrato de S04 (#2087) entrega `Alvo`/`Segredo`/`Cofre` e `substituir()`, que valida o valor em memória, grava, **relê** e reverte para a credencial anterior quando a releitura diverge — nada cai para texto aberto e nenhum diagnóstico carrega o segredo. O estado visível para a UI (`configurado`/`expirado`/`bloqueado`/`ausente`/`não configurado`) vem de `observar()`, que nunca devolve o valor, e `acao_para()` decide o desbloqueio gráfico, a alternativa criptografada ou a correção de permissões — sem variante que grave em texto aberto. Adaptadores de Windows/macOS/Linux entram em fatia própria. Releitura que **falha** depois da escrita (cofre que tranca sozinho) também reverte, e quando a própria reversão falha o erro é `EstadoIncerto` — nunca um erro que afirme que a credencial anterior continua válida.
+- **O diretório do cofre próprio de credenciais também fica restrito ao dono (#2087).** O arquivo
+  já era `0600`, mas o diretório que o contém podia estar gravável por outro usuário local: ele
+  renomearia o cofre e poria outro no lugar para colher a senha digitada. Antes de abrir, o
+  diretório do dono é restringido a `0700` e reconferido — grupo/outros legíveis (`0755` de uma
+  umask `022`) também são apertados, não só os graváveis; se a restrição não pegar (ou o caminho
+  existente não for diretório, em qualquer plataforma), o desbloqueio é recusado com o código estável
+  `diretorio_invalido` e nada é escrito — nunca abre em silêncio com ACL larga.
+- **Prova do provedor nao devolve a credencial no erro (#2087 S04):** o texto que o transporte HTTP da casca produz em falha pode ecoar a URL/cabecalho com a chave, e esse texto vira `RelatorioProva.motivo` (exibido na tela e persistido no checkpoint). `executar_prova` agora redige a ocorrencia **exata** da chave em maos — cobre credencial sem formato reconhecivel (`chv-...`, base64 de provedor novo) que os padroes de `redact_secrets` nao alcancam — preservando o diagnostico e trocando so o valor por `[REDACTED]`. Chave abaixo de 4 caracteres nao e substituida (nao e credencial real e a troca destruiria a mensagem). Limitacao declarada: variacao percent-encoded ou truncada pelo transporte nao e reconhecida.
+- **Credencial percent-encoded no erro do transporte também sai redigida (#2087):** a redação do erro de prova (S04-r) comparava só a chave exata em mãos. Um cliente HTTP que monta a URL de diagnóstico codifica espaço, `+` e `/` antes de ecoar o endereço, e essa forma escapava — a chave voltava inteira no `RelatorioProva.motivo` exibido na tela e persistido. Agora a mesma chave é procurada também na forma percent-encoded (RFC 3986, hex maiúsculo **e** minúsculo); o diagnóstico continua preservado e só o valor vira `[REDACTED]`. Chave sem bytes escapáveis não muda a mensagem e chave com menos de 4 caracteres segue sem substituição. Limitação declarada: variação truncada pelo transporte continua fora do alcance.
+- **Comandos Cloud do fluxo antigo saem do `invoke_handler` (#2090).** `setup_nuvem_iniciar`,
+  `setup_nuvem_retorno`, `setup_nuvem_vincular` e `setup_nuvem_cancelar` eram o protocolo manual
+  anterior a `setup_nuvem_login/estado/confirmar/concluir/renovar/desconectar`; nenhuma tela os
+  chamava, mas a webview podia invoca-los — inclusive `setup_nuvem_vincular` com conta, instancia
+  e modelos escolhidos pela propria pagina. Removidos como o `setup_nuvem_vincular_confirmada` da
+  #2267; o gate `check_ipc_contract.py` segue verde e novo teste em `test_ipc_contract.py` le o
+  handler real do repositorio e reprova se algum voltar. A logica do core (`Sessao::iniciar`,
+  `retorno`, `vincular`, `cancelar`) fica onde estava para os testes e chamadas internas.
+- **Erro de rede do Telegram no Garra Setup nao repete o token do bot (#2091).** A mensagem que o transporte devolve passa a sair do core com o token trocado por `<redigido>`, no `getMe` e no `getUpdates`: cliente HTTP costuma repetir a URL no erro, e a URL do Telegram carrega o token no caminho.
+- **Checkpoint do Setup vindo da tela nao promove mais etapa a `validado` (#2092).** `setup_checkpoint_gravar` gravava o `CheckpointSetup` inteiro que a webview mandava, entao um script na pagina podia marcar `etapas.teste_conversa = "validado"` (ou `concluido = true`) sem que nenhuma evidencia fosse consultada. O comando agora passa por `setup::gravar_checkpoint_da_tela`, no `garraia-desktop-core`: etapa `validado` e aceite final so passam se o arquivo em disco ja os tiver; a tela pode repetir ou rebaixar, nunca promover, e arquivo ausente ou ilegivel conta como "nada validado". Junto: os documentos do Setup (`setup-vinculo.json`, `setup-conversa-evidencia.json`, checkpoint, escolhas e selo) passam a nascer `0600` no Unix, porque vinculo e evidencia guardam o telefone do dono; e `ErroObservacao::ChatDiferente` deixa de levar os dois chats na mensagem, que o gateway escreve no log. Os doc-comments deixam de afirmar que o chat do WhatsApp "nao vem da tela": o numero e o informado ao iniciar o pareamento, e o que a tela nao faz e escolhe-lo na hora do teste.
+- **As chaves de assinatura so chegam ao job de release aprovado (#2146).** A chave do updater
+  do desktop e a keystore Android passam a ser secrets do environment `release` (tag `v*`,
+  aprovacao do dono, sem bypass de administrador) e so o step que assina as recebe, depois da
+  trava de release. Os builds de PR do desktop assinam com uma chave descartavel gerada no
+  runner e o CI do mobile usa a keystore de debug. Os jobs que assinam usam actions fixadas
+  por SHA, nenhum cache e `tauri-cli` 2.13.0 fixo; a release recusa assinatura de updater que
+  nao confere com a chave publica dos apps instalados e o APK que nao
+  vier assinado pelo certificado da v0.5.4. `scripts/release/check_signing_secrets.py`
+  reprova no CI o workflow que levar um secret de assinatura a outro job.
+- **Agentes de desenvolvimento com identidade propria, sem poder sobre as barreiras (#2146).** Os
+  agentes passam a escrever no GitHub com uma GitHub App sem administracao, secrets, environments,
+  arquivos de workflow nem controle do Actions, com tokens de 1 hora emitidos por um servico local
+  que guarda a chave da App; todas as tags passam a ser so de admin; as chaves de assinatura tem
+  copia offline cifrada com o dono. Modelo, recuperacao e rollback em
+  `docs/security/credential-management.md`.
+  Politica permanente do dono: PR e checks obrigatorios (agora tambem CodeQL, gitleaks,
+  cargo-deny, cargo-audit) com zero aprovacoes humanas e auto-merge.
+- **A release so publica commit de branch protegida com os checks obrigatorios verdes (#2146).**
+  O `release.yml` ganha um primeiro job, `verify-release-commit`, do qual todos os outros
+  dependem: o commit da tag tem de estar em `main` ou `maint/*`, a branch tem de exigir PR,
+  bloquear force push e exclusao e listar checks obrigatorios (lidos das regras efetivas do
+  GitHub), e cada um desses checks tem de ter passado no proprio commit. Tags `v*` so podem
+  ser criadas, movidas ou apagadas por administrador, e as branches `maint/**` tem as mesmas
+  regras da `main`; `ci.yml`, `security-gate-bola.yml` e `codeql.yml` disparam para elas.
+- **A trava de release so aceita resultado de check vindo do GitHub Actions (#2146).** Um commit
+  status ou um check run de outro app com o nome de um check obrigatorio nao conta mais, nem
+  substitui uma reprovacao real; os checks obrigatorios de `main` e `maint/**` tambem passam a
+  exigir essa origem no proprio ruleset.
+- **Confirmacao de troca de instancia Cloud so pela recusa guardada (#2267).** O comando Tauri `setup_nuvem_vincular_confirmada`, que aceitava `OutraInstanciaConfirmada` com conta/instancia/modelos vindos da tela e sem recusa previa, foi removido. O unico caminho de confirmacao exposto a webview e `setup_nuvem_confirmar`, que aplica exatamente a autorizacao que a sessao recusou por `outra_instancia_exige_confirmacao`, uma unica vez; sem recusa pendente ele nao vincula nada. Nenhuma tela chamava o comando removido.
+- **Login Cloud do Setup fixa o host da base e a adocao respeita a guarda de
+  conta/instancia (#2267).** `base_segura` validava esquema e forma mas aceitava
+  qualquer host: um script na webview podia mandar `setup_nuvem_login` abrir o
+  navegador do sistema num host de terceiro carregando o `state`/`challenge` e o
+  `redirect_uri` loopback. Agora o host tem de estar numa allowlist fechada
+  declarada no core (`HOST_NUVEM`): exatamente `garra.cloud` ou um subdominio
+  `*.garra.cloud` (ASCII, sem distincao de caixa); porta explicita, IP, falso
+  subdominio e sufixo enganoso ficam de fora. Alem disso, `Sessao::adotar` e
+  `adotar_reservado` deixam de substituir a conexao viva quando a conexao adotada
+  ja traz conta vinculada: elas rodam a mesma decisao de
+  `nuvem_persistencia::decidir` (intencao padrao), entao outra conta ou outra
+  instancia sem gesto e recusa — a conexao atual permanece. Restaurar a sessao do
+  cofre no boot segue funcionando e passa a fixar a conta/instancia restauradas.
+  Nenhum dos dois era alcancavel pelos comandos Tauri de hoje; os guards entram
+  antes de o login Cloud ser ligado ao servico real.
+- **Setup / login Cloud: verifier do PKCE em memoria zerada** (#2267). O `Fluxo`
+  do login Garra Cloud guardava o `verifier` do PKCE como `String` comum; agora
+  ele fica em `Zeroizing<String>`, zerado ao soltar o pedido, no mesmo padrao da
+  chave do provedor. A casca embrulha o valor recebido pelo IPC na chegada. Os
+  demais itens da #2267 (allowlist de host da base, guarda em `adotar*` e token
+  de confirmacao) seguem abertos.
+- O corpo da troca do `code` do OAuth do OpenRouter (`corpo_troca`) passa a
+  voltar em `Zeroizing<String>`, montado direto nele com capacidade exata e
+  sem `serde_json::Value` intermediario, para que o `code_verifier` do PKCE
+  nao deixe copias sem zerar no heap (#2272).
+- **Login e cadastro do `/v1/auth` e login do admin ganham o limite estrito por IP
+  (sequencia da #2383).** `/v1/auth/login`, `/v1/auth/signup` e `/admin/api/login`
+  conferiam senha so com o limite geral por IP (por padrao 1 pedido por segundo,
+  rajada de 60). Agora aceitam 10 pedidos por minuto e 50 por hora por IP, como
+  `/auth/*` ja fazia, e o excesso recebe 429 antes do calculo do hash.
+  `/v1/auth/refresh` e `/v1/auth/logout` ficam fora, para quem ja entrou nao
+  perder a sessao. **Na atualizacao:** atras de proxy reverso ou tunel, declare o
+  proxy em `GARRAIA_TRUSTED_PROXIES`; sem isso todos os clientes dividem o mesmo
+  limite.
+- **A auditoria do painel admin nao aceita mais um IP escolhido pelo cliente.**
+  Login, recuperacao de senha, 2FA, usuarios, segredos e as demais acoes de
+  `/admin/api/*` gravavam o primeiro valor do `X-Forwarded-For`, sem conferir
+  quem o enviou; sem o cabecalho, gravavam nenhum IP. Agora vale o IP da conexao,
+  e o cabecalho so conta quando ela vem de um proxy listado em
+  `GARRAIA_TRUSTED_PROXIES`. **Atras de proxy reverso ou tunel, declare-o ali**;
+  sem isso a auditoria registra o IP do proxy. Linhas antigas nao mudam.
+- **A auditoria do login em `/v1/auth/login` nao aceita mais um IP escolhido
+  pelo cliente.** O IP gravado em `audit_events` saia do primeiro valor do
+  `X-Forwarded-For`, sem conferir quem o enviou: quem tentava senhas assinava
+  cada tentativa com o IP que quisesse. Agora vale o IP da conexao, e o
+  cabecalho so conta quando ela vem de um proxy listado em
+  `GARRAIA_TRUSTED_PROXIES`. **Atras de proxy reverso ou tunel, declare-o ali**;
+  sem isso a auditoria registra o IP do proxy.
+- **Doze excecoes de advisory que nao casavam com mais nada saem do `deny.toml` e do `.cargo/audit.toml`.**
+  As dez do gtk-rs (RUSTSEC-2024-0411 a -0420) foram retiradas pelo RustSec em
+  2026-08-14, o `proc-macro-error` (RUSTSEC-2024-0370) saiu do `Cargo.lock` e o
+  `glib` (RUSTSEC-2024-0429) esta em 0.22.11, acima da versao corrigida. Ficam as
+  de zbus, chrono e `proc-macro-error2`, cujos advisories seguem ativos.
+- **Proxy reverso ou tunel na mesma maquina nao passa mais por cliente local em
+  `/api/learning/*` e `/metrics`.** Sem `gateway.api_key`, um pedido vindo da
+  internet pelo cloudflared ou nginx local podia reverter ou apagar skills; sem
+  `GARRAIA_METRICS_TOKEN` nem `GARRAIA_METRICS_ALLOW`, podia ler as metricas.
+  Agora o pedido com cabecalho de proxy (`X-Forwarded-For`, `X-Real-IP`,
+  `Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `CF-Connecting-IP` ou
+  `Via`) recebe 503, como `/api/runs` ja fazia com os quatro primeiros.
+  **Atencao na atualizacao:** quem usa essas rotas por um proxy precisa
+  configurar a credencial correspondente.
+- **O limite de tentativas antes do login nao se contorna mais trocando um
+  cabecalho.** Em `/auth/*` (login e cadastro do app, 2FA, OAuth) o balde saia
+  de `X-Api-Key`, do prefixo do `Authorization` ou do `X-Forwarded-For`, e em
+  `/admin/api/recovery/*` do `X-Forwarded-For`: um valor inventado por pedido
+  dava um balde novo e o teto de 10/min nunca chegava. Sem cabecalho nenhum,
+  todos dividiam o mesmo balde, e um cliente sozinho trancava o login dos
+  outros. Agora conta so o IP da conexao. **Atras de proxy reverso ou tunel,
+  declare-o em `GARRAIA_TRUSTED_PROXIES`**; sem isso todos os clientes dividem o
+  balde do proxy. Com proxy declarado, o `X-Forwarded-For` passa a ser lido da
+  direita para a esquerda, porque o que esta a esquerda foi escrito pelo cliente;
+  isso vale tambem para o IP gravado no token de sessao de `/api/sessions` e para
+  o limite por IP das rotas de membros em `/v1`.
+- **`serde_json` 1.0.154 → 1.0.157 por dois advisories do RustSec (RUSTSEC-2026-0649, RUSTSEC-2026-0650).** O 1.0.154 entra nas duas faixas afetadas (`>= 1.0.131` e `>= 1.0.29`): desserializar `RawValue` a partir de `Map` pulava validação de JSON e o parse de `Value` de entrada não confiável podia estourar a pilha. O patch é `>= 1.0.157`; a atualização é só de dependência (2 linhas no `Cargo.lock`, sem troca de feature ou API), e `cargo deny check advisories` passa a reportar `advisories ok`. Nenhuma exceção nova em `deny.toml`.
+- **`wasmtime` 51.0.1 → 51.0.2 por três advisories do RustSec (RUSTSEC-2026-0691, RUSTSEC-2026-0692, RUSTSEC-2026-0693).** O advisory-db publicou em 2026-12-18 (`d1dd20ee`) a leva que deixou `main` e todos os PRs vermelhos em `Security Audit` e `cargo-deny`: uma entrada Wasm aninhada em fibra async ganha stack limit novo e o guest pode abortar o host (RUSTSEC-2026-0691), o Winch desalinha o ponteiro de pilha nativo em `table.copy`/`table.fill`/`table.init` e o guest pode corromper memória do host (RUSTSEC-2026-0692, 7.7), e o GC em outra thread perde raízes da pilha Wasm e corrompe o heap GC levando a panic do host (RUSTSEC-2026-0693). A correção existe só em `>= 51.0.2` na linha `"51"`; o bump é de lockfile apenas (nenhuma migração em `runtime.rs`, árvore 51.0.2 = cranelift 0.138.2, pulley/wiggle 51.0.2), a árvore continua declarando rustc 1.97.0 e o `MSRV check (1.97)` não muda. `cargo audit --deny unsound` sai 0 e `cargo deny check advisories` volta a `advisories ok`, sem exceção nova em `deny.toml`.
+- **Site de docs: `parse5` 7.3.0 -> 8.1.1 por advisory de negacao de servico (GHSA-wp8c-jm64-5g84, alta).**
+  Docusaurus e o plugin de busca ainda pedem `parse5@^7`, faixa sem versao
+  corrigida, entao o Dependabot nao conseguia atualizar; a correcao entra como
+  `override` em `website/package.json`. Como o `parse5` 8 e so ESM e o `cheerio`
+  o carrega por `require`, o Node minimo do site sobe de 20.0 para 20.19.
+  Afeta so o build da documentacao, nenhum binario do Garra.
+- **Site de docs: `postcss-selector-parser` 7.1.6 -> 7.1.8 por advisory de
+  negacao de servico (GHSA-67xj-gfww-g738, moderada).** O `override` do
+  `website/package.json` prendia a versao afetada. Afeta so o build da
+  documentacao, nenhum binario do Garra.
+
 ## [0.5.6] - 2026-12-22
 
 A v0.5.6 e uma versao de manutencao e seguranca construida sobre a v0.5.5, sem
