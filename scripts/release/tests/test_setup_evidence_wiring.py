@@ -348,5 +348,106 @@ class LigacaoDasEvidenciasDoDesktop(unittest.TestCase):
         self.assertGreater(emite, aceite, "relatorio tem de vir depois do smoke real")
 
 
+class LigacaoDasEvidenciasLinux(unittest.TestCase):
+    """O linux promete tres formatos graficos e nenhum job emitia relatorio.
+
+    `smoke-linux` extrai e EXECUTA .deb, AppImage e .rpm num runner virgem — e a
+    instalacao-limpa do linux; `update-linux` troca um .deb publicado (v0.4.9)
+    pelo deste run — a atualizacao. Sem esses dois relatorios o portao reprova
+    linux por ausencia (`EVIDENCIA_FORMATO_AUSENTE` para appimage/deb/rpm), que
+    era o estado antes desta ligacao.
+    """
+
+    DESKTOP = REPO_ROOT / ".github" / "workflows" / "desktop.yml"
+    EMISSOR = "scripts/release/setup_evidence_report.py"
+    STAGING = "scripts/release/stage_setup_artifacts.py"
+
+    def _jobs(self) -> dict:
+        return yaml.safe_load(self.DESKTOP.read_text(encoding="utf-8"))["jobs"]
+
+    def _passos(self, job: str) -> list[dict]:
+        return list((self._jobs().get(job) or {}).get("steps") or [])
+
+    def _emissor(self, job: str) -> tuple[int, str]:
+        passos = self._passos(job)
+        achados = [
+            (i, str(s.get("run") or ""))
+            for i, s in enumerate(passos)
+            if self.EMISSOR in str(s.get("run") or "")
+        ]
+        self.assertEqual(len(achados), 1, f"{job} precisa de um unico passo emissor")
+        return achados[0]
+
+    def test_somente_smoke_linux_e_update_linux_provam_linux(self):
+        com_linux = [
+            nome
+            for nome, job in self._jobs().items()
+            if "--plataforma linux" in "".join(
+                str(s.get("run") or "") for s in job.get("steps") or []
+            )
+        ]
+        self.assertEqual(sorted(com_linux), ["smoke-linux", "update-linux"])
+
+    def test_smoke_linux_cita_os_tres_formatos(self):
+        indice, emissor = self._emissor("smoke-linux")
+        self.assertIn(STAGING, emissor, "os hashes saem do staging, nunca de bundles/")
+        self.assertIn("--tipo instalacao-limpa", emissor)
+        self.assertIn("--plataforma linux", emissor)
+        self.assertIn("linux-instalacao-limpa.json", emissor)
+        self.assertIn('--commit "${{ github.sha }}"', emissor)
+        self.assertIn("--execucao real", emissor)
+        self.assertNotIn("|| true", emissor, "falha do emissor nao pode ser engolida")
+        # Um --artefato por formato prometido: a matriz pede appimage, deb e rpm.
+        laço = re.search(r"for extensao in ([^\n;]+);", emissor)
+        self.assertIsNotNone(laço, "o passo precisa encenar cada formato prometido")
+        formatos_encenados = laço.group(1) if laço else ""
+        for extensao in ("deb", "AppImage", "rpm"):
+            self.assertIn(extensao, formatos_encenados, f"formato {extensao} fora da evidencia")
+        self.assertIn("--artefato", emissor)
+        # Depois do passo que executa os tres pacotes.
+        aceite = next(
+            i
+            for i, s in enumerate(self._passos("smoke-linux"))
+            if "SMOKE LINUX OK" in str(s.get("run") or "")
+        )
+        self.assertGreater(indice, aceite, "relatorio tem de vir depois do teste real")
+
+    def test_update_linux_emite_atualizacao_do_deb(self):
+        indice, emissor = self._emissor("update-linux")
+        self.assertIn("--tipo atualizacao", emissor)
+        self.assertIn("--plataforma linux", emissor)
+        self.assertIn('--commit "${{ github.sha }}"', emissor)
+        self.assertIn(STAGING, emissor)
+        self.assertNotIn("|| true", emissor)
+        passos = self._passos("update-linux")
+        # Sem checkout o emissor (e o staging) nem existem no runner.
+        self.assertTrue(
+            any(
+                "actions/checkout" in str(s.get("uses") or "") for s in passos
+            ),
+            "update-linux precisa de checkout para ter os scripts do emissor",
+        )
+        aceite = next(
+            i
+            for i, s in enumerate(passos)
+            if "UPDATE OK" in str(s.get("run") or "")
+        )
+        self.assertGreater(indice, aceite, "a evidencia vem depois do upgrade real")
+
+    def test_emissores_linux_nao_toleram_falha(self):
+        for job in ("smoke-linux", "update-linux"):
+            passos = self._passos(job)
+            emissores = [
+                s for s in passos if self.EMISSOR in str(s.get("run") or "")
+            ]
+            self.assertFalse(
+                any(
+                    str(s.get("continue-on-error") or "").lower() == "true"
+                    for s in emissores
+                ),
+                f"{job}: o emissor nao pode ser tolerante a falha",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
