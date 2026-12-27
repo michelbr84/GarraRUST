@@ -556,3 +556,5 @@ pub mod credenciais_macos;
 
 #[cfg(target_os = "linux")]
 pub mod dbus;
+#[cfg(target_os = "linux")]
+mod dbus_sincrono;

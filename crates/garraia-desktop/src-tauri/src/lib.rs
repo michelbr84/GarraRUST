@@ -2,6 +2,7 @@ mod chat_bar;
 mod commands;
 mod gateway;
 mod hotkey;
+mod notificacao;
 mod onboarding;
 mod overlay;
 mod setup;
@@ -22,7 +23,6 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--autostart"]),
         ))
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {

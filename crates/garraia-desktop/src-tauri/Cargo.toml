@@ -22,7 +22,9 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-shell = "2"
 tauri-plugin-autostart = "2"
-tauri-plugin-notification = "2"
+# Direto, sem o `tauri-plugin-notification`: o plugin prende o `zbus` 5
+# (RUSTSEC-2026-0724, sem correcao na linha 5).
+notify-rust = "4.19.1"
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
