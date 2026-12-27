@@ -369,7 +369,8 @@ impl Tool for RunTestsTool {
          Returns pass/fail counts and failed test details. A run in which no \
          test executes (nothing matches the filter, or every match is ignored \
          or skipped) is an error. For npm this is only detected when the test \
-         script is a single jest, vitest, mocha or node --test command."
+         script is a single jest, vitest, mocha or node --test command, and \
+         node --test still succeeds when nothing matches the filter."
     }
 
     fn input_schema(&self) -> serde_json::Value {
