@@ -10,6 +10,7 @@ use std::time::Duration;
 use tokio::process::Command;
 
 use super::approval::ApprovalFingerprint;
+use super::texto_do_pedido::{self, Linhas};
 use super::tool_context::{process_home_dir, resolve_tool_path};
 use super::{Tool, ToolContext, ToolOutput};
 
@@ -212,20 +213,10 @@ impl RunTestsTool {
             if (c == ' ' || c.is_ascii_graphic()) && c != '`' {
                 texto.push(c);
             } else {
-                for unidade in c.encode_utf16(&mut [0; 2]) {
-                    texto.push_str(&format!("\\u{unidade:04x}"));
-                }
+                texto.push_str(&texto_do_pedido::escape_u(c));
             }
         }
         texto
-    }
-
-    /// O diretorio como o humano o le no pedido: uma linha, sem controle,
-    /// caractere invisivel nem crase, que fecharia o bloco de codigo e deixaria
-    /// o resto passar por texto da ferramenta.
-    fn para_exibir_no_pedido(texto: &str) -> String {
-        crate::git_endurecido::sem_controle_nem_bidi(texto)
-            .replace(['\u{2028}', '\u{2029}', '`'], "?")
     }
 
     /// Detect the test framework in the given directory
@@ -508,11 +499,11 @@ impl Tool for RunTestsTool {
                 "run_tests: requires user confirmation"
             );
             let marcador = ApprovalFingerprint::of(self.name(), &assunto).marker();
-            let exibido = Self::para_exibir_no_pedido(&exibido);
+            let exibido = texto_do_pedido::bloco(&exibido, Linhas::Uma);
             let comando = Self::comando_no_pedido(&cmd);
             return Ok(ToolOutput::confirmation_request(format!(
                 "{marcador} run_tests vai executar a suite de testes em:\n\
-                 ```\n{exibido}\n```\n\
+                 {exibido}\n\
                  com o comando:\n\
                  ```\n{comando}\n```\n\
                  Responda **sim** para executar ou **nao** para cancelar."

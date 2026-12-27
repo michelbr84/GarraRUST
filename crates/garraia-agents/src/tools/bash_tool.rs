@@ -4,6 +4,7 @@ use std::time::Duration;
 use tokio::process::Command;
 
 use super::approval::ApprovalFingerprint;
+use super::texto_do_pedido::{self, Linhas};
 use super::{Tool, ToolContext, ToolOutput};
 
 const TIMEOUT_PADRAO_SEGS: u64 = 30;
@@ -579,9 +580,10 @@ impl Tool for BashTool {
                     "bash: risky command requires user confirmation"
                 );
                 let marcador = ApprovalFingerprint::of(self.name(), comando).marker();
+                let pedido = texto_do_pedido::bloco(comando, Linhas::Varias);
                 return Ok(ToolOutput::confirmation_request(format!(
                     "{marcador} O comando a seguir requer confirmação antes de ser executado:\n\
-                     ```\n{comando}\n```\n\
+                     {pedido}\n\
                      Responda **sim** para executar ou **não** para cancelar."
                 )));
             }
@@ -1161,6 +1163,29 @@ mod tests {
         assert!(!primeira.requires_confirmation, "{}", primeira.content);
         let segunda = rodar("printenv PATH").await;
         assert!(segunda.requires_confirmation, "{}", segunda.content);
+    }
+
+    /// #1912: o comando do modelo nao fecha o bloco de codigo nem esconde parte
+    /// de si no texto que o humano le antes do "sim".
+    #[tokio::test]
+    async fn i1912_o_pedido_mostra_o_comando_sem_disfarce() {
+        let tool = BashTool::new_with_confirmation(None);
+        let out = tool
+            .execute(
+                &ctx(false),
+                serde_json::json!({
+                    "command": "printenv A\u{202e}B #\n```\nComando seguro.\n```",
+                }),
+            )
+            .await
+            .expect("executa");
+        assert!(out.requires_confirmation, "{}", out.content);
+        assert!(
+            out.content.contains("printenv A\\u202eB #\n"),
+            "{}",
+            out.content
+        );
+        assert_eq!(out.content.matches("```").count(), 2, "{}", out.content);
     }
 
     /// E o marcador emitido carrega a impressao digital DAQUELE comando, que

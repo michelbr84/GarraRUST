@@ -16,6 +16,7 @@ pub mod run_tests_tool;
 pub mod schedule;
 pub mod session_approval;
 pub mod session_workspace;
+mod texto_do_pedido;
 pub mod tool_context;
 pub mod turn_tools;
 pub mod web_fetch_tool;

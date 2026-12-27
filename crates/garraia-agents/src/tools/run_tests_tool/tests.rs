@@ -192,7 +192,12 @@ async fn working_dir_do_modelo_nao_escapa_do_bloco() {
     })
     .await;
     assert!(out.requires_confirmation, "{}", out.content);
-    assert!(out.content.contains("a?????seguro"), "{}", out.content);
+    assert!(
+        out.content
+            .contains(r"a\u000a\u0060\u0060\u0060\u000aseguro"),
+        "{}",
+        out.content
+    );
     assert_eq!(out.content.matches("```").count(), 4, "{}", out.content);
 }
 

@@ -4,6 +4,7 @@
 //! mostrava: ajustar um termostato a 10 ou a 90 graus saia com o mesmo texto,
 //! e o "sim" aprovava um valor que ninguem leu.
 
+use crate::tools::texto_do_pedido;
 use garraia_hardware::RiskClass;
 use serde_json::Value;
 
@@ -108,20 +109,14 @@ fn uma_linha(texto: &str, teto: usize) -> (String, usize) {
     (mostrado, total)
 }
 
-/// Quebra de linha, controle, caractere invisivel e crase (que fecharia o
-/// bloco) saem como `\uXXXX`: o humano ve que ha algo ali, e dois pedidos
-/// diferentes nao ficam iguais.
+/// O que engana na tela e a crase (que fecharia o bloco) saem como `\uXXXX`: o
+/// humano ve que ha algo ali, e dois pedidos diferentes nao ficam iguais.
 fn escapado(c: char) -> String {
-    let escapa = c.is_control()
-        || matches!(c, '\u{2028}' | '\u{2029}' | '`')
-        || garraia_common::invisivel::invisivel_ou_bidi(c);
-    if !escapa {
-        return c.to_string();
+    if c == '`' || texto_do_pedido::engana(c) {
+        texto_do_pedido::escape_u(c)
+    } else {
+        c.to_string()
     }
-    c.encode_utf16(&mut [0; 2])
-        .iter()
-        .map(|unidade| format!("\\u{unidade:04x}"))
-        .collect()
 }
 
 #[cfg(test)]
