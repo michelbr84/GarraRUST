@@ -38,10 +38,12 @@ tracing = { workspace = true }
 libc = { workspace = true }
 
 # #2087 (S04): adaptador de cofre do Linux fala o Secret Service direto pelo
-# barramento de sessao. `zbus` ja esta no Cargo.lock (dependencia transitiva do
-# Tauri) — aqui so se usa a API bloqueante; nenhuma crate nova de crypto entra.
+# barramento de sessao. `zbus` ja esta no Cargo.lock (dependencia do
+# `notify-rust` no desktop) — aqui a API assincrona roda atras de uma
+# fachada sincrona (`dbus_sincrono`); nenhuma crate nova de crypto entra.
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "5.16", features = ["blocking-api"] }
+futures = { workspace = true }
+zbus = "6.9"
 
 # Job Object do processo supervisionado (`jobobject` + `supervise`):
 # KILL_ON_JOB_CLOSE mata a arvore do sidecar quando o desktop morre de forma

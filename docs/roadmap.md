@@ -239,7 +239,7 @@
 - [x] Tray icon com quick-chat e menu completo
 - [x] Hotkey global (Alt+G overlay, Ctrl+Space quick-chat)
 - [x] File picker nativo (select_project_folder, select_files)
-- [x] System notifications (tauri-plugin-notification)
+- [x] System notifications (notify-rust)
 - [x] Auto-start com Windows (toggle em Settings UI)
 - [x] Auto-update via GitHub releases (tauri-plugin-updater)
 - [x] Quick-chat HTML + Settings HTML

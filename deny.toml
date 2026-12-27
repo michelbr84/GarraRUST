@@ -8,8 +8,7 @@
 #   * `deny.toml` controls advisories flagged by `cargo deny check
 #     advisories`. Now invoked in CI via `cargo-deny-action` default
 #     `command: check` (since GAR-458 enabled the advisories category).
-#   * **Mandatory sync (remaining mirrored IDs): os 4 unmaintained do
-#     #1667 (zbus x3, webpki-roots) sao espelhados, assim como
+#   * **Mandatory sync (remaining mirrored IDs): so
 #     RUSTSEC-2026-0543/-0555 (#1938, chrono e chrono-tz unmaintained,
 #     EXPIRA 2027-06-30). libsqlite3-sys RUSTSEC-2026-0459 (#1850) REMOVIDO
 #     2026-11-18 (sqlx 0.9.1 subiu o teto; lock em libsqlite3-sys 0.40.0). rsa
@@ -127,36 +126,10 @@ ignore = [
     # as cinco crates unic-* sairam do Cargo.lock e os ignores viravam
     # advisory-not-detected. Removido de AMBOS os arquivos no mesmo commit (SYNC NOTE).
 
-    # --- Excecao TEMPORARIA — #1667 (zbus 5 no desktop), REAVALIADA 2026-12-02 ---
-    # Os tres abaixo sao SOMENTE `unmaintained`: as crates `zbus_names`,
-    # `zvariant` e `zvariant_derive` foram incorporadas ao `zbus` 6.0.0 (fonte:
-    # RUSTSEC-2026-0370/0371/0372, announcement z-galaxy/zbus#2043). Nao ha
-    # advisory de vulnerabilidade nem de unsound para essas crates. Afetadas no
-    # Cargo.lock: zbus_names 4.3.2, zvariant 5.12.0, zvariant_derive 5.12.0,
-    # todas sob zbus 5.16.0, usado so no desktop (garraia-desktop).
-    # REAVALIACAO 2026-11-15 (crates.io + `cargo tree -i zbus_names`): a versao
-    # antiga deste comentario dizia que o bloqueio era o notify-rust — nao e mais
-    # o caso. notify-rust 4.19.0 (publicado 2026-11-08) ja declara `zbus ^6`
-    # opcional; o que mantem o zbus 5 no grafo e o PROPRIO
-    # tauri-plugin-notification, que declara `zbus ^5` direto em todas as versoes
-    # publicadas (2.8.0, 2.8.1 e 3.0.0-alpha.3). Ou seja: subir o notify-rust
-    # sozinho adiciona um segundo zbus ao grafo e NAO remove as crates
-    # unmaintained. Caminho definitivo: tauri-plugin-notification migrar para
-    # zbus 6 (ou trocar o backend de notificacao do desktop).
-    # REAVALIACAO 2026-12-02 (crates.io): nada mudou. tauri-plugin-notification
-    # 2.8.1 (2026-11-10) segue a mais nova e declara `zbus ^5` direto. A correcao
-    # upstream esta proposta em tauri-apps/plugins-workspace#3792 ("update zbus
-    # to v6"), que estava aberta e sem merge na ultima conferencia (2026-11-22).
-    # PRAZO: RENOVADO em 2026-12-02 ate 2027-03-31 (#1667; renovacao anterior:
-    # 2026-10-30 ate 2026-12-31). Prazo curto de proposito: a saida depende de um
-    # release do plugin, e nao de trabalho neste repositorio. O cargo-deny 0.20.2
-    # NAO suporta chave de expiracao por entrada (erro `unexpected-keys`), entao o
-    # prazo fica no `reason` e e verificado por
-    # scripts/security/check_deny_exceptions_expiry.py. Ao vencer, renovar com
-    # nova justificativa ou remover a entrada (avaliacao do upstream antes).
-    { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained (merged into zbus 6.0.0); no vulnerability. Chain: tauri-plugin-notification (declares zbus ^5 in 2.8.0, 2.8.1 and 3.0.0-alpha.3) and notify-rust 4.18.2 -> zbus 5. EXPIRA 2027-03-31 (reavaliado 2026-12-02: tauri-plugin-notification 2.8.1 is still the newest release and still pins zbus ^5; notify-rust 4.19.0 already uses zbus ^6, so bumping notify-rust alone would not drop these crates). Acompanhamento: #1667." },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained (merged into zbus 6.0.0); no vulnerability. Chain: tauri-plugin-notification (declares zbus ^5 in 2.8.0, 2.8.1 and 3.0.0-alpha.3) and notify-rust 4.18.2 -> zbus 5. EXPIRA 2027-03-31 (reavaliado 2026-12-02: tauri-plugin-notification 2.8.1 is still the newest release and still pins zbus ^5; notify-rust 4.19.0 already uses zbus ^6, so bumping notify-rust alone would not drop these crates). Acompanhamento: #1667." },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained (merged into zbus 6.0.0); no vulnerability. Chain: tauri-plugin-notification (declares zbus ^5 in 2.8.0, 2.8.1 and 3.0.0-alpha.3) and notify-rust 4.18.2 -> zbus 5. EXPIRA 2027-03-31 (reavaliado 2026-12-02: tauri-plugin-notification 2.8.1 is still the newest release and still pins zbus ^5; notify-rust 4.19.0 already uses zbus ^6, so bumping notify-rust alone would not drop these crates). Acompanhamento: #1667." },
+    # NOTE: RUSTSEC-2026-0370/0371/0372 (zvariant, zbus_names, zvariant_derive) CLOSED
+    # 2026-12-27 (#1667). O desktop trocou o tauri-plugin-notification, que prendia o
+    # zbus 5, pelo notify-rust direto; zbus agora e so 6.9.0, que tambem corrige a
+    # RUSTSEC-2026-0724. Removidos de AMBOS os arquivos no mesmo commit (SYNC NOTE).
 
     # NOTE: RUSTSEC-2026-0440 (astral-tokio-tar unmaintained, dev-only) CLOSED 2026-12-17.
     # Resolution: testcontainers 0.27 -> 0.29.2 + testcontainers-modules 0.15 -> 0.16.0

@@ -15,9 +15,9 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use zbus::blocking::{Connection, Proxy};
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
+use super::dbus_sincrono::{Connection, Proxy};
 use super::{EstadoColecao, Falha, ItemId, Transporte};
 
 const SERVICO: &str = "org.freedesktop.secrets";
@@ -32,8 +32,8 @@ const ALIAS_PADRAO: &str = "default";
 const ESPERA_PROMPT: Duration = Duration::from_secs(120);
 
 /// Estrutura `Secret` do protocolo: (sessao, parametros, valor, content-type).
-#[derive(serde::Deserialize, zbus::zvariant::Type)]
-#[zvariant(signature = "(oayays)")]
+#[derive(serde::Deserialize, zbus::Type)]
+#[zbus(signature = "(oayays)")]
 struct SegredoItem {
     #[allow(dead_code)]
     sessao: OwnedObjectPath,
@@ -61,9 +61,9 @@ impl Dbus {
         })
     }
 
-    fn servico(&self) -> Result<Proxy<'static>, Falha> {
-        Proxy::new(&self.conexao, SERVICO, CAMINHO_SERVICO, IFACE_SERVICO)
-            .map_err(|e| classificar(&e))
+    fn servico(&self) -> Result<Proxy, Falha> {
+        let caminho = OwnedObjectPath::try_from(CAMINHO_SERVICO).map_err(|_| Falha::Recusado)?;
+        Proxy::new(&self.conexao, SERVICO, caminho, IFACE_SERVICO).map_err(|e| classificar(&e))
     }
 
     fn sessao(&mut self) -> Result<OwnedObjectPath, Falha> {
@@ -72,10 +72,7 @@ impl Dbus {
         }
         let servico = self.servico()?;
         let (_, caminho) = servico
-            .call::<_, _, (zbus::zvariant::OwnedValue, OwnedObjectPath)>(
-                "OpenSession",
-                &("plain", Value::new("")),
-            )
+            .call::<_, (OwnedVariant, OwnedObjectPath)>("OpenSession", &("plain", Variant::new("")))
             .map_err(|e| classificar(&e))?;
         self.sessao = Some(caminho.clone());
         Ok(caminho)
@@ -113,7 +110,7 @@ impl Dbus {
             .receive_signal("Completed")
             .map_err(|e| classificar(&e))?;
         proxy
-            .call_method("Prompt", &(""))
+            .call::<_, ()>("Prompt", &"")
             .map_err(|e| classificar(&e))?;
 
         let (tx, rx) = std::sync::mpsc::channel::<Option<bool>>();
@@ -121,7 +118,7 @@ impl Dbus {
             // `None` = corpo ilegivel ou fluxo encerrado: tratado como recusa.
             let dispensado = sinais.next().and_then(|msg| {
                 msg.body()
-                    .deserialize::<(bool, zbus::zvariant::OwnedValue)>()
+                    .deserialize::<(bool, OwnedVariant)>()
                     .ok()
                     .map(|(dispensado, _)| dispensado)
             });
@@ -133,7 +130,7 @@ impl Dbus {
             Err(_) => {
                 // Best-effort: se o servico ja caiu, a conexao fecha e o
                 // iterador de sinais termina sozinho.
-                let _ = proxy.call_method("Dismiss", &());
+                let _ = proxy.call::<_, ()>("Dismiss", &());
                 Err(Falha::Recusado)
             }
         }
@@ -152,7 +149,18 @@ fn desfecho_do_prompt(dispensado: Option<bool>) -> Result<(), Falha> {
 
 fn classificar(erro: &zbus::Error) -> Falha {
     use zbus::Error as E;
+    use zbus::fdo::Error as Padrao;
     match erro {
+        // Os nomes `org.freedesktop.DBus.Error.*` chegam aqui, nunca em
+        // `MethodError`, que fica com os dos servicos (`...Secret.Error.*`).
+        E::FDO(padrao) => match padrao.as_ref() {
+            Padrao::AccessDenied(_) | Padrao::AuthFailed(_) => Falha::SemPermissao,
+            Padrao::UnknownObject(_) | Padrao::ServiceUnknown(_) | Padrao::NameHasNoOwner(_) => {
+                Falha::Ausente
+            }
+            Padrao::ZBus(interno) => classificar(interno),
+            _ => Falha::Recusado,
+        },
         E::MethodError(nome, _, _) => {
             let nome = nome.as_str();
             if nome.contains("Locked") || nome.contains("IsLocked") {
@@ -171,7 +179,9 @@ fn classificar(erro: &zbus::Error) -> Falha {
                 Falha::Recusado
             }
         }
-        E::Failure(_) | E::Unsupported => Falha::Ausente,
+        // `Failure` inclui resposta malformada: dizer `Ausente` faria `apagar`
+        // passar por concluido sem ter apagado.
+        E::Unsupported => Falha::Ausente,
         _ => Falha::Recusado,
     }
 }
@@ -213,7 +223,7 @@ impl Transporte for Dbus {
         }
         let servico = self.servico()?;
         let (abertos, trancados) = servico
-            .call::<_, _, (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>)>("SearchItems", &(mapa,))
+            .call::<_, (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>)>("SearchItems", &(mapa,))
             .map_err(|e| classificar(&e))?;
         let da_padrao = |caminhos: Vec<OwnedObjectPath>| -> Vec<OwnedObjectPath> {
             caminhos
@@ -238,7 +248,7 @@ impl Transporte for Dbus {
         let caminho =
             OwnedObjectPath::try_from(item.como_texto().to_string()).map_err(|_| Falha::Ausente)?;
         let mut mapa = servico
-            .call::<_, _, HashMap<OwnedObjectPath, SegredoItem>>(
+            .call::<_, HashMap<OwnedObjectPath, SegredoItem>>(
                 "GetSecrets",
                 &(vec![caminho.clone()], sessao),
             )
@@ -264,14 +274,14 @@ impl Transporte for Dbus {
         let colecao_proxy = Proxy::new(&self.conexao, SERVICO, colecao, IFACE_COLECAO)
             .map_err(|e| classificar(&e))?;
         let mapa: HashMap<String, String> = atributos.iter().cloned().collect();
-        let mut propriedades: HashMap<String, Value<'static>> = HashMap::new();
+        let mut propriedades: HashMap<String, Variant<'static>> = HashMap::new();
         propriedades.insert(
             "org.freedesktop.Secret.Item.Label".to_string(),
-            Value::new(rotulo.to_string()),
+            Variant::new(rotulo.to_string()),
         );
         propriedades.insert(
             "org.freedesktop.Secret.Item.Attributes".to_string(),
-            Value::new(mapa),
+            Variant::new(mapa),
         );
         let segredo = (
             sessao,
@@ -286,7 +296,7 @@ impl Transporte for Dbus {
         // `replace = true` sempre: o servico troca o item que tiver os mesmos
         // atributos, entao dois escritores simultaneos nao deixam duplicata.
         let (item, prompt) = colecao_proxy
-            .call::<_, _, (OwnedObjectPath, OwnedObjectPath)>(
+            .call::<_, (OwnedObjectPath, OwnedObjectPath)>(
                 "CreateItem",
                 &(propriedades, segredo, true),
             )
@@ -303,7 +313,7 @@ impl Transporte for Dbus {
         let proxy =
             Proxy::new(&self.conexao, SERVICO, caminho, IFACE_ITEM).map_err(|e| classificar(&e))?;
         proxy
-            .call::<_, _, OwnedObjectPath>("Delete", &())
+            .call::<_, OwnedObjectPath>("Delete", &())
             .map(|_| ())
             .map_err(|e| classificar(&e))
     }
@@ -315,10 +325,7 @@ impl Transporte for Dbus {
         }
         let servico = self.servico()?;
         let (abertas, prompt) = servico
-            .call::<_, _, (Vec<OwnedObjectPath>, OwnedObjectPath)>(
-                "Unlock",
-                &(vec![colecao.clone()],),
-            )
+            .call::<_, (Vec<OwnedObjectPath>, OwnedObjectPath)>("Unlock", &(vec![colecao.clone()],))
             .map_err(|e| classificar(&e))?;
         if abertas.contains(&colecao) {
             return Ok(());
@@ -332,7 +339,28 @@ impl Transporte for Dbus {
 
 #[cfg(test)]
 mod tests {
-    use super::{Falha, dentro_da_colecao, desfecho_do_prompt};
+    use super::{Falha, classificar, dentro_da_colecao, desfecho_do_prompt};
+    use zbus::fdo::Error as Padrao;
+
+    #[test]
+    fn erros_padrao_do_barramento_mantem_a_classe() {
+        let msg = String::new;
+        for (erro, classe) in [
+            (Padrao::AccessDenied(msg()), Falha::SemPermissao),
+            (Padrao::AuthFailed(msg()), Falha::SemPermissao),
+            (Padrao::ServiceUnknown(msg()), Falha::Ausente),
+            (Padrao::NameHasNoOwner(msg()), Falha::Ausente),
+            (Padrao::UnknownObject(msg()), Falha::Ausente),
+            (Padrao::NoReply(msg()), Falha::Recusado),
+        ] {
+            assert_eq!(classificar(&zbus::Error::FDO(Box::new(erro))), classe);
+        }
+        assert_eq!(
+            classificar(&zbus::Error::Failure(msg())),
+            Falha::Recusado,
+            "resposta malformada nao e item ausente"
+        );
+    }
 
     /// `Completed(dismissed, result)`: `dismissed = false` e o usuario que
     /// concluiu o desbloqueio.
