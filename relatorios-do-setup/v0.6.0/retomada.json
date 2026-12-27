@@ -14,9 +14,10 @@
       "artefatos": [],
       "cobertura": [
         "reinicio",
-        "cancelamento"
+        "cancelamento",
+        "recuperacao"
       ],
-      "detalhe": "garraia-desktop-core suite setup no SHA e71f3903: 225 testes (checkpoint atomico, retomada depois de crash, checkpoint inconsistente recusado, reconciliacao); reboot fisico do SO e app grafico nao executados nesta rodada"
+      "detalhe": "garraia-desktop-core suite setup no SHA e71f3903: 88 testes executados nesta rodada (retomada depois de crash em CADA ponto da jornada, falha/cancelamento reabrem sem dependencia, checkpoint atomico/inconsistente recusado); reboot fisico do SO (#2087) e app grafico nao executados"
     }
   ]
 }
