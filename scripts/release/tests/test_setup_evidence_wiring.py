@@ -434,6 +434,28 @@ class LigacaoDasEvidenciasLinux(unittest.TestCase):
         )
         self.assertGreater(indice, aceite, "a evidencia vem depois do upgrade real")
 
+    def test_relatorios_linux_saem_do_runner(self):
+        # O relatorio nasce num runner descartavel: sem upload depois do
+        # emissor ele some com o job e o portao segue sem evidencia linux.
+        nomes = []
+        for job, arquivo in (
+            ("smoke-linux", "linux-instalacao-limpa.json"),
+            ("update-linux", "linux-atualizacao.json"),
+        ):
+            with self.subTest(job=job):
+                indice, _ = self._emissor(job)
+                uploads = [
+                    s.get("with") or {}
+                    for s in self._passos(job)[indice + 1 :]
+                    if "actions/upload-artifact" in str(s.get("uses") or "")
+                    and str((s.get("with") or {}).get("path") or "").endswith(arquivo)
+                ]
+                self.assertEqual(len(uploads), 1, f"{job}: {arquivo} sem upload")
+                self.assertEqual(uploads[0].get("if-no-files-found"), "error")
+                nomes.append(uploads[0].get("name"))
+        # Nome repetido no mesmo run faz o segundo upload falhar.
+        self.assertEqual(len(set(nomes)), 2)
+
     def test_emissores_linux_nao_toleram_falha(self):
         for job in ("smoke-linux", "update-linux"):
             passos = self._passos(job)

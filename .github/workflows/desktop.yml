@@ -1147,6 +1147,13 @@ jobs:
             --detalhe "GitHub Actions ubuntu-22.04 (runner virgem): .deb (dpkg-deb -x), AppImage (--appimage-extract) e .rpm (rpm2cpio) extraidos em caminho com espaco e executados; self-test origin=privado, sem Node global"
           ls -l relatorios-do-setup/v0.6.0/
 
+      - name: Upload evidencia linux instalacao-limpa
+        uses: actions/upload-artifact@v7
+        with:
+          name: garraia-setup-evidencias-linux-limpa
+          path: relatorios-do-setup/v0.6.0/linux-instalacao-limpa.json
+          if-no-files-found: error
+
   # #2094 (S11): o `smoke-linux` so extrai o .rpm. Aqui o `dnf` instala o pacote
   # desta PR num Fedora descartavel, resolve o `Requires` nos repositorios da
   # distro, troca o .rpm da CLI ja publicado e remove. Nao abre janela: a
@@ -1538,6 +1545,13 @@ jobs:
             --artefato "$(basename "${debs[0]}")" \
             --detalhe "GitHub Actions ubuntu-22.04 (runner virgem): apt instala o .deb v0.4.9 publicado, dpkg -i troca pelo .deb deste run, node privado ativo e sessao ~/.garraia preservada no update e no uninstall"
           ls -l relatorios-do-setup/v0.6.0/
+
+      - name: Upload evidencia linux atualizacao
+        uses: actions/upload-artifact@v7
+        with:
+          name: garraia-setup-evidencias-linux
+          path: relatorios-do-setup/v0.6.0/linux-atualizacao.json
+          if-no-files-found: error
 
   update-macos:
     name: Update/Uninstall macOS (.app v0.4.9 -> novo, sessao sobrevive)

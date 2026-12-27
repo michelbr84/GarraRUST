@@ -6,3 +6,5 @@
   `EVIDENCIA_FORMATO_AUSENTE` — a evidência citava só deb+rpm e o AppImage nunca era
   provado. Os testes de ligação reprovam se o emissor sair do job, vier antes do teste
   real ou for tolerante a falha.
+  Os dois relatórios sobem como artefato do run (`garraia-setup-evidencias-linux*`): sem o
+  upload eles sumiam com o runner.
