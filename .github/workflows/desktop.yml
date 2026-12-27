@@ -920,7 +920,7 @@ jobs:
       # cobre falha.
       - name: Emite evidencia do Setup — windows (instalacao-limpa + atualizacao)
         shell: pwsh
-        timeout-minutes: 10
+        timeout-minutes: 5
         run: |
           $ErrorActionPreference = "Stop"
           python --version
