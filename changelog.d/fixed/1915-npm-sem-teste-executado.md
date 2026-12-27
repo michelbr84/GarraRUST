@@ -1,0 +1,5 @@
+- **`npm test` sem nenhum teste executado nao e mais sucesso no `run_tests`
+  (#1915).** `jest`, `vitest`, `mocha` e `node --test` podem sair com 0 com tudo
+  em `skip` ou sem nada que case com o filtro; agora isso e erro, como no
+  `cargo`, no `pytest` e no `flutter`. Vale quando o script `test` e um unico
+  comando de um desses runners; nos outros casos vale o codigo de saida.

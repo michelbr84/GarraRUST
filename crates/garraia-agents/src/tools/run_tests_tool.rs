@@ -366,9 +366,10 @@ impl Tool for RunTestsTool {
     fn description(&self) -> &str {
         "Executes the project test suite and reports results.\n\
          Auto-detects test framework: cargo test, flutter test, npm test, pytest.\n\
-         Returns pass/fail counts and failed test details. A cargo, flutter or \
-         pytest run in which no test executes (nothing matches the filter, or \
-         every match is ignored or skipped) is an error."
+         Returns pass/fail counts and failed test details. A run in which no \
+         test executes (nothing matches the filter, or every match is ignored \
+         or skipped) is an error. For npm this is only detected when the test \
+         script is a single jest, vitest, mocha or node --test command."
     }
 
     fn input_schema(&self) -> serde_json::Value {
