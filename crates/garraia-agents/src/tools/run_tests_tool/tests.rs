@@ -201,7 +201,7 @@ async fn pedido_de_confirmacao_mostra_o_comando() {
 /// linha so, em ASCII visivel e sem crase, e volta ao `argv` original.
 #[test]
 fn argv_diferentes_nunca_saem_iguais_no_pedido() {
-    let casos: [&[&str]; 14] = [
+    let casos: [&[&str]; 15] = [
         &["a b"],
         &["a", "b"],
         &["a\",\"b"],
@@ -215,6 +215,7 @@ fn argv_diferentes_nunca_saem_iguais_no_pedido() {
         &["a\u{2028}b"],
         &["a\nb"],
         &["a\u{7f}b"],
+        &["a\u{1b}b"],
         &["a\u{e0041}b"],
     ];
     let mut vistos = std::collections::HashSet::new();
