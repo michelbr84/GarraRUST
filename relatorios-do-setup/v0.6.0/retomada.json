@@ -1,0 +1,22 @@
+{
+  "commit": "e71f390363f74e75640d67cef6c025e94ba45811",
+  "plataforma": null,
+  "proveniencia_execucao": {
+    "origem": "manual",
+    "commit": "e71f390363f74e75640d67cef6c025e94ba45811",
+    "operador": "michel",
+    "maquina": "michel-B760M-DS3H-AX"
+  },
+  "execucoes": [
+    {
+      "tipo": "retomada",
+      "status": "success",
+      "artefatos": [],
+      "cobertura": [
+        "reinicio",
+        "cancelamento"
+      ],
+      "detalhe": "garraia-desktop-core suite setup no SHA e71f3903: 225 testes (checkpoint atomico, retomada depois de crash, checkpoint inconsistente recusado, reconciliacao); reboot fisico do SO e app grafico nao executados nesta rodada"
+    }
+  ]
+}
