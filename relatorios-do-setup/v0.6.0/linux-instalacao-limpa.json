@@ -1,0 +1,21 @@
+{
+  "commit": "a42fb80ac6d2c79e0b082abd472abb460724e751",
+  "plataforma": "linux",
+  "proveniencia_execucao": {
+    "origem": "manual",
+    "commit": "a42fb80ac6d2c79e0b082abd472abb460724e751",
+    "operador": "michel",
+    "maquina": "michel-B760M-DS3H-AX"
+  },
+  "execucoes": [
+    {
+      "tipo": "instalacao-limpa",
+      "status": "success",
+      "artefatos": [
+        "garraia-desktop-linux-x86_64.deb",
+        "garraia-desktop-linux-x86_64.rpm"
+      ],
+      "detalhe": "ubuntu:24.04 apt install do .deb e fedora:45 dnf install do .rpm; CLI 'garra --version' = 0.6.0 em ambos; desktop GUI não exercitada (sem display)"
+    }
+  ]
+}

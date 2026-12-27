@@ -1,0 +1,20 @@
+{
+  "commit": "a42fb80ac6d2c79e0b082abd472abb460724e751",
+  "plataforma": "linux",
+  "proveniencia_execucao": {
+    "origem": "manual",
+    "commit": "a42fb80ac6d2c79e0b082abd472abb460724e751",
+    "operador": "michel",
+    "maquina": "michel-B760M-DS3H-AX"
+  },
+  "execucoes": [
+    {
+      "tipo": "atualizacao",
+      "status": "success",
+      "artefatos": [
+        "garraia-desktop-linux-x86_64.deb"
+      ],
+      "detalhe": "ubuntu:24.04: 0.5.6 (release oficial) instalado, config /root/.config/garraia preservada, upgrade apt para o .deb 0.6.0; 'garra --version' passou de 0.5.6 a 0.6.0"
+    }
+  ]
+}
