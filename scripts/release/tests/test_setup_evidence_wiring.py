@@ -190,5 +190,90 @@ class LigacaoDosRelatoriosDoSetup(unittest.TestCase):
             )
 
 
+class LigacaoDasEvidenciasDoDesktop(unittest.TestCase):
+    """Quem executa o teste de aceite tem de emitir o relatorio real (#2096, S13).
+
+    O portao exige, por plataforma, `instalacao-limpa` e `atualizacao` amarradas
+    ao SHA do candidato. Os jobs `smoke-windows-nsis`, `update-windows` e
+    `update-macos` de `desktop.yml` executam exatamente esses caminhos; sem um
+    passo que chame `setup_evidence_report.py` depois do teste, nenhum relatorio
+    nasce e o portao reprova por ausencia — que foi o estado antes desta
+    ligacao. Emitir `success` antes de o teste passar seria a unica coisa
+    inaceitavel: o emissor roda depois do passo de aceite e nunca engole falha.
+    """
+
+    DESKTOP = REPO_ROOT / ".github" / "workflows" / "desktop.yml"
+    EMISSOR = "scripts/release/setup_evidence_report.py"
+    STAGING = "scripts/release/stage_setup_artifacts.py"
+
+    def _passos(self, job: str) -> list[dict]:
+        dados = yaml.safe_load(self.DESKTOP.read_text(encoding="utf-8"))
+        return list(((dados.get("jobs") or {}).get(job) or {}).get("steps") or [])
+
+    def _job_com_emissor(self, marca: str) -> str:
+        dados = yaml.safe_load(self.DESKTOP.read_text(encoding="utf-8"))
+        jobs = dados.get("jobs") or {}
+        achados = [
+            nome
+            for nome, job in jobs.items()
+            if marca in "".join(str(s.get("run") or "") for s in job.get("steps") or [])
+        ]
+        self.assertEqual(
+            len(achados), 1, f"esperado um unico job com '{marca}' (achei {achados})"
+        )
+        return achados[0]
+
+    def test_windows_emite_instalacao_limpa_e_atualizacao(self):
+        # O emissor existe em mais de um job (windows e macos); windows e o do
+        # smoke NSIS, que prova instalacao limpa E upgrade de release publicado.
+        dados = yaml.safe_load(self.DESKTOP.read_text(encoding="utf-8"))
+        jobs = dados["jobs"]
+        com_windows = [
+            nome
+            for nome, job in jobs.items()
+            if "--plataforma windows" in "".join(
+                str(s.get("run") or "") for s in job.get("steps") or []
+            )
+        ]
+        self.assertEqual(com_windows, ["smoke-windows-nsis"], "o smoke NSIS e quem prova windows")
+        passos = self._passos("smoke-windows-nsis")
+        emissor = "".join(str(s.get("run") or "") for s in passos)
+        self.assertIn(STAGING, emissor, "os hashes saem do staging, nunca de bundles/")
+        self.assertIn("--plataforma windows", emissor)
+        self.assertIn("windows-$tipo.json", emissor)
+        self.assertIn('@("instalacao-limpa", "atualizacao")', emissor, "os dois tipos por plataforma")
+        self.assertIn('--commit "${{ github.sha }}"', emissor, "evidencia amarrada ao SHA")
+        self.assertIn("--execucao real", emissor)
+        self.assertNotIn("|| true", emissor, "falha do emissor nao pode ser engolida")
+        self.assertFalse(
+            any(
+                str(s.get("continue-on-error") or "").lower() == "true" for s in passos
+            ),
+            "o emissor nao pode ser tolerante a falha",
+        )
+        # O emissor vem depois do passo que instala/atualiza: `success` antes do
+        # teste seria evidencia inventada.
+        aceite = next(
+            i for i, s in enumerate(passos) if "bundles/garraia-desktop-windows-x86_64-setup.exe" in str(s.get("run") or "")
+        )
+        emite = next(
+            i for i, s in enumerate(passos) if self.EMISSOR in str(s.get("run") or "")
+        )
+        self.assertGreater(emite, aceite, "relatorio tem de vir depois do teste real")
+
+    def test_macos_emite_atualizacao(self):
+        passos = self._passos("update-macos")
+        emissor = next(
+            (str(s.get("run") or "") for s in passos if self.EMISSOR in str(s.get("run") or "")),
+            "",
+        )
+        self.assertTrue(emissor, "update-macos precisa emitir a evidencia")
+        self.assertIn(self.EMISSOR, emissor)
+        self.assertIn("--plataforma macos", emissor)
+        self.assertIn("--tipo atualizacao", emissor)
+        self.assertIn('--commit "${{ github.sha }}"', emissor)
+        self.assertNotIn("|| true", emissor, "falha do emissor nao pode ser engolida")
+
+
 if __name__ == "__main__":
     unittest.main()
