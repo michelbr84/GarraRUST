@@ -88,3 +88,34 @@ async fn pedido_distingue_filtros_que_antes_liam_iguais() {
     }
     assert_ne!(lidos[0], lidos[1]);
 }
+
+/// O diretorio tambem: dois caminhos diferentes nunca leem iguais. So onde o
+/// sistema de arquivos aceita esses nomes.
+#[cfg(unix)]
+#[tokio::test]
+async fn pedido_distingue_diretorios_que_antes_liam_iguais() {
+    let sessao = tempfile::tempdir().expect("tmp da sessao");
+    let raiz = tempfile::tempdir().expect("tmp do alvo");
+    let tool = RunTestsTool::new_with_confirmation(Some(1));
+    let mut lidos = std::collections::HashSet::new();
+    for nome in ["a?b", "a`b", "a\nb", "a\u{200b}b"] {
+        let dir = raiz.path().join(nome);
+        std::fs::create_dir(&dir).expect("cria");
+        let out = tool
+            .execute(
+                &ctx(Some(sessao.path().to_str().expect("utf8")), false),
+                serde_json::json!({
+                    "framework": "pytest",
+                    "working_dir": dir.to_str().expect("utf8"),
+                }),
+            )
+            .await
+            .expect("executa");
+        assert!(out.requires_confirmation, "{}", out.content);
+        assert!(
+            lidos.insert(ApprovalFingerprint::strip_marker(&out.content)),
+            "repetido: {}",
+            out.content
+        );
+    }
+}
