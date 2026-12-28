@@ -224,8 +224,12 @@ class LigacaoDasEvidenciasDoDesktop(unittest.TestCase):
         return achados[0]
 
     def test_windows_emite_instalacao_limpa_e_atualizacao(self):
-        # O emissor existe em mais de um job (windows e macos); windows e o do
-        # smoke NSIS, que prova instalacao limpa E upgrade de release publicado.
+        # O emissor existe em mais de um job; windows tem DOIS jobs que provam
+        # formatos distintos: `smoke-windows` instala o .msi e
+        # `smoke-windows-nsis` instala o .exe e faz o upgrade da release
+        # publicada. Cada fonte cita só o pacote que ela executou — o gerador
+        # soma as fontes do mesmo run (#2424), como o portao exige para
+        # `msi` + `exe-nsis` na evidência `windows/instalacao-limpa`.
         dados = yaml.safe_load(self.DESKTOP.read_text(encoding="utf-8"))
         jobs = dados["jobs"]
         com_windows = [
@@ -235,7 +239,11 @@ class LigacaoDasEvidenciasDoDesktop(unittest.TestCase):
                 str(s.get("run") or "") for s in job.get("steps") or []
             )
         ]
-        self.assertEqual(com_windows, ["smoke-windows-nsis"], "o smoke NSIS e quem prova windows")
+        self.assertEqual(
+            sorted(com_windows),
+            ["smoke-windows", "smoke-windows-nsis"],
+            "o MSI e o NSIS provam windows por jobs distintos",
+        )
         passos = self._passos("smoke-windows-nsis")
         emissor = "".join(str(s.get("run") or "") for s in passos)
         self.assertIn(STAGING, emissor, "os hashes saem do staging, nunca de bundles/")
@@ -258,6 +266,57 @@ class LigacaoDasEvidenciasDoDesktop(unittest.TestCase):
         )
         emite = next(
             i for i, s in enumerate(passos) if self.EMISSOR in str(s.get("run") or "")
+        )
+        self.assertGreater(emite, aceite, "relatorio tem de vir depois do teste real")
+
+    def test_smoke_windows_cita_so_o_msi(self):
+        # A evidencia `windows/instalacao-limpa` promete `exe-nsis` E `msi`.
+        # O NSIS prova o .exe no `smoke-windows-nsis`; sem esta fonte o .msi
+        # nunca é citado e o portao reprova `EVIDENCIA_FORMATO_AUSENTE` mesmo
+        # com o MSI instalado limpo. A fonte aqui cita SÓ o .msi: pacote
+        # reivindicado por duas fontes reprova por ambiguidade.
+        passos = self._passos("smoke-windows")
+        emissor = next(
+            (
+                str(s.get("run") or "")
+                for s in passos
+                if "windows-msi.json" in str(s.get("run") or "")
+            ),
+            "",
+        )
+        self.assertTrue(emissor, "smoke-windows precisa emitir a fonte do .msi")
+        self.assertIn(self.EMISSOR, emissor)
+        self.assertIn(STAGING, emissor, "os hashes saem do staging, nunca de bundles/")
+        self.assertIn("--tipo instalacao-limpa", emissor)
+        self.assertIn("--plataforma windows", emissor)
+        self.assertIn('--commit "${{ github.sha }}"', emissor)
+        self.assertIn("--execucao real", emissor)
+        self.assertIn("--artefato $msiStaged.Name", emissor, "cita o .msi encenado")
+        self.assertIn("-Filter \"*.msi\"", emissor, "o pacote vem do staging, por extensao")
+        self.assertNotIn("*-setup.exe", emissor, "esta fonte não cita o pacote do outro job")
+        self.assertNotIn("|| true", emissor, "falha do emissor nao pode ser engolida")
+        self.assertFalse(
+            any(
+                str(s.get("continue-on-error") or "").lower() == "true"
+                for s in passos
+            ),
+            "smoke-windows: passos não podem ser tolerantes a falha",
+        )
+        # Sem checkout os scripts do emissor não existem no runner.
+        self.assertTrue(
+            any("actions/checkout" in str(s.get("uses") or "") for s in passos),
+            "smoke-windows precisa de checkout para ter os scripts do emissor",
+        )
+        # Depois do passo que instala o MSI — `success` antes seria inventado.
+        aceite = next(
+            i
+            for i, s in enumerate(passos)
+            if "SMOKE WINDOWS OK" in str(s.get("run") or "")
+        )
+        emite = next(
+            i
+            for i, s in enumerate(passos)
+            if "windows-msi.json" in str(s.get("run") or "")
         )
         self.assertGreater(emite, aceite, "relatorio tem de vir depois do teste real")
 

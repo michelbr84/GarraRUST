@@ -302,6 +302,17 @@ inexistente).
 Depois, `setup_evidence.py` compõe `evidencias-<versao>.json` a partir desses
 relatórios medindo o sha256 dos pacotes no staging encenado.
 
+Quando os formatos de um alvo são provados por **jobs distintos** (o MSI instala
+num runner, o NSIS em outro), cada job grava a própria fonte citando só o pacote
+que ele executou, e o gerador **soma** as fontes do mesmo run para aquele alvo:
+`smoke-windows` grava `windows-msi.json` com o `.msi` e `smoke-windows-nsis`
+grava os relatórios do `.exe`. Duas fontes com o mesmo `status` cujos
+`artefatos_sha256` não colidem compõem um único alvo; duas fontes reivindicando
+o **mesmo** pacote reprovam por ambiguidade (qual execução provou o formato?) e
+a proveniência de **todas** as fontes é validada. Um único relatório citando
+todos os pacotes continua válido para teste manual numa VM que instalou os dois
+formatos.
+
 ### Onde os relatórios vivem
 
 Um relatório carrega `commit`, que é o commit **testado** — e o checkout da
