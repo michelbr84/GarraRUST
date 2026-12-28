@@ -1,0 +1,28 @@
+{
+  "commit": "dda7dcbd18a3e7c47ad5c5e9b662d12e0579c040",
+  "plataforma": "windows",
+  "proveniencia_execucao": {
+    "origem": "actions",
+    "commit": "dda7dcbd18a3e7c47ad5c5e9b662d12e0579c040",
+    "run_id": "52241518499",
+    "run_attempt": "1",
+    "job": "smoke-windows-nsis",
+    "workflow_ref": "michelbr84/GarraRUST/.github/workflows/desktop.yml@refs/heads/main",
+    "runner": {
+      "nome": "GitHub Actions 1000188529",
+      "os": "Windows",
+      "arch": "X64"
+    }
+  },
+  "execucoes": [
+    {
+      "tipo": "atualizacao",
+      "status": "success",
+      "artefatos": [
+        "garraia-desktop-windows-x86_64-setup.exe"
+      ],
+      "execucao": "real",
+      "detalhe": "GitHub Actions windows-latest (runner virgem): setup.exe /S, versao/layout/self-test, setup.exe /S em runner virgem (instalacao limpa) e upgrade real do NSIS v0.5.6 publicado para este pacote, preservando ~/.garraia/whatsapp"
+    }
+  ]
+}

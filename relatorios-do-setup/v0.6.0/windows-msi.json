@@ -1,0 +1,28 @@
+{
+  "commit": "dda7dcbd18a3e7c47ad5c5e9b662d12e0579c040",
+  "plataforma": "windows",
+  "proveniencia_execucao": {
+    "origem": "actions",
+    "commit": "dda7dcbd18a3e7c47ad5c5e9b662d12e0579c040",
+    "run_id": "52241518499",
+    "run_attempt": "1",
+    "job": "smoke-windows",
+    "workflow_ref": "michelbr84/GarraRUST/.github/workflows/desktop.yml@refs/heads/main",
+    "runner": {
+      "nome": "GitHub Actions 1000188530",
+      "os": "Windows",
+      "arch": "X64"
+    }
+  },
+  "execucoes": [
+    {
+      "tipo": "instalacao-limpa",
+      "status": "success",
+      "artefatos": [
+        "garraia-desktop-windows-x86_64.msi"
+      ],
+      "execucao": "real",
+      "detalhe": "GitHub Actions windows-latest (runner virgem): .msi instalado silenciosamente (msiexec /i /qn) em Program Files (caminho com espaco), layout node/bridge conferido, self-test origin=privado sem Node global e desinstalacao preservando ~/.garraia/whatsapp"
+    }
+  ]
+}
