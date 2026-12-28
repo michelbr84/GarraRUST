@@ -6,7 +6,7 @@ Thank you for your interest in contributing to GarraIA!
 
 ### Prerequisites
 
-- Rust 1.97+
+- Rust 1.98+
 - Git
 - FFmpeg (for voice features)
 

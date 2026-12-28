@@ -1717,12 +1717,14 @@ jobs:
   # cranelift 0.137.0 declara rustc 1.97.0, piso elevado de 1.96 → 1.97
   # (Cargo.toml `rust-version` + este job, juntos). Sexto bump com a mesma
   # forma em sete.
+  # 2026-12-28 (Dependabot #2435): wasmtime 51.0.2 → 52.0.1 — a 52.0.1 declara
+  # rustc 1.98.0, piso elevado de 1.97 → 1.98 (Cargo.toml + este job, juntos).
   # `--locked` garante que o lockfile não é regerado durante o check
   # (qualquer drift falha o build). `garraia-desktop` excluído pelos
   # mesmos motivos do clippy/build (este job não instala GTK/webkit nem
   # prepara o sidecar; quem compila a crate é o desktop.yml).
   msrv:
-    name: MSRV check (1.97)
+    name: MSRV check (1.98)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1730,12 +1732,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Install Rust 1.97
-        # MSRV pin — este @1.97 é o Minimum Supported Rust Version do
+      - name: Install Rust 1.98
+        # MSRV pin — este @1.98 é o Minimum Supported Rust Version do
         # workspace, NÃO uma versão de action a ser bumpada. Ignorado no
         # dependabot.yml (grupo gh-actions-all) para o Dependabot não
         # propor de novo um toolchain inexistente (ex.: @1.100, PR #819).
-        uses: dtolnay/rust-toolchain@1.97
+        uses: dtolnay/rust-toolchain@1.98
 
       # GAR-822 (vestigial since #1228): the gateway builds utoipa-swagger-ui with
       # `vendored`, so its build.rs reads the embedded zip and never this cache.
@@ -1743,8 +1745,8 @@ jobs:
       - name: Cache Swagger UI zip
         uses: ./.github/actions/swagger-ui-cache
 
-      - name: cargo +1.97 check
-        run: cargo +1.97 check --workspace --exclude garraia-desktop --locked
+      - name: cargo +1.98 check
+        run: cargo +1.98 check --workspace --exclude garraia-desktop --locked
 
   # Android/Termux (ADR 0016, issues #910/#911/#913).
   #

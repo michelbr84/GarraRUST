@@ -33,7 +33,7 @@ edition = "2024"
 license = "MIT"
 repository = "https://github.com/michelbr84/GarraRUST"
 description = "A personal AI assistant platform, rewritten in Rust"
-rust-version = "1.97"
+rust-version = "1.98"
 
 [workspace.dependencies]
 # Async runtime
@@ -189,6 +189,11 @@ jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_r
 # em 51.0.2 na linha `"51"`; lockfile-only (árvore 51.0.2 = cranelift
 # 0.138.2, pulley/wiggle 51.0.2), sem migração em `runtime.rs`, e a árvore
 # continua declarando rustc 1.97.0 — `MSRV check (1.97)` fica parado.
+# 51.0.2→52.0.1 (Dependabot #2435, 2026-12-28): a exigência sobe para `"52"`.
+# As três falhas corrigidas na 52.0.1 são as mesmas que a 51.0.2 já corrigia
+# (RUSTSEC-2026-0691/0692/0693): este bump é manutenção, não correção
+# pendente. A 52.0.1 declara rustc 1.98.0, então `rust-version` e o job
+# `MSRV check (1.98)` do ci.yml sobem juntos. Sem migração em `runtime.rs`.
 #
 # `cache` fica DESLIGADO (RUSTSEC-2026-0391/0395..0406/0410, zstd 0.13 / zstd-safe 7.2 /
 # zstd-sys 2.0.16, publicados em 2026-10-16): `wasmtime-internal-cache` fixa

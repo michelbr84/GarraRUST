@@ -267,7 +267,7 @@ baixar a toolchain; nenhum teste rodou). Não é da PR: re-execute só o leg com
 
 ## 3. Bump do wasmtime: o piso de MSRV vem junto
 
-Já aconteceu **seis vezes** (1.92, 1.93, 1.94, 1.95, 1.96, 1.97). Um PR do Dependabot que
+Já aconteceu **sete vezes** (1.92 a 1.98). Um PR do Dependabot que
 sobe `wasmtime` costuma trazer **dois** bloqueios independentes, e o segundo
 não aparece se você ler só o erro de compilação:
 

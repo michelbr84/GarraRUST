@@ -152,7 +152,7 @@ fn todo_espelho_da_msrv_bate_com_o_cargo_toml() {
 }
 
 /// O caso do #1750: o trecho certo com o numero errado. As candidatas vem de
-/// [`versoes_vizinhas`]: a serie `1.9x` inteira (pisos ja vistos, 1.92 a 1.97)
+/// [`versoes_vizinhas`]: a serie `1.9x` inteira (pisos ja vistos, 1.92 a 1.98)
 /// e uma faixa em volta da MSRV atual, para continuar acusando depois de 1.99.
 #[test]
 fn nenhum_espelho_cita_outra_versao_no_mesmo_lugar() {

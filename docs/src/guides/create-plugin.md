@@ -27,7 +27,7 @@ Plugins são binários WebAssembly que estendem o comportamento do agente adicio
 ## Pré-requisitos
 
 ```bash
-# Rust 1.97+
+# Rust 1.98+
 rustc --version
 
 # Adicionar o target WebAssembly
