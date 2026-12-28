@@ -90,6 +90,7 @@ fn grep_do_fallback_nao_devolve_arquivo_fora_do_filtro() {
     );
 }
 
+#[cfg(not(windows))]
 async fn buscar(dir: &Path, entrada: serde_json::Value) -> ToolOutput {
     RepoSearchTool::new(Some(10), None)
         .execute(
