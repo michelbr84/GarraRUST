@@ -1255,6 +1255,23 @@ escolha/credencial ficam para as próximas fatias; a issue #2089 segue aberta.
   assinada (testes de ponta a ponta com regras de branch sem macOS). O build macOS Intel deixa de
   travar as demais plataformas, como os outros builds macOS. Politica:
   `docs/ci/disponibilidade-de-infraestrutura.md`, secao 6.
+- **Evidencias do Setup nascem do proprio CI por plataforma (#2096).** Os jobs de
+  desktop (`smoke-windows-nsis`, `smoke-macos`, `update-macos`) passam a emitir o
+  relatorio do Setup com `setup_evidence_report.py` depois do aceite real e amarrado
+  ao SHA do run: `instalacao-limpa` e `atualizacao` no windows, `atualizacao` e
+  `instalacao-limpa` no macOS. O emissor nunca engole falha e nunca roda antes do
+  teste, que antes deixava o portao S13 reprovar por ausencia de evidencia.
+- **Ensaio de staging do `release.yml` volta a existir: dispatch sem `publish` constrói a branch.**
+  O portão (`scripts/release/verify_commit.py`) recusava qualquer `workflow_dispatch`, embora o
+  runbook §1.5 o descrevesse como staging. Agora ele distingue os eventos: `push` de tag `v*`
+  continua sendo o caminho de publicação completo (tag aponta para o commit, merge de PR,
+  aprovações, checks); `workflow_dispatch` só vale como staging e só com `publish` desmarcado —
+  exige que a branch pedida exista no remoto e esteja no commit do run e, quando ela é de release
+  (`main`/`maint/*`), os checks obrigatórios dela verdes no próprio commit; dispatch com `publish`
+  marcado é recusado. O job `release` (environment `release`, que só aceita tags `v*`) fica no
+  caminho de publicação, então um staging entrega os artifacts dos builds do run, sem tag,
+  Release, `latest.json` ou mudança do canal. Teste de ponta a ponta executa o portão com
+  `--event workflow_dispatch` (issue #2413).
 
 ### Removed
 - **`setup_checkpoint_gravar` sai do `invoke_handler` do Setup (#2084).** O comando
@@ -1725,6 +1742,63 @@ escolha/credencial ficam para as próximas fatias; a issue #2089 segue aberta.
   morria com "Failed to initialize GTK" — falha do teste, nao do app. Agora o
   `smoke-appimages-linux.sh` espera o socket `/tmp/.X11-unix/X77` (ate 15 s) e reprova com o log do
   Xvfb se ele nao abrir.
+- **Suite `flutter` toda pulada nao e mais sucesso no `run_tests` (#1915).** O
+  `flutter test` sai com 0 quando todos os testes estao em `skip`; agora isso e
+  erro, e o relatorio traz `Tests executed: N` no topo, como no `cargo` e no
+  `pytest`.
+- **`npm test` sem nenhum teste executado nao e mais sucesso no `run_tests`
+  (#1915).** `jest`, `vitest`, `mocha` e `node --test` podem sair com 0 com tudo
+  em `skip`; os tres primeiros, tambem sem nada que case com o filtro (ou com
+  `--passWithNoTests`). Agora isso e erro, como no `cargo`, no `pytest` e no
+  `flutter`. Vale quando o script `test` e um unico comando de um desses
+  runners; nos outros casos vale o codigo de saida. No `node --test`, um filtro
+  sem correspondencia continua saindo como sucesso.
+- **Evidência do Setup para linux sai do próprio workflow (#2096/S13)**: `smoke-linux`
+  executa `.deb`, AppImage e `.rpm` num runner virgem e agora emite
+  `linux-instalacao-limpa.json` citando **os três** pacotes encenados; `update-linux`
+  (que não tinha checkout) emite `linux-atualizacao.json` do upgrade real v0.4.9 →
+  pacote do run. Antes disso o portão reprovava `linux/x86_64` por
+  `EVIDENCIA_FORMATO_AUSENTE` — a evidência citava só deb+rpm e o AppImage nunca era
+  provado. Os testes de ligação reprovam se o emissor sair do job, vier antes do teste
+  real ou for tolerante a falha.
+  Os dois relatórios sobem como artefato do run (`garraia-setup-evidencias-linux*`): sem o
+  upload eles sumiam com o runner.
+- **Evidência do Setup para macOS Intel sai do próprio workflow (#2096/S13)**: a
+  matriz promete `macos/x86_64` e o DMG arm64 provado em `smoke-macos` não prova o
+  Intel — o gerador soma fontes distintas do mesmo alvo (#2424), e o portão reprova
+  a arquitetura sem pacote testado (`EVIDENCIA_ARQUITETURA_AUSENTE`). O job
+  `smoke-macos-intel`, que já monta e executa o DMG Intel num runner Intel, ganhou
+  checkout e um emissor `macos-intel-instalacao-limpa.json` amarrado ao SHA do run,
+  com sha256 medido do staging. Os testes de ligação reprovam se o emissor sair do
+  job, vier antes do smoke real ou for tolerante a falha.
+- **Evidência S13 do Windows cita o `.msi` além do `.exe` (#2096)**: o job
+  `smoke-windows` (MSI) não emitia relatório, então a matriz prometia
+  `windows/x86_64 msi` e `exe-nsis` enquanto só o `smoke-windows-nsis` gravava
+  evidência — o portão reprovava por formato ausente mesmo com o MSI instalado
+  limpo. O job agora faz checkout, encena os pacotes e emite
+  `windows-msi.json` (`tipo instalacao-limpa`, `--execucao real`, amarrado ao
+  `github.sha`, citando só o `.msi` encenado). O gerador soma as fontes do
+  mesmo run, como no #2424; a fonte que citasse também o `.exe` reprovaria por
+  ambiguidade. Wiring tests novos cobrem presença, ordem e não-tolerância a
+  falha.
+- **Evidência do Setup soma formatos provados por jobs distintos (#2096/S13)**: o gerador
+  `setup_evidence.py` deixava de reprovar quando o mesmo alvo (`tipo`/`plataforma`) vinha de
+  relatórios separados, unindo os `artefatos_sha256` de cada fonte. Assim o NSIS e o MSI —
+  instalados em runners diferentes — podem compor a evidência `windows/instalacao-limpa` exigida
+  pelo portão, sem citar pacote que não foi executado. Duas fontes reivindicando o **mesmo** pacote
+  continuam reprovando por ambiguidade, e o portão valida a proveniência de **todas** as fontes
+  somadas, não só a primeira.
+  A soma vale só para evidência de plataforma: evidência geral (`idiomas`, `modalidades`,
+  `canais`, `retomada`) em duas fontes segue reprovando, assim como fontes com `execucao`
+  divergente (`real` e `simulado`), para um mock nunca ser apresentado como execução real.
+- **O Telegram volta a mostrar a barra invertida (#2416).** `\` saia sem escape no
+  MarkdownV2 e o Telegram a descartava: `C:\temp` aparecia como `C:temp`, e um
+  `\u202e` no pedido de confirmacao virava `u202e`.
+- **Garra Mobile acompanha a versao da release: `0.6.0+20` (#2428).** O
+  candidato da 0.6.0 ainda trazia `0.5.4+17` no `pubspec.yaml` e no
+  `app_version.dart`, abaixo do APK ja publicado na v0.5.6 (`0.5.6+19`). Com o
+  numero de build menor, o Android recusava instalar o APK novo por cima do
+  antigo, e a tela de ajustes mostrava a versao errada.
 
 ### Security
 - **A excecao do `proc-macro-error2` (RUSTSEC-2026-0173, so `unmaintained`)
@@ -1984,6 +2058,28 @@ escolha/credencial ficam para as próximas fatias; a issue #2089 segue aberta.
   negacao de servico (GHSA-67xj-gfww-g738, moderada).** O `override` do
   `website/package.json` prendia a versao afetada. Afeta so o build da
   documentacao, nenhum binario do Garra.
+- **`zbus` 6.9.0 corrige a RUSTSEC-2026-0724 (#1667).** Uma mensagem com campo de
+  cabecalho desconhecido cortava o programa do D-Bus. A linha 5 nao tem correcao e
+  vinha presa pelo `tauri-plugin-notification`; o desktop passa a notificar direto
+  pelo `notify-rust`. Saem tambem as excecoes RUSTSEC-2026-0370/0371/0372.
+- **O cofre do Linux nao le mais resposta malformada do D-Bus como item ausente
+  (#1667).** Apagar uma credencial podia parecer concluido sem ter apagado.
+- **O pedido de confirmacao do `bash` mostra o comando sem disfarce (#1912).** O
+  comando saia cru: um caractere invisivel ou que inverte a ordem do texto escondia
+  parte dele, e tres crases fechavam o bloco e deixavam o resto passar por fala da
+  ferramenta. Agora isso aparece como `\uXXXX`, com um aviso. Comando comum continua
+  igual, e o que a aprovacao cobre nao mudou. A linha do diretorio no pedido do
+  `run_tests` recebe o mesmo tratamento: antes, dois diretorios podiam aparecer iguais.
+- **O pedido de confirmacao do `device_execute` mostra os argumentos (#2409).**
+  Ajustar um termostato a 10 ou a 90 graus saia com o mesmo texto, e o "sim"
+  aprovava um valor que ninguem leu. Agora os `args` aparecem no pedido, sem
+  quebra de linha nem caractere invisivel que esconda parte dele. Valor que
+  parece segredo sai como `[REDACTED]`, e acima de 1000 caracteres o texto e
+  cortado; nos dois casos o pedido avisa que o "sim" aprova o valor inteiro.
+- **O pedido de confirmacao do `run_tests` mostra o comando sem ambiguidade (#2416).**
+  O comando sai como lista JSON de argumentos, so em ASCII visivel: antes, `a b` e
+  os dois argumentos `a` e `b` apareciam iguais, assim como `?` e uma crase. O que
+  a aprovacao cobre nao mudou.
 
 ## [0.5.6] - 2026-12-22
 
