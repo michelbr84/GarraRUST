@@ -1,9 +1,9 @@
 {
-  "commit": "e71f390363f74e75640d67cef6c025e94ba45811",
+  "commit": "dda7dcbd18a3e7c47ad5c5e9b662d12e0579c040",
   "plataforma": null,
   "proveniencia_execucao": {
     "origem": "manual",
-    "commit": "e71f390363f74e75640d67cef6c025e94ba45811",
+    "commit": "dda7dcbd18a3e7c47ad5c5e9b662d12e0579c040",
     "operador": "michel",
     "maquina": "michel-B760M-DS3H-AX"
   },
@@ -17,7 +17,8 @@
         "cancelamento",
         "recuperacao"
       ],
-      "detalhe": "garraia-desktop-core suite setup no SHA e71f3903: 88 testes executados nesta rodada (retomada depois de crash em CADA ponto da jornada, falha/cancelamento reabrem sem dependencia, checkpoint atomico/inconsistente recusado); reboot fisico do SO (#2087) e app grafico nao executados"
+      "execucao": "real",
+      "detalhe": "garraia-desktop-core suite setup no SHA dda7dcbd nesta maquina: 88 testes executados nesta rodada (retomada depois de crash em CADA ponto da jornada, falha/cancelamento reabrem sem dependencia, checkpoint atomico/inconsistente recusado, versao registrada sobrevive); reboot fisico do SO (#2087) e app grafico nao executados nesta rodada"
     }
   ]
 }
