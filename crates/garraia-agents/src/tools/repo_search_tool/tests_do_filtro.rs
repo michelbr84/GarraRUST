@@ -1,5 +1,6 @@
 //! `file_pattern` e `max_results` valem tambem sem o `rg` (#1909).
 
+use super::argumentos::{FILTRO_SO_COM_RG, nome_simples};
 use super::*;
 
 #[test]

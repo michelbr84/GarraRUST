@@ -2,6 +2,7 @@
 //! Quality Ratchet (`.quality/`, plan 0064): o modulo cresceu com a #1329 e
 //! levou `repo_search_tool.rs` a 840 linhas.
 
+use super::argumentos::{findstr_args, grep_args};
 use super::*;
 
 #[test]
