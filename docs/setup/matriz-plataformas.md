@@ -126,6 +126,10 @@ macOS se apoia nestes jobs, e só neles (S12/#2095):
   com espaço, exigem sidecar, `node` privado, `bridge-whatsapp/node_modules` e
   `THIRD_PARTY_NOTICES.txt`, e rodam `whatsapp self-test --json` com `PATH` sem Node global,
   reprovando se `self_test != "ok"`, `node_origin != "privado"` ou faltar `baileys`/`pino`/`sharp`.
+- `update-macos` (arm64, a partir do DMG publicado da v0.4.9) e `update-macos-intel` (x86_64, a
+  partir do DMG 0.5.4 construído pelo CI, porque nenhuma release publicou DMG Intel até a v0.5.6)
+  trocam o `.app` em `/Applications` pelo do run e exigem versão nova, `node` privado, config e
+  sessão preservadas e recusa de DMG corrompido.
 - Os dois smokes rodam em runner macOS real (não emulador), nas duas arquiteturas, no mesmo SHA
   dos artefatos que conferem.
 
@@ -136,7 +140,8 @@ O que esse conjunto **não** prova, e por isso não conta como cumprido:
   credencial Apple é ação do dono;
 - as etapas S03–S09 do assistente (idioma, provedores, canais, conversa ponta a ponta) numa
   máquina macOS;
-- atualização in-place de uma versão anterior suportada, reboot e desinstalação em máquina real.
+- atualização a partir de uma release **publicada** no Intel (a origem do CI é um build de PR), o
+  updater do próprio app, reboot e desinstalação em máquina real.
 
 O risco residual dessa substituição entra, por SHA, no aceite do GO da tag — não nesta matriz e
 não antecipa a aprovação do environment `release`.

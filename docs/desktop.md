@@ -122,6 +122,12 @@ desinstalam e provam que o pacote some (`node/`, `bridge-whatsapp/`) e o dado do
 usuário fica. No Windows, como a `main` está em 0.4.9 e um major-upgrade do WiX
 exige `ProductVersion` maior, o job faz um bump só no CI (0.4.9 → 0.4.10, sem
 commit), compila o MSI e testa o upgrade real por cima da v0.4.9 publicada.
+No macOS Intel (`update-macos-intel`) a origem **não** é uma release: nenhuma
+publicou DMG Intel até a v0.5.6. O job parte do DMG Intel 0.5.4 construído pelo
+próprio `desktop.yml` (run `50737355499`), fixado por sha256, e cobra o mesmo que
+o arm64 (`scripts/ci/update-app-macos.sh` é o corpo dos dois). Esse artefato
+expira em 2027-03-21: depois da primeira release com DMG Intel, a origem tem de
+passar a ser ela.
 
 **Inicialização pelo desktop** (`desktop-launch-{linux,windows,macos}`): lançam o
 app instalado (Linux sob `xvfb`+`dbus`, Windows headed, macOS `open -a`), esperam

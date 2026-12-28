@@ -45,6 +45,8 @@ on:
       # #2095: o smoke que MONTA o DMG e confere conteudo/versao/arquitetura;
       # sem o glob, uma mudanca so nele nunca seria exercitada em PR.
       - 'scripts/ci/smoke-dmg-macos.sh'
+      # O corpo dos jobs `update-macos` e `update-macos-intel`.
+      - 'scripts/ci/update-app-macos.sh'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
 
@@ -1657,91 +1659,8 @@ jobs:
           [ -n "$newdmg" ] || { echo "::error ::DMG novo ausente no artifact"; exit 1; }
           olddmg="/tmp/old-v049.dmg"
           curl -fsSL -o "$olddmg" "https://github.com/michelbr84/GarraRUST/releases/download/v0.4.9/garraia-desktop_0.4.9_aarch64.dmg"
-          echo "v0.4.9 dmg: $(stat -f%z "$olddmg") B | novo dmg: $(stat -f%z "$newdmg") B"
-
-          # "Instala" = copia o .app para /Applications (fluxo real do macOS).
-          appdest="/Applications/garraia-desktop.app"
-          copy_app_from_dmg() {
-            local dmg="$1" mnt; mnt="$(mktemp -d)"
-            hdiutil attach "$dmg" -nobrowse -mountpoint "$mnt" >/dev/null
-            local app; app="$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)"
-            [ -n "$app" ] || { hdiutil detach "$mnt" >/dev/null || true; echo "::error ::.app ausente no dmg $dmg"; exit 1; }
-            sudo rm -rf "$appdest"
-            sudo cp -R "$app" "$appdest"
-            hdiutil detach "$mnt" >/dev/null || true
-          }
-
-          copy_app_from_dmg "$olddmg"
-          mkdir -p "$HOME/.garraia/whatsapp"
-          echo "sessao-vinculada" > "$HOME/.garraia/whatsapp/smoke-marker.txt"
-          # S12 (#2095): o aceite pede que a CONFIG do usuario (prompt, canais,
-          # persona) sobreviva ao upgrade. O marcador acima prova sessao/dados,
-          # nao config: um `save()` que regrave defaults depois do `load()`
-          # passaria nele. Aqui a config real entra ANTES do update, o sha256
-          # dela e medido, e depois do upgrade o binario INSTALADO tem de
-          # reportar esse arquivo como usado e os canais dele.
-          printf 'agent:\n  system_prompt: "smoke-preserva-config"\nchannels:\n  smoke:\n    type: "smoke"\n    enabled: false\nmobile:\n  persona: "smoke-persona"\n' > "$HOME/.garraia/config.yml"
-          config_antes="$(shasum -a 256 "$HOME/.garraia/config.yml" | awk '{print $1}')"
-          # atualiza para o novo (.app com bundle) por cima
-          copy_app_from_dmg "$newdmg"
-          node="$appdest/Contents/Resources/node/bin/node"
-          [ -x "$node" ] || { echo "::error ::node privado ausente apos o update ($node)"; exit 1; }
-
-          cleanpath=""
-          IFS=':'
-          for p in $PATH; do [ -n "$p" ] || continue; [ -x "$p/node" ] && continue; cleanpath="${cleanpath:+$cleanpath:}$p"; done
-          unset IFS
-          out="$(PATH="$cleanpath" GARRAIA_NODE_BIN="" "$appdest/Contents/MacOS/garraia" whatsapp self-test --json || true)"
-          echo "self-test pos-update: $out"
-          echo "$out" | tail -1 | jq -e '.self_test=="ok" and .node_origin=="privado"' >/dev/null \
-            || { echo "::error ::self-test pos-update nao deu origin=privado + ok"; exit 1; }
-          [ -f "$HOME/.garraia/whatsapp/smoke-marker.txt" ] || { echo "::error ::a sessao do usuario sumiu no update"; exit 1; }
-
-          # S12 (#2095): config preservada — mesmos bytes e, mais importante,
-          # o binario NOVO continua lendo essa config (prompt/canais/persona).
-          config_depois="$(shasum -a 256 "$HOME/.garraia/config.yml" | awk '{print $1}')"
-          if [ "$config_antes" != "$config_depois" ]; then
-            echo "::error ::a config do usuario mudou no update ($config_antes -> $config_depois)"; exit 1
-          fi
-          # GARRAIA_CONFIG_DIR fixa o diretorio: no runner limpo a escolha
-          # XDG/~/.garraia depende de qual diretorio existe. O app instalado
-          # usa o mesmo `~/.garraia` (o diretorio ja existe pelo marcador).
-          check="$(PATH="$cleanpath" GARRAIA_CONFIG_DIR="$HOME/.garraia" GARRAIA_NODE_BIN="" "$appdest/Contents/MacOS/garraia" config check --json || true)"
-          echo "config check pos-update: $check"
-          echo "$check" | jq -e --arg f "$HOME/.garraia/config.yml" \
-            '.source.file_used==$f and .summary.channels_count==1' >/dev/null \
-            || { echo "::error ::o app novo nao carregou a config preservada (file_used/channels_count)"; exit 1; }
-          echo "UPDATE OK: node privado ativo apos upgrade, sessao do usuario preservada"
-
-          # S12 (#2095): caminho de FALHA — um pacote corrompido tem de ser
-          # RECUSADO sem apagar o app instalado nem a config do usuario. Um
-          # download interrompido é o caso real; aqui o dmg valido é truncado,
-          # que é o mesmo artefato invalido que o updater receberia. A tentativa
-          # roda em subshell porque o passo usa `set -e`: a falha esperada do
-          # `hdiutil attach` derrubaria o job antes das asercoes.
-          corrupt="/tmp/corrupt.dmg"
-          head -c 1048576 "$newdmg" > "$corrupt"
-          app_antes="$(shasum -a 256 "$appdest/Contents/MacOS/garraia" | awk '{print $1}')"
-          if ( copy_app_from_dmg "$corrupt" ) 2>/tmp/corrupt-err; then
-            echo "::error ::dmg corrompido foi aceito como update (validador falha aberto)"; exit 1
-          fi
-          app_depois="$(shasum -a 256 "$appdest/Contents/MacOS/garraia" | awk '{print $1}')"
-          if [ "$app_antes" != "$app_depois" ]; then
-            echo "::error ::binario instalado mudou numa tentativa que falhou ($app_antes -> $app_depois)"; exit 1
-          fi
-          config_falha="$(shasum -a 256 "$HOME/.garraia/config.yml" | awk '{print $1}')"
-          if [ "$config_falha" != "$config_depois" ]; then
-            echo "::error ::config do usuario mudou numa tentativa que falhou ($config_depois -> $config_falha)"; exit 1
-          fi
-          [ -f "$HOME/.garraia/whatsapp/smoke-marker.txt" ] \
-            || { echo "::error ::a sessao do usuario sumiu numa tentativa que falhou"; exit 1; }
-          echo "RECOVERY OK: dmg corrompido recusado, app instalado e config intactos"
-
-          # desinstala: apaga o .app, dado do usuario fica
-          sudo rm -rf "$appdest"
-          [ ! -e "$appdest" ] || { echo "::error ::.app ainda presente apos desinstalar"; exit 1; }
-          [ -f "$HOME/.garraia/whatsapp/smoke-marker.txt" ] || { echo "::error ::dado do usuario removido na desinstalacao"; exit 1; }
-          echo "UNINSTALL OK: .app removido, ~/.garraia/whatsapp preservado"
+          OLD_DMG="$olddmg" OLD_VERSION=0.4.9 NEW_DMG="$newdmg" EXPECTED_ARCH=arm64 \
+            bash scripts/ci/update-app-macos.sh
 
       # #2096/S13: o passo acima instala um DMG publicado (v0.4.9) em
       # /Applications e atualiza para o pacote deste run, provando o caminho de
@@ -1770,6 +1689,81 @@ jobs:
         with:
           name: garraia-setup-evidencias-macos
           path: relatorios-do-setup/v0.6.0/macos-*.json
+          if-no-files-found: error
+
+  # #2096/S13: o portao cobra `atualizacao` por arquitetura prometida, e o
+  # `update-macos` acima so prova arm64. Nenhuma release publicou DMG Intel ate
+  # a v0.5.6, entao a versao anterior vem do DMG Intel 0.5.4 que este workflow
+  # construiu no run 50737355499 (PR do proprio repositorio), fixado por sha256.
+  # O artefato EXPIRA em 2027-03-21: depois da primeira release com DMG Intel
+  # (v0.6.0), trocar a origem por ela, como o arm64 faz com a v0.4.9.
+  update-macos-intel:
+    name: Update/Uninstall macOS Intel (.app v0.5.4 -> novo, sessao sobrevive)
+    needs: build-macos-intel-bundles
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Baixar artefato de OUTRO run exige leitura de Actions.
+      actions: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      OLD_RUN_ID: "50737355499"
+      OLD_VERSION: "0.5.4"
+      OLD_DMG_SHA256: dbd6e4e2b82f1e1b3f49709500905b91bc78b1d6b6babb29204f914194ec972f
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download macOS Intel bundles
+        uses: actions/download-artifact@v8
+        with:
+          name: garraia-desktop-macos-intel-pr
+          path: bundles
+
+      - name: Download do DMG Intel anterior (v0.5.4, run fixado)
+        uses: actions/download-artifact@v8
+        with:
+          name: garraia-desktop-macos-intel-pr
+          path: anterior
+          run-id: ${{ env.OLD_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Instala .app v0.5.4 Intel, atualiza para o novo, self-test, desinstala
+        run: |
+          set -euo pipefail
+          newdmg="$PWD/bundles/garraia-desktop-macos-x86_64.dmg"
+          olddmg="$PWD/anterior/garraia-desktop-macos-x86_64.dmg"
+          # O hash vem antes de montar: nada do artefato antigo roda sem ele.
+          echo "$OLD_DMG_SHA256  $olddmg" | shasum -a 256 -c - \
+            || { echo "::error ::DMG Intel anterior nao bate com o sha256 fixado"; exit 1; }
+          OLD_DMG="$olddmg" NEW_DMG="$newdmg" EXPECTED_ARCH=x86_64 \
+            bash scripts/ci/update-app-macos.sh
+
+      - name: Emite evidencia do Setup (macos intel atualizacao)
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          python3 scripts/release/stage_setup_artifacts.py --origem bundles --destino release-setup/artefatos
+          dmg="$(ls release-setup/artefatos/*.dmg | head -1)"
+          [ -n "$dmg" ] || { echo "::error ::DMG Intel encenado ausente em release-setup/artefatos"; exit 1; }
+          python3 scripts/release/setup_evidence_report.py \
+            --commit "${{ github.sha }}" \
+            --matriz release-setup/matriz-v0.6.0.json \
+            --artefatos release-setup/artefatos \
+            --saida "relatorios-do-setup/v0.6.0/macos-intel-atualizacao.json" \
+            --tipo atualizacao --plataforma macos --status success --execucao real \
+            --artefato "$(basename "$dmg")" \
+            --detalhe "GitHub Actions macos-15-intel (x86_64): instala .app v${OLD_VERSION} Intel construido pelo CI (run ${OLD_RUN_ID}, nao e release publicada), atualiza para o DMG do run, self-test origin=privado, config e sessao preservadas, desinstala mantendo ~/.garraia"
+          ls -l relatorios-do-setup/v0.6.0/
+
+      - name: Upload evidencia macos intel atualizacao
+        uses: actions/upload-artifact@v7
+        with:
+          name: garraia-setup-evidencias-macos-intel-atualizacao
+          path: relatorios-do-setup/v0.6.0/macos-intel-atualizacao.json
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------

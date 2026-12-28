@@ -32,6 +32,8 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[3]
 DESKTOP_YML = REPO / ".github" / "workflows" / "desktop.yml"
+# O corpo do teste e um script so, chamado pelos dois jobs (arm64 e Intel).
+CORPO = "scripts/ci/update-app-macos.sh"
 
 
 def _job_update_macos() -> dict:
@@ -45,6 +47,8 @@ def _scripts_do_job() -> list[str]:
         script = passo.get("run")
         if isinstance(script, str):
             scripts.append(script)
+            if CORPO in script:
+                scripts.append((REPO / CORPO).read_text(encoding="utf-8"))
     return scripts
 
 
