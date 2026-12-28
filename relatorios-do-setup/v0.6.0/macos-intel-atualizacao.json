@@ -1,0 +1,28 @@
+{
+  "commit": "dda7dcbd18a3e7c47ad5c5e9b662d12e0579c040",
+  "plataforma": "macos",
+  "proveniencia_execucao": {
+    "origem": "actions",
+    "commit": "dda7dcbd18a3e7c47ad5c5e9b662d12e0579c040",
+    "run_id": "52241518499",
+    "run_attempt": "1",
+    "job": "update-macos-intel",
+    "workflow_ref": "michelbr84/GarraRUST/.github/workflows/desktop.yml@refs/heads/main",
+    "runner": {
+      "nome": "GitHub Actions 1000188546",
+      "os": "macOS",
+      "arch": "X64"
+    }
+  },
+  "execucoes": [
+    {
+      "tipo": "atualizacao",
+      "status": "success",
+      "artefatos": [
+        "garraia-desktop-macos-x86_64.dmg"
+      ],
+      "execucao": "real",
+      "detalhe": "GitHub Actions macos-15-intel (x86_64): instala .app v0.5.4 Intel construido pelo CI (run 50737355499, nao e release publicada), atualiza para o DMG do run, self-test origin=privado, config e sessao preservadas, desinstala mantendo ~/.garraia"
+    }
+  ]
+}

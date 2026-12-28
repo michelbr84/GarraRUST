@@ -1,0 +1,28 @@
+{
+  "commit": "dda7dcbd18a3e7c47ad5c5e9b662d12e0579c040",
+  "plataforma": "macos",
+  "proveniencia_execucao": {
+    "origem": "actions",
+    "commit": "dda7dcbd18a3e7c47ad5c5e9b662d12e0579c040",
+    "run_id": "52241518499",
+    "run_attempt": "2",
+    "job": "smoke-macos",
+    "workflow_ref": "michelbr84/GarraRUST/.github/workflows/desktop.yml@refs/heads/main",
+    "runner": {
+      "nome": "GitHub Actions 1000188555",
+      "os": "macOS",
+      "arch": "ARM64"
+    }
+  },
+  "execucoes": [
+    {
+      "tipo": "instalacao-limpa",
+      "status": "success",
+      "artefatos": [
+        "garraia-desktop-macos-aarch64.dmg"
+      ],
+      "execucao": "real",
+      "detalhe": "GitHub Actions macos-latest (arm64, runner virgem): monta o DMG, copia o .app para caminho novo com espaco, layout/node privado/self-test origin=privado"
+    }
+  ]
+}
