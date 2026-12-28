@@ -136,12 +136,17 @@ impl WindowState {
     }
 
     /// Seconds until a window of `window_secs` drops below `limit`, or `None`
-    /// when it already has room. Expects `timestamps` oldest first, which is
-    /// how `record` leaves them.
+    /// when it already has room. Sorts what it reads: `record` appends wall-clock
+    /// times, so a clock set back leaves `timestamps` out of order.
     fn secs_until_room(&self, now: u64, window_secs: u64, limit: u32) -> Option<u64> {
         let cutoff = now.saturating_sub(window_secs);
-        let first = self.timestamps.partition_point(|&t| t < cutoff);
-        let in_window = &self.timestamps[first..];
+        let mut in_window: Vec<u64> = self
+            .timestamps
+            .iter()
+            .copied()
+            .filter(|&t| t >= cutoff)
+            .collect();
+        in_window.sort_unstable();
         let excess = in_window
             .len()
             .checked_sub(usize::try_from(limit).unwrap_or(usize::MAX))?;
@@ -1066,7 +1071,7 @@ mod tests {
         assert_eq!(blocked.remaining, 0);
     }
 
-    /// Puts `ages` (seconds ago) in the window of `key`, oldest first.
+    /// Puts `ages` (seconds ago) in the window of `key`, in this order.
     fn seed(limiter: &RateLimiter, key: &str, ages: &[u64]) {
         let now = now_secs();
         let mut state = WindowState::new();
@@ -1091,6 +1096,8 @@ mod tests {
             (&[3000, 2000, 10, 5][..], 601),
             // One above the ceiling (the race `check` accepts): two must leave.
             (&[50, 30, 5][..], 31),
+            // Out of order after the clock was set back.
+            (&[5, 50][..], 11),
         ] {
             seed(&limiter, "k", ages);
             let before = now_secs();
