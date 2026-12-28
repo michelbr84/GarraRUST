@@ -342,6 +342,37 @@ class TestNegativos(Base):
             self.coletar(promessas={"idiomas": ["pt-BR", "de"]})
         self.assertIn("de", str(ctx.exception))
 
+    def test_recusa_nomeia_todas_as_promessas_descobertas(self):
+        """Uma recusa por vez esconde as demais lacunas do mesmo candidato.
+
+        Com duas promessas descobertas, a mensagem do gerador precisa listar as
+        duas: quem le o run tem de ver o conjunto, não só a primeira.
+        """
+        self.escrever_completo()
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar(
+                promessas={"idiomas": ["pt-BR", "de"], "retomada": ["reboot"]}
+            )
+        mensagem = str(ctx.exception)
+        self.assertIn("nao inclui: de", mensagem)
+        self.assertIn("reboot", mensagem)
+
+    def test_recusa_nomeia_relatorio_ausente_e_cobertura_descoberta(self):
+        """Relatorio ausente e promessa descoberta saem na MESMA recusa.
+
+        Parar na ausencia de relatorio escondia que a cobertura dos relatorios
+        existentes tambem estava incompleta — o leitor do run descobria a
+        segunda lacuna so depois de emitir a primeira.
+        """
+        for plataforma in ("windows", "linux"):
+            self.escrever(f"{plataforma}.json", self.relatorio_plataforma(plataforma))
+        self.escrever("geral.json", self.relatorio_geral())
+        with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
+            self.coletar(promessas={"idiomas": ["pt-BR", "de"]})
+        mensagem = str(ctx.exception)
+        self.assertIn("macos", mensagem)
+        self.assertIn("nao inclui: de", mensagem)
+
     def test_cenario_de_retomada_prometido_fora_da_cobertura_reprova(self):
         self.escrever_completo()
         with self.assertRaises(setup_evidence.ErroEvidencia) as ctx:
