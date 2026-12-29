@@ -79,6 +79,9 @@ def _sem_actions(monkeypatch) -> None:
                   "GITHUB_WORKFLOW_REF", "RUNNER_NAME", "RUNNER_OS", "RUNNER_ARCH",
                   "GITHUB_ACTIONS"):
         monkeypatch.delenv(chave, raising=False)
+    # Sem Actions a proveniencia e manual e o operador vem de USER; container
+    # sem USER faria todo caso de sucesso virar recusa por outro motivo.
+    monkeypatch.setenv("USER", "operador-de-teste")
 
 
 def _rodar(tmp_path, monkeypatch, **flags):
@@ -223,6 +226,69 @@ def test_preparar_home_local_nao_herda_config_do_operador(tmp_path):
     assert provider == "ollama"
     assert not (tmp_path / ".config" / "garraia" / "config.yml").exists()
     assert ambiente["HOME"] == str(tmp_path)
+
+
+FAKE_QUE_LE_A_CONFIG = r"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+# Mesma precedencia do ConfigLoader da CLI: GARRAIA_CONFIG_DIR, XDG, HOME.
+base = os.environ.get("GARRAIA_CONFIG_DIR")
+if not base:
+    xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.environ["HOME"], ".config")
+    base = os.path.join(xdg, "garraia")
+config = Path(base) / "config.yml"
+Path(os.environ["GARRA_FAKE_MARKER"]).write_text(json.dumps({
+    "provider": sys.argv[sys.argv.index("--provider") + 1],
+    "config": config.read_text(encoding="utf-8") if config.exists() else None,
+}), encoding="utf-8")
+print(json.dumps({"schema": "garra.ask.v1", "ok": True, "answer": "ok"}))
+"""
+
+
+def _rodar_lendo_config(tmp_path, monkeypatch, **flags) -> dict:
+    """Roda a jornada e devolve o provider e a config que a CLI enxergou."""
+    marcador = tmp_path / "visto.json"
+    monkeypatch.setenv("GARRA_FAKE_MARKER", str(marcador))
+    monkeypatch.setattr(sys.modules[__name__], "FAKE_GARRA", FAKE_QUE_LE_A_CONFIG)
+    rc, _ = _rodar(tmp_path, monkeypatch, **flags)
+    assert rc == 0
+    return json.loads(marcador.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("variavel", ["GARRAIA_CONFIG_DIR", "XDG_CONFIG_HOME"])
+@pytest.mark.parametrize("modo", ["local", "online"])
+def test_jornada_nao_le_a_config_do_operador(tmp_path, monkeypatch, modo, variavel):
+    """HOME isolado nao basta: a CLI le estas duas variaveis antes dele.
+
+    Com a config do operador valendo, `local` responderia pelo endpoint que
+    ele configurou para o `ollama` e o relatorio citaria o 127.0.0.1.
+    """
+    do_operador = tmp_path / "operador"
+    destino = do_operador / "garraia" if variavel == "XDG_CONFIG_HOME" else do_operador
+    destino.mkdir(parents=True)
+    (destino / "config.yml").write_text("llm: {ollama: {provider: do-operador}}\n",
+                                        encoding="utf-8")
+    monkeypatch.delenv("GARRAIA_CONFIG_DIR", raising=False)
+    monkeypatch.setenv(variavel, str(do_operador))
+    visto = _rodar_lendo_config(tmp_path, monkeypatch, modo=modo)
+    assert "do-operador" not in (visto["config"] or "")
+    assert (visto["config"] is None) == (modo == "local")
+
+
+def test_override_de_provider_nao_pula_o_endpoint_citado(tmp_path, monkeypatch):
+    """`--provider` troca o tipo da entrada, nao a entrada.
+
+    Chamar a CLI com `--provider openrouter` ignoraria a `base_url` escrita na
+    config, e o relatorio citaria um endpoint que a jornada nao usou.
+    """
+    url = "https://api.provedor.example/v1"
+    monkeypatch.setenv("OPENROUTER_API_KEY", "chave-de-teste")
+    visto = _rodar_lendo_config(tmp_path, monkeypatch, modo="online", execucao="real",
+                                provider="openrouter", url=url)
+    assert visto["provider"] == sm.PROVIDER_CONFIGURADO
+    assert "provider: openrouter" in visto["config"]
+    assert f"base_url: {url}" in visto["config"]
+    assert "api_key: chave-de-teste" in visto["config"]
 
 
 def test_resposta_vazia_e_falha(tmp_path, monkeypatch):
