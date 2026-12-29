@@ -59,6 +59,11 @@ _NOME = r"[\w-]*(?:token|secret|password|passwd|senha|api[_-]?key)[\w-]*"
 _SEGREDOS = tuple(
     re.compile(padrao, re.IGNORECASE)
     for padrao in (
+        # Valor entre aspas com espaco dentro: `\S+` pararia no primeiro espaco e
+        # a cauda (` x y`) iria para o relatorio publicado. Vem antes das regras
+        # de token solto para consumir a aspa inteira.
+        rf"""(?<![\w-]){_NOME}[\"']?\s*[:=]\s*([\"'])[^\"'\n]*\1""",
+        rf"""(?<![\w-])--?{_NOME}\s+([\"'])[^\"'\n]*\1""",
         # O esquema varia (`Bearer`, `Basic`, proprio): vai o resto da linha.
         r"authorization[\"']?\s*[:=].*",
         r"\b(?:bearer|basic)\s+\S+",

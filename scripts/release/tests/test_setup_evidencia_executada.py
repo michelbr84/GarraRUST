@@ -162,6 +162,20 @@ class ExecutadaTest(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertNotIn(valor, json.dumps(self.ler()))
 
+    def test_valor_entre_aspas_com_espaco_e_redigido_inteiro(self) -> None:
+        # `api_key: "ab cd"` virava `<redigido> cd"`: sobrava a cauda do valor
+        # no relatorio publicado quando o segredo tem espaco dentro das aspas.
+        for linha, cauda in (
+            ('{"api_key": "ab cd"}', "cd"),
+            ("password: 'x y z'", "y z"),
+            ('client_secret = "um dois tres"', "dois"),
+        ):
+            with self.subTest(linha=linha):
+                r = self.rodar("--chave", "idiomas", "--cobertura", "pt", "--forcar",
+                               comando=ok_cmd(linha))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertNotIn(cauda, json.dumps(self.ler()))
+
     def test_segredo_com_espaco_no_comando_e_redigido_inteiro(self) -> None:
         for extra in (["--password", "abra cadabra"], ["--password=abra cadabra"],
                       ["API_KEY=abra cadabra"]):
