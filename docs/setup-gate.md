@@ -321,7 +321,9 @@ python3 ../../../scripts/release/setup_evidencia_executada.py \
 
 O comando vai depois de `--`. O `detalhe` grava o comando, o `rc` e a última
 linha da saída (redigindo o que parece credencial — o relatório é público no
-ref de evidências). Saída `0` = suite passou e relatório `success`; `1` = suite
+ref de evidências; a redação reconhece formatos comuns, então confira o arquivo
+antes de publicar). Só o primeiro `--` é do script: `-- cargo test -- --nocapture`
+chega inteiro ao suite. Commit, matriz e artefatos são conferidos antes de rodar. Saída `0` = suite passou e relatório `success`; `1` = suite
 falhou e o relatório foi gravado como `failure` (o portão reprova, o script não
 esconde); `2` = recusa antes de rodar (chave fora de `idiomas`/`retomada`,
 cobertura vazia, `--saida` existente sem `--forcar`, comando ausente ou
