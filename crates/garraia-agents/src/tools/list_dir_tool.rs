@@ -41,11 +41,6 @@ const SKIP_DIRS: &[&str] = &[
     ".vscode",
 ];
 
-/// #1909: `pattern` com caminho nunca casa com nome de arquivo.
-const PADRAO_COM_CAMINHO: &str = "Nothing was listed: pattern filters file names, not paths. Put \
-                                  the directory in 'path' and keep only the name in 'pattern', \
-                                  such as '*.rs'.";
-
 /// Intelligent directory listing with tree-style output.
 /// Respects common ignore patterns and provides file sizes.
 pub struct ListDirTool {
@@ -233,14 +228,6 @@ impl Tool for ListDirTool {
 
         let depth = depth.min(MAX_DEPTH);
 
-        let pattern = match input.get("pattern").and_then(|v| v.as_str()) {
-            Some(p) => match filtro::padrao_de_nome(p) {
-                Some(nome) => Some(nome),
-                None => return Ok(ToolOutput::error(PADRAO_COM_CAMINHO)),
-            },
-            None => None,
-        };
-
         // O mesmo resolvedor do `file_read` (#923): `~` expandido, relativo
         // juntado ao `working_dir` da sessao, `..` recusado. Auditoria do
         // #1039: a tool ficou anos sem ser registrada, e quando entrou no
@@ -300,6 +287,15 @@ impl Tool for ListDirTool {
                     };
                 return Ok(ToolOutput::error(format!("{}{dica}", denial.message())));
             }
+        };
+
+        // Depois do jail, para um caminho recusado continuar indo para o log.
+        let pattern = match input.get("pattern").and_then(|v| v.as_str()) {
+            Some(p) => match filtro::padrao_de_nome(p) {
+                Ok(nome) => Some(nome),
+                Err(recusa) => return Ok(ToolOutput::error(recusa)),
+            },
+            None => None,
         };
 
         // Validate path exists

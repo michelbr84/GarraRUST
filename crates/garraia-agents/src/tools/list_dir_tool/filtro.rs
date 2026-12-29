@@ -1,13 +1,29 @@
 //! O filtro `pattern` do `list_dir`: vale so para o NOME do arquivo.
 
-/// O `pattern` pronto para comparar, ou `None` quando ele tem caminho.
+pub(super) const PADRAO_COM_CAMINHO: &str = "Nothing was listed: pattern filters file names, not \
+                                             paths. Put the directory in 'path' and keep only \
+                                             the name in 'pattern', such as '*.rs'.";
+
+pub(super) const PADRAO_LONGO: &str = "Nothing was listed: pattern is too long for a file name \
+                                       filter (max 256 characters).";
+
+/// O padrao vem do modelo e e comparado com cada arquivo varrido.
+const MAX_PADRAO: usize = 256;
+
+/// O `pattern` pronto para comparar, ou a recusa quando ele tem caminho.
 ///
 /// `**/*.rs` e `*.rs` dizem o mesmo aqui, porque a listagem ja desce nos
 /// subdiretorios. Ja `src/*.rs` nunca casaria com um nome, e uma arvore sem
 /// arquivo nenhum leria como "nao existe" (#1909).
-pub(super) fn padrao_de_nome(pattern: &str) -> Option<String> {
+pub(super) fn padrao_de_nome(pattern: &str) -> Result<String, &'static str> {
+    if pattern.chars().count() > MAX_PADRAO {
+        return Err(PADRAO_LONGO);
+    }
     let nome = pattern.strip_prefix("**/").unwrap_or(pattern);
-    (!nome.contains(['/', '\\'])).then(|| nome.to_lowercase())
+    if nome.contains(['/', '\\']) {
+        return Err(PADRAO_COM_CAMINHO);
+    }
+    Ok(nome.to_lowercase())
 }
 
 /// Texto solto casa em qualquer parte do nome; `*` e `?` sao curingas.
@@ -74,12 +90,21 @@ mod tests {
     }
 
     #[test]
-    fn padrao_com_caminho_e_recusado() {
-        assert_eq!(padrao_de_nome("**/*.RS").as_deref(), Some("*.rs"));
-        assert_eq!(padrao_de_nome("jail").as_deref(), Some("jail"));
+    fn padrao_com_caminho_ou_longo_demais_e_recusado() {
+        assert_eq!(padrao_de_nome("**/*.RS").as_deref(), Ok("*.rs"));
+        assert_eq!(padrao_de_nome("jail").as_deref(), Ok("jail"));
         for com_caminho in ["src/*.rs", "**/src/*.rs", "src\\*.rs", "/etc"] {
-            assert_eq!(padrao_de_nome(com_caminho), None, "{com_caminho}");
+            assert_eq!(
+                padrao_de_nome(com_caminho),
+                Err(PADRAO_COM_CAMINHO),
+                "{com_caminho}"
+            );
         }
+        assert!(padrao_de_nome(&"a".repeat(MAX_PADRAO)).is_ok());
+        assert_eq!(
+            padrao_de_nome(&"a".repeat(MAX_PADRAO + 1)),
+            Err(PADRAO_LONGO)
+        );
     }
 
     #[test]

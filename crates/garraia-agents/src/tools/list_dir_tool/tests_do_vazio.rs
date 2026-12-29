@@ -1,5 +1,6 @@
 //! #1909: "nao apareceu na listagem" nao pode passar por "nao existe".
 
+use super::filtro::PADRAO_COM_CAMINHO;
 use super::varredura::NENHUM_CASOU;
 use super::*;
 
@@ -44,6 +45,24 @@ async fn filtro_com_caminho_e_recusado_em_vez_de_vazio() {
     let out = listar(&root, serde_json::json!({ "pattern": "src/*.rs" })).await;
     assert!(out.is_error, "{}", out.content);
     assert_eq!(out.content, PADRAO_COM_CAMINHO);
+}
+
+/// A recusa do jail vem antes da do filtro: e ela que vai para o log.
+#[tokio::test]
+async fn caminho_fora_do_jail_e_recusado_pelo_jail_mesmo_com_filtro_invalido() {
+    let (_t, root) = raiz();
+    let (_t2, fora) = raiz();
+    let out = listar(
+        &root,
+        serde_json::json!({ "path": fora.to_string_lossy(), "pattern": "src/*.rs" }),
+    )
+    .await;
+    assert!(
+        out.content
+            .starts_with(crate::tools::file_jail::DENIAL_MESSAGE),
+        "{}",
+        out.content
+    );
 }
 
 #[tokio::test]

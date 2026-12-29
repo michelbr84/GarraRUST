@@ -1,8 +1,7 @@
 //! O que a varredura do `list_dir` juntou, e o que ela diz que ficou de fora.
 
 /// #1909: arvore so com diretorios e resultado do filtro, nao do disco.
-pub(super) const NENHUM_CASOU: &str =
-    "(no file listed here matched the pattern; only * and ? are wildcards)";
+pub(super) const NENHUM_CASOU: &str = "(no file listed here matched the pattern: * and ? are the only wildcards, and plain text matches any part of the name)";
 
 #[derive(Default)]
 pub(super) struct Varredura {
