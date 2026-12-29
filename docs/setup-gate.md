@@ -375,6 +375,11 @@ commit, chave duplicada, chave ausente ou execução que não foi `success`. Um
 coletor de 11 chaves fixas, sem `modalidades` e `canais`, aceitava o conjunto
 incompleto e o corte só reprovava no job `release`.
 
+O `--destino` é recriado do zero a cada montagem. Por isso ele não pode ser, conter
+ou ficar dentro de `--artefatos` ou `--manuais`, nem ter arquivo que o script não
+grava: nesses casos sai com `2` sem apagar nada. Na prática, grave os quatro
+relatórios gerais num diretório próprio, e não no que vai para o ref.
+
 **O ref `evidencias/setup` é raiz de confiança e precisa de proteção antes do
 primeiro tag `>= 0.6.0`.** O relatório prova *qual commit* foi testado, não
 *quem* testou de forma independente: `proveniencia_execucao` registra o

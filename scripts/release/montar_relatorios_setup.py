@@ -22,7 +22,9 @@ Regras (fail-closed — nada e escrito quando algo reprova):
   mais as evidencias gerais da matriz versionada; encurtar a matriz aqui ou
   la' nao pode reduzir a conferencia em silencio;
 - todo relatorio tem de ser deste commit e ter todas as execucoes `success`;
-- duas copias da mesma chave reprovam: nao ha como saber qual o portao le'.
+- duas copias da mesma chave reprovam: nao ha como saber qual o portao le';
+- o destino e' recriado do zero, entao nao pode se sobrepor as entradas nem
+  ter arquivo que este script nao grava.
 
 Uso:
     python3 scripts/release/montar_relatorios_setup.py \\
@@ -214,6 +216,33 @@ def montar(
     return aceitos, []
 
 
+def conferir_destino(destino: Path, entradas: list[Path], exigidas: list[str]) -> str | None:
+    """Motivo para nao recriar `destino`, ou `None` se for seguro.
+
+    O destino e' apagado e refeito para nao sobrar relatorio velho. Por isso so
+    serve um diretorio que nao toque as entradas e que, se ja existir, tenha
+    apenas relatorios que este script grava.
+    """
+    real = destino.resolve()
+    for entrada in entradas:
+        outra = entrada.resolve()
+        if real == outra or real in outra.parents or outra in real.parents:
+            return f"--destino {destino} se sobrepoe a entrada {entrada}"
+    if destino.is_symlink():
+        return f"--destino {destino} e' link simbolico"
+    if not destino.exists():
+        return None
+    if not destino.is_dir():
+        return f"--destino {destino} existe e nao e' diretorio"
+    conhecidos = {f"{chave}.json" for chave in exigidas}
+    alheios = sorted(
+        p.name for p in destino.iterdir() if p.name not in conhecidos or not p.is_file()
+    )
+    if alheios:
+        return f"--destino {destino} tem conteudo que nao e' relatorio: {alheios[0]}"
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Monta o diretorio de relatorios do Setup amarrado ao SHA"
@@ -239,6 +268,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
+        motivo = conferir_destino(
+            Path(args.destino),
+            [Path(args.artefatos), Path(args.manuais)],
+            chaves_exigidas(matriz),
+        )
+        if motivo:
+            print(f"{motivo}; nada foi escrito nem apagado", file=sys.stderr)
+            return 2
         aceitos, problemas = montar(
             Path(args.artefatos), Path(args.manuais), args.commit,
             Path(args.destino), matriz,

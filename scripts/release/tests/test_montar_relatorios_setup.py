@@ -21,7 +21,7 @@ import re
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -212,6 +212,49 @@ class MontarTest(unittest.TestCase):
             "--destino", str(self.destino),
         )
         self.assertEqual(rc, 2, saida)
+
+    def _montar_em(self, destino: Path) -> int:
+        with redirect_stderr(io.StringIO()):
+            rc, _ = self._saida(
+                "--artefatos", str(self.artefatos),
+                "--manuais", str(self.manuais),
+                "--commit", SHA,
+                "--destino", str(destino),
+            )
+        return rc
+
+    def test_destino_que_toca_as_entradas_recusa_sem_apagar(self):
+        # O destino e' recriado do zero: se for uma das entradas (ou contiver
+        # uma, ou estiver dentro), a montagem apagaria os proprios relatorios.
+        self._encher()
+        antes = sorted(self.raiz.rglob("*"))
+        for destino in (self.manuais, self.artefatos, self.raiz,
+                        self.manuais / "p-1", self.manuais / "novo"):
+            with self.subTest(destino=destino):
+                self.assertEqual(self._montar_em(destino), 2)
+                self.assertEqual(sorted(self.raiz.rglob("*")), antes)
+
+    def test_destino_com_conteudo_alheio_recusa_sem_apagar(self):
+        self._encher()
+        self.destino.mkdir()
+        alheio = self.destino / "anotacoes.txt"
+        alheio.write_text("nao apagar", encoding="utf-8")
+        self.assertEqual(self._montar_em(self.destino), 2)
+        self.assertEqual(alheio.read_text(encoding="utf-8"), "nao apagar")
+
+    def test_destino_que_e_arquivo_recusa(self):
+        self._encher()
+        self.destino.write_text("nao apagar", encoding="utf-8")
+        self.assertEqual(self._montar_em(self.destino), 2)
+        self.assertEqual(self.destino.read_text(encoding="utf-8"), "nao apagar")
+
+    def test_remontagem_substitui_o_conjunto_anterior(self):
+        self._encher()
+        self.assertEqual(self._montar_em(self.destino), 0)
+        velho = self.destino / "idiomas.json"
+        velho.write_text("{}", encoding="utf-8")
+        self.assertEqual(self._montar_em(self.destino), 0)
+        self.assertEqual(json.loads(velho.read_text(encoding="utf-8"))["commit"], SHA)
 
 
 if __name__ == "__main__":
