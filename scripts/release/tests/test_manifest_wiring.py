@@ -117,12 +117,12 @@ class PromessasVersionadas(unittest.TestCase):
             self.assertTrue(dados.get(chave), f"promessa '{chave}' vazia desliga o portao")
 
     def test_retomada_promete_os_cenarios_do_plano(self):
-        # Plano 0368 §9: restart/reboot, cancelamento/retomada, recuperacao.
+        # Plano 0368 §9, sem o `reboot` real do SO: o dono o tirou da promessa
+        # da v0.6.0 em 2026-12-29 (#2087 segue aberta). Igualdade, e nao
+        # subconjunto: devolver ou tirar um item e decisao registrada.
         dados = json.loads(PROMESSAS.read_text(encoding="utf-8"))
         prometidos = {str(v) for v in dados["retomada"]}
-        self.assertLessEqual(
-            {"reinicio", "reboot", "cancelamento", "recuperacao"}, prometidos
-        )
+        self.assertEqual({"reinicio", "cancelamento", "recuperacao"}, prometidos)
 
     def test_idiomas_do_handoff_estao_prometidos(self):
         dados = json.loads(PROMESSAS.read_text(encoding="utf-8"))
@@ -131,12 +131,19 @@ class PromessasVersionadas(unittest.TestCase):
 
     def test_modalidades_e_canais_do_plano_estao_prometidos(self):
         # O portao compara o manifesto com ESTE arquivo: encurta-lo aqui
-        # reduziria o escopo exigido sem reprovar em lugar nenhum.
+        # reduziria o escopo exigido sem reprovar em lugar nenhum. O `cloud`
+        # saiu da v0.6.0 por decisao do dono em 2026-12-29: o servico ainda nao
+        # publica o login (#2090 segue aberta).
         dados = json.loads(PROMESSAS.read_text(encoding="utf-8"))
-        self.assertLessEqual({"local", "online", "cloud"}, set(dados["modalidades"]))
+        self.assertEqual({"local", "online"}, set(dados["modalidades"]))
         # O epico #2083 e o plano 0368 §3 prometem Telegram, WhatsApp E chat do
         # app; fora do contrato, o portao nunca cobraria a evidencia do `app`.
         self.assertLessEqual({"telegram", "whatsapp", "app"}, set(dados["canais"]))
+
+    def test_reducao_da_promessa_tem_decisao_registrada(self):
+        dados = json.loads(PROMESSAS.read_text(encoding="utf-8"))
+        for trecho in ("Decisao do dono em 2026-12-29", "`cloud`", "#2090", "`reboot`", "#2087"):
+            self.assertIn(trecho, dados["descricao"])
 
     def test_promessas_passam_na_validacao_do_gerador(self):
         import sys
