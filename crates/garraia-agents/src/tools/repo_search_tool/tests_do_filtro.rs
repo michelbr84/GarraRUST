@@ -145,3 +145,32 @@ async fn max_results_zero_nao_vira_busca_vazia() {
     .await;
     assert!(saida.content.contains("a.rs"), "{}", saida.content);
 }
+
+/// Pela tool, sem o `rg`: o filtro que so ele entende e recusado, e o `grep`
+/// nem chega a rodar.
+#[cfg(unix)]
+#[tokio::test]
+async fn sem_rg_o_filtro_que_so_ele_entende_e_recusado_sem_buscar() {
+    use crate::sandbox_spawn::testes::{RuntimeFalso, TRAVA_DO_PATH, policy_docker};
+
+    let _t = TRAVA_DO_PATH.lock().await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let falso = RuntimeFalso::novo(
+        "for a in \"$@\"; do [ \"$a\" = rg ] && { echo 'exec: \"rg\": executable file not \
+         found in $PATH' >&2; exit 127; }; done; echo achou-com-grep",
+    );
+    let saida = RepoSearchTool::new(Some(10), None)
+        .com_sandbox(policy_docker())
+        .execute(
+            &crate::tools::repo_dir::contexto_de_teste(Some(&dir.path().to_string_lossy())),
+            serde_json::json!({"query": "agulha", "file_pattern": "src/*.rs"}),
+        )
+        .await
+        .expect("executa");
+
+    assert!(saida.is_error, "{}", saida.content);
+    assert_eq!(saida.content, FILTRO_SO_COM_RG);
+    let rodou = |programa: &str| falso.invocacoes().iter().flatten().any(|a| a == programa);
+    assert!(rodou("rg"), "{:?}", falso.invocacoes());
+    assert!(!rodou("grep"), "{:?}", falso.invocacoes());
+}
