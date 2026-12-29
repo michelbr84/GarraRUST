@@ -123,7 +123,8 @@ impl Turno {
     }
 }
 
-/// Roda o roteiro com as ferramentas de revisao registradas como no boot.
+/// Roda o roteiro com as ferramentas de revisao reais, sem a politica de
+/// sandbox nem o pedido de confirmacao que o boot acrescenta.
 async fn revisar(
     exec: &ExecContext,
     chamadas: Vec<(&'static str, &'static str, Value)>,
@@ -204,6 +205,7 @@ async fn revisao_remota_separa_negado_fora_da_raiz_e_vazio_em_outro_workspace() 
         &exec,
         vec![
             ("mcp", "forja__analisar", json!({})),
+            ("dentro", "list_dir", json!({ "path": "." })),
             ("fora", "list_dir", json!({ "path": caminho_do_outro })),
             (
                 "vazia",
@@ -230,7 +232,14 @@ async fn revisao_remota_separa_negado_fora_da_raiz_e_vazio_em_outro_workspace() 
     );
 
     // Fora da raiz: erro da ferramenta, nao politica nem lista vazia. O nome
-    // do arquivo que existe la nao aparece.
+    // do arquivo que existe la nao aparece. Dentro da raiz a mesma ferramenta
+    // lista, entao a recusa e do alvo.
+    assert_eq!(turno.desfecho("dentro"), DesfechoDaChamada::Sucesso);
+    assert!(
+        turno.texto("dentro").contains("Cargo.toml"),
+        "{}",
+        turno.texto("dentro")
+    );
     assert_eq!(turno.desfecho("fora"), DesfechoDaChamada::Erro);
     assert!(
         turno.texto("fora").contains(DENIAL_MESSAGE),
