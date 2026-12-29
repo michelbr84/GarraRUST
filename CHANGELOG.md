@@ -1049,6 +1049,16 @@ escolha/credencial ficam para as próximas fatias; a issue #2089 segue aberta.
   relatorio publicado no ref `evidencias/setup` nao provava que algo tinha rodado. O `detalhe` guarda
   o comando, o `rc` e a ultima linha da saida com valores parecidos com credencial redigidos,
   inclusive quando o valor vem entre aspas com espaco dentro.
+- **Os relatorios do Setup passam a ser montados pela lista do contrato, e nao por 11 chaves fixas (#2096).**
+  `scripts/release/montar_relatorios_setup.py` monta o diretorio de relatorios a partir de duas fontes
+  (artifacts do `desktop.yml` no SHA candidato + relatorios gerais regravados por quem testou) e amarra
+  cada arquivo ao SHA. A lista exigida vem do contrato versionado: as 4 evidencias gerais de
+  `release-setup/matriz-v0.6.0.json` mais os 9 relatorios por plataforma que o `desktop.yml` grava —
+  13, e nao 11. O coletor descartavel anterior exigia 11 chaves fixas, sem `modalidades` e `canais`:
+  aceitava o conjunto incompleto (rc 0, `copiados=11`) e o corte reprovava so no job `release`, com a
+  tag ja empurrada. Agora relatorio de outro commit, chave duplicada, chave ausente ou execucao que
+  nao foi `success` recusam a montagem inteira, sem escrever diretorio parcial no ref
+  `evidencias/setup`.
 
 ### Changed
 - **Mudar uma escolha do Garra Setup derruba a evidencia que ela invalidava (#2084).** `setup_escolhas_gravar` gravava o documento novo sem tocar no checkpoint: trocar modelo, provedor, destino, canal ou identidade depois de validar uma etapa (ou de concluir o Setup) deixava o checkpoint afirmando `validado` e `concluido` para uma configuracao que nao era mais a escolhida. O core ganhou `gravar_escolhas_invalidando`, que reabre a etapa afetada e seus dependentes (`Escolhas::aplicar`) antes de gravar as escolhas — o checkpoint e gravado primeiro, de forma atomica, para que uma falha nunca preserve evidencia de uma configuracao que mudou. Trocar so o idioma nao mexe no checkpoint; escolhas anteriores ilegiveis reabrem todas as etapas que dependem de escolha em vez de assumir que nada mudou.
