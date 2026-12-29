@@ -286,6 +286,10 @@
     }
   }
 
+  // O serviço ainda não publica o login (#2090): a tela mostra "Em breve" e
+  // não lê nem abre conexão. Quando ele publicar, basta trocar para `true`.
+  const NUVEM_DISPONIVEL = false;
+
   let ultimaNuvem = null;
 
   function pintarNuvem(vista) {
@@ -2914,7 +2918,9 @@
     habilitarTeste();
     lerIdiomaDoCore();
     lerCheckpoint();
-    lerNuvem();
+    mostrar($('nuvem-em-breve'), !NUVEM_DISPONIVEL);
+    mostrar($('nuvem-controles'), NUVEM_DISPONIVEL);
+    if (NUVEM_DISPONIVEL) lerNuvem();
     // Migração do legado primeiro: é ela que enche o cofre que o estado lê.
     migrarLegado().finally(lerCredenciais);
     carregarCanais();

@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 A v0.6.0 entrega o **Garra Setup** (épico #2083): instalação, upgrade e retomada guiados pela casca do desktop, escolhas persistidas que governam a config efetiva, canais e credenciais, pacotes por plataforma e o portão de evidência do Setup antes do corte. Nenhum app das versões anteriores sai da matriz; macOS segue sem teste de execução em máquina física, como decidido em 22/12.
 
-Fora do que esta versão promete: conectar ao Garra Cloud pelo Setup (o serviço ainda não publica o login, #2090) e a retomada depois de reiniciar o computador, que não foi testada (#2087). Use um provedor online ou um modelo local.
+Fora do que esta versão promete: conectar ao Garra Cloud pelo Setup (a tela mostra "Em breve", porque o serviço ainda não publica o login, #2090) e a retomada depois de reiniciar o computador, que não foi testada (#2087). Use um provedor online ou um modelo local.
 
 ### Added
 - **App mobile le `call_id` e `outcome` dos frames de ferramenta (#1915).** O
