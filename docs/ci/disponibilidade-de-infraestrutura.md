@@ -98,6 +98,9 @@ obrigatorios e continuam informativos.
 - Se todos os jobs com problema no run sao falta de runner, o gate pede
   `rerun-failed-jobs`. Se o run tem tambem falha real, so um job sem runner volta para a fila
   (o macOS obrigatorio primeiro) e a falha real fica como esta.
+- Antes de pedir, o gate confere de novo o head do PR. Se o PR recebeu push durante a varredura,
+  nada e reexecutado: os runs de um PR dividem o grupo de concorrencia, e a nova tentativa do
+  commit antigo cancelaria o CI do head atual (aconteceu na #2441, em 2026-12-29).
 - Jobs Windows/Linux sem runner tambem ganham as novas tentativas. Eles **continuam
   obrigatorios**: a tentativa so evita que o PR fique parado esperando alguem reexecutar.
 - Auditoria: cada decisao fica no log do run do `CI infra gate`, no resumo do run e no texto do
