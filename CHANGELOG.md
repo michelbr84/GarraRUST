@@ -1041,6 +1041,14 @@ escolha/credencial ficam para as próximas fatias; a issue #2089 segue aberta.
   aviso no log, uma vez por execucao, com o endereco a declarar. Proxy que conecta
   por endereco publico nao gera aviso, porque qualquer cliente pode mandar o
   cabecalho. Nada muda no limite nem no IP escolhido.
+- **A evidencia executada do Setup passa a vir do teste, nao de um `--status` digitado (#2096).**
+  `scripts/release/setup_evidencia_executada.py` roda a suite das evidencias gerais que ja tem
+  automacao (`idiomas` pelo Playwright e `retomada` pela suite do `garraia-desktop-core`) e grava o
+  relatorio do Setup com o codigo de saida real: `success` so quando o suite passa, `failure` quando
+  falha. Antes, o operador rodava o teste e depois digitava `--status success` no emissor, entao o
+  relatorio publicado no ref `evidencias/setup` nao provava que algo tinha rodado. O `detalhe` guarda
+  o comando, o `rc` e a ultima linha da saida com valores parecidos com credencial redigidos,
+  inclusive quando o valor vem entre aspas com espaco dentro.
 
 ### Changed
 - **Mudar uma escolha do Garra Setup derruba a evidencia que ela invalidava (#2084).** `setup_escolhas_gravar` gravava o documento novo sem tocar no checkpoint: trocar modelo, provedor, destino, canal ou identidade depois de validar uma etapa (ou de concluir o Setup) deixava o checkpoint afirmando `validado` e `concluido` para uma configuracao que nao era mais a escolhida. O core ganhou `gravar_escolhas_invalidando`, que reabre a etapa afetada e seus dependentes (`Escolhas::aplicar`) antes de gravar as escolhas — o checkpoint e gravado primeiro, de forma atomica, para que uma falha nunca preserve evidencia de uma configuracao que mudou. Trocar so o idioma nao mexe no checkpoint; escolhas anteriores ilegiveis reabrem todas as etapas que dependem de escolha em vez de assumir que nada mudou.
@@ -1807,6 +1815,14 @@ escolha/credencial ficam para as próximas fatias; a issue #2089 segue aberta.
   pacote do run e emite o relatorio. Os dois jobs usam o mesmo
   `scripts/ci/update-app-macos.sh`, que agora confere tambem versao e
   arquitetura do app instalado.
+- **A recusa do gerador de evidencias do Setup nomeia todas as lacunas de uma vez (#2083).**
+  `scripts/release/setup_evidence.py` abortava na primeira promessa descoberta ou na primeira
+  evidencia ausente: um candidato com `canais`, `modalidades` e `retomada/reboot` sem prova recebia a
+  mensagem de apenas uma delas, e quem lia o run descobria a segunda lacuna so depois de emitir a
+  primeira — um comentario de 28/12 na #2083 afirmou que `retomada` passava por causa disso. Agora as
+  lacunas medidas na mesma passada (relatorios ausentes e cobertura prometida incompleta) saem numa
+  recusa unica. A recusa continua fail-closed: qualquer lacuna mantem o codigo de erro e o candidato
+  reprovado.
 
 ### Security
 - **A excecao do `proc-macro-error2` (RUSTSEC-2026-0173, so `unmaintained`)
