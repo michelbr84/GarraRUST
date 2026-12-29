@@ -11,3 +11,8 @@
   (porta morta respondia pelo 11434 padrao; `openai` ia para api.openai.com). Por isso o
   endpoint vai numa entrada `llm:` de um HOME isolado, e nao na flag — o relatorio passa a
   citar o endpoint que a jornada realmente usou.
+  O coletor de evidencias (`setup_evidence.py`) passa a somar fontes gerais de
+  cobertura DISJUNTA com a mesma natureza de execucao: `modalidades` roda uma
+  modalidade por invocacao (local e online em relatorios separados) e antes a
+  segunda fonte era recusada como duplicada, deixando a promessa incoletavel.
+  Fonte repetida ou cobertura sobreposta continua reprovando.
