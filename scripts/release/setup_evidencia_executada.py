@@ -53,15 +53,49 @@ from setup_evidence_report import montar_relatorio  # noqa: E402
 CHAVES = ("idiomas", "retomada")
 
 # Valores com cara de credencial nao vao para um relatorio publicado. A lista e'
-# conservadora: prefere redigir demais a vazar token em ref de evidencias.
-_SEGREDO = re.compile(
-    r"(?i)\b(?:token|secret|password|passwd|api[_-]?key|authorization|bearer|sk-)[^\s,;]*"
+# conservadora: prefere redigir demais a vazar token em ref de evidencias. O
+# VALOR tem de sair junto com o nome, inclusive quando ha espaco entre os dois.
+_NOME = r"[\w-]*(?:token|secret|password|passwd|senha|api[_-]?key)[\w-]*"
+_SEGREDOS = tuple(
+    re.compile(padrao, re.IGNORECASE)
+    for padrao in (
+        # O esquema varia (`Bearer`, `Basic`, proprio): vai o resto da linha.
+        r"authorization[\"']?\s*[:=].*",
+        r"\b(?:bearer|basic)\s+\S+",
+        # `(?<![\w-])` so tenta no inicio do nome: sem isso uma linha longa de
+        # `token-token-...` leva dezenas de segundos em retrocesso.
+        rf"(?<![\w-])--?{_NOME}\s+\S+",
+        rf"(?<![\w-]){_NOME}[\"']?\s*[:=]\s*\S+",
+        r"\b(?:sk-|gh[pousr]_|github_pat_|xox[a-z]-|AKIA|eyJ)\S+",
+        r"(?<=://)[^\s/@]+@",
+        r"\b(?:token|secret|password|passwd|api[_-]?key|authorization|bearer)[^\s,;]*",
+    )
 )
+_OPCAO_SECRETA = re.compile(rf"--?{_NOME}", re.IGNORECASE)
+_ATRIBUICAO_SECRETA = re.compile(rf"{_NOME}=.*", re.IGNORECASE | re.DOTALL)
 _LIMITE_RESUMO = 300
+# Teto antes das regex: a ultima linha de um suite pode ser arbitrariamente longa.
+_LIMITE_LINHA = 4000
 
 
 def redigir(texto: str) -> str:
-    return _SEGREDO.sub("<redigido>", texto)
+    for padrao in _SEGREDOS:
+        texto = padrao.sub("<redigido>", texto)
+    return texto
+
+
+def redigir_comando(comando: list[str]) -> str:
+    """Redige por argumento: juntar antes perderia onde um valor com espaco acaba."""
+    partes: list[str] = []
+    ocultar = False
+    for arg in comando:
+        if ocultar or _ATRIBUICAO_SECRETA.fullmatch(arg):
+            partes.append("<redigido>")
+            ocultar = False
+            continue
+        ocultar = _OPCAO_SECRETA.fullmatch(arg) is not None
+        partes.append("<opcao-secreta>" if ocultar else redigir(arg))
+    return " ".join(partes)
 
 
 def resumo_saida(stdout: str, stderr: str) -> str:
@@ -73,12 +107,12 @@ def resumo_saida(stdout: str, stderr: str) -> str:
     for bruto in (stdout, stderr):
         linhas = [ln.strip() for ln in bruto.splitlines() if ln.strip()]
         if linhas:
-            return redigir(linhas[-1])[:_LIMITE_RESUMO]
+            return redigir(linhas[-1][:_LIMITE_LINHA])[:_LIMITE_RESUMO]
     return ""
 
 
 def montar_detalhe(comando: list[str], rc: int, stdout: str, stderr: str) -> str:
-    return redigir(f"comando: {' '.join(comando)}; rc={rc}; {resumo_saida(stdout, stderr)}")
+    return f"comando: {redigir_comando(comando)}; rc={rc}; {resumo_saida(stdout, stderr)}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -109,7 +143,9 @@ def main(argv: list[str] | None = None) -> int:
               "do plano nao fecha")
         return 2
 
-    comando = [c for c in args.comando if c != "--"]
+    # So o primeiro `--` e' deste script; os seguintes pertencem ao suite
+    # (`cargo test -- --nocapture`).
+    comando = args.comando[1:] if args.comando[:1] == ["--"] else args.comando
     if not comando:
         print("nenhum comando depois de --: nada foi executado")
         return 2
@@ -119,6 +155,30 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.saida.exists() and not args.forcar:
         print(f"relatorio ja existe em {args.saida}; use --forcar para substituir")
+        return 2
+
+    def relatar(status: str, detalhe: str) -> dict:
+        return montar_relatorio(
+            commit=args.commit,
+            tipo=args.chave,
+            plataforma=None,
+            status=status,
+            artefatos=[],
+            cobertura=cobertura,
+            detalhe=detalhe,
+            matriz=args.matriz,
+            diretorio_artefatos=args.artefatos,
+            execucao_natureza="real",
+            operador=args.operador,
+        )
+
+    # Mesma validacao do emissor, antes do suite: descobrir depois de meia hora
+    # que o --commit ou a matriz nao servem jogaria a execucao fora. O resultado
+    # e' descartado; o relatorio gravado e' o montado com o rc medido.
+    try:
+        relatar("failure", "conferencia previa")
+    except ErroEvidencia as exc:
+        print(f"entrada nao sustenta o relatorio: {exc}")
         return 2
 
     try:
@@ -135,19 +195,7 @@ def main(argv: list[str] | None = None) -> int:
     status = "success" if proc.returncode == 0 else "failure"
     detalhe = montar_detalhe(comando, proc.returncode, proc.stdout, proc.stderr)
     try:
-        relatorio = montar_relatorio(
-            commit=args.commit,
-            tipo=args.chave,
-            plataforma=None,
-            status=status,
-            artefatos=[],
-            cobertura=cobertura,
-            detalhe=detalhe,
-            matriz=args.matriz,
-            diretorio_artefatos=args.artefatos,
-            execucao_natureza="real",
-            operador=args.operador,
-        )
+        relatorio = relatar(status, detalhe)
     except ErroEvidencia as exc:
         print(f"entrada nao sustenta o relatorio: {exc}")
         return 2

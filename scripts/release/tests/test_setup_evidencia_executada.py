@@ -19,6 +19,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -71,7 +72,9 @@ class ExecutadaTest(unittest.TestCase):
         argv += ["--", *comando]
         # Sem GITHUB_*: herdado do runner, GITHUB_SHA faria o emissor recusar
         # (comportamento correto em Actions, ruido para um teste de unidade).
+        # USER fixo: container sem ele faz a proveniencia manual recusar.
         env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+        env["USER"] = "operador-de-teste"
         return subprocess.run(argv, capture_output=True, text=True, env=env)
 
     def ler(self) -> dict:
@@ -137,6 +140,63 @@ class ExecutadaTest(unittest.TestCase):
         r = self.rodar("--chave", "idiomas", "--cobertura", "pt", comando=segredo)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn(token, json.dumps(self.ler()))
+
+    def test_valor_separado_da_palavra_chave_tambem_e_redigido(self) -> None:
+        # O nome sumia e o valor ficava: `Bearer X` virava `<redigido> X`.
+        valor = "abc" + "123" + "def"
+        for linha in (
+            f"Authorization: Bearer {valor}",
+            f"Authorization: Custom {valor}",
+            f"bearer {valor}",
+            f"password: {valor}",
+            f"password: a,{valor}",
+            f'{{"api_key": "{valor}"}}',
+            f"GARRAIA_METRICS_TOKEN={valor}",
+            f"curl --token {valor}",
+            "gh" + f"p_{valor}",
+            f"https://user:{valor}@host/x",
+        ):
+            with self.subTest(linha=linha):
+                r = self.rodar("--chave", "idiomas", "--cobertura", "pt", "--forcar",
+                               comando=ok_cmd(linha))
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertNotIn(valor, json.dumps(self.ler()))
+
+    def test_segredo_com_espaco_no_comando_e_redigido_inteiro(self) -> None:
+        for extra in (["--password", "abra cadabra"], ["--password=abra cadabra"],
+                      ["API_KEY=abra cadabra"]):
+            with self.subTest(extra=extra):
+                r = self.rodar("--chave", "idiomas", "--cobertura", "pt", "--forcar",
+                               comando=[*ok_cmd(), *extra])
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertNotIn("cadabra", json.dumps(self.ler()))
+                self.assertIn("14 passed", self.ler()["execucoes"][0]["detalhe"])
+
+    def test_linha_longa_nao_trava_a_redacao(self) -> None:
+        inicio = time.monotonic()
+        r = self.rodar("--chave", "idiomas", "--cobertura", "pt",
+                       comando=[sys.executable, "-c", "print('token-' * 5000)"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertLess(time.monotonic() - inicio, 20)
+
+    def test_separador_interno_do_comando_chega_ao_suite(self) -> None:
+        # `cargo test -- --nocapture`: so o primeiro `--` e' deste script.
+        eco = [sys.executable, "-c", "import sys; print(sys.argv[1:])", "--", "--nocapture"]
+        r = self.rodar("--chave", "retomada", "--cobertura", "reinicio", comando=eco)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("['--', '--nocapture']", self.ler()["execucoes"][0]["detalhe"])
+
+    def test_entrada_invalida_recusa_antes_de_rodar_o_suite(self) -> None:
+        marca = self.base / "rodou"
+        comando = [sys.executable, "-c", f"open({str(marca)!r}, 'w').close()"]
+        for extra in (["--commit", "abc"], ["--matriz", str(self.base / "nao-existe.json")],
+                      ["--artefatos", str(self.base / "nao-existe")]):
+            with self.subTest(extra=extra):
+                r = self.rodar("--chave", "idiomas", "--cobertura", "pt", *extra,
+                               comando=comando)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertFalse(marca.exists(), "o suite rodou antes da recusa")
+                self.assertFalse(self.saida.exists())
 
 
 if __name__ == "__main__":
