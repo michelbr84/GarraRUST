@@ -15,6 +15,7 @@ falha.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -68,7 +69,10 @@ class ExecutadaTest(unittest.TestCase):
         if comando is None:
             comando = ok_cmd()
         argv += ["--", *comando]
-        return subprocess.run(argv, capture_output=True, text=True)
+        # Sem GITHUB_*: herdado do runner, GITHUB_SHA faria o emissor recusar
+        # (comportamento correto em Actions, ruido para um teste de unidade).
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+        return subprocess.run(argv, capture_output=True, text=True, env=env)
 
     def ler(self) -> dict:
         return json.loads(self.saida.read_text(encoding="utf-8"))
@@ -111,6 +115,19 @@ class ExecutadaTest(unittest.TestCase):
         r = self.rodar("--chave", "idiomas", "--cobertura", "pt")
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertEqual(self.ler(), {"antigo": True})
+
+    def test_actions_com_sha_de_outro_checkout_recusa(self) -> None:
+        # Em Actions o emissor usa GITHUB_SHA como proveniencia: se ele nao for
+        # o --commit, o relatorio provaria outro candidato. Recusa, nada gravado.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+        env.update({"GITHUB_RUN_ID": "1", "GITHUB_SHA": "b" * 40})
+        argv = [sys.executable, str(SCRIPT), "--commit", SHA, "--matriz", str(self.matriz),
+                "--artefatos", str(self.artefatos), "--saida", str(self.saida),
+                "--chave", "idiomas", "--cobertura", "pt", "--", *ok_cmd()]
+        r = subprocess.run(argv, capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("outro checkout", r.stdout + r.stderr)
+        self.assertFalse(self.saida.exists())
 
     def test_saida_com_segredo_nao_vai_para_o_relatorio(self) -> None:
         segredo = ok_cmd("api=sk-1234567890 super-secret")
