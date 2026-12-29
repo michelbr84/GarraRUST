@@ -365,6 +365,16 @@ parcial. O
 ref guarda apenas os relatórios do candidato corrente; relatório de outro
 commit continua sendo recusado pelo gerador.
 
+Quem monta esse diretório usa `scripts/release/montar_relatorios_setup.py`:
+`--artefatos` recebe os relatórios baixados do run do `desktop.yml` no SHA
+candidato (`gh run download <id> -D <dir>`, 9 chaves) e `--manuais` recebe as
+evidências gerais regravadas no mesmo SHA (4 chaves). A lista exigida sai do
+contrato versionado — 4 gerais de `release-setup/matriz-v0.6.0.json` mais 9 do
+workflow, 13 no total — e o script recusa (nada escrito) relatório de outro
+commit, chave duplicada, chave ausente ou execução que não foi `success`. Um
+coletor de 11 chaves fixas, sem `modalidades` e `canais`, aceitava o conjunto
+incompleto e o corte só reprovava no job `release`.
+
 **O ref `evidencias/setup` é raiz de confiança e precisa de proteção antes do
 primeiro tag `>= 0.6.0`.** O relatório prova *qual commit* foi testado, não
 *quem* testou de forma independente: `proveniencia_execucao` registra o

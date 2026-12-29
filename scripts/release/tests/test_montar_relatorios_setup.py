@@ -1,0 +1,218 @@
+"""Montagem do diretorio de relatorios do Setup a partir do contrato (#2096, S13).
+
+O passo "montar os relatorios no ref `evidencias/setup`" era manual: baixar os
+artifacts do `desktop.yml`, regravar `idiomas`/`retomada` (e agora
+`modalidades`/`canais`) no SHA candidato e juntar tudo num diretorio. Um
+coletor descartavel exigia 11 chaves fixas e aceitava o conjunto sem
+`modalidades` e `canais` — o `setup_evidence.py` do `release.yml` exige as 4
+gerais da matriz e reprovaria o corte depois, com a tag ja gasta.
+
+Este teste amarra a lista exigida a duas fontes que o produto le:
+`release-setup/matriz-v0.6.0.json` (gerais) e os `--saida` do
+`.github/workflows/desktop.yml` (relatorios por plataforma).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import re
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+RELEASE_DIR = REPO_ROOT / "scripts" / "release"
+MATRIZ = REPO_ROOT / "release-setup" / "matriz-v0.6.0.json"
+DESKTOP_WF = REPO_ROOT / ".github" / "workflows" / "desktop.yml"
+
+SHA = "a" * 40
+OUTRO = "b" * 40
+
+GERAIS = ("idiomas", "modalidades", "canais", "retomada")
+
+
+def _carregar(nome: str):
+    caminho = RELEASE_DIR / f"{nome}.py"
+    spec = importlib.util.spec_from_file_location(f"_rel_{nome}", caminho)
+    modulo = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules[spec.name] = modulo
+    spec.loader.exec_module(modulo)
+    return modulo
+
+
+montar_mod = _carregar("montar_relatorios_setup")
+
+
+def relatorio(chave: str, commit: str, status: str = "success") -> dict:
+    return {
+        "commit": commit,
+        "plataforma": None,
+        "execucoes": [{"tipo": chave, "status": status, "cobertura": ["x"]}],
+    }
+
+
+def escrever(raiz: Path, chave: str, dados: dict, subdir: str = "p-1") -> Path:
+    destino = raiz / subdir
+    destino.mkdir(parents=True, exist_ok=True)
+    caminho = destino / f"{chave}.json"
+    caminho.write_text(json.dumps(dados), encoding="utf-8")
+    return caminho
+
+
+def saidas_do_workflow() -> set[str]:
+    """Nomes de relatorio que o desktop.yml grava em relatorios-do-setup/<v>.
+
+    Dois formatos no workflow: caminho literal e o laco
+    `foreach ($tipo in @("instalacao-limpa", "atualizacao"))` que escreve
+    `<plataforma>-$tipo.json`. Ignorar o laco esconderia dois relatorios
+    exigidos e a conferencia passaria com 11 em vez de 13.
+    """
+    texto = DESKTOP_WF.read_text(encoding="utf-8")
+    nomes = set(
+        re.findall(r"relatorios-do-setup/[^/\"]+/([a-z0-9-]+)\.json", texto)
+    )
+    for laco in re.finditer(r'foreach \(\$tipo in @\(([^)]*)\)\)', texto):
+        tipos = re.findall(r'"([a-z0-9-]+)"', laco.group(1))
+        trecho = texto[laco.end():laco.end() + 2000]
+        for plataforma in set(
+            re.findall(r"relatorios-do-setup/[^/\"]+/([a-z0-9]+)-\$tipo\.json", trecho)
+        ):
+            nomes.update(f"{plataforma}-{tipo}" for tipo in tipos)
+    return nomes
+
+
+class ChavesExigidasTest(unittest.TestCase):
+    def test_exige_gerais_da_matriz_alem_dos_relatorios_do_workflow(self):
+        matriz = json.loads(MATRIZ.read_text(encoding="utf-8"))
+        chaves = montar_mod.chaves_exigidas(matriz)
+        self.assertEqual(len(chaves), len(set(chaves)), "chave repetida na lista")
+        for geral in GERAIS:
+            self.assertIn(geral, chaves, f"faltou evidencia geral '{geral}'")
+        do_workflow = saidas_do_workflow()
+        self.assertTrue(do_workflow, "nenhum --saida encontrado no desktop.yml")
+        for chave in do_workflow:
+            self.assertIn(chave, chaves, f"workflow grava '{chave}' e o coletor nao exige")
+        self.assertEqual(
+            set(chaves),
+            do_workflow | set(GERAIS),
+            "lista exigida diverge de (workflow + gerais da matriz)",
+        )
+
+    def test_matriz_sem_gerais_recusa(self):
+        matriz = json.loads(MATRIZ.read_text(encoding="utf-8"))
+        matriz["evidencias"].pop("gerais")
+        with self.assertRaises(ValueError):
+            montar_mod.chaves_exigidas(matriz)
+
+
+class MontarTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.raiz = Path(self._tmp.name)
+        self.artefatos = self.raiz / "artefatos"
+        self.manuais = self.raiz / "manuais"
+        self.destino = self.raiz / "relatorios"
+        self.artefatos.mkdir()
+        self.manuais.mkdir()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _encher(self, commit: str = SHA, gerais_commit: str | None = None):
+        for chave in sorted(saidas_do_workflow()):
+            escrever(self.artefatos, chave, relatorio(chave, commit))
+        for chave in GERAIS:
+            escrever(self.manuais, chave, relatorio(chave, gerais_commit or commit))
+
+    def _saida(self, *argv) -> tuple[int, str]:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = montar_mod.main(list(argv))
+        return rc, buf.getvalue()
+
+    def test_monta_quando_artefatos_cobrem_plataformas_e_manuais_cobrem_gerais(self):
+        self._encher()
+        rc, saida = self._saida(
+            "--artefatos", str(self.artefatos),
+            "--manuais", str(self.manuais),
+            "--commit", SHA,
+            "--destino", str(self.destino),
+        )
+        self.assertEqual(rc, 0, saida)
+        arquivos = sorted(p.name for p in self.destino.glob("*.json"))
+        esperado = sorted(f"{c}.json" for c in montar_mod.chaves_exigidas(
+            json.loads(MATRIZ.read_text(encoding="utf-8"))
+        ))
+        self.assertEqual(arquivos, esperado)
+        self.assertIn("idiomas", saida)
+        self.assertIn("manuais", saida)
+
+    def test_recusa_relatorio_geral_de_outro_commit_e_nao_escreve_nada(self):
+        self._encher(gerais_commit=OUTRO)
+        rc, saida = self._saida(
+            "--artefatos", str(self.artefatos),
+            "--manuais", str(self.manuais),
+            "--commit", SHA,
+            "--destino", str(self.destino),
+        )
+        self.assertEqual(rc, 1, saida)
+        self.assertIn("OUTRO_COMMIT", saida)
+        self.assertFalse(self.destino.exists(), "recusa escreveu parcial")
+
+    def test_recusa_duas_copias_da_mesma_chave(self):
+        self._encher()
+        escrever(self.artefatos, "linux-atualizacao", relatorio("linux-atualizacao", SHA), "p-9")
+        rc, saida = self._saida(
+            "--artefatos", str(self.artefatos),
+            "--manuais", str(self.manuais),
+            "--commit", SHA,
+            "--destino", str(self.destino),
+        )
+        self.assertEqual(rc, 1, saida)
+        self.assertIn("DUPLICADO linux-atualizacao", saida)
+        self.assertFalse(self.destino.exists())
+
+    def test_recusa_chave_ausente_nomeando_o_relatorio(self):
+        self._encher()
+        (self.manuais / "p-1" / "modalidades.json").unlink()
+        rc, saida = self._saida(
+            "--artefatos", str(self.artefatos),
+            "--manuais", str(self.manuais),
+            "--commit", SHA,
+            "--destino", str(self.destino),
+        )
+        self.assertEqual(rc, 1, saida)
+        self.assertIn("AUSENTE modalidades", saida)
+        self.assertFalse(self.destino.exists())
+
+    def test_recusa_execucao_que_nao_foi_success(self):
+        self._encher()
+        escrever(self.manuais, "canais", relatorio("canais", SHA, status="failure"))
+        rc, saida = self._saida(
+            "--artefatos", str(self.artefatos),
+            "--manuais", str(self.manuais),
+            "--commit", SHA,
+            "--destino", str(self.destino),
+        )
+        self.assertEqual(rc, 1, saida)
+        self.assertIn("STATUS_NAO_SUCCESS canais", saida)
+        self.assertFalse(self.destino.exists())
+
+    def test_commit_que_nao_e_sha_inteiro_e_uso_invalido(self):
+        self._encher()
+        rc, saida = self._saida(
+            "--artefatos", str(self.artefatos),
+            "--manuais", str(self.manuais),
+            "--commit", SHA[:8],
+            "--destino", str(self.destino),
+        )
+        self.assertEqual(rc, 2, saida)
+
+
+if __name__ == "__main__":
+    unittest.main()
