@@ -115,6 +115,8 @@ O GarraRUST implementa cliente/contrato/testes. Infraestrutura, faturamento, ope
 
 **Cloud é obrigatório para a promessa de Setup completo.** Durante desenvolvimento, a UI pode indicar disponibilidade/beta; link ou mock não fecha [#2090](https://github.com/michelbr84/GarraRUST/issues/2090). Se a dependência não estiver pronta, registrar bloqueio. Reduzir a promessa requer decisão explícita do dono.
 
+> **Decisão do dono, 2026-12-29:** o Garra Cloud sai da promessa da v0.6.0, porque o serviço ainda não publica o login. A [#2090](https://github.com/michelbr84/GarraRUST/issues/2090) segue aberta.
+
 ## 5. Credenciais, permissões e continuidade
 
 O armazenamento deve integrar a proteção disponível em cada SO, mantendo o resolvedor do runtime. API keys, tokens e sessão WhatsApp não devem depender de `.env` ou variável configurada manualmente pelo usuário.
@@ -195,7 +197,7 @@ O gate exige:
 - PRs obrigatórios integrados e evidência válida para o SHA completo do candidato.
 - Artefatos de cada formato/arquitetura prometidos, hashes dos pacotes realmente testados, assinaturas e metadados íntegros.
 - Instalação/upgrade/inicialização em cada alvo; cobertura funcional de idiomas, modalidades e canais, com combinações de maior risco justificadas.
-- Restart/reboot, cancelamento/retomada, recuperação e preservação de dados/credenciais.
+- Restart/reboot, cancelamento/retomada, recuperação e preservação de dados/credenciais. (**Decisão do dono, 2026-12-29:** o reboot real do SO sai do critério da v0.6.0 e segue na [#2087](https://github.com/michelbr84/GarraRUST/issues/2087).)
 - Comunicação real pelos caminhos anunciados; fixtures da UI não substituem integração externa.
 - Ausência de P0/P1 bloqueante do Setup na matriz; erros de API, checks pulados e evidência antiga não equivalem a aprovação.
 - Documentação, changelog e download coerentes; infraestrutura privada e segredos excluídos das evidências.

@@ -135,6 +135,28 @@ impl WindowState {
         u32::try_from(count).unwrap_or(u32::MAX)
     }
 
+    /// Seconds until a window of `window_secs` drops below `limit`, or `None`
+    /// when it already has room. Sorts what it reads: `record` appends wall-clock
+    /// times, so a clock set back leaves `timestamps` out of order.
+    fn secs_until_room(&self, now: u64, window_secs: u64, limit: u32) -> Option<u64> {
+        let cutoff = now.saturating_sub(window_secs);
+        let mut in_window: Vec<u64> = self
+            .timestamps
+            .iter()
+            .copied()
+            .filter(|&t| t >= cutoff)
+            .collect();
+        in_window.sort_unstable();
+        let excess = in_window
+            .len()
+            .checked_sub(usize::try_from(limit).unwrap_or(usize::MAX))?;
+        // The request that has to leave for the count to reach `limit - 1`. A
+        // limit of zero never frees: report the whole window.
+        let leaving = in_window.get(excess).copied().unwrap_or(now);
+        // `+ 1`: a request exactly `window_secs` old still counts.
+        Some((leaving + window_secs + 1).saturating_sub(now))
+    }
+
     /// Record a new request timestamp.
     fn record(&mut self) {
         let ts = now_secs();
@@ -166,9 +188,10 @@ pub struct RateLimitDecision {
     pub allowed: bool,
     /// The effective per-minute limit.
     pub limit: u32,
-    /// Remaining requests in the per-minute window.
+    /// Requests left before either window blocks; zero when blocked.
     pub remaining: u32,
-    /// Unix timestamp when the current per-minute window resets.
+    /// Unix timestamp when the next request may pass: when every exhausted
+    /// window has room again if blocked, the current second if allowed.
     pub reset_at: u64,
 }
 
@@ -227,15 +250,17 @@ impl RateLimiter {
         // Phase 1: read-only snapshot. Cloning the WindowState limits the
         // read guard to a single shard-touch and lets us prune/count on
         // our local copy.
-        let (per_minute, per_hour) = match self.windows.get(key) {
+        let snapshot = match self.windows.get(key) {
             Some(entry) => {
                 let mut snapshot = entry.clone();
                 drop(entry);
                 snapshot.prune(3600);
-                (snapshot.count_in_window(60), snapshot.count_in_window(3600))
+                snapshot
             }
-            None => (0, 0),
+            None => WindowState::new(),
         };
+        let per_minute = snapshot.count_in_window(60);
+        let per_hour = snapshot.count_in_window(3600);
 
         let allowed = per_minute < self.config.requests_per_minute
             && per_hour < self.config.requests_per_hour;
@@ -250,19 +275,21 @@ impl RateLimiter {
             entry.record();
         }
 
-        // `remaining` reports "what's left AFTER this request" from the
-        // caller's perspective. For the allowed path this is accurate
-        // (the +1 accounts for the record we just wrote). For the
-        // blocked path, `per_minute + 1 >= requests_per_minute` so
-        // `saturating_sub` bottoms out at 0 — still semantically correct
-        // ("you have 0 remaining; Retry-After tells you when"). The +1
-        // does NOT observably leak information on the blocked path.
-        // Plan 0022 code-review NIT S-01: kept unified for simplicity.
-        let remaining = self
-            .config
-            .requests_per_minute
-            .saturating_sub(per_minute.saturating_add(1));
-        let reset_at = now + 60 - (now % 60);
+        // What is left after this request. A blocked request has at least one
+        // window at its ceiling, so the minimum bottoms out at zero.
+        let left = |limit: u32, used: u32| limit.saturating_sub(used.saturating_add(1));
+        let remaining = left(self.config.requests_per_minute, per_minute)
+            .min(left(self.config.requests_per_hour, per_hour));
+        // With both windows exhausted, the later one decides.
+        let wait = [
+            snapshot.secs_until_room(now, 60, self.config.requests_per_minute),
+            snapshot.secs_until_room(now, 3600, self.config.requests_per_hour),
+        ]
+        .into_iter()
+        .flatten()
+        .max()
+        .unwrap_or(0);
+        let reset_at = now + wait;
 
         RateLimitDecision {
             allowed,
@@ -495,7 +522,8 @@ pub fn real_client_ip(headers: &HeaderMap, peer_addr: IpAddr, trusted_proxies: &
     nearest.unwrap_or(peer_addr)
 }
 
-/// How often [`IpRateLimitState::from_env`] drops idle keys.
+/// How often the limiters built by [`IpRateLimitState::from_env`] and
+/// [`RateLimitLayerState::from_env`] drop idle keys.
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(600);
 
 /// State for [`rate_limit_layer_by_ip`]: the shared limiter and the
@@ -583,6 +611,15 @@ impl RateLimitLayerState {
             trusted_proxies,
         }
     }
+
+    /// Reads the allowlist from [`TRUSTED_PROXIES_ENV`] and starts the
+    /// limiter's cleanup, like [`IpRateLimitState::from_env`]: callers without
+    /// a valid JWT are keyed by address, so the map would otherwise grow with
+    /// every new IP. Must run inside a Tokio runtime.
+    pub fn from_env(limiter: Arc<RateLimiter>, jwt_issuer: Arc<JwtIssuer>) -> Self {
+        Arc::clone(&limiter).spawn_cleanup(CLEANUP_INTERVAL);
+        Self::new(limiter, jwt_issuer, trusted_proxies_from_env())
+    }
 }
 
 /// Derive a per-user rate-limit key from a verified JWT's `sub` claim.
@@ -619,11 +656,13 @@ pub fn extract_authenticated_key(headers: &HeaderMap, jwt: &JwtIssuer) -> Option
 ///
 /// Priority:
 /// 1. Verified JWT `sub` claim ⇒ `jwt-sub:{uuid}` (real per-user bucket).
-/// 2. API key prefix ⇒ `apikey:{prefix}` (same as the unauthenticated
-///    extractor; preserved so machine-to-machine callers are not demoted
-///    to an IP bucket when they happen to miss a bearer).
-/// 3. Real client IP via [`real_client_ip`] ⇒ `ip:{addr}`.
-/// 4. Sentinel `ip:unknown`.
+/// 2. Real client IP via [`real_client_ip`] ⇒ `ip:{addr}`.
+/// 3. Sentinel `ip:unknown`.
+///
+/// `X-Api-Key` is ignored on purpose. No route behind this layer accepts it,
+/// so its value is unverified: keying on it handed out a fresh bucket (and a
+/// map entry) for every made-up value, and wrote the start of a real key to
+/// the log on a 429.
 fn extract_authenticated_rate_limit_key(
     headers: &HeaderMap,
     jwt: &JwtIssuer,
@@ -632,10 +671,6 @@ fn extract_authenticated_rate_limit_key(
 ) -> String {
     if let Some(key) = extract_authenticated_key(headers, jwt) {
         return key;
-    }
-    if let Some(api_key) = headers.get("x-api-key").and_then(|v| v.to_str().ok()) {
-        let prefix = &api_key[..api_key.len().min(16)];
-        return format!("apikey:{prefix}");
     }
     if let Some(peer) = peer_addr {
         let real = real_client_ip(headers, peer, trusted_proxies);
@@ -648,8 +683,8 @@ fn extract_authenticated_rate_limit_key(
 ///
 /// Uses [`extract_authenticated_rate_limit_key`] so each JWT-authenticated
 /// caller gets an isolated bucket keyed by the verified `sub` claim.
-/// Unauthenticated callers fall through to API-key prefix or IP keying
-/// (see function docstring for the priority order).
+/// Callers without a valid JWT fall through to IP keying (see function
+/// docstring for the priority order).
 ///
 /// Wire with `axum::middleware::from_fn_with_state`:
 ///
@@ -918,7 +953,7 @@ mod tests {
     // ── Plan 0022 review follow-up: cover `extract_authenticated_rate_limit_key`
     //    fallback ladder. The JWT-valid happy path is exercised by the A7
     //    integration test; these unit tests cover the 3 fallback branches
-    //    (apikey, IP via real_client_ip, sentinel) explicitly.
+    //    (invalid credential, IP via real_client_ip, sentinel) explicitly.
     //
     //    Feature-gated because constructing a real `JwtIssuer` requires
     //    `JwtIssuer::new_for_test`, which lives behind
@@ -933,27 +968,42 @@ mod tests {
         }
 
         #[test]
-        fn apikey_fallback_when_no_bearer() {
-            // No Authorization header, but X-API-Key present ⇒ `apikey:{prefix}`.
+        fn api_key_header_never_chooses_the_bucket() {
+            // No route behind this layer accepts `X-Api-Key`, so its value is
+            // whatever the caller typed: a new one must not buy a new bucket.
             let jwt = jwt_issuer_for_test();
-            let mut headers = HeaderMap::new();
-            headers.insert(
-                "x-api-key",
-                HeaderValue::from_static("sk-test-0022-abc123xyz"),
-            );
+            let peer: std::net::IpAddr = "10.0.0.5".parse().unwrap();
+            for authorization in [None, Some("Bearer eyJ.not.valid")] {
+                for api_key in ["sk-invented-0000001", "sk-invented-0000002"] {
+                    let mut headers = HeaderMap::new();
+                    headers.insert("x-api-key", HeaderValue::from_static(api_key));
+                    if let Some(value) = authorization {
+                        headers.insert("authorization", HeaderValue::from_static(value));
+                    }
+                    let key = extract_authenticated_rate_limit_key(&headers, &jwt, Some(peer), &[]);
+                    assert_eq!(key, "ip:10.0.0.5", "{authorization:?} / {api_key}");
+                }
+            }
+        }
 
-            let key = extract_authenticated_rate_limit_key(&headers, &jwt, None, &[]);
-            assert!(
-                key.starts_with("apikey:"),
-                "expected apikey fallback, got: {key}"
-            );
-            // 16-char prefix (matches the legacy extractor's policy).
-            assert_eq!(key, "apikey:sk-test-0022-abc");
+        #[tokio::test(start_paused = true)]
+        async fn from_env_drops_idle_keys() {
+            let limiter = Arc::new(strict_limiter(5));
+            let _state =
+                RateLimitLayerState::from_env(limiter.clone(), Arc::new(jwt_issuer_for_test()));
+            limiter.check("idle");
+            limiter.check("active");
+            if let Some(mut entry) = limiter.windows.get_mut("idle") {
+                entry.last_seen = 0;
+            }
+            tokio::time::sleep(CLEANUP_INTERVAL + Duration::from_secs(1)).await;
+            assert!(!limiter.windows.contains_key("idle"));
+            assert!(limiter.windows.contains_key("active"));
         }
 
         #[test]
         fn ip_fallback_with_peer_addr() {
-            // No bearer, no apikey, but peer_addr is present ⇒ `ip:{peer}`.
+            // No bearer, but peer_addr is present ⇒ `ip:{peer}`.
             // XFF is ignored because trusted_proxies is empty (fail-closed).
             let jwt = jwt_issuer_for_test();
             let mut headers = HeaderMap::new();
@@ -966,7 +1016,7 @@ mod tests {
 
         #[test]
         fn unknown_sentinel_when_no_peer() {
-            // No bearer, no apikey, no peer_addr ⇒ `ip:unknown` sentinel.
+            // No bearer, no peer_addr ⇒ `ip:unknown` sentinel.
             // Conservative: rate-limits callers we cannot identify at all
             // rather than skipping the limit.
             let jwt = jwt_issuer_for_test();
@@ -977,8 +1027,8 @@ mod tests {
         }
 
         #[test]
-        fn jwt_sub_wins_over_apikey_and_ip() {
-            // Priority order: all three sources present ⇒ `jwt-sub:{uuid}` wins.
+        fn jwt_sub_wins_over_ip() {
+            // Verified JWT and peer address both present ⇒ `jwt-sub:{uuid}` wins.
             let jwt = jwt_issuer_for_test();
             let user_id = uuid::Uuid::new_v4();
             let token = jwt.issue_access_for_test(user_id);
@@ -997,28 +1047,6 @@ mod tests {
                 key,
                 format!("jwt-sub:{user_id}"),
                 "JWT sub must have highest priority"
-            );
-        }
-
-        #[test]
-        fn invalid_jwt_falls_through_to_apikey() {
-            // Bearer present but HMAC-invalid ⇒ verify fails silently and
-            // we fall through to the apikey branch.
-            let jwt = jwt_issuer_for_test();
-            let mut headers = HeaderMap::new();
-            headers.insert(
-                "authorization",
-                HeaderValue::from_static("Bearer eyJ.not.valid"),
-            );
-            headers.insert(
-                "x-api-key",
-                HeaderValue::from_static("sk-after-invalid-jwt"),
-            );
-
-            let key = extract_authenticated_rate_limit_key(&headers, &jwt, None, &[]);
-            assert!(
-                key.starts_with("apikey:"),
-                "invalid JWT must fall through to apikey, got: {key}"
             );
         }
     }
@@ -1041,6 +1069,47 @@ mod tests {
         let blocked = limiter.check("blocked-key");
         assert!(!blocked.allowed, "4th request should be blocked");
         assert_eq!(blocked.remaining, 0);
+    }
+
+    /// Puts `ages` (seconds ago) in the window of `key`, in this order.
+    fn seed(limiter: &RateLimiter, key: &str, ages: &[u64]) {
+        let now = now_secs();
+        let mut state = WindowState::new();
+        state.timestamps = ages.iter().map(|age| now - age).collect();
+        limiter.windows.insert(key.to_string(), state);
+    }
+
+    #[test]
+    fn retry_after_points_to_when_the_exhausted_window_frees() {
+        let limiter = RateLimiter::new(RateLimitConfig {
+            requests_per_minute: 2,
+            requests_per_hour: 4,
+            burst_size: 1,
+        });
+        // (ages in the window, seconds until the next request passes)
+        for (ages, expected) in [
+            // Minute exhausted: the oldest of the two leaves in 60 - 50 s.
+            (&[50, 5][..], 11),
+            // Hour exhausted, minute free: used to say "under a minute".
+            (&[3000, 2000, 1000, 500][..], 601),
+            // Both exhausted: the later one decides.
+            (&[3000, 2000, 10, 5][..], 601),
+            // One above the ceiling (the race `check` accepts): two must leave.
+            (&[50, 30, 5][..], 31),
+            // Out of order after the clock was set back.
+            (&[5, 50][..], 11),
+        ] {
+            seed(&limiter, "k", ages);
+            let before = now_secs();
+            let decision = limiter.check("k");
+            assert!(!decision.allowed, "{ages:?}");
+            assert_eq!(decision.remaining, 0, "{ages:?}: a 429 has nothing left");
+            let wait = decision.reset_at - before;
+            assert!(
+                (expected - 1..=expected + 1).contains(&wait),
+                "{ages:?}: expected ~{expected}s, got {wait}s"
+            );
+        }
     }
 
     #[test]
