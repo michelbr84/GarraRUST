@@ -257,7 +257,15 @@ def preparar_home(
         "HOME": str(home),
         "GARRAIA_CONFIG_DIR": str(config_dir),
     }
+    # A CLI descarta um GARRAIA_CONFIG_DIR com cara de placeholder (um TMPDIR
+    # com "your-" basta) e ai voltaria ao XDG do operador.
+    ambiente.pop("XDG_CONFIG_HOME", None)
     if modo == "local":
+        # HTTP em texto claro: um proxy do ambiente responderia no lugar do
+        # runtime local. Em `online` o TLS ja autentica o destino.
+        for nome in ("http_proxy", "https_proxy", "all_proxy"):
+            ambiente.pop(nome, None)
+            ambiente.pop(nome.upper(), None)
         return "ollama", ambiente
     config = (
         "llm:\n"

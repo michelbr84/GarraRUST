@@ -275,6 +275,20 @@ def test_jornada_nao_le_a_config_do_operador(tmp_path, monkeypatch, modo, variav
     assert (visto["config"] is None) == (modo == "local")
 
 
+def test_ambiente_da_jornada_sem_xdg_e_sem_proxy_no_local(tmp_path, monkeypatch):
+    """XDG sai nos dois modos; proxy so no local, que fala HTTP em texto claro."""
+    for nome in ("XDG_CONFIG_HOME", "HTTP_PROXY", "http_proxy", "ALL_PROXY"):
+        monkeypatch.setenv(nome, "http://proxy.example:8080")
+    vistos = {
+        modo: sm.preparar_home(tmp_path / modo, modo=modo, modelo="m",
+                               url=sm.DEFAULT_LOCAL_URL, chave=None)[1]
+        for modo in ("local", "online")
+    }
+    assert not {"XDG_CONFIG_HOME", "HTTP_PROXY", "http_proxy", "ALL_PROXY"} & set(vistos["local"])
+    assert "XDG_CONFIG_HOME" not in vistos["online"]
+    assert vistos["online"]["HTTP_PROXY"] == "http://proxy.example:8080"
+
+
 def test_override_de_provider_nao_pula_o_endpoint_citado(tmp_path, monkeypatch):
     """`--provider` troca o tipo da entrada, nao a entrada.
 
