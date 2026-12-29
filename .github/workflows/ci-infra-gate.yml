@@ -449,7 +449,10 @@ jobs:
                       status, concl = "in_progress", None
                       title = f"INFRASTRUCTURE_UNAVAILABLE: nova tentativa {attempt} de {MAX_ATTEMPTS - 1} pedida"
                       if action == STALE_HEAD:
-                          title = f"INFRASTRUCTURE_UNAVAILABLE: {STALE_HEAD}"
+                          # Nenhuma varredura futura volta a este commit. `cancelled` como no
+                          # SUPERSEDED: o macOS nao foi testado aqui, e isso nao e aprovacao.
+                          status, concl = "completed", "cancelled"
+                          title = f"macOS NAO validado: {STALE_HEAD}"
                   else:
                       status, concl = "completed", "neutral"
                       title = f"macOS NAO validado: INFRASTRUCTURE_UNAVAILABLE apos {attempt} tentativas"

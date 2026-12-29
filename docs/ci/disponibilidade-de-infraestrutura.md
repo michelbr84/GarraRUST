@@ -101,6 +101,7 @@ obrigatorios e continuam informativos.
 - Antes de pedir, o gate confere de novo o head do PR. Se o PR recebeu push durante a varredura,
   nada e reexecutado: os runs de um PR dividem o grupo de concorrencia, e a nova tentativa do
   commit antigo cancelaria o CI do head atual (aconteceu na #2441, em 2026-12-29).
+  Sem macOS validado, o check do commit antigo termina `cancelled`, nunca `success` nem `neutral`.
 - Jobs Windows/Linux sem runner tambem ganham as novas tentativas. Eles **continuam
   obrigatorios**: a tentativa so evita que o PR fique parado esperando alguem reexecutar.
 - Auditoria: cada decisao fica no log do run do `CI infra gate`, no resumo do run e no texto do

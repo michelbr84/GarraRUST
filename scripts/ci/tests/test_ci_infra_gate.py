@@ -324,18 +324,21 @@ def test_job_windows_sem_runner_respeita_o_limite_de_tentativas(fake, tmp_path):
 # depois o gate reexecutou o run do commit antigo. Os dois runs dividem o grupo CI-<PR>
 # com cancel-in-progress, entao a nova tentativa cancelou o CI do head atual.
 
-@pytest.mark.parametrize("infra", [
-    [infra_job(3, "Unit tests (macos-latest)")],
-    [infra_job(2, "Test (windows-latest)", macos=False), job(3, "Unit tests (macos-latest)")],
-    [job(1, "Format Check", macos=False, conclusion="failure"), infra_job(3, "Unit tests (macos-latest)")],
+@pytest.mark.parametrize("infra, conclusao", [
+    ([infra_job(3, "Unit tests (macos-latest)")], "cancelled"),
+    ([infra_job(2, "Test (windows-latest)", macos=False), job(3, "Unit tests (macos-latest)")], "success"),
+    ([job(1, "Format Check", macos=False, conclusion="failure"), infra_job(3, "Unit tests (macos-latest)")],
+     "cancelled"),
 ])
-def test_run_de_commit_que_saiu_do_head_do_pr_nao_e_reexecutado(fake, tmp_path, infra):
+def test_run_de_commit_que_saiu_do_head_do_pr_nao_e_reexecutado(fake, tmp_path, infra, conclusao):
     fake.run(10, infra)
     fake.pr_heads[7] = "b" * 40
     r = run_gate(fake, tmp_path)
     assert r.returncode == 0, r.stderr
     assert fake.reruns() == []
     g = fake.gate()
+    # Nenhuma varredura futura volta a este commit: o check tem de terminar agora.
+    assert (g["status"], g["conclusion"]) == ("completed", conclusao)
     assert "pedida" not in g["output"]["title"]
     assert "nao e mais o head" in g["output"]["summary"]
 
