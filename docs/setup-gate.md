@@ -41,8 +41,9 @@ deve ser exatamente
   },
   "promessas": {
     "idiomas": ["en", "pt", "es", "fr"],
-    "modalidades": ["local", "online", "cloud"],
-    "canais": ["telegram", "whatsapp", "app"]
+    "modalidades": ["local", "online"],
+    "canais": ["telegram", "whatsapp", "app"],
+    "retomada": ["reinicio", "cancelamento", "recuperacao"]
   },
   "evidencias": [
     {
@@ -188,8 +189,15 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
 - **Promessa coberta**: idioma/modalidade/canal/cenário de retomada anunciado
   sem evidência de cobertura reprova (`PROMESSA_NAO_COBERTA`), e promessa
   omitida reprova (`PROMESSA_AUSENTE`): os cenários de `retomada` prometidos em
-  `release-setup/promessas-v0.6.0.json` (reinício, reboot, cancelamento,
+  `release-setup/promessas-v0.6.0.json` (reinício, cancelamento,
   recuperação — plano 0368 §9) são cobrados um a um.
+- **Fora da promessa da v0.6.0 (decisão do dono, 2026-12-29)**: `cloud`, porque
+  o Garra Cloud ainda não publica o login
+  ([#2090](https://github.com/michelbr84/GarraRUST/issues/2090)), e `reboot`,
+  porque falta execução com reinício real do SO
+  ([#2087](https://github.com/michelbr84/GarraRUST/issues/2087)). As issues
+  seguem abertas. As regras do portão não mudaram: quando um item voltar ao
+  arquivo de promessas, a evidência dele volta a ser cobrada.
 - **Canal exige comunicação real**: a promessa `canais` só é coberta por
   evidência que declara `"execucao": "real"`. Evidência sem o campo reprova
   (`EVIDENCIA_NATUREZA_AUSENTE`), valor fora de `real|simulado` reprova
@@ -203,7 +211,7 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
 - **Modalidade declara a natureza e Cloud exige execução real**: a evidência de
   `modalidades` também precisa declarar `"execucao": "real"|"simulado"` — sem o
   campo reprova (`EVIDENCIA_NATUREZA_AUSENTE`). Um ensaio **simulado** cobre
-  `local` e `online`, mas não a promessa `cloud`: o item fica de fora da
+  `local` e `online`, mas não a promessa `cloud`, quando ela é declarada: o item fica de fora da
   cobertura real e reprova (`PROMESSA_SO_SIMULADA`, nomeando `cloud`). É o
   plano 0368 §4: "link ou mock não fecha #2090". O gerador e o emissor
   (`--execucao`) aplicam a mesma regra antes de gravar.

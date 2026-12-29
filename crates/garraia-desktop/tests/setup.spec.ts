@@ -13,6 +13,7 @@
  * Seletores `data-testid` estáveis. Nenhum gateway sobe; script externo por
  * causa da CSP `script-src 'self'`.
  */
+import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 
 const PAGE_URL = new URL('../ui/setup.html', import.meta.url).href;
@@ -881,7 +882,43 @@ test.describe('#2087 — pareamento do Telegram na tela', () => {
   });
 });
 
+test.describe('#2090 — Garra Cloud em breve', () => {
+  test('mostra "Em breve" nos quatro idiomas e não oferece nem lê conexão', async ({ page }) => {
+    await instalarTauriFalso(page);
+    await page.goto(PAGE_URL);
+
+    for (const [idioma, rotulo] of [
+      ['pt_br', 'Em breve'],
+      ['en', 'Coming soon'],
+      ['es', 'Próximamente'],
+      ['fr', 'Bientôt disponible'],
+    ]) {
+      await page.getByTestId('setup-idioma').selectOption(idioma);
+      await expect(page.getByTestId('nuvem-em-breve')).toBeVisible();
+      await expect(page.getByTestId('nuvem-em-breve')).toContainText(rotulo);
+      await expect(page.getByTestId('nuvem-controles')).toBeHidden();
+    }
+    const invokes = await page.evaluate(
+      () => (window as unknown as { __invokes: Array<{ cmd: string }> }).__invokes,
+    );
+    // A tela carregou de fato: sem isto, a lista vazia passaria.
+    expect(invokes.map((i) => i.cmd)).toContain('setup_credenciais_estado');
+    expect(invokes.filter((i) => i.cmd.startsWith('setup_nuvem_'))).toHaveLength(0);
+  });
+});
+
 test.describe('#2090 — conexão Cloud na tela', () => {
+  // O fluxo segue pronto atrás de NUVEM_DISPONIVEL: estes testes ligam a chave
+  // no arquivo servido, para ele não apodrecer até o serviço publicar o login.
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/ui/setup.js', async (rota) => {
+      const fonte = readFileSync(new URL('../ui/setup.js', import.meta.url), 'utf8');
+      const ligado = fonte.replace('NUVEM_DISPONIVEL = false', 'NUVEM_DISPONIVEL = true');
+      expect(ligado).not.toBe(fonte);
+      await rota.fulfill({ contentType: 'text/javascript', body: ligado });
+    });
+  });
+
   async function comVista(page: Page, vista: unknown, delayMs = 0) {
     await instalarTauriFalso(page);
     await page.addInitScript(

@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 A v0.6.0 entrega o **Garra Setup** (épico #2083): instalação, upgrade e retomada guiados pela casca do desktop, escolhas persistidas que governam a config efetiva, canais e credenciais, pacotes por plataforma e o portão de evidência do Setup antes do corte. Nenhum app das versões anteriores sai da matriz; macOS segue sem teste de execução em máquina física, como decidido em 22/12.
 
+Fora do que esta versão promete: conectar ao Garra Cloud pelo Setup (a tela mostra "Em breve", porque o serviço ainda não publica o login, #2090) e a retomada depois de reiniciar o computador, que não foi testada (#2087). Use um provedor online ou um modelo local.
+
 ### Added
 - **App mobile le `call_id` e `outcome` dos frames de ferramenta (#1915).** O
   `ChatEvent.tryParse` do Garra Mobile passa a ler o `call_id` de `tool_started`
@@ -1833,6 +1835,11 @@ escolha/credencial ficam para as próximas fatias; a issue #2089 segue aberta.
   lacunas medidas na mesma passada (relatorios ausentes e cobertura prometida incompleta) saem numa
   recusa unica. A recusa continua fail-closed: qualquer lacuna mantem o codigo de erro e o candidato
   reprovado.
+- **`Retry-After` passa a dizer quando o pedido volta a passar (#2400).** O 429
+  dos limites por IP e por usuario mandava esperar ate a virada do minuto,
+  mesmo quando o limite estourado era o da hora: o cliente voltava em menos de
+  um minuto e levava outro 429, por ate uma hora. O valor agora sai da janela
+  estourada, e o `X-RateLimit-Remaining` conta tambem o limite da hora.
 
 ### Security
 - **A excecao do `proc-macro-error2` (RUSTSEC-2026-0173, so `unmaintained`)
@@ -2114,6 +2121,13 @@ escolha/credencial ficam para as próximas fatias; a issue #2089 segue aberta.
   O comando sai como lista JSON de argumentos, so em ASCII visivel: antes, `a b` e
   os dois argumentos `a` e `b` apareciam iguais, assim como `?` e uma crase. O que
   a aprovacao cobre nao mudou.
+- **Limite das rotas autenticadas de `/v1` deixa de confiar em `X-Api-Key`
+  (#2383, #2400).** Sem JWT valido, o balde dessas rotas (convites, membros,
+  perfil e uploads) era escolhido pelo `X-Api-Key`, que nenhuma delas aceita
+  como credencial: um valor inventado por pedido dava um balde novo por pedido,
+  e o comeco da chave ia para o log no 429. Agora vale o IP da conexao. Chaves
+  paradas ha mais de 2 horas saem da memoria, como ja acontecia nas rotas de
+  login; antes esse mapa crescia sem fim.
 
 ## [0.5.6] - 2026-12-22
 
