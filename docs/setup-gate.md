@@ -299,6 +299,36 @@ falha em sucesso. Saída `0` grava; `1` entrada não sustenta a evidência;
 `2` ambiente ilegível (matriz ausente ou malformada, diretório de artefatos
 inexistente).
 
+### Evidências que já têm suite automatizada (`idiomas`, `retomada`)
+
+Duas evidências gerais não saem de VM limpa: `idiomas` (Playwright em
+`crates/garraia-desktop/tests`) e `retomada` (suite do `garraia-desktop-core`
+com a feature `setup`). Para elas, chamar o emissor com `--status success`
+depois de rodar o suite deixa o relatório afirmando um resultado que o arquivo
+não prova. `setup_evidencia_executada.py` fecha o vínculo: roda o comando, lê o
+código de saída e grava o relatório pelo mesmo emissor.
+
+```bash
+cd crates/garraia-desktop/tests
+python3 ../../../scripts/release/setup_evidencia_executada.py \
+  --chave idiomas --commit <sha40> \
+  --matriz ../../../release-setup/matriz-v0.6.0.json \
+  --artefatos ../../../release-setup/artefatos \
+  --saida ../../../relatorios-do-setup/v0.6.0/idiomas.json \
+  --cobertura pt,en,es,fr \
+  -- npx playwright test -g idioma --reporter=line
+```
+
+O comando vai depois de `--`. O `detalhe` grava o comando, o `rc` e a última
+linha da saída (redigindo o que parece credencial — o relatório é público no
+ref de evidências; a redação reconhece formatos comuns, então confira o arquivo
+antes de publicar). Só o primeiro `--` é do script: `-- cargo test -- --nocapture`
+chega inteiro ao suite. Commit, matriz e artefatos são conferidos antes de rodar. Saída `0` = suite passou e relatório `success`; `1` = suite
+falhou e o relatório foi gravado como `failure` (o portão reprova, o script não
+esconde); `2` = recusa antes de rodar (chave fora de `idiomas`/`retomada`,
+cobertura vazia, `--saida` existente sem `--forcar`, comando ausente ou
+estouro de `--timeout`), nada gravado.
+
 Depois, `setup_evidence.py` compõe `evidencias-<versao>.json` a partir desses
 relatórios medindo o sha256 dos pacotes no staging encenado.
 
@@ -336,6 +366,21 @@ falta de ambiente). Nos três casos o corte reprova em vez de gerar conjunto
 parcial. O
 ref guarda apenas os relatórios do candidato corrente; relatório de outro
 commit continua sendo recusado pelo gerador.
+
+Quem monta esse diretório usa `scripts/release/montar_relatorios_setup.py`:
+`--artefatos` recebe os relatórios baixados do run do `desktop.yml` no SHA
+candidato (`gh run download <id> -D <dir>`, 9 chaves) e `--manuais` recebe as
+evidências gerais regravadas no mesmo SHA (4 chaves). A lista exigida sai do
+contrato versionado — 4 gerais de `release-setup/matriz-v0.6.0.json` mais 9 do
+workflow, 13 no total — e o script recusa (nada escrito) relatório de outro
+commit, chave duplicada, chave ausente ou execução que não foi `success`. Um
+coletor de 11 chaves fixas, sem `modalidades` e `canais`, aceitava o conjunto
+incompleto e o corte só reprovava no job `release`.
+
+O `--destino` é recriado do zero a cada montagem. Por isso ele não pode ser, conter
+ou ficar dentro de `--artefatos` ou `--manuais`, nem ter arquivo que o script não
+grava: nesses casos sai com `2` sem apagar nada. Na prática, grave os quatro
+relatórios gerais num diretório próprio, e não no que vai para o ref.
 
 **O ref `evidencias/setup` é raiz de confiança e precisa de proteção antes do
 primeiro tag `>= 0.6.0`.** O relatório prova *qual commit* foi testado, não

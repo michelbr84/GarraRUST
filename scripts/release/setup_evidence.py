@@ -396,10 +396,14 @@ def coletar(
     }
     exigidas.update((tipo, None) for tipo in gerais)
     faltando = exigidas - set(entradas)
+    # A recusa acumula TODAS as lacunas medidas nesta passada: abortar na
+    # primeira escondia que a cobertura dos relatorios existentes tambem estava
+    # incompleta (ou vice-versa), e o leitor do run descobria uma por vez.
+    lacunas: list[str] = []
     if faltando:
         alvos = ", ".join(f"{tipo} ({plataforma or 'geral'})" for tipo, plataforma in sorted(
             faltando, key=lambda par: (par[1] or "", par[0])))
-        raise ErroEvidencia(f"evidencia ausente para: {alvos}")
+        lacunas.append(f"evidencia ausente para: {alvos}")
 
     promessas_dados = None
     if promessas is not None:
@@ -413,6 +417,9 @@ def coletar(
             except json.JSONDecodeError as exc:
                 raise ErroEvidencia(f"promessas nao sao JSON: {exc.msg}") from None
     if isinstance(promessas_dados, dict):
+        # Uma recusa por promessa abortaria na primeira e esconderia as demais
+        # lacunas do mesmo candidato: o leitor do run precisa do conjunto.
+        descobertas: list[str] = []
         for tipo in TIPOS_COM_COBERTURA:
             prometido = promessas_dados.get(tipo)
             if not prometido:
@@ -423,9 +430,12 @@ def coletar(
                     coberto.update(entrada.get("cobertura") or [])
             faltam = [str(item) for item in prometido if item not in coberto]
             if faltam:
-                raise ErroEvidencia(
-                    f"cobertura de '{tipo}' nao inclui: {', '.join(sorted(faltam))}"
-                )
+                descobertas.append(f"'{tipo}' nao inclui: {', '.join(sorted(faltam))}")
+        if descobertas:
+            lacunas.append("cobertura prometida incompleta: " + "; ".join(descobertas))
+
+    if lacunas:
+        raise ErroEvidencia(" | ".join(lacunas))
 
     return [entradas[chave] for chave in sorted(entradas, key=lambda par: (par[1] or "", par[0]))]
 

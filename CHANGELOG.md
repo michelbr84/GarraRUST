@@ -1041,6 +1041,24 @@ escolha/credencial ficam para as próximas fatias; a issue #2089 segue aberta.
   aviso no log, uma vez por execucao, com o endereco a declarar. Proxy que conecta
   por endereco publico nao gera aviso, porque qualquer cliente pode mandar o
   cabecalho. Nada muda no limite nem no IP escolhido.
+- **A evidencia executada do Setup passa a vir do teste, nao de um `--status` digitado (#2096).**
+  `scripts/release/setup_evidencia_executada.py` roda a suite das evidencias gerais que ja tem
+  automacao (`idiomas` pelo Playwright e `retomada` pela suite do `garraia-desktop-core`) e grava o
+  relatorio do Setup com o codigo de saida real: `success` so quando o suite passa, `failure` quando
+  falha. Antes, o operador rodava o teste e depois digitava `--status success` no emissor, entao o
+  relatorio publicado no ref `evidencias/setup` nao provava que algo tinha rodado. O `detalhe` guarda
+  o comando, o `rc` e a ultima linha da saida com valores parecidos com credencial redigidos,
+  inclusive quando o valor vem entre aspas com espaco dentro.
+- **Os relatorios do Setup passam a ser montados pela lista do contrato, e nao por 11 chaves fixas (#2096).**
+  `scripts/release/montar_relatorios_setup.py` monta o diretorio de relatorios a partir de duas fontes
+  (artifacts do `desktop.yml` no SHA candidato + relatorios gerais regravados por quem testou) e amarra
+  cada arquivo ao SHA. A lista exigida vem do contrato versionado: as 4 evidencias gerais de
+  `release-setup/matriz-v0.6.0.json` mais os 9 relatorios por plataforma que o `desktop.yml` grava —
+  13, e nao 11. O coletor descartavel anterior exigia 11 chaves fixas, sem `modalidades` e `canais`:
+  aceitava o conjunto incompleto (rc 0, `copiados=11`) e o corte reprovava so no job `release`, com a
+  tag ja empurrada. Agora relatorio de outro commit, chave duplicada, chave ausente ou execucao que
+  nao foi `success` recusam a montagem inteira, sem escrever diretorio parcial no ref
+  `evidencias/setup`.
 
 ### Changed
 - **Mudar uma escolha do Garra Setup derruba a evidencia que ela invalidava (#2084).** `setup_escolhas_gravar` gravava o documento novo sem tocar no checkpoint: trocar modelo, provedor, destino, canal ou identidade depois de validar uma etapa (ou de concluir o Setup) deixava o checkpoint afirmando `validado` e `concluido` para uma configuracao que nao era mais a escolhida. O core ganhou `gravar_escolhas_invalidando`, que reabre a etapa afetada e seus dependentes (`Escolhas::aplicar`) antes de gravar as escolhas — o checkpoint e gravado primeiro, de forma atomica, para que uma falha nunca preserve evidencia de uma configuracao que mudou. Trocar so o idioma nao mexe no checkpoint; escolhas anteriores ilegiveis reabrem todas as etapas que dependem de escolha em vez de assumir que nada mudou.
@@ -1799,6 +1817,22 @@ escolha/credencial ficam para as próximas fatias; a issue #2089 segue aberta.
   `app_version.dart`, abaixo do APK ja publicado na v0.5.6 (`0.5.6+19`). Com o
   numero de build menor, o Android recusava instalar o APK novo por cima do
   antigo, e a tela de ajustes mostrava a versao errada.
+- **O DMG Intel passa a ter prova de atualizacao no CI (#2096, #2095).** O portao
+  do Setup cobra `atualizacao` por arquitetura, mas so existia `update-macos`
+  (arm64), entao a 0.6.0 reprovaria com `EVIDENCIA_ARQUITETURA_AUSENTE` mesmo com
+  tudo verde. O job `update-macos-intel` atualiza da 0.5.4 (DMG construido pelo
+  CI e fixado por sha256, porque nenhuma release publicou DMG Intel) para o
+  pacote do run e emite o relatorio. Os dois jobs usam o mesmo
+  `scripts/ci/update-app-macos.sh`, que agora confere tambem versao e
+  arquitetura do app instalado.
+- **A recusa do gerador de evidencias do Setup nomeia todas as lacunas de uma vez (#2083).**
+  `scripts/release/setup_evidence.py` abortava na primeira promessa descoberta ou na primeira
+  evidencia ausente: um candidato com `canais`, `modalidades` e `retomada/reboot` sem prova recebia a
+  mensagem de apenas uma delas, e quem lia o run descobria a segunda lacuna so depois de emitir a
+  primeira — um comentario de 28/12 na #2083 afirmou que `retomada` passava por causa disso. Agora as
+  lacunas medidas na mesma passada (relatorios ausentes e cobertura prometida incompleta) saem numa
+  recusa unica. A recusa continua fail-closed: qualquer lacuna mantem o codigo de erro e o candidato
+  reprovado.
 
 ### Security
 - **A excecao do `proc-macro-error2` (RUSTSEC-2026-0173, so `unmaintained`)
