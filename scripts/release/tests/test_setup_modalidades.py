@@ -67,7 +67,22 @@ def _rg(tmp_path: Path) -> Path:
     return tmp_path / "relatorio.json"
 
 
+def _sem_actions(monkeypatch) -> None:
+    """Tira a proveniencia do Actions do processo de teste.
+
+    O emissor do S13 recusa relatorio quando `GITHUB_RUN_ID` existe e o
+    `GITHUB_SHA` difere do `--commit` — dentro do CI os testes herdariam o SHA
+    do PR head e todo caso de sucesso viraria recusa. O guarda continua
+    exercitado em `test_proveniencia_do_actions_recusa_outro_sha`.
+    """
+    for chave in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA", "GITHUB_JOB",
+                  "GITHUB_WORKFLOW_REF", "RUNNER_NAME", "RUNNER_OS", "RUNNER_ARCH",
+                  "GITHUB_ACTIONS"):
+        monkeypatch.delenv(chave, raising=False)
+
+
 def _rodar(tmp_path, monkeypatch, **flags):
+    _sem_actions(monkeypatch)
     fake = _fake(tmp_path)
     argv = [
         "--modo", flags.pop("modo", "local"),
@@ -155,6 +170,7 @@ def test_online_real_sem_chave_recusa(tmp_path, monkeypatch):
 
 
 def test_simulado_injeta_chave_ficticia_no_subprocesso(tmp_path, monkeypatch):
+    _sem_actions(monkeypatch)
     fake = _fake(tmp_path)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     espiao = tmp_path / "env.txt"
@@ -230,6 +246,7 @@ def test_resposta_vazia_e_falha(tmp_path, monkeypatch):
 
 
 def test_envelope_ok_false_registra_falha(tmp_path, monkeypatch):
+    _sem_actions(monkeypatch)
     fake = _fake(tmp_path)
     monkeypatch.setenv("GARRA_FAKE_MODE", "erro")
     argv = [
@@ -245,6 +262,7 @@ def test_envelope_ok_false_registra_falha(tmp_path, monkeypatch):
 
 
 def test_stdout_nao_json_e_falha(tmp_path, monkeypatch):
+    _sem_actions(monkeypatch)
     fake = _fake(tmp_path)
     monkeypatch.setenv("GARRA_FAKE_MODE", "lixo")
     argv = [
@@ -256,6 +274,28 @@ def test_stdout_nao_json_e_falha(tmp_path, monkeypatch):
     assert sm.main(argv) == 1
     rel = json.loads(_rg(tmp_path).read_text(encoding="utf-8"))
     assert rel["execucoes"][0]["status"] == "failure"
+
+
+def test_proveniencia_do_actions_recusa_outro_sha(tmp_path, monkeypatch, capsys):
+    """No Actions o relatorio so vale para o SHA do proprio checkout.
+
+    Este e o guarda que os outros testes precisam desligar com `_sem_actions`;
+    aqui ele e exercitado de proposito: run id presente + GITHUB_SHA diferente
+    do --commit = recusa, sem gravar relatorio.
+    """
+    fake = _fake(tmp_path)
+    monkeypatch.setenv("GARRA_FAKE_MODE", "ok")
+    monkeypatch.setenv("GITHUB_RUN_ID", "52588358833")
+    monkeypatch.setenv("GITHUB_SHA", "7eaaaef9739842637fc6e8878825cec917e85768")
+    argv = [
+        "--modo", "local", "--execucao", "simulado", "--garra", str(fake),
+        "--commit", COMMIT, "--saida", str(_rg(tmp_path)),
+        "--artefatos", str(_artefatos(tmp_path)), "--modelo", "qwen-teste",
+        "--url", "http://127.0.0.1:11434/v1",
+    ]
+    assert sm.main(argv) == 1
+    assert "outro checkout" in capsys.readouterr().err
+    assert not _rg(tmp_path).exists()
 
 
 def test_execucao_ausente_recusa(tmp_path):
@@ -309,6 +349,7 @@ def test_mutante_guarda_online_real(tmp_path, monkeypatch):
     import importlib.util
 
     monkeypatch.setenv("OPENAI_API_KEY", "chave-de-teste")
+    _sem_actions(monkeypatch)
     spec = importlib.util.spec_from_file_location("sm_mutante", mutante)
     mod = importlib.util.module_from_spec(spec)
     sys.modules["sm_mutante"] = mod
