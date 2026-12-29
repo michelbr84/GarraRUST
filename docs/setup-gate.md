@@ -307,6 +307,35 @@ falha em sucesso. Saída `0` grava; `1` entrada não sustenta a evidência;
 `2` ambiente ilegível (matriz ausente ou malformada, diretório de artefatos
 inexistente).
 
+### Modalidades: jornada medida pelo próprio binário
+
+`modalidades` não é digitada: `scripts/release/setup_modalidades.py` roda a
+jornada com o binário do candidato (`garra ask --json`, envelope
+`garra.ask.v1`) e grava o relatório pelo mesmo emissor. Sucesso exige código de
+saída 0, `ok: true` e `answer` não vazio; qualquer outra coisa é gravada como
+`status: failure`.
+
+```bash
+python3 scripts/release/setup_modalidades.py \
+  --modo local --execucao real --garra ./garraia-linux-x86_64 \
+  --modelo qwen2.5vl:7b --url http://127.0.0.1:11434/v1 \
+  --commit <sha40> --saida relatorios-do-setup/v0.6.0/modalidades-local.json
+```
+
+Dois guardas impedem evidência inflada: `online` com `--execucao real` exige
+endpoint remoto **e** `https` (stub em loopback é ensaio — use
+`--execucao simulado`), e `local` com `--execucao real` exige runtime na
+própria máquina. Rode uma vez por modo; cada relatório cobre a modalidade que
+executou.
+
+O endpoint não vai por `--url`: medido no binário 0.5.5, `garra ask --url` é
+ignorado nos provedores `ollama` e `openai` (com porta morta a jornada
+respondia pelo 11434 padrão; com `openai` ia para `api.openai.com`). O script
+grava a entrada `llm:` num HOME isolado e roda `--provider setup-modalidade`,
+então o endpoint medido é o que a jornada usou. Em `local` real o `--url`
+precisa ser o padrão `http://127.0.0.1:11434/v1`, porque é ele que o provedor
+`ollama` resolve.
+
 ### Evidências que já têm suite automatizada (`idiomas`, `retomada`)
 
 Duas evidências gerais não saem de VM limpa: `idiomas` (Playwright em
