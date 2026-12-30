@@ -91,16 +91,75 @@ class OrcamentoDoPasso(unittest.TestCase):
 class TetosInternosPreservados(unittest.TestCase):
     def test_msiexec_e_self_test_continuam_com_teto(self) -> None:
         run = _passo(PASSO_INSTALA).get("run") or ""
-        # Todo msiexec passa por Inst(), que aplica WaitForExit(900000). Uma
-        # chamada direta de Start-Process msiexec.exe ficaria sem teto e
-        # penduraria o passo ate o teto do job (sem despejo de log).
+        # Todo msiexec passa por Inst(). Uma chamada direta de
+        # Start-Process msiexec.exe ficaria sem teto e penduraria o passo ate o
+        # teto do job (sem despejo de log).
         self.assertEqual(
             len(re.findall(r"Start-Process\s+msiexec\.exe", run)),
             1,
             "msiexec chamado fora de Inst(): sem teto interno",
         )
-        self.assertIn("WaitForExit(900000)", run, "msiexec sem teto interno de 900 s")
-        self.assertIn("WaitForExit(180000)", run, "self-test sem teto de 180 s")
+        self.assertIn("$TetoMsi", run, "msiexec sem teto interno declarado")
+        self.assertIn("$TetoSelfTest", run, "self-test sem teto declarado")
+
+    def test_espera_nao_usa_waitforexit(self) -> None:
+        """WaitForExit(ms) do .NET travou 30+ min sem log no smoke-windows.
+
+        O servico do Windows Installer sobe netos que herdam os handles da
+        console; o overload com prazo pode nao retornar nunca. O job 162832130682
+        (run 52620092554) ficou 45 min no passo de instalar/atualizar e morreu
+        pelo teto do passo, sem despejar i1.log/i2.log. A espera tem de ser um
+        polling proprio (HasExited + Stopwatch) com teto e heartbeat.
+        """
+        run = _passo(PASSO_INSTALA).get("run") or ""
+        codigo = "\n".join(l for l in run.splitlines() if not l.lstrip().startswith("#"))
+        self.assertNotIn(
+            "WaitForExit(",
+            codigo,
+            "espera por WaitForExit(ms): pode nao retornar com netos vivos (sem log)",
+        )
+        self.assertIn("HasExited", codigo, "espera sem polling HasExited")
+        self.assertIn("Stopwatch", codigo, "espera sem Stopwatch para o prazo real")
+        self.assertIn("Kill($true)", codigo, "timeout sem derrubar a arvore de processos")
+
+    def test_download_da_v049_tem_prazo(self) -> None:
+        run = _passo(PASSO_INSTALA).get("run") or ""
+        linha = next(
+            (l for l in run.splitlines() if "releases/download/v0.4.9/garraia-desktop-windows-x86_64.msi" in l),
+            None,
+        )
+        self.assertIsNotNone(linha, "download da v0.4.9 sumiu do passo")
+        self.assertIn("-TimeoutSec", linha, "Invoke-WebRequest sem prazo pode pendurar o passo inteiro")
+
+    def test_soma_dos_tetos_internos_cabe_no_teto_do_passo(self) -> None:
+        run = _passo(PASSO_INSTALA).get("run") or ""
+        def valor(nome: str) -> int:
+            m = re.search(rf"\${nome}\s*=\s*(\d+)", run)
+            self.assertIsNotNone(m, f"{nome} nao declarado no passo")
+            return int(m.group(1))
+        download = valor("TetoDownload")
+        msi = valor("TetoMsi")
+        selftest = valor("TetoSelfTest")
+        msiexecs = len(re.findall(r"\bInst\s+@\(", run))
+        self.assertEqual(msiexecs, 3, f"esperados 3 msiexec (i1, i2, uninstall); achou {msiexecs}")
+        soma_s = download + msiexecs * msi + selftest
+        teto_passo_s = int(_passo(PASSO_INSTALA)["timeout-minutes"]) * 60
+        self.assertGreaterEqual(
+            teto_passo_s,
+            soma_s,
+            f"teto do passo ({teto_passo_s}s) < soma dos tetos internos ({soma_s}s): "
+            "o GitHub mataria o passo antes do nosso teto, que e o que despeja o log",
+        )
+
+    def test_timeout_despeja_o_log_do_msiexec(self) -> None:
+        run = _passo(PASSO_INSTALA).get("run") or ""
+        # O helper que aplica o prazo tem de imprimir o log recebido antes de
+        # relancar o erro; sem isso o timeout continua sem diagnostico.
+        m = re.search(r"function\s+Wait-Bounded\b.*?\n\s*\}\n", run, re.S)
+        self.assertIsNotNone(m, "helper Wait-Bounded ausente")
+        corpo = m.group(0)
+        self.assertIn("TIMEOUT", corpo, "helper nao relata TIMEOUT")
+        self.assertIn("Get-Content", corpo, "timeout nao despeja o log do msiexec")
 
 
 if __name__ == "__main__":
