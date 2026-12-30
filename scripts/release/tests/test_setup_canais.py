@@ -22,6 +22,7 @@ fixam:
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -262,3 +263,51 @@ def test_canal_fora_da_promessa_recusa(tmp_path, monkeypatch):
            "2026-12-30T12:01:05+00:00")
     assert _rodar(tmp_path, monkeypatch, canal="discord", db=db) == 1
     assert not _rg(tmp_path).exists()
+
+
+INTERROMPIDAS = (
+    "[Voice response interrupted before a reply was delivered.]",
+    "[Voice response interrupted before any of it was spoken. "
+    "Generated but not heard:]\nola",
+    "[Voice response interrupted by the user. Spoken aloud:]\no\n"
+    "[Generated but not heard:]\nla",
+)
+
+
+@pytest.mark.parametrize("marcador", INTERROMPIDAS)
+def test_resposta_de_voz_interrompida_nao_prova_o_canal_app(
+    tmp_path, monkeypatch, marcador
+):
+    db = _db(tmp_path)
+    _troca(db, "web-1", "web", "2026-12-30T12:01:00+00:00",
+           "2026-12-30T12:01:05+00:00", assistant=marcador)
+    assert _rodar(tmp_path, monkeypatch, canal="app", db=db) == 1
+    assert not _rg(tmp_path).exists()
+
+
+def test_troca_completa_depois_da_interrompida_usa_a_pergunta_nova(
+    tmp_path, monkeypatch
+):
+    db = _db(tmp_path)
+    _troca(db, "web-1", "web", "2026-12-30T12:01:00+00:00",
+           "2026-12-30T12:01:05+00:00", assistant=INTERROMPIDAS[0])
+    _msg(db, mid="u2", sid="web-1", direction="user", content="de novo",
+         ts="2026-12-30T12:02:00+00:00", canal="web")
+    _msg(db, mid="a2", sid="web-1", direction="assistant", content="ola",
+         ts="2026-12-30T12:02:05+00:00", canal="web")
+    assert _rodar(tmp_path, monkeypatch, canal="app", db=db) == 0
+    texto = _rg(tmp_path).read_text(encoding="utf-8")
+    assert "12:02:00" in texto and "12:01:00" not in texto
+
+
+def test_marcador_de_interrupcao_e_o_que_o_gateway_grava():
+    """Se `interrupted_voice_text` mudar de texto, a guarda acima fica cega."""
+    import setup_canais as sc
+
+    ws = (Path(__file__).resolve().parents[3]
+          / "crates/garraia-gateway/src/ws.rs").read_text(encoding="utf-8")
+    corpo = ws.split("fn interrupted_voice_text(", 1)[1].split("\n}\n", 1)[0]
+    # Cada desfecho da funcao comeca um literal por este prefixo.
+    abre = re.findall(r'"(\[Voice[^"]*)"', corpo)
+    assert len(abre) == 5
+    assert all(t.startswith(sc.PREFIXO_VOZ_INTERROMPIDA) for t in abre)

@@ -8,4 +8,5 @@
   Guardas contra evidencia inflada: `--execucao real` exige `--desde` e e recusado antes de
   ler o banco; metadado ilegivel nao atribui canal; o `sessions.channel_id` da sessao nao
   serve de fallback (guarda so o ultimo turno); o detalhe nao vaza id de sessao (o jid do
-  WhatsApp tem telefone) nem o conteudo das mensagens. Sem troca valida nada e gravado.
+  WhatsApp tem telefone) nem o conteudo das mensagens. Sem troca valida nada e gravado. Resposta de voz
+  interrompida, que o gateway grava como aviso, nao conta como resposta.

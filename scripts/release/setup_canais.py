@@ -32,10 +32,16 @@ Guardas de honestidade:
 * metadado de mensagem ilegivel nao atribui canal (fail-closed), e o
   `sessions.channel_id` da sessao NAO e usado como fallback: ele guarda apenas
   o ultimo turno, entao misatribuiria turnos antigos;
+* resposta de voz interrompida (o gateway grava um aviso no lugar dela) nao
+  conta como resposta;
 * o detalhe gravado nao carrega id de sessao (o `whatsapp-linked-<jid>` tem
   telefone) nem o conteudo das mensagens;
 * sem par valido nada e gravado (saida 1); banco ausente/ilegivel e ambiente
   incompleto (saida 2).
+
+Limite: o gateway grava a troca ANTES de enviar a resposta ao canal. O registro
+prova que a mensagem entrou e que o agente respondeu, nao que a resposta chegou
+ao chat; quem opera o teste confere a chegada na tela.
 
 Saidas: 0 relatorio gravado com sucesso; 1 jornada falhou (troca ausente,
 nada escrito) ou entrada nao sustenta a evidencia; 2 ambiente incompleto
@@ -68,6 +74,10 @@ CANAIS = {
     "app": ("desktop", "web"),
 }
 NATUREZAS = ("real", "simulado")
+# Conversa por voz interrompida: o gateway grava este aviso como `assistant`
+# (`interrupted_voice_text`, `crates/garraia-gateway/src/ws.rs`). A resposta nao
+# foi concluida, entao nao vale como troca.
+PREFIXO_VOZ_INTERROMPIDA = "[Voice response interrupted"
 _FRACAO_RE = re.compile(r"(\.\d+)")
 
 
@@ -183,6 +193,9 @@ def medir_troca(
                 if pergunta is None:
                     pergunta = quando
             elif direction == "assistant" and content.strip() and pergunta is not None:
+                if content.lstrip().startswith(PREFIXO_VOZ_INTERROMPIDA):
+                    pergunta = None
+                    continue
                 return pergunta, quando
     janela = f"depois de {desde.isoformat()}" if desde else "no banco"
     raise ErroEvidencia(
