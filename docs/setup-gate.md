@@ -336,6 +336,33 @@ então o endpoint medido é o que a jornada usou. Em `local` real o `--url`
 precisa ser o padrão `http://127.0.0.1:11434/v1`, porque é ele que o provedor
 `ollama` resolve.
 
+### Canais: troca medida no registro durável do gateway
+
+`canais` também não é digitada: `scripts/release/setup_canais.py` mede o
+registro que o gateway grava em `persist_turn` (`sessions.db`,
+`metadata.channel_id` de cada mensagem) e só grava o relatório quando existe
+uma troca `user` (com conteúdo) seguida de `assistant` (com conteúdo), na mesma
+sessão, atribuída ao canal. Mensagem isolada, par invertido, resposta vazia ou
+troca de outro canal não viram sucesso — nada é gravado e a saída é `1`.
+
+```bash
+python3 scripts/release/setup_canais.py \
+  --canal telegram --execucao real \
+  --db ~/.config/garraia/data/sessions.db --desde 2026-12-30T12:00:00Z \
+  --commit <sha40> --saida relatorios-do-setup/v0.6.0/canais-telegram.json
+```
+
+Fontes aceitas por canal da promessa: `telegram` → `telegram`; `whatsapp` →
+`whatsapp` ou `whatsapp_linked`; `app` → `desktop` ou `web` (chat do app
+desktop e chat embutido do gateway). `--execucao real` exige `--desde` (troca
+antiga não prova a jornada do candidato) e é recusado antes de ler o banco.
+Metadado de mensagem ilegível não atribui canal, e o `sessions.channel_id` da
+sessão não é usado como fallback (ele guarda só o último turno). O detalhe
+gravado não carrega id de sessão nem conteúdo — o `whatsapp-linked-<jid>`
+contém telefone. Rode uma vez por canal; cada relatório cobre o canal medido.
+A execução real ainda depende de mensagem enviada por uma pessoa pelo canal
+(bot do Telegram, QR do WhatsApp) — o produtor mede, não simula transporte.
+
 ### Evidências que já têm suite automatizada (`idiomas`, `retomada`)
 
 Duas evidências gerais não saem de VM limpa: `idiomas` (Playwright em
