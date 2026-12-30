@@ -33,6 +33,11 @@ SHA = "a" * 40
 OUTRO = "b" * 40
 
 GERAIS = ("idiomas", "modalidades", "canais", "retomada")
+# A promessa versionada e' quem o portao le no corte; o montador local tem de
+# cobrar a mesma cobertura, seno o conjunto so reprova no job release.
+PROMESSAS = json.loads(
+    (REPO_ROOT / "release-setup" / "promessas-v0.6.0.json").read_text(encoding="utf-8")
+)
 
 
 def _carregar(nome: str):
@@ -48,12 +53,23 @@ def _carregar(nome: str):
 montar_mod = _carregar("montar_relatorios_setup")
 
 
-def relatorio(chave: str, commit: str, status: str = "success") -> dict:
-    return {
-        "commit": commit,
-        "plataforma": None,
-        "execucoes": [{"tipo": chave, "status": status, "cobertura": ["x"]}],
+def relatorio(
+    chave: str,
+    commit: str,
+    status: str = "success",
+    cobertura: list[str] | None = None,
+    execucao: str | None = "real",
+) -> dict:
+    execucao_dados: dict = {
+        "tipo": chave,
+        "status": status,
+        "cobertura": list(cobertura if cobertura is not None else PROMESSAS.get(chave, ["x"])),
     }
+    # `canais` e `modalidades` declaram a natureza em `execucao`; ausencia e'
+    # caso de recusa e precisa ser representavel no fixture.
+    if chave in ("canais", "modalidades") and execucao is not None:
+        execucao_dados["execucao"] = execucao
+    return {"commit": commit, "plataforma": None, "execucoes": [execucao_dados]}
 
 
 def escrever(raiz: Path, chave: str, dados: dict, subdir: str = "p-1") -> Path:
@@ -255,6 +271,107 @@ class MontarTest(unittest.TestCase):
         velho.write_text("{}", encoding="utf-8")
         self.assertEqual(self._montar_em(self.destino), 0)
         self.assertEqual(json.loads(velho.read_text(encoding="utf-8"))["commit"], SHA)
+
+    def test_recusa_modalidades_sem_cobrir_toda_a_promessa(self):
+        # Cobertura parcial passava no montador e so reprovava no job release,
+        # depois da tag (PROMESSA_NAO_COBERTA do portao): o conjunto local
+        # parecia completo com `modalidades` so em `local`.
+        self._encher()
+        escrever(
+            self.manuais,
+            "modalidades",
+            relatorio("modalidades", SHA, cobertura=["local"], execucao="real"),
+        )
+        rc, saida = self._saida(
+            "--artefatos", str(self.artefatos),
+            "--manuais", str(self.manuais),
+            "--commit", SHA,
+            "--destino", str(self.destino),
+        )
+        self.assertEqual(rc, 1, saida)
+        self.assertIn("PROMESSA_NAO_COBERTA modalidades", saida)
+        self.assertIn("online", saida)
+        self.assertFalse(self.destino.exists(), "recusa escreveu parcial")
+
+    def test_recusa_canais_cobertos_so_por_execucao_simulada(self):
+        self._encher()
+        escrever(
+            self.manuais,
+            "canais",
+            relatorio("canais", SHA, cobertura=list(PROMESSAS["canais"]), execucao="simulado"),
+        )
+        rc, saida = self._saida(
+            "--artefatos", str(self.artefatos),
+            "--manuais", str(self.manuais),
+            "--commit", SHA,
+            "--destino", str(self.destino),
+        )
+        self.assertEqual(rc, 1, saida)
+        self.assertIn("PROMESSA_SO_SIMULADA canais", saida)
+        self.assertFalse(self.destino.exists())
+
+    def test_recusa_canais_sem_campo_execucao(self):
+        self._encher()
+        escrever(
+            self.manuais,
+            "canais",
+            relatorio("canais", SHA, cobertura=list(PROMESSAS["canais"]), execucao=None),
+        )
+        rc, saida = self._saida(
+            "--artefatos", str(self.artefatos),
+            "--manuais", str(self.manuais),
+            "--commit", SHA,
+            "--destino", str(self.destino),
+        )
+        self.assertEqual(rc, 1, saida)
+        self.assertIn("EVIDENCIA_NATUREZA_AUSENTE canais", saida)
+        self.assertFalse(self.destino.exists())
+
+    def test_aceita_modalidades_simuladas_cobrindo_local_e_online(self):
+        # Paridade com o portao: modalidade simulada cobre local/online; so o
+        # item de integracao externa (`cloud`, fora da promessa) ficaria de fora.
+        self._encher()
+        escrever(
+            self.manuais,
+            "modalidades",
+            relatorio(
+                "modalidades", SHA,
+                cobertura=list(PROMESSAS["modalidades"]), execucao="simulado",
+            ),
+        )
+        self.assertEqual(self._montar_em(self.destino), 0)
+
+    def test_promessas_ausente_e_uso_invalido(self):
+        self._encher()
+        with redirect_stderr(io.StringIO()):
+            rc, _ = self._saida(
+                "--artefatos", str(self.artefatos),
+                "--manuais", str(self.manuais),
+                "--commit", SHA,
+                "--destino", str(self.destino),
+                "--promessas", str(self.raiz / "nao-existe.json"),
+            )
+        self.assertEqual(rc, 2)
+        self.assertFalse(self.destino.exists())
+
+    def test_promessas_omitida_recusa_em_vez_de_desligar_a_cobertura(self):
+        # Sem arquivo de promessas nao ha como saber o que cobrir: recusar e'
+        # melhor que aceitar um conjunto com cobertura arbitraria.
+        self._encher()
+        anterior = montar_mod.PROMESSAS_PADRAO
+        montar_mod.PROMESSAS_PADRAO = self.raiz / "ausente.json"
+        try:
+            with redirect_stderr(io.StringIO()):
+                rc, _ = self._saida(
+                    "--artefatos", str(self.artefatos),
+                    "--manuais", str(self.manuais),
+                    "--commit", SHA,
+                    "--destino", str(self.destino),
+                )
+        finally:
+            montar_mod.PROMESSAS_PADRAO = anterior
+        self.assertEqual(rc, 2)
+        self.assertFalse(self.destino.exists())
 
 
 if __name__ == "__main__":
