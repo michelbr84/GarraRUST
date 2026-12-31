@@ -100,3 +100,23 @@ pub(super) fn format_status(output: &str) -> String {
 
     result
 }
+
+/// A saida de um git que falhou, sem o manual que ele imprime junto.
+///
+/// Fora de um repositorio, `git diff` da a causa numa linha e emenda mais de
+/// cem de ajuda do `--no-index`. O corte e na linha `usage:` do bloco
+/// `STDERR:`; se nao houver texto antes dela, a saida fica como veio.
+pub(super) fn sem_manual_do_git(output: &str) -> &str {
+    let (stdout, Some(bloco)) = separar_stderr(output) else {
+        return output;
+    };
+    let mut fim = 0;
+    for (i, linha) in bloco.split_inclusive('\n').enumerate() {
+        // Linha 0 e o cabecalho `STDERR:`; a 1 seria a propria causa.
+        if i > 1 && linha.trim_start().starts_with("usage:") {
+            return output[..stdout.len() + fim].trim_end();
+        }
+        fim += linha.len();
+    }
+    output
+}

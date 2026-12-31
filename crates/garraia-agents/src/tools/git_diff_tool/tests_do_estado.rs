@@ -8,6 +8,8 @@ use crate::tools::repo_dir::{contexto_de_teste as ctx, repo_git_temporario};
 fn git(dir: &std::path::Path, args: &[&str]) {
     let saida = std::process::Command::new("git")
         .current_dir(dir)
+        // Sem o `.gitconfig` da maquina: um hook ou alias dela mudaria a fixture.
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .args(["-c", "user.email=test@test", "-c", "user.name=t"])
         .args(["-c", "commit.gpgsign=false"])
         .args(args)
@@ -125,6 +127,8 @@ async fn status_nomeia_conflito_de_merge() {
     // O merge sai com codigo 1 porque ha conflito: e o que se quer aqui.
     let merge = std::process::Command::new("git")
         .current_dir(dir)
+        // Sem o `.gitconfig` da maquina: um hook ou alias dela mudaria a fixture.
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .args(["-c", "user.email=test@test", "-c", "user.name=t"])
         .args(["merge", "ramo-a"])
         .output()
@@ -193,4 +197,73 @@ async fn limite_de_linhas_nao_esconde_o_aviso_de_omissao() {
         );
         assert!(saida.content.contains("omitida(s)"), "{}", saida.content);
     }
+}
+
+/// Fora de um repositorio o `git diff` imprime a ajuda inteira do
+/// `--no-index`, que nao diz nada sobre o checkout e afoga a causa.
+#[tokio::test]
+async fn falha_do_diff_nao_traz_o_manual_do_git() {
+    let sem_repo = tempfile::tempdir().expect("tmp");
+    let saida = rodar(sem_repo.path(), serde_json::json!({"operation": "diff"})).await;
+    assert!(saida.is_error, "{}", saida.content);
+    assert!(
+        saida.content.contains("Not a git repository"),
+        "{}",
+        saida.content
+    );
+    assert!(!saida.content.contains("usage:"), "{}", saida.content);
+    assert!(!saida.content.contains("--no-index ["), "{}", saida.content);
+}
+
+/// O schema anuncia `max_lines`, mas o valor era ignorado. Ele so REDUZ o
+/// teto da tool: pedir mais, ou pedir um valor sem sentido, vale o teto.
+#[tokio::test]
+async fn max_lines_do_pedido_reduz_o_teto_e_nunca_o_aumenta() {
+    let repo = repo_git_temporario("config", "ramo-teto");
+    let texto: String = (0..30).map(|i| format!("linha {i}\n")).collect();
+    std::fs::write(repo.path().join("config.txt"), texto).expect("write");
+    let wd = repo.path().to_string_lossy().into_owned();
+    let tool = GitDiffTool::new(Some(15), Some(10));
+    let mut mudancas = Vec::new();
+    for pedido in [
+        serde_json::json!(3),
+        serde_json::json!(10),
+        serde_json::json!(5000),
+        serde_json::json!(0),
+        serde_json::json!(-1),
+        serde_json::json!("3"),
+    ] {
+        let saida = tool
+            .execute(
+                &ctx(Some(&wd)),
+                serde_json::json!({"operation": "diff", "max_lines": pedido}),
+            )
+            .await
+            .expect("execute");
+        assert!(!saida.is_error, "{}", saida.content);
+        assert!(
+            saida.content.contains("ocultas por limite"),
+            "{}",
+            saida.content
+        );
+        // Linhas do diff mostradas: do cabecalho `diff --git` ate o aviso.
+        let depois = &saida.content[saida.content.find("diff --git").expect("diff")..];
+        let corpo = &depois[..depois.find("\n\n...").expect("aviso")];
+        mudancas.push(corpo.lines().count());
+    }
+    assert_eq!(mudancas, [3, 10, 10, 10, 10, 10]);
+
+    // O `status` obedece ao mesmo campo.
+    let saida = tool
+        .execute(
+            &ctx(Some(&wd)),
+            serde_json::json!({"operation": "status", "max_lines": 1}),
+        )
+        .await
+        .expect("execute");
+    assert!(
+        saida.content.contains("ocultas por limite"),
+        "{}",
+        saida.content
+    );
 }

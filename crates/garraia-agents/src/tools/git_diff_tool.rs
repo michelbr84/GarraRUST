@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use garraia_common::{Error, Result};
 use std::time::Duration;
 
-use self::estado::{anexar_revisao, format_status};
+use self::estado::{anexar_revisao, format_status, sem_manual_do_git};
 use super::repo_dir::RepoDir;
 use super::{Tool, ToolContext, ToolOutput};
 
@@ -160,6 +160,22 @@ impl GitDiffTool {
         self
     }
 
+    /// A tool com o teto de linhas desta chamada. O `max_lines` do modelo so
+    /// reduz o teto do operador; ausente, zero ou de outro tipo, vale o teto.
+    fn com_teto_do_pedido(&self, input: &serde_json::Value) -> Self {
+        let pedido = input
+            .get("max_lines")
+            .and_then(|v| v.as_u64())
+            .filter(|n| *n > 0)
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(self.max_lines);
+        Self {
+            timeout: self.timeout,
+            max_lines: pedido.min(self.max_lines),
+            sandbox: self.sandbox.clone(),
+        }
+    }
+
     /// Verifica se o output contém possíveis segredos
     #[allow(dead_code)]
     fn contains_secrets(&self, output: &str) -> bool {
@@ -201,7 +217,7 @@ impl GitDiffTool {
         format!(
             "O git {subcomando} falhou (código de saída: {codigo}); a saída abaixo não \
              descreve o checkout.\n\n{}",
-            self.texto_para_a_resposta(&saida.texto)
+            self.texto_para_a_resposta(sem_manual_do_git(&saida.texto))
         )
     }
 
@@ -592,7 +608,7 @@ impl Tool for GitDiffTool {
                 },
                 "max_lines": {
                     "type": "integer",
-                    "description": "Máximo de linhas no resultado (padrão: 2000)",
+                    "description": "Máximo de linhas no resultado (padrão e teto: 2000)",
                     "default": 2000
                 },
                 "from_commit": {
@@ -625,6 +641,7 @@ impl Tool for GitDiffTool {
         // #1258: de qual repositório esta chamada fala. Decidido uma vez, aqui,
         // e carregado até o `Command` — e até a resposta, que passa a nomeá-lo.
         let repo = RepoDir::decidir(context.working_dir.as_deref());
+        let tool = self.com_teto_do_pedido(&input);
 
         match operation {
             "diff" => {
@@ -647,7 +664,7 @@ impl Tool for GitDiffTool {
                     ));
                 }
 
-                match self
+                match tool
                     .get_diff(&repo, file_path, context_lines, from_commit, to_commit)
                     .await
                 {
@@ -656,7 +673,7 @@ impl Tool for GitDiffTool {
                     Err(e) => Ok(ToolOutput::error(repo.com_contexto(&e.to_string()))),
                 }
             }
-            "status" => match self.get_status(&repo).await {
+            "status" => match tool.get_status(&repo).await {
                 Ok(Ok(output)) => Ok(ToolOutput::success(repo.com_contexto(&output))),
                 Ok(Err(recusa)) => Ok(ToolOutput::error(repo.com_contexto(&recusa))),
                 Err(e) => Ok(ToolOutput::error(repo.com_contexto(&e.to_string()))),
