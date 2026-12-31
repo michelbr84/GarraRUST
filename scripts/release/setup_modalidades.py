@@ -238,29 +238,46 @@ def preparar_home(
     modelo: str,
     url: str,
     chave: str | None,
+    tipo: str = "openai",
 ) -> tuple[str, dict[str, str]]:
     """HOME isolado da jornada; devolve (provider, ambiente).
 
     `online` precisa de uma entrada `llm:` porque o CLI ignora `--url`; `local`
-    usa o provedor `ollama` com o endpoint padrao e nao escreve configuracao —
-    um HOME vazio garante que nao herdamos o config do operador.
+    usa o provedor `ollama` com o endpoint padrao e nao escreve configuracao.
+
+    HOME vazio nao basta para nao herdar o config do operador: a CLI le
+    `GARRAIA_CONFIG_DIR` (inclusive de um `.env` no diretorio atual) e o
+    diretorio XDG antes dele. Fixar a variavel vence os tres.
     """
     home = Path(base_dir)
-    (home / ".config" / "garraia").mkdir(parents=True, exist_ok=True)
-    ambiente = {**os.environ, "HOME": str(home)}
+    config_dir = home / ".config" / "garraia"
+    config_dir.mkdir(parents=True, exist_ok=True)
+    ambiente = {
+        **os.environ,
+        "HOME": str(home),
+        "GARRAIA_CONFIG_DIR": str(config_dir),
+    }
+    # A CLI descarta um GARRAIA_CONFIG_DIR com cara de placeholder (um TMPDIR
+    # com "your-" basta) e ai voltaria ao XDG do operador.
+    ambiente.pop("XDG_CONFIG_HOME", None)
     if modo == "local":
+        # HTTP em texto claro: um proxy do ambiente responderia no lugar do
+        # runtime local. Em `online` o TLS ja autentica o destino.
+        for nome in ("http_proxy", "https_proxy", "all_proxy"):
+            ambiente.pop(nome, None)
+            ambiente.pop(nome.upper(), None)
         return "ollama", ambiente
     config = (
         "llm:\n"
         f"  {PROVIDER_CONFIGURADO}:\n"
-        "    provider: openai\n"
+        f"    provider: {tipo}\n"
         f"    base_url: {url}\n"
         f"    api_key: {chave or 'simulado-sem-chave'}\n"
         f"    model: {modelo}\n"
         "agent:\n"
         f"  default_provider: {PROVIDER_CONFIGURADO}\n"
     )
-    (home / ".config" / "garraia" / "config.yml").write_text(config, encoding="utf-8")
+    (config_dir / "config.yml").write_text(config, encoding="utf-8")
     return PROVIDER_CONFIGURADO, ambiente
 
 
@@ -312,7 +329,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--provider",
         default=None,
-        help="override do tipo de provedor (padrao: ollama em local, openai em online)",
+        help="tipo do provedor online, na entrada que leva --url (padrao: openai)",
     )
     parser.add_argument("--mensagem", default=MENSAAGEM_PADRAO)
     parser.add_argument("--timeout-secs", type=int, default=120)
@@ -359,9 +376,8 @@ def main(argv: list[str] | None = None) -> int:
             modelo=args.modelo,
             url=args.url,
             chave=ambiente.get(CHAVE_ENV.get(provider_bruto, ""), None),
+            tipo=provider_bruto,
         )
-        if args.provider and args.modo == "online":
-            provider = args.provider
         resultado = executar_jornada(
             garra=str(binario),
             provider=provider,
