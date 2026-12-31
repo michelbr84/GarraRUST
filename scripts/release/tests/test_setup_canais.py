@@ -311,3 +311,26 @@ def test_marcador_de_interrupcao_e_o_que_o_gateway_grava():
     abre = re.findall(r'"(\[Voice[^"]*)"', corpo)
     assert len(abre) == 5
     assert all(t.startswith(sc.PREFIXO_VOZ_INTERROMPIDA) for t in abre)
+
+
+def test_empate_de_timestamp_vale_a_ordem_de_gravacao(tmp_path, monkeypatch):
+    # O `id` real e' UUID: aqui o da resposta ordena antes do da pergunta.
+    ts = "2026-12-30T12:05:00.123456789+00:00"
+    db = _db(tmp_path)
+    _sessao(db, "s1", "telegram")
+    _msg(db, mid="zz", sid="s1", direction="user", content="oi", ts=ts,
+         canal="telegram")
+    _msg(db, mid="aa", sid="s1", direction="assistant", content="ola", ts=ts,
+         canal="telegram")
+    assert _rodar(tmp_path, monkeypatch, db=db) == 0
+
+    invertido = tmp_path / "invertido"
+    invertido.mkdir()
+    db = _db(invertido)
+    _sessao(db, "s1", "telegram")
+    _msg(db, mid="zz", sid="s1", direction="assistant", content="ola", ts=ts,
+         canal="telegram")
+    _msg(db, mid="aa", sid="s1", direction="user", content="oi", ts=ts,
+         canal="telegram")
+    assert _rodar(invertido, monkeypatch, db=db) == 1
+    assert not _rg(invertido).exists()

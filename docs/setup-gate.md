@@ -405,7 +405,7 @@ troca de outro canal não viram sucesso — nada é gravado e a saída é `1`.
 ```bash
 python3 scripts/release/setup_canais.py \
   --canal telegram --execucao real \
-  --db ~/.config/garraia/data/sessions.db --desde 2026-12-30T12:00:00Z \
+  --db <config-do-candidato>/data/sessions.db --desde 2026-12-30T12:00:00Z \
   --commit <sha40> --saida relatorios-do-setup/v0.6.0/canais-telegram.json
 ```
 
@@ -419,6 +419,10 @@ gravado não carrega id de sessão nem conteúdo — o `whatsapp-linked-<jid>`
 contém telefone. Rode uma vez por canal; cada relatório cobre o canal medido.
 A execução real ainda depende de mensagem enviada por uma pessoa pelo canal
 (bot do Telegram, QR do WhatsApp) — o produtor mede, não simula transporte.
+
+`--db` tem de apontar para o `sessions.db` da instância do **candidato**. O banco
+não guarda a versão do gateway que respondeu, então o produtor não tem como
+recusar o banco de outra instalação: o relatório sairia com o `--commit` errado.
 
 Duas coisas que o registro não prova: o gateway grava a troca **antes** de
 enviar a resposta, então confira no aparelho que ela chegou; e uma resposta de

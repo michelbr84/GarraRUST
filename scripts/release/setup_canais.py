@@ -12,10 +12,10 @@ Este script mede o registro duravel que o gateway grava em `persist_turn`
 quando existe uma troca de verdade — mensagem `user` com conteudo e uma
 mensagem `assistant` posterior, na mesma sessao, ambas atribuidas ao canal:
 
-    python3 scripts/release/setup_canais.py \\\\
-        --canal telegram --execucao real \\\\
-        --db ~/.config/garraia/data/sessions.db \\\\
-        --desde 2026-12-30T12:00:00Z \\\\
+    python3 scripts/release/setup_canais.py \\
+        --canal telegram --execucao real \\
+        --db <config-do-candidato>/data/sessions.db \\
+        --desde 2026-12-30T12:00:00Z \\
         --commit <sha40> --saida relatorios-do-setup/v0.6.0/canais-telegram.json
 
 Fontes aceitas por canal da promessa (o `channel_id` gravado por cada ponto
@@ -39,9 +39,12 @@ Guardas de honestidade:
 * sem par valido nada e gravado (saida 1); banco ausente/ilegivel e ambiente
   incompleto (saida 2).
 
-Limite: o gateway grava a troca ANTES de enviar a resposta ao canal. O registro
-prova que a mensagem entrou e que o agente respondeu, nao que a resposta chegou
-ao chat; quem opera o teste confere a chegada na tela.
+Limites: `--db` tem de ser o banco da instancia do candidato. O banco nao guarda
+a versao que respondeu, entao o script nao percebe um banco de outra instalacao
+e o relatorio sairia com o `--commit` errado. E o gateway grava a troca ANTES
+de enviar a resposta ao canal: o registro prova que a mensagem entrou e que o
+agente respondeu, nao que a resposta chegou ao chat; quem opera o teste confere
+a chegada na tela.
 
 Saidas: 0 relatorio gravado com sucesso; 1 jornada falhou (troca ausente,
 nada escrito) ou entrada nao sustenta a evidencia; 2 ambiente incompleto
@@ -151,8 +154,9 @@ def medir_troca(
     """Procura uma troca user -> assistant do canal; devolve os instantes.
 
     Varre as mensagens do `sessions.db` em modo somente leitura. Ordena por
-    (timestamp, id) por sessao, ignora linha de outro canal ou com metadado
-    ilegivel, e exige conteudo nao vazio nos dois lados. Nada de sessao ou
+    timestamp em cada sessao, com a ordem de gravacao (`rowid`) no empate: o
+    `id` e' UUID e nao diz quem veio antes. Ignora linha de outro canal ou com
+    metadado ilegivel, e exige conteudo nao vazio nos dois lados. Nada de sessao ou
     conteudo sai daqui.
     """
     if not db.is_file():
@@ -165,7 +169,7 @@ def medir_troca(
     try:
         linhas = con.execute(
             "SELECT session_id, direction, content, timestamp, metadata, source "
-            "FROM messages"
+            "FROM messages ORDER BY rowid"
         ).fetchall()
     except sqlite3.Error as exc:
         raise ErroAmbiente(f"nao consegui ler messages de '{db.name}': {exc}") from None
