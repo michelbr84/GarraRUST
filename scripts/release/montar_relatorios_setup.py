@@ -22,14 +22,21 @@ Regras (fail-closed — nada e escrito quando algo reprova):
   mais as evidencias gerais da matriz versionada; encurtar a matriz aqui ou
   la' nao pode reduzir a conferencia em silencio;
 - todo relatorio tem de ser deste commit e ter todas as execucoes `success`;
+- a cobertura cobrada e' a da promessa versionada
+  (`release-setup/promessas-v0.6.0.json`, ou `--promessas`): item prometido
+  fora da cobertura reprova (`PROMESSA_NAO_COBERTA`/`PROMESSA_SO_SIMULADA`);
+  `canais` exige `execucao: real`, e `modalidades`/`canais` sem o campo
+  `execucao` reprovam (`EVIDENCIA_NATUREZA_AUSENTE`) — a mesma regra do
+  portao, para o conjunto nao reprovar so no job `release` com a tag gasta;
 - duas copias da mesma chave reprovam: nao ha como saber qual o portao le';
 - o destino e' recriado do zero, entao nao pode se sobrepor as entradas nem
   ter arquivo que este script nao grava.
 
 Uso:
-    python3 scripts/release/montar_relatorios_setup.py \\
-        --artefatos <dir-do-run> --manuais <dir-dos-gerais> \\
-        --commit <sha40> --destino <dir> [--matriz release-setup/matriz-v0.6.0.json]
+    python3 scripts/release/montar_relatorios_setup.py \
+        --artefatos <dir-do-run> --manuais <dir-dos-gerais> \
+        --commit <sha40> --destino <dir> [--matriz release-setup/matriz-v0.6.0.json] \
+        [--promessas release-setup/promessas-v0.6.0.json]
 
 Saida 0 = diretorio montado com a lista inteira; 1 = recusou (nada escrito);
 2 = uso/ambiente invalido.
@@ -43,8 +50,24 @@ import shutil
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from setup_gate import (  # noqa: E402
+    EVIDENCIAS_COM_NATUREZA,
+    EVIDENCIAS_COM_PROMESSA,
+    EVIDENCIAS_SO_DE_EXECUCAO_REAL,
+    ITENS_SO_DE_EXECUCAO_REAL,
+    NATUREZA_REAL,
+    NATUREZAS_EXECUCAO,
+    carregar_promessas_contrato,
+)
+
 RAIZ_REPO = Path(__file__).resolve().parents[2]
 MATRIZ_PADRAO = RAIZ_REPO / "release-setup" / "matriz-v0.6.0.json"
+# A promessa versionada e' o que o portao le no corte. Sem cobrar a mesma
+# cobertura aqui, um conjunto com `modalidades` so em `local` ou `canais` so
+# simulado passava no montador e reprovava so no job release, com a tag gasta.
+PROMESSAS_PADRAO = RAIZ_REPO / "release-setup" / "promessas-v0.6.0.json"
 
 # Relatorios por plataforma: cada um e' gravado por um job do `desktop.yml`
 # (`--saida relatorios-do-setup/v0.6.0/<chave>.json`). A tabela e' duplicada
@@ -164,12 +187,72 @@ def _candidatos(raiz: Path, exigidas: set[str]) -> dict[str, list[tuple[Path, di
     return por_chave
 
 
+def conferir_cobertura(chave: str, dados: dict, promessas: dict) -> list[str]:
+    """Mesma regra de cobertura do portao, aplicada antes de montar o conjunto.
+
+    O portao (`setup_gate.py`) reprova `PROMESSA_NAO_COBERTA` /
+    `PROMESSA_SO_SIMULADA` / `EVIDENCIA_NATUREZA_AUSENTE` lendo a promessa
+    versionada. Repetir aqui evita que o coletor aceite um diretorio completo
+    que o job `release` recusaria depois da tag.
+    """
+    if chave not in EVIDENCIAS_COM_PROMESSA:
+        return []
+    prometido = {str(item) for item in (promessas.get(chave) or [])}
+    if not prometido:
+        return [
+            f"PROMESSA_AUSENTE {chave}: promessa ausente ou vazia nao desliga a "
+            "checagem de cobertura"
+        ]
+    problemas: list[str] = []
+    coberto: set[str] = set()
+    so_simulado: set[str] = set()
+    for ex in dados.get("execucoes") or []:
+        itens = {str(item) for item in (ex.get("cobertura") or [])}
+        if chave in EVIDENCIAS_COM_NATUREZA:
+            natureza = ex.get("execucao")
+            if natureza is None:
+                problemas.append(
+                    f"EVIDENCIA_NATUREZA_AUSENTE {chave}: sem campo 'execucao' "
+                    "('real' ou 'simulado'); ausencia nao vale como execucao real"
+                )
+            elif natureza not in NATUREZAS_EXECUCAO:
+                problemas.append(
+                    f"EVIDENCIA_NATUREZA_INVALIDA {chave}: execucao '{natureza}' "
+                    f"fora do contrato ({'|'.join(NATUREZAS_EXECUCAO)})"
+                )
+            if natureza != NATUREZA_REAL:
+                if chave in EVIDENCIAS_SO_DE_EXECUCAO_REAL:
+                    so_simulado.update(itens)
+                    continue
+                bloqueados = {
+                    item for item in itens
+                    if (chave, item) in ITENS_SO_DE_EXECUCAO_REAL
+                }
+                so_simulado.update(bloqueados)
+                itens -= bloqueados
+        coberto.update(itens)
+    faltando = prometido - coberto
+    if faltando:
+        reais = faltando - so_simulado
+        if reais:
+            problemas.append(
+                f"PROMESSA_NAO_COBERTA {chave}: {', '.join(sorted(reais))}"
+            )
+        simulados = faltando & so_simulado
+        if simulados:
+            problemas.append(
+                f"PROMESSA_SO_SIMULADA {chave}: {', '.join(sorted(simulados))}"
+            )
+    return problemas
+
+
 def montar(
     artefatos: Path,
     manuais: Path,
     commit: str,
     destino: Path,
     matriz: object,
+    promessas: dict | None = None,
 ) -> tuple[dict[str, tuple[Path, str]], list[str]]:
     """Copia um arquivo por chave exigida para `destino`.
 
@@ -207,6 +290,10 @@ def montar(
         status = [str(ex.get("status")) for ex in dados.get("execucoes") or []]
         if not status or any(v != "success" for v in status):
             problemas.append(f"STATUS_NAO_SUCCESS {chave}: {status} ({origem})")
+            continue
+        de_cobertura = conferir_cobertura(chave, dados, promessas or {})
+        if de_cobertura:
+            problemas.extend(de_cobertura)
             continue
         fonte = "artefatos" if artefatos in origem.parents else "manuais"
         aceitos[chave] = (origem, fonte)
@@ -252,6 +339,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--commit", required=True)
     ap.add_argument("--destino", required=True)
     ap.add_argument("--matriz", default=str(MATRIZ_PADRAO))
+    ap.add_argument(
+        "--promessas",
+        default=None,
+        help="promessa versionada do contrato (default: release-setup/promessas-v0.6.0.json)",
+    )
     args = ap.parse_args(argv)
 
     if len(args.commit) != 40 or any(c not in "0123456789abcdef" for c in args.commit):
@@ -267,6 +359,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"matriz ilegivel '{args.matriz}': {exc}", file=sys.stderr)
         return 2
 
+    caminho_promessas = (
+        str(PROMESSAS_PADRAO) if args.promessas is None else args.promessas
+    )
+    promessas, erro_promessas = carregar_promessas_contrato(caminho_promessas)
+    if erro_promessas is not None or promessas is None:
+        falhas = erro_promessas.falhas if erro_promessas is not None else []
+        for f in falhas:
+            print(f"promessas RECUSADAS: {f.codigo}: {f.detalhe}", file=sys.stderr)
+        if not falhas:
+            print("promessas RECUSADAS: contrato nao carregado", file=sys.stderr)
+        return 2
+
     try:
         motivo = conferir_destino(
             Path(args.destino),
@@ -278,7 +382,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         aceitos, problemas = montar(
             Path(args.artefatos), Path(args.manuais), args.commit,
-            Path(args.destino), matriz,
+            Path(args.destino), matriz, promessas=promessas,
         )
     except ValueError as exc:
         print(f"matriz RECUSADA: {exc}", file=sys.stderr)
