@@ -9,6 +9,8 @@ verdade.
     python3 scripts/changelog/assemble.py           # imprime, nao toca em nada
     python3 scripts/changelog/assemble.py --check   # valida os fragmentos
     python3 scripts/changelog/assemble.py --write   # insere e apaga fragmentos
+    python3 scripts/changelog/assemble.py --write --release 0.6.0
+                                                    # junta na secao ja cortada
 
 Deterministico: mesma entrada, mesma saida. Sem chamada de rede e sem IA.
 """
@@ -96,11 +98,20 @@ def render(found: dict[str, list[tuple[Path, str]]]) -> str:
 
 def _unreleased_bounds(lines: list[str]) -> tuple[int, int]:
     """(inicio, fim) do bloco [Unreleased]; fim e exclusivo."""
+    return _header_bounds(lines, UNRELEASED)
+
+
+def _header_bounds(lines: list[str], header: str) -> tuple[int, int]:
+    """(inicio, fim) do bloco cujo cabecalho comeca por `header`; fim e exclusivo.
+
+    Aceita `## [0.6.0]` para casar `## [0.6.0] - 2026-12-26`: a data do corte
+    nao fica escrita em dois lugares para divergir.
+    """
     try:
-        start = next(i for i, ln in enumerate(lines) if ln.strip() == UNRELEASED)
+        start = next(i for i, ln in enumerate(lines) if ln.startswith(header))
     except StopIteration as exc:
         raise SystemExit(
-            f"CHANGELOG.md nao tem uma secao '{UNRELEASED}' — nao sei onde inserir"
+            f"CHANGELOG.md nao tem uma secao '{header}' — nao sei onde inserir"
         ) from exc
 
     end = len(lines)
@@ -131,8 +142,12 @@ def _section_end(lines: list[str], start: int, end: int, title: str) -> int | No
     return tail
 
 
-def insert(changelog: str, found: dict[str, list[tuple[Path, str]]]) -> str:
-    """Insere os fragmentos no [Unreleased], respeitando secoes existentes."""
+def insert(
+    changelog: str,
+    found: dict[str, list[tuple[Path, str]]],
+    header: str = UNRELEASED,
+) -> str:
+    """Insere os fragmentos na secao `header` (default: [Unreleased])."""
     lines = changelog.split("\n")
 
     for section in SECTIONS:
@@ -141,7 +156,7 @@ def insert(changelog: str, found: dict[str, list[tuple[Path, str]]]) -> str:
         title = TITLES[section]
         body = [text for _, text in found[section]]
 
-        start, end = _unreleased_bounds(lines)
+        start, end = _header_bounds(lines, header)
         at = _section_end(lines, start, end, title)
         if at is not None:
             # Secao ja existe: entra no fim dela, preservando a ordem atual.
@@ -167,6 +182,14 @@ def main() -> int:
         "--check",
         action="store_true",
         help="so valida os fragmentos; exit 1 se houver problema",
+    )
+    parser.add_argument(
+        "--release",
+        default=None,
+        help=(
+            "junta os fragmentos na secao da versao (ex.: 0.6.0) em vez do "
+            "[Unreleased] — so quando a versao ja foi cortada"
+        ),
     )
     parser.add_argument(
         "--fragments-dir",
@@ -210,7 +233,15 @@ def main() -> int:
         print(render(found))
         return 0
 
-    updated = insert(changelog_path.read_text(encoding="utf-8"), found)
+    header = UNRELEASED
+    if args.release:
+        versao = args.release.strip().strip("[]")
+        if not versao or any(c.isspace() for c in versao):
+            print("--release espera uma versao sem espacos (ex.: 0.6.0)", file=sys.stderr)
+            return 1
+        header = f"## [{versao}]"
+
+    updated = insert(changelog_path.read_text(encoding="utf-8"), found, header=header)
     changelog_path.write_text(updated, encoding="utf-8")
 
     removed = 0
