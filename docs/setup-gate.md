@@ -336,6 +336,19 @@ então o endpoint medido é o que a jornada usou. Em `local` real o `--url`
 precisa ser o padrão `http://127.0.0.1:11434/v1`, porque é ele que o provedor
 `ollama` resolve.
 
+A configuração do operador não entra na jornada: o script fixa
+`GARRAIA_CONFIG_DIR` no diretório isolado, porque a CLI lê essa variável e o
+diretório XDG antes do HOME. Em `online`, `--provider` escolhe o tipo dessa
+entrada `llm:` e a chave vem da variável correspondente do ambiente:
+
+```bash
+OPENROUTER_API_KEY=... python3 scripts/release/setup_modalidades.py \
+  --modo online --execucao real --garra ./garraia-linux-x86_64 \
+  --provider openrouter --url https://openrouter.ai/api/v1 \
+  --modelo <modelo> --commit <sha40> \
+  --saida relatorios-do-setup/v0.6.0/modalidades-online.json
+```
+
 ### Evidências que já têm suite automatizada (`idiomas`, `retomada`)
 
 Duas evidências gerais não saem de VM limpa: `idiomas` (Playwright em
