@@ -412,10 +412,16 @@ jobs:
                   status, concl, title = "completed", "failure", "CONFIGURATION_FAILURE: job macOS esperado ausente do CI: " + ", ".join(missing)
               elif "CODE_FAILURE" in kinds:
                   status, concl, title = "completed", "failure", "CODE_FAILURE no macOS: " + of("CODE_FAILURE")
+              elif not done or "PENDING" in kinds:
+                  # O run ainda nao terminou: cancelamento sem anotacao de runner visto
+                  # no meio do caminho pode ser seguido de falta de runner comprovada
+                  # no job que ainda esta na fila (medido na #2454: NOT_TESTED as 17:01,
+                  # job obrigatorio morreu sem runner as 17:06). Publicar `failure` aqui
+                  # deixaria o check vermelho para sempre: um check concluido nao e
+                  # reavaliado no mesmo run (so um rerun muda a chave).
+                  status, concl, title = "in_progress", None, "Aguardando os jobs macOS do CI"
               elif "NOT_TESTED" in kinds:
                   status, concl, title = "completed", "failure", "NOT_TESTED no macOS sem falta de runner comprovada: " + of("NOT_TESTED") + (f" ({sup_why})" if sup_why else "")
-              elif "PENDING" in kinds or not done:
-                  status, concl, title = "in_progress", None, "Aguardando os jobs macOS do CI"
               elif "INFRASTRUCTURE_UNAVAILABLE" in kinds:
                   infra = [j for j, k, _ in rows if k == "INFRASTRUCTURE_UNAVAILABLE"]
                   if attempt < MAX_ATTEMPTS:
