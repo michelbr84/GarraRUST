@@ -165,16 +165,25 @@ class ExecutadaTest(unittest.TestCase):
     def test_valor_entre_aspas_com_espaco_e_redigido_inteiro(self) -> None:
         # `api_key: "ab cd"` virava `<redigido> cd"`: sobrava a cauda do valor
         # no relatorio publicado quando o segredo tem espaco dentro das aspas.
-        for linha, cauda in (
-            ('{"api_key": "ab cd"}', "cd"),
-            ("password: 'x y z'", "y z"),
-            ('client_secret = "um dois tres"', "dois"),
-        ):
+        # Os fragmentos sao longos e unicos de proposito: com valores curtos
+        # ("ab cd") a busca no JSON inteiro casava o caminho do interpretador
+        # (`.../aacd9a.../venv/bin/python3`) e o teste reprovava sem vazamento.
+        casos = (
+            ('{"api_key": "alfa-c9f1-segredo beta-7a2d-segredo"}',
+             ("alfa-c9f1-segredo", "beta-7a2d-segredo")),
+            ("password: 'gama-4b8e-segredo delta-1c7f-segredo'",
+             ("gama-4b8e-segredo", "delta-1c7f-segredo")),
+            ('client_secret = "eps-93ad-segredo zeta-52be-segredo"',
+             ("eps-93ad-segredo", "zeta-52be-segredo")),
+        )
+        for linha, fragmentos in casos:
             with self.subTest(linha=linha):
                 r = self.rodar("--chave", "idiomas", "--cobertura", "pt", "--forcar",
                                comando=ok_cmd(linha))
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-                self.assertNotIn(cauda, json.dumps(self.ler()))
+                relatorio = json.dumps(self.ler())
+                for fragmento in fragmentos:
+                    self.assertNotIn(fragmento, relatorio)
 
     def test_segredo_com_espaco_no_comando_e_redigido_inteiro(self) -> None:
         for extra in (["--password", "abra cadabra"], ["--password=abra cadabra"],
