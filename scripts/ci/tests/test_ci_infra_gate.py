@@ -57,6 +57,7 @@ class Fake:
         # head atual de um PR; sem entrada aqui, o PR segue no commit do run
         self.pr_heads: dict[int, str] = {}
         self.commit_prs: list[dict] = []
+        self.pr_status = 200
         self.branch_heads: dict[str, list[str]] = {"main": []}
         # historico linear por branch, do mais antigo ao topo (compare e branches/<b>)
         self.history: dict[str, list[str]] = {}
@@ -147,6 +148,8 @@ class Fake:
         if method == "GET" and (m := re.fullmatch(pre + r"/commits/(\w+)/pulls", p)):
             return 200, self.commit_prs
         if method == "GET" and (m := re.fullmatch(pre + r"/pulls/(\d+)", p)):
+            if self.pr_status != 200:
+                return self.pr_status, {"message": "indisponivel"}
             return 200, {"number": int(m[1]), "head": {"sha": self.pr_heads.get(int(m[1]), SHA)}}
         if method == "GET" and (m := re.fullmatch(pre + r"/issues/(\d+)/comments", p)):
             return 200, self.comments.get(int(m[1]), [])
@@ -351,6 +354,18 @@ def test_pr_de_fork_tambem_confere_o_head(fake, tmp_path, head, reexecuta):
     fake.pr_heads[9] = head
     run_gate(fake, tmp_path)
     assert bool(fake.reruns()) is reexecuta
+
+
+@pytest.mark.parametrize("codigo", [403, 500])
+def test_pr_ilegivel_nao_conta_como_fora_do_head(fake, tmp_path, codigo):
+    # So com prova: API fora do ar nao pode tirar do PR a nova tentativa nem fechar o check.
+    fake.run(10, ci_jobs(infra_job(3, "Unit tests (macos-latest)")))
+    fake.pr_heads[7] = "b" * 40
+    fake.pr_status = codigo
+    r = run_gate(fake, tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert len(fake.reruns()) == 1
+    assert fake.gate()["status"] == "in_progress"
 
 
 def test_push_em_branch_protegida_nao_depende_de_pr(fake, tmp_path):
