@@ -90,3 +90,13 @@ f8374996ecd2fcb7b6acadace7be464bffe4d6d7:crates/garraia-security/src/redaction.r
 # com forma de segredo em key_env. O teste e a recusacao sao a protecao;
 # o literal truncado e o material de teste dela.
 9eed6abb899195a53d0516d1fe05cb8483e42590:crates/garraia-config/src/model.rs:generic-api-key:2033
+
+# -----------------------------------------------------------------------
+# False positive — fixture do teste de redacao do Setup (#2096, PR #2466,
+# commit 52a7f03c). `test_valor_entre_aspas_com_espaco_e_redigido_inteiro`
+# passa `{"api_key": "alfa-c9f1-... beta-7a2d-..."}` como INPUT para provar
+# que `setup_evidencia_executada.py` redige o valor inteiro. O texto foi
+# inventado para o teste; nunca foi credencial. O commit seguinte da PR ja
+# trocou o fixture por valor repetitivo que nao acende a regra; esta entrada
+# existe so porque o gitleaks varre os commits do range, nao a arvore final.
+52a7f03c8ad1e5546b6b20b3f019896a5a5cc59b:scripts/release/tests/test_setup_evidencia_executada.py:generic-api-key:172
