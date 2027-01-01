@@ -45,13 +45,20 @@ impl DiffParaRevisao {
 }
 
 /// O aviso de uma revisao que o LLM nao terminou de escrever: `max_tokens` e o
-/// motivo da Anthropic, `length` o da OpenAI e do `llama_cpp`. O provider do
+/// motivo da Anthropic, `length` e `content_filter` os da OpenAI. O provider do
 /// Ollama nao repassa o motivo, entao ali o corte continua sem aviso.
 pub(super) fn aviso_de_resposta_cortada(stop_reason: Option<&str>) -> Option<&'static str> {
-    matches!(stop_reason, Some("max_tokens" | "length")).then_some(
-        "**Revisão incompleta:** a resposta do modelo parou no limite de tamanho; pode haver \
-         problemas que ela não chegou a listar.",
-    )
+    match stop_reason {
+        Some("max_tokens" | "length") => Some(
+            "**Revisão incompleta:** a resposta do modelo parou no limite de tamanho; pode haver \
+             problemas que ela não chegou a listar.",
+        ),
+        Some("content_filter") => Some(
+            "**Revisão incompleta:** o filtro de conteúdo do provider interrompeu a resposta do \
+             modelo; pode haver problemas que ela não chegou a listar.",
+        ),
+        _ => None,
+    }
 }
 
 /// A resposta de um diff vazio. Com `file_path`, o git sai com sucesso e sem

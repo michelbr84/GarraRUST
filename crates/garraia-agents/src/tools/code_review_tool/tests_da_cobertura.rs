@@ -11,7 +11,8 @@ fn cabecalho(conteudo: &str) -> &str {
     conteudo.split_once("\n---\n").expect("tem corpo").0
 }
 
-/// Um repositorio cujo `arquivo.txt`, ja rastreado, ganhou `linhas` linhas.
+/// Um repositorio com um `grande.txt` novo de `linhas` linhas, que o `add -N`
+/// faz aparecer no `git diff`.
 fn repo_com_linhas(linhas: usize) -> (tempfile::TempDir, String) {
     let repo = repo_git_temporario("alvo-cobertura", "ramo-cobertura");
     let caminho = repo.path().join("grande.txt");
@@ -79,6 +80,8 @@ fn o_corte_comeca_depois_do_teto() {
         acima.texto.lines().filter(|l| *l == "x").count(),
         MAX_DIFF_LINES
     );
+    // O LLM continua sabendo do corte.
+    assert!(acima.texto.contains("diff truncated, 1001 lines total"));
 }
 
 /// O git sai com sucesso e sem saida para um caminho que nao existe ou que
@@ -135,7 +138,12 @@ impl LlmProvider for ProvedorQuePara {
 #[tokio::test]
 async fn resposta_do_modelo_cortada_e_dita() {
     let (_repo, wd) = repo_com_linhas(3);
-    for (motivo, avisa) in [("max_tokens", true), ("length", true), ("end_turn", false)] {
+    for (motivo, avisa) in [
+        ("max_tokens", true),
+        ("length", true),
+        ("content_filter", true),
+        ("end_turn", false),
+    ] {
         let tool = CodeReviewTool::new(Arc::new(ProvedorQuePara(motivo)), "m", Some(15));
         let saida = revisa(&tool, &wd, "grande.txt").await;
         assert!(!saida.is_error, "{}", saida.content);
