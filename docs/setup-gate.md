@@ -41,8 +41,9 @@ deve ser exatamente
   },
   "promessas": {
     "idiomas": ["en", "pt", "es", "fr"],
-    "modalidades": ["local", "online", "cloud"],
-    "canais": ["telegram", "whatsapp", "app"]
+    "modalidades": ["local", "online"],
+    "canais": ["telegram", "whatsapp", "app"],
+    "retomada": ["reinicio", "cancelamento", "recuperacao"]
   },
   "evidencias": [
     {
@@ -188,8 +189,15 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
 - **Promessa coberta**: idioma/modalidade/canal/cenário de retomada anunciado
   sem evidência de cobertura reprova (`PROMESSA_NAO_COBERTA`), e promessa
   omitida reprova (`PROMESSA_AUSENTE`): os cenários de `retomada` prometidos em
-  `release-setup/promessas-v0.6.0.json` (reinício, reboot, cancelamento,
+  `release-setup/promessas-v0.6.0.json` (reinício, cancelamento,
   recuperação — plano 0368 §9) são cobrados um a um.
+- **Fora da promessa da v0.6.0 (decisão do dono, 2026-12-29)**: `cloud`, porque
+  o Garra Cloud ainda não publica o login
+  ([#2090](https://github.com/michelbr84/GarraRUST/issues/2090)), e `reboot`,
+  porque falta execução com reinício real do SO
+  ([#2087](https://github.com/michelbr84/GarraRUST/issues/2087)). As issues
+  seguem abertas. As regras do portão não mudaram: quando um item voltar ao
+  arquivo de promessas, a evidência dele volta a ser cobrada.
 - **Canal exige comunicação real**: a promessa `canais` só é coberta por
   evidência que declara `"execucao": "real"`. Evidência sem o campo reprova
   (`EVIDENCIA_NATUREZA_AUSENTE`), valor fora de `real|simulado` reprova
@@ -203,7 +211,7 @@ publicação. `test_stage_setup_artifacts.py` cobre o staging.
 - **Modalidade declara a natureza e Cloud exige execução real**: a evidência de
   `modalidades` também precisa declarar `"execucao": "real"|"simulado"` — sem o
   campo reprova (`EVIDENCIA_NATUREZA_AUSENTE`). Um ensaio **simulado** cobre
-  `local` e `online`, mas não a promessa `cloud`: o item fica de fora da
+  `local` e `online`, mas não a promessa `cloud`, quando ela é declarada: o item fica de fora da
   cobertura real e reprova (`PROMESSA_SO_SIMULADA`, nomeando `cloud`). É o
   plano 0368 §4: "link ou mock não fecha #2090". O gerador e o emissor
   (`--execucao`) aplicam a mesma regra antes de gravar.
@@ -299,6 +307,78 @@ falha em sucesso. Saída `0` grava; `1` entrada não sustenta a evidência;
 `2` ambiente ilegível (matriz ausente ou malformada, diretório de artefatos
 inexistente).
 
+### Modalidades: jornada medida pelo próprio binário
+
+`modalidades` não é digitada: `scripts/release/setup_modalidades.py` roda a
+jornada com o binário do candidato (`garra ask --json`, envelope
+`garra.ask.v1`) e grava o relatório pelo mesmo emissor. Sucesso exige código de
+saída 0, `ok: true` e `answer` não vazio; qualquer outra coisa é gravada como
+`status: failure`.
+
+```bash
+python3 scripts/release/setup_modalidades.py \
+  --modo local --execucao real --garra ./garraia-linux-x86_64 \
+  --modelo qwen2.5vl:7b --url http://127.0.0.1:11434/v1 \
+  --commit <sha40> --saida relatorios-do-setup/v0.6.0/modalidades-local.json
+```
+
+Dois guardas impedem evidência inflada: `online` com `--execucao real` exige
+endpoint remoto **e** `https` (stub em loopback é ensaio — use
+`--execucao simulado`), e `local` com `--execucao real` exige runtime na
+própria máquina. Rode uma vez por modo; cada relatório cobre a modalidade que
+executou.
+
+O endpoint não vai por `--url`: medido no binário 0.5.5, `garra ask --url` é
+ignorado nos provedores `ollama` e `openai` (com porta morta a jornada
+respondia pelo 11434 padrão; com `openai` ia para `api.openai.com`). O script
+grava a entrada `llm:` num HOME isolado e roda `--provider setup-modalidade`,
+então o endpoint medido é o que a jornada usou. Em `local` real o `--url`
+precisa ser o padrão `http://127.0.0.1:11434/v1`, porque é ele que o provedor
+`ollama` resolve.
+
+A configuração do operador não entra na jornada: o script fixa
+`GARRAIA_CONFIG_DIR` no diretório isolado, porque a CLI lê essa variável e o
+diretório XDG antes do HOME. Em `online`, `--provider` escolhe o tipo dessa
+entrada `llm:` e a chave vem da variável correspondente do ambiente:
+
+```bash
+OPENROUTER_API_KEY=... python3 scripts/release/setup_modalidades.py \
+  --modo online --execucao real --garra ./garraia-linux-x86_64 \
+  --provider openrouter --url https://openrouter.ai/api/v1 \
+  --modelo <modelo> --commit <sha40> \
+  --saida relatorios-do-setup/v0.6.0/modalidades-online.json
+```
+
+### Evidências que já têm suite automatizada (`idiomas`, `retomada`)
+
+Duas evidências gerais não saem de VM limpa: `idiomas` (Playwright em
+`crates/garraia-desktop/tests`) e `retomada` (suite do `garraia-desktop-core`
+com a feature `setup`). Para elas, chamar o emissor com `--status success`
+depois de rodar o suite deixa o relatório afirmando um resultado que o arquivo
+não prova. `setup_evidencia_executada.py` fecha o vínculo: roda o comando, lê o
+código de saída e grava o relatório pelo mesmo emissor.
+
+```bash
+cd crates/garraia-desktop/tests
+python3 ../../../scripts/release/setup_evidencia_executada.py \
+  --chave idiomas --commit <sha40> \
+  --matriz ../../../release-setup/matriz-v0.6.0.json \
+  --artefatos ../../../release-setup/artefatos \
+  --saida ../../../relatorios-do-setup/v0.6.0/idiomas.json \
+  --cobertura pt,en,es,fr \
+  -- npx playwright test -g idioma --reporter=line
+```
+
+O comando vai depois de `--`. O `detalhe` grava o comando, o `rc` e a última
+linha da saída (redigindo o que parece credencial — o relatório é público no
+ref de evidências; a redação reconhece formatos comuns, então confira o arquivo
+antes de publicar). Só o primeiro `--` é do script: `-- cargo test -- --nocapture`
+chega inteiro ao suite. Commit, matriz e artefatos são conferidos antes de rodar. Saída `0` = suite passou e relatório `success`; `1` = suite
+falhou e o relatório foi gravado como `failure` (o portão reprova, o script não
+esconde); `2` = recusa antes de rodar (chave fora de `idiomas`/`retomada`,
+cobertura vazia, `--saida` existente sem `--forcar`, comando ausente ou
+estouro de `--timeout`), nada gravado.
+
 Depois, `setup_evidence.py` compõe `evidencias-<versao>.json` a partir desses
 relatórios medindo o sha256 dos pacotes no staging encenado.
 
@@ -312,6 +392,41 @@ o **mesmo** pacote reprovam por ambiguidade (qual execução provou o formato?) 
 a proveniência de **todas** as fontes é validada. Um único relatório citando
 todos os pacotes continua válido para teste manual numa VM que instalou os dois
 formatos.
+
+### Canais: troca medida no registro durável do gateway
+
+`canais` também não é digitada: `scripts/release/setup_canais.py` mede o
+registro que o gateway grava em `persist_turn` (`sessions.db`,
+`metadata.channel_id` de cada mensagem) e só grava o relatório quando existe
+uma troca `user` (com conteúdo) seguida de `assistant` (com conteúdo), na mesma
+sessão, atribuída ao canal. Mensagem isolada, par invertido, resposta vazia ou
+troca de outro canal não viram sucesso — nada é gravado e a saída é `1`.
+
+```bash
+python3 scripts/release/setup_canais.py \
+  --canal telegram --execucao real \
+  --db <config-do-candidato>/data/sessions.db --desde 2026-12-30T12:00:00Z \
+  --commit <sha40> --saida relatorios-do-setup/v0.6.0/canais-telegram.json
+```
+
+Fontes aceitas por canal da promessa: `telegram` → `telegram`; `whatsapp` →
+`whatsapp` ou `whatsapp_linked`; `app` → `desktop` ou `web` (chat do app
+desktop e chat embutido do gateway). `--execucao real` exige `--desde` (troca
+antiga não prova a jornada do candidato) e é recusado antes de ler o banco.
+Metadado de mensagem ilegível não atribui canal, e o `sessions.channel_id` da
+sessão não é usado como fallback (ele guarda só o último turno). O detalhe
+gravado não carrega id de sessão nem conteúdo — o `whatsapp-linked-<jid>`
+contém telefone. Rode uma vez por canal; cada relatório cobre o canal medido.
+A execução real ainda depende de mensagem enviada por uma pessoa pelo canal
+(bot do Telegram, QR do WhatsApp) — o produtor mede, não simula transporte.
+
+`--db` tem de apontar para o `sessions.db` da instância do **candidato**. O banco
+não guarda a versão do gateway que respondeu, então o produtor não tem como
+recusar o banco de outra instalação: o relatório sairia com o `--commit` errado.
+
+Duas coisas que o registro não prova: o gateway grava a troca **antes** de
+enviar a resposta, então confira no aparelho que ela chegou; e uma resposta de
+voz interrompida é gravada como aviso, que o produtor não aceita como resposta.
 
 ### Onde os relatórios vivem
 
@@ -336,6 +451,21 @@ falta de ambiente). Nos três casos o corte reprova em vez de gerar conjunto
 parcial. O
 ref guarda apenas os relatórios do candidato corrente; relatório de outro
 commit continua sendo recusado pelo gerador.
+
+Quem monta esse diretório usa `scripts/release/montar_relatorios_setup.py`:
+`--artefatos` recebe os relatórios baixados do run do `desktop.yml` no SHA
+candidato (`gh run download <id> -D <dir>`, 9 chaves) e `--manuais` recebe as
+evidências gerais regravadas no mesmo SHA (4 chaves). A lista exigida sai do
+contrato versionado — 4 gerais de `release-setup/matriz-v0.6.0.json` mais 9 do
+workflow, 13 no total — e o script recusa (nada escrito) relatório de outro
+commit, chave duplicada, chave ausente ou execução que não foi `success`. Um
+coletor de 11 chaves fixas, sem `modalidades` e `canais`, aceitava o conjunto
+incompleto e o corte só reprovava no job `release`.
+
+O `--destino` é recriado do zero a cada montagem. Por isso ele não pode ser, conter
+ou ficar dentro de `--artefatos` ou `--manuais`, nem ter arquivo que o script não
+grava: nesses casos sai com `2` sem apagar nada. Na prática, grave os quatro
+relatórios gerais num diretório próprio, e não no que vai para o ref.
 
 **O ref `evidencias/setup` é raiz de confiança e precisa de proteção antes do
 primeiro tag `>= 0.6.0`.** O relatório prova *qual commit* foi testado, não

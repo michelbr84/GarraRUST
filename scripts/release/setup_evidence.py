@@ -278,18 +278,24 @@ def coletar(
                 )
             chave = (tipo, plataforma)
             anterior = entradas.get(chave)
-            # Somar fontes so faz sentido para plataforma, onde cada uma cita o
-            # pacote que executou. Evidencia geral nao cita pacote: duas fontes
-            # seriam indistinguiveis, e somar `canais` simulado com `canais`
-            # real cobriria com mock o que o portao so aceita de verdade.
-            if anterior is not None and (
-                plataforma is None
-                or caminho.name in anterior.get("fontes", [anterior["fonte"]])
-            ):
-                raise ErroEvidencia(
-                    f"evidencia '{tipo}' de '{plataforma or 'geral'}' veio duplicada; "
-                    "duas fontes para o mesmo alvo nao tem precedencia definida"
-                )
+            cobertura = execucao.get("cobertura")
+            if cobertura is not None and not isinstance(cobertura, list):
+                raise ErroEvidencia(f"relatorio '{caminho.name}': cobertura nao e lista")
+            # Soma de fontes: em plataforma, cada fonte cita o pacote que
+            # executou. Em evidencia geral nada cita pacote, entao duas fontes
+            # so podem somar quando cobrem itens DIFERENTES da mesma promessa
+            # (o produtor de `modalidades` roda local e online em invocacoes
+            # separadas) e com a mesma natureza de execucao — somar `canais`
+            # simulado com real cobriria com mock o que o portao so aceita de
+            # verdade. Fonte repetida ou cobertura sobreposta segue ambigua.
+            if anterior is not None:
+                mesma_fonte = caminho.name in anterior.get("fontes", [anterior["fonte"]])
+                sobrepostos = set(anterior.get("cobertura") or []) & set(cobertura or [])
+                if mesma_fonte or (plataforma is None and sobrepostos):
+                    raise ErroEvidencia(
+                        f"evidencia '{tipo}' de '{plataforma or 'geral'}' veio duplicada; "
+                        "duas fontes para o mesmo alvo nao tem precedencia definida"
+                    )
             status = execucao.get("status")
             if not isinstance(status, str) or status not in STATUS_EXECUTADO:
                 raise ErroEvidencia(
@@ -305,9 +311,6 @@ def coletar(
                     "evidencia por plataforma precisa citar o pacote"
                 )
             hashes = sorted({_hash_de_artefato(n, artefatos, caminho.name) for n in citados})
-            cobertura = execucao.get("cobertura")
-            if cobertura is not None and not isinstance(cobertura, list):
-                raise ErroEvidencia(f"relatorio '{caminho.name}': cobertura nao e lista")
             if tipo in TIPOS_COM_COBERTURA and not cobertura:
                 raise ErroEvidencia(
                     f"relatorio '{caminho.name}': '{tipo}' sem cobertura; "
@@ -396,10 +399,14 @@ def coletar(
     }
     exigidas.update((tipo, None) for tipo in gerais)
     faltando = exigidas - set(entradas)
+    # A recusa acumula TODAS as lacunas medidas nesta passada: abortar na
+    # primeira escondia que a cobertura dos relatorios existentes tambem estava
+    # incompleta (ou vice-versa), e o leitor do run descobria uma por vez.
+    lacunas: list[str] = []
     if faltando:
         alvos = ", ".join(f"{tipo} ({plataforma or 'geral'})" for tipo, plataforma in sorted(
             faltando, key=lambda par: (par[1] or "", par[0])))
-        raise ErroEvidencia(f"evidencia ausente para: {alvos}")
+        lacunas.append(f"evidencia ausente para: {alvos}")
 
     promessas_dados = None
     if promessas is not None:
@@ -413,6 +420,9 @@ def coletar(
             except json.JSONDecodeError as exc:
                 raise ErroEvidencia(f"promessas nao sao JSON: {exc.msg}") from None
     if isinstance(promessas_dados, dict):
+        # Uma recusa por promessa abortaria na primeira e esconderia as demais
+        # lacunas do mesmo candidato: o leitor do run precisa do conjunto.
+        descobertas: list[str] = []
         for tipo in TIPOS_COM_COBERTURA:
             prometido = promessas_dados.get(tipo)
             if not prometido:
@@ -423,9 +433,12 @@ def coletar(
                     coberto.update(entrada.get("cobertura") or [])
             faltam = [str(item) for item in prometido if item not in coberto]
             if faltam:
-                raise ErroEvidencia(
-                    f"cobertura de '{tipo}' nao inclui: {', '.join(sorted(faltam))}"
-                )
+                descobertas.append(f"'{tipo}' nao inclui: {', '.join(sorted(faltam))}")
+        if descobertas:
+            lacunas.append("cobertura prometida incompleta: " + "; ".join(descobertas))
+
+    if lacunas:
+        raise ErroEvidencia(" | ".join(lacunas))
 
     return [entradas[chave] for chave in sorted(entradas, key=lambda par: (par[1] or "", par[0]))]
 

@@ -60,9 +60,7 @@ use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 use uuid::Uuid;
 
-use crate::rate_limiter::{
-    RateLimitLayerState, RateLimiter, parse_trusted_proxies, rate_limit_layer_authenticated,
-};
+use crate::rate_limiter::{RateLimitLayerState, RateLimiter, rate_limit_layer_authenticated};
 use crate::state::AppState;
 
 use self::openapi::ApiDoc;
@@ -260,15 +258,9 @@ pub fn router(app_state: Arc<AppState>) -> Router {
             // user an isolated bucket. Unauthenticated fallback uses
             // `real_client_ip` with trusted-proxy stripping (plan 0022
             // T2, env `GARRAIA_TRUSTED_PROXIES`).
-            let members_manage_rl = RateLimiter::members_manage_limiter();
-            let trusted_proxies = std::env::var("GARRAIA_TRUSTED_PROXIES")
-                .ok()
-                .map(|v| parse_trusted_proxies(&v))
-                .unwrap_or_default();
-            let rate_limit_state = RateLimitLayerState::new(
-                members_manage_rl,
+            let rate_limit_state = RateLimitLayerState::from_env(
+                RateLimiter::members_manage_limiter(),
                 full.auth.jwt_issuer.clone(),
-                trusted_proxies,
             );
             let rate_limited_routes = Router::new()
                 .route(

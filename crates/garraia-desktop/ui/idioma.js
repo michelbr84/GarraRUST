@@ -355,6 +355,9 @@
     teste_erro_convidar: 'Não foi possível iniciar o teste: {msg}',
     teste_erro_validar: 'Não foi possível validar a conversa: {msg}',
     nuvem_titulo: 'Garra Cloud',
+    nuvem_em_breve: 'Em breve',
+    nuvem_em_breve_texto:
+      'A conexão com o Garra Cloud ainda não está disponível. Use um provedor online ou um modelo local.',
     nuvem_intro:
       'A conexão com o Garra Cloud só vale com a conta, a instância e o modelo ' +
       'autorizados. Esta tela mostra o estado que o aplicativo conhece.',
@@ -797,6 +800,9 @@
     teste_erro_convidar: 'Could not start the test: {msg}',
     teste_erro_validar: 'Could not validate the conversation: {msg}',
     nuvem_titulo: 'Garra Cloud',
+    nuvem_em_breve: 'Coming soon',
+    nuvem_em_breve_texto:
+      'The Garra Cloud connection is not available yet. Use an online provider or a local model.',
     nuvem_intro:
       'The Garra Cloud connection is only valid with the authorized account, instance ' +
       'and model. This screen shows the state the app knows.',
@@ -1240,6 +1246,9 @@
     teste_erro_convidar: 'No fue posible iniciar la prueba: {msg}',
     teste_erro_validar: 'No fue posible validar la conversación: {msg}',
     nuvem_titulo: 'Garra Cloud',
+    nuvem_em_breve: 'Próximamente',
+    nuvem_em_breve_texto:
+      'La conexión con Garra Cloud todavía no está disponible. Usa un proveedor en línea o un modelo local.',
     nuvem_intro:
       'La conexión con Garra Cloud solo vale con la cuenta, la instancia y el modelo ' +
       'autorizados. Esta pantalla muestra el estado que la aplicación conoce.',
@@ -1690,6 +1699,9 @@
     teste_erro_convidar: 'Impossible de lancer le test : {msg}',
     teste_erro_validar: 'Impossible de valider la conversation : {msg}',
     nuvem_titulo: 'Garra Cloud',
+    nuvem_em_breve: 'Bientôt disponible',
+    nuvem_em_breve_texto:
+      'La connexion à Garra Cloud n’est pas encore disponible. Utilisez un fournisseur en ligne ou un modèle local.',
     nuvem_intro:
       'La connexion à Garra Cloud n’est valable qu’avec le compte, l’instance et le modèle ' +
       'autorisés. Cet écran montre l’état que l’application connaît.',
