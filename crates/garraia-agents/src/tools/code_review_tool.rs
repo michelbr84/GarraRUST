@@ -16,6 +16,9 @@ use super::repo_dir::RepoDir;
 use super::{Tool, ToolContext, ToolOutput};
 use crate::providers::{ChatMessage, ChatRole, ContentBlock, LlmProvider, LlmRequest, MessagePart};
 
+mod cobertura;
+use cobertura::{DiffParaRevisao, aviso_de_resposta_cortada, diff_vazio};
+
 /// Default timeout for diff operations
 const DEFAULT_TIMEOUT_SECS: u64 = 15;
 
@@ -345,7 +348,7 @@ impl CodeReviewTool {
         repo: &RepoDir,
         commit_range: Option<&str>,
         file_path: Option<&str>,
-    ) -> std::result::Result<(String, String), String> {
+    ) -> std::result::Result<(String, DiffParaRevisao), String> {
         // #1269 (paridade com o `git_diff`): o `commit_range` vem do modelo
         // e é um argumento argv — começando com `-` ele vira flag do git
         // (`--output=…` escreve arquivo, `-O…`, `--stdin`). Recusado antes
@@ -415,23 +418,9 @@ impl CodeReviewTool {
                 }
                 let stdout = String::from_utf8_lossy(&output.stdout).to_string();
                 if stdout.is_empty() {
-                    Err(format!("{linha}\n\nNo diff output (no changes found)"))
+                    Err(format!("{linha}\n\n{}", diff_vazio(file_path)))
                 } else {
-                    // Limit diff size
-                    let lines: Vec<&str> = stdout.lines().collect();
-                    if lines.len() > MAX_DIFF_LINES {
-                        let truncated: String = lines[..MAX_DIFF_LINES].join("\n");
-                        Ok((
-                            linha,
-                            format!(
-                                "{}\n\n... (diff truncated, {} lines total)",
-                                truncated,
-                                lines.len()
-                            ),
-                        ))
-                    } else {
-                        Ok((linha, stdout))
-                    }
+                    Ok((linha, DiffParaRevisao::novo(stdout)))
                 }
             }
             crate::sandbox_spawn::Desfecho::NaoExecutou(e) => {
@@ -528,7 +517,11 @@ Provide your review in a clear, structured format."#,
         if review.is_empty() {
             Err("LLM returned empty review".to_string())
         } else {
-            Ok(review)
+            let aviso = aviso_de_resposta_cortada(response.stop_reason.as_deref());
+            Ok(match aviso {
+                Some(aviso) => format!("{aviso}\n\n{review}"),
+                None => review,
+            })
         }
     }
 }
@@ -588,7 +581,7 @@ impl Tool for CodeReviewTool {
         };
 
         // Review the diff
-        match self.review_diff(&diff, file_path).await {
+        match self.review_diff(&diff.texto, file_path).await {
             Ok(review) => {
                 let mut output = String::new();
                 output.push_str("## Code Review\n\n");
@@ -613,6 +606,10 @@ impl Tool for CodeReviewTool {
                 if let Some(path) = file_path {
                     output.push_str(&format!("**File:** {}\n", nome_da_revisao(path)));
                 }
+                if let Some(aviso) = diff.aviso() {
+                    output.push_str(&aviso);
+                    output.push('\n');
+                }
 
                 output.push_str("\n---\n\n");
                 output.push_str(&review);
@@ -628,6 +625,9 @@ impl Tool for CodeReviewTool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tests_da_cobertura;
 
 #[cfg(test)]
 mod tests_do_intervalo;
