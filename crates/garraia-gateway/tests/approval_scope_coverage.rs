@@ -358,6 +358,35 @@ fn toda_chamada_do_runtime_no_gateway_decidiu_quem_aprova() {
     assert!(erros.is_empty(), "{}", erros.join("\n"));
 }
 
+/// Os canais que atendem uma mensagem por vez (#1912), e quantos escopos cada
+/// um monta. Sem a hora de chegada, um "sim" que esperava na fila aprova um
+/// pedido que ninguem leu, e nada mais acusa a falta: `None` e valido para quem
+/// nao enfileira. `whatsapp_linked` passa a hora por campo e tem teste proprio.
+const COM_FILA: &[(&str, usize)] = &[
+    ("bootstrap/line.rs", 1),
+    ("bootstrap/telegram.rs", 3),
+    ("parrot_ws.rs", 1),
+    ("ws.rs", 1),
+];
+
+#[test]
+fn canal_com_fila_informa_quando_a_mensagem_chegou() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    for (arq, quantos) in COM_FILA {
+        let texto = std::fs::read_to_string(src.join(arq)).expect("fonte do canal");
+        let feitas = construcoes(&Fonte::nova(&texto), &CONSTRUTOR);
+        assert_eq!(feitas.len(), *quantos, "{arq}: confira a lista COM_FILA");
+        for c in &feitas {
+            assert!(
+                c.args[0].contains(".com_mensagem_recebida_em(recebida_em)"),
+                "{arq}:{}: escopo sem a hora de chegada: {}",
+                c.linha,
+                c.args[0]
+            );
+        }
+    }
+}
+
 // ── O detector ─────────────────────────────────────────────────────────────
 
 fn escopadas(fonte: &str) -> Vec<bool> {
