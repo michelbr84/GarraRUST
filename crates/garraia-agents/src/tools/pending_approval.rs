@@ -24,6 +24,8 @@
 //! - o diretório efetivo é o mesmo do pedido, inclusive ausência (#1912);
 //! - so havia um pedido vivo na conversa (#1912): dois turnos sobrepostos que
 //!   pausam em pedidos diferentes deixam o "sim" sem dono, e nenhum passa;
+//! - a mensagem chegou depois do pedido (#1912): um "ok" que esperava na fila
+//!   do canal enquanto o turno rodava foi escrito sem ver pedido nenhum;
 //! - o registro nao expirou ([`PENDING_APPROVAL_TTL`]).
 //!
 //! Qualquer outro desfecho tambem retira o registro: mensagem que nao e
@@ -368,6 +370,20 @@ impl PendingApprovals {
         user_text: &str,
         now: Instant,
     ) -> ToolApproval {
+        self.resolve_received_at(scope, workspace, user_text, None, now)
+    }
+
+    /// O mesmo que [`Self::resolve_in_workspace`], para uma mensagem que pode
+    /// ter esperado numa fila (#1912). `received_at` e quando ela chegou; se
+    /// foi antes do pedido, ela o encerra sem aprovar. `None` = sem fila.
+    pub fn resolve_received_at(
+        &self,
+        scope: &ApprovalScope,
+        workspace: Option<&str>,
+        user_text: &str,
+        received_at: Option<Instant>,
+        now: Instant,
+    ) -> ToolApproval {
         let Some(pending) = self.lock().remove(&scope.key()) else {
             return ToolApproval::None;
         };
@@ -392,6 +408,14 @@ impl PendingApprovals {
                 channel = %scope.channel,
                 tool = %pending.tool,
                 "aprovacao pendente recusada: remetente diferente do que pausou"
+            );
+            return ToolApproval::None;
+        }
+        if received_at.is_some_and(|chegou| chegou <= pending.created_at) {
+            tracing::warn!(
+                channel = %scope.channel,
+                tool = %pending.tool,
+                "aprovacao pendente recusada: a mensagem chegou antes do pedido"
             );
             return ToolApproval::None;
         }

@@ -25,7 +25,9 @@ pub fn build_telegram_voice_handler(state: &SharedState, nome: &str) -> Option<O
     let nome_do_canal: Arc<str> = Arc::from(nome);
 
     Some(Arc::new(
-        move |bot: teloxide::Bot, msg: teloxide::types::Message| {
+        move |bot: teloxide::Bot,
+              msg: teloxide::types::Message,
+              recebida_em: std::time::Instant| {
             let stt = Arc::clone(&stt_client);
             let tts = Arc::clone(&voice_client);
             let state = Arc::clone(&state_for_handler);
@@ -139,7 +141,8 @@ pub fn build_telegram_voice_handler(state: &SharedState, nome: &str) -> Option<O
                                             Some(&user_id),
                                             Some(&text),
                                         )
-                                        .await,
+                                        .await
+                                        .com_mensagem_recebida_em(recebida_em),
                                     "telegram",
                                     &nome_do_canal,
                                     &session_id,
@@ -265,6 +268,7 @@ pub fn build_telegram_channels(
                   user_id: String,
                   user_name: String,
                   text: String,
+                  recebida_em: std::time::Instant,
                   delta_tx: Option<tokio::sync::mpsc::Sender<String>>| {
                 let state = Arc::clone(&state_for_cb);
                 let nome_do_canal = Arc::clone(&nome_do_canal);
@@ -368,7 +372,8 @@ pub fn build_telegram_channels(
                                                     Some(&user_id),
                                                     Some(&text),
                                                 )
-                                                .await,
+                                                .await
+                                                .com_mensagem_recebida_em(recebida_em),
                                             "telegram",
                                             &nome_do_canal,
                                             &session_id,
@@ -396,7 +401,8 @@ pub fn build_telegram_channels(
                                                     Some(&user_id),
                                                     Some(&text),
                                                 )
-                                                .await,
+                                                .await
+                                                .com_mensagem_recebida_em(recebida_em),
                                             "telegram",
                                             &nome_do_canal,
                                             &session_id,

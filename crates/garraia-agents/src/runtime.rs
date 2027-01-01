@@ -3763,9 +3763,13 @@ impl AgentRuntime {
                 }
                 let agora = std::time::Instant::now();
                 let diretorio = workspace.diretorio();
-                let deste_turno = self
-                    .pending_approvals
-                    .resolve_in_workspace(scope, diretorio, user_text, agora);
+                let deste_turno = self.pending_approvals.resolve_received_at(
+                    scope,
+                    diretorio,
+                    user_text,
+                    exec.mensagem_recebida_em,
+                    agora,
+                );
                 if self.approval_level.lembra_aprovacao_na_sessao() {
                     self.session_approvals
                         .compor_in_workspace(scope, diretorio, deste_turno, agora)

@@ -5,6 +5,8 @@ pub mod registry;
 #[cfg(feature = "telegram")]
 pub mod telegram;
 #[cfg(feature = "telegram")]
+mod telegram_chegada;
+#[cfg(feature = "telegram")]
 pub mod telegram_fmt;
 pub mod traits;
 

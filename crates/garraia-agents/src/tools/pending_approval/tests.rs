@@ -374,3 +374,29 @@ fn registro_nao_guarda_o_assunto_cru() {
     let dump = format!("{store:?}");
     assert!(!dump.contains("segredo-123"), "{dump}");
 }
+
+/// #1912: o "sim" que ja esperava na fila do canal quando o pedido nasceu nao
+/// o aprova, e o encerra como qualquer outra mensagem. No mesmo instante
+/// tambem nao. Chegando depois, aprova.
+#[test]
+fn sim_que_chegou_antes_do_pedido_nao_aprova() {
+    let store = PendingApprovals::new();
+    let a = escopo("telegram", "s1", "dono");
+    let antes = Instant::now();
+    let pedido = antes + Duration::from_secs(10);
+    let depois = pedido + Duration::from_secs(1);
+
+    for chegou in [antes, pedido] {
+        store.register(&a, "bash", fp("rm x"), pedido);
+        let ap = store.resolve_received_at(&a, None, "sim", Some(chegou), depois);
+        assert_eq!(ap, ToolApproval::None);
+        assert!(store.is_empty(), "o pedido foi encerrado");
+    }
+
+    store.register(&a, "bash", fp("rm x"), pedido);
+    assert!(
+        store
+            .resolve_received_at(&a, None, "sim", Some(depois), depois)
+            .covers("bash", "rm x")
+    );
+}

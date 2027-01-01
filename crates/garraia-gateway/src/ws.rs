@@ -456,12 +456,17 @@ async fn drain_turns(
     msg_timestamps: &mut std::collections::VecDeque<Instant>,
     voz: &mut VozDaConexao,
 ) -> std::ops::ControlFlow<()> {
+    // #1912: vale para a fila inteira. Tudo o que sai dela depois da primeira
+    // chegou durante um turno daqui, antes de o cliente ver o pedido de
+    // confirmacao com que esse turno possa ter terminado.
+    let recebida_em = std::time::Instant::now();
     let mut pending: std::collections::VecDeque<String> = std::collections::VecDeque::new();
     pending.push_back(first);
 
     while let Some(text) = pending.pop_front() {
         match process_text_message(
             &text,
+            recebida_em,
             session_id,
             conexao,
             state,
@@ -521,6 +526,7 @@ enum TurnOutcome {
 #[allow(clippy::too_many_arguments)]
 async fn process_text_message(
     text: &str,
+    recebida_em: std::time::Instant,
     session_id: &str,
     conexao: &str,
     state: &SharedState,
@@ -589,7 +595,8 @@ async fn process_text_message(
     let exec = crate::approval_scope::com_escopo(
         state
             .exec_context_for_msg(session_id, None, Some(&user_text))
-            .await,
+            .await
+            .com_mensagem_recebida_em(recebida_em),
         crate::approval_scope::CANAL_WEB,
         crate::approval_scope::INSTANCIA_UNICA,
         session_id,

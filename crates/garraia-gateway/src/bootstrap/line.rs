@@ -84,6 +84,7 @@ pub fn build_line_channels(config: &AppConfig, state: &SharedState) -> Vec<Arc<L
                   user_id: String,
                   user_name: String,
                   text: String,
+                  recebida_em: std::time::Instant,
                   delta_tx: Option<tokio::sync::mpsc::Sender<String>>| {
                 let state = Arc::clone(&state_for_cb);
                 let allowlist = Arc::clone(&allowlist_for_cb);
@@ -179,7 +180,8 @@ pub fn build_line_channels(config: &AppConfig, state: &SharedState) -> Vec<Arc<L
                     let exec = crate::approval_scope::com_escopo(
                         state
                             .exec_context_for_msg(&session_id, Some(&user_id), Some(&text))
-                            .await,
+                            .await
+                            .com_mensagem_recebida_em(recebida_em),
                         "line",
                         &nome_do_canal,
                         &session_id,

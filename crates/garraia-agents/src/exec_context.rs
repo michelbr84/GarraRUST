@@ -84,6 +84,16 @@ pub struct ExecContext {
     /// Quem preenche precisa de um remetente derivado pelo servidor, nunca
     /// um valor que o cliente escolhe.
     pub approval_scope: Option<crate::tools::pending_approval::ApprovalScope>,
+
+    /// Quando a mensagem deste turno chegou ao servidor (#1912).
+    ///
+    /// Um canal que atende uma mensagem por vez deixa na fila a que chega
+    /// durante um turno. Se esse turno pausa num pedido de confirmacao, um
+    /// "ok" que ja estava na fila foi escrito antes de o pedido existir, e
+    /// nao pode aprova-lo. `None` = o canal nao enfileira: cada mensagem abre
+    /// o proprio turno ao chegar, e nao ha o que comparar.
+    pub mensagem_recebida_em: Option<std::time::Instant>,
+
     /// O teto do principal (#1391/#1392): a politica que o modo desta sessao
     /// nao pode exceder — o nivel `chat|read|full` e o `write on|off` de quem
     /// fala, compilados em classes. `None` = sem teto (todo canal que nao
@@ -133,6 +143,13 @@ impl ExecContext {
             custom_profile: Some(profile),
             ..Self::default()
         }
+    }
+
+    /// O mesmo contexto, com a hora em que a mensagem do turno chegou. Ver
+    /// [`Self::mensagem_recebida_em`].
+    pub fn com_mensagem_recebida_em(mut self, quando: std::time::Instant) -> Self {
+        self.mensagem_recebida_em = Some(quando);
+        self
     }
 
     /// Só o diretório — o caso do CLI antes de ler modo.

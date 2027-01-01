@@ -80,6 +80,9 @@ impl Tool for ApagaArquivo {
     }
 }
 
+/// A mensagem que contem isto faz o [`Roteiro`] demorar a responder (stream).
+const DEVAGAR: &str = "devagar";
+
 /// O modelo do roteiro: a cada mensagem humana pede a tool (inclusive no
 /// "sim" — e assim que o GAR-187 funciona, o modelo repete a chamada e a
 /// aprovacao a cobre), menos no "nao", que responde em texto. Depois de um
@@ -130,6 +133,15 @@ impl LlmProvider for Roteiro {
     ) -> garraia_common::Result<
         std::pin::Pin<Box<dyn Stream<Item = garraia_common::Result<StreamEvent>> + Send>>,
     > {
+        // Um turno demorado: da tempo de outra mensagem chegar antes da pausa.
+        if let Some(ChatMessage {
+            content: MessagePart::Text(t),
+            ..
+        }) = request.messages.last()
+            && t.contains(DEVAGAR)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
         let eventos = if Self::pede_tool(request) {
             vec![
                 Ok(StreamEvent::ToolUseStart {
@@ -364,6 +376,29 @@ async fn ws_nao_depois_sim_nao_aprova() {
     assert_eq!(gw.rodou(), 0);
 }
 
+/// #1912: o "sim" digitado enquanto o turno ainda roda espera na fila e vira o
+/// turno seguinte. Quem o escreveu nao tinha visto pedido nenhum, entao ele nao
+/// aprova. O "sim" dado depois de ler o pedido aprova.
+#[tokio::test]
+async fn ws_sim_enfileirado_antes_do_pedido_nao_aprova() {
+    let gw = subir(|_| {}).await;
+    let (mut ws, _) = conectar(&gw).await;
+
+    for texto in ["apaga o arquivo devagar", "sim"] {
+        ws.send(Message::Text(json!({"content": texto}).to_string().into()))
+            .await
+            .expect("enviar");
+    }
+    for turno in 1..=2 {
+        let r = ate(&mut ws, &["message", "error"]).await;
+        assert!(e_pedido(r["content"].as_str().expect("content")), "{r}");
+        assert_eq!(gw.rodou(), 0, "turno {turno}: ninguem leu o pedido ainda");
+    }
+
+    assert!(!e_pedido(&falar(&mut ws, "sim").await));
+    assert_eq!(gw.rodou(), 1, "o sim de quem leu o pedido aprova");
+}
+
 // ── Desktop (parrot) ──────────────────────────────────────────────────────
 
 async fn parrot(gw: &Gateway) -> Ws {
@@ -400,6 +435,34 @@ async fn parrot_mesma_conexao_aprova_e_outra_conexao_nao() {
     let mut b = parrot(&gw).await;
     assert!(e_pedido(&falar_parrot(&mut b, "sim").await));
     assert_eq!(gw.rodou(), 1, "outra conexao nao aprova");
+}
+
+/// #1912 no overlay: o socket nao e lido durante o turno, entao o "sim"
+/// adiantado espera no buffer. Um quadro invalido antes dele nao o faz passar
+/// por mensagem recem-chegada.
+#[tokio::test]
+async fn parrot_sim_enfileirado_antes_do_pedido_nao_aprova() {
+    for no_meio in [None, Some("isto nao e json")] {
+        let gw = subir(|_| {}).await;
+        let mut ws = parrot(&gw).await;
+
+        let falas = ["apaga o arquivo devagar", "sim"]
+            .map(|t| json!({"type": "message", "text": t}).to_string());
+        let quadros = [Some(falas[0].as_str()), no_meio, Some(falas[1].as_str())];
+        for quadro in quadros.into_iter().flatten() {
+            ws.send(Message::Text(quadro.to_string().into()))
+                .await
+                .expect("enviar");
+        }
+        for turno in 1..=2 {
+            let r = ate(&mut ws, &["response", "error"]).await;
+            assert!(e_pedido(r["text"].as_str().expect("text")), "{r}");
+            assert_eq!(gw.rodou(), 0, "turno {turno}, no meio: {no_meio:?}");
+        }
+
+        assert!(!e_pedido(&falar_parrot(&mut ws, "sim").await));
+        assert_eq!(gw.rodou(), 1, "o sim de quem leu o pedido aprova");
+    }
 }
 
 // ── API compativel com OpenAI ───────────────────────────────────────────

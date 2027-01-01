@@ -100,13 +100,18 @@ pub async fn line_webhook(
     // curta, e o webhook tem timeout. Awaitar o turno do agente aqui gastaria
     // os dois.
     let canal = Arc::clone(channel);
+    // Os eventos do lote rodam em serie, mas chegaram juntos.
+    let recebida_em = std::time::Instant::now();
     tokio::spawn(async move {
         for evento in eventos {
             let Some((reply_token, user_id, texto)) = evento_de_texto(&evento) else {
                 continue;
             };
 
-            match canal.handle_incoming(reply_token, user_id, texto).await {
+            match canal
+                .handle_incoming(reply_token, user_id, texto, recebida_em)
+                .await
+            {
                 Ok(resposta) => {
                     if let Err(e) = canal.reply_message(reply_token, &resposta).await {
                         warn!(canal = canal.name(), "line: falha ao responder: {e}");
@@ -191,7 +196,7 @@ mod tests {
 
     fn canal(nome: &str, segredo: &str) -> Arc<LineChannel> {
         let on_msg: LineOnMessageFn =
-            Arc::new(|_r, _u, _n, _t, _d| Box::pin(async { Ok(String::new()) }));
+            Arc::new(|_r, _u, _n, _t, _em, _d| Box::pin(async { Ok(String::new()) }));
         Arc::new(
             LineChannel::new(
                 LineConfig {
@@ -240,6 +245,45 @@ mod tests {
         let (status, _) =
             resposta(vec![canal("a", SEGREDO_A)], requisicao(CORPO, Some(&sig))).await;
         assert_eq!(status, StatusCode::OK);
+    }
+
+    /// #1912: os eventos do lote rodam em serie, mas o segundo chegou junto com
+    /// o primeiro, e nao quando o turno do primeiro acabou.
+    #[tokio::test]
+    async fn eventos_do_mesmo_lote_tem_a_mesma_hora_de_chegada() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let on_msg: LineOnMessageFn = Arc::new(move |_r, _u, _n, texto, em, _d| {
+            let tx = tx.clone();
+            Box::pin(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                let _ = tx.send((texto, em));
+                // Recusado em silencio: nenhuma resposta vai para a API da LINE.
+                Err("__blocked__".to_string())
+            })
+        });
+        let config = LineConfig {
+            channel_access_token: "token".into(),
+            channel_secret: SEGREDO_A.into(),
+            name: "a".into(),
+        };
+        let canal = Arc::new(LineChannel::new(config, on_msg).expect("segredo nao vazio"));
+        let evento = |texto: &str| {
+            serde_json::json!({
+                "type": "message",
+                "replyToken": "r",
+                "source": { "type": "user", "userId": "U1" },
+                "message": { "type": "text", "id": "1", "text": texto }
+            })
+        };
+        let corpo = serde_json::json!({ "events": [evento("apaga"), evento("sim")] }).to_string();
+        let sig = compute_signature(SEGREDO_A, corpo.as_bytes());
+        let (status, _) = resposta(vec![canal], requisicao(corpo.as_bytes(), Some(&sig))).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (primeiro, chegou_1) = rx.recv().await.expect("primeiro evento");
+        let (segundo, chegou_2) = rx.recv().await.expect("segundo evento");
+        assert_eq!((primeiro.as_str(), segundo.as_str()), ("apaga", "sim"));
+        assert_eq!(chegou_1, chegou_2);
     }
 
     /// Os quatro modos de falha respondem o **mesmo** 403 com o **mesmo**

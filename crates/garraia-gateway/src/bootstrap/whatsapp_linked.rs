@@ -1647,7 +1647,7 @@ pub struct GatewaySink {
     turnos: Arc<tokio::sync::Semaphore>,
     /// #1822: um turno por chat de cada vez, em ordem de chegada. Duas
     /// mensagens do mesmo chat nao correm mais pelo mesmo historico.
-    filas: Arc<std::sync::Mutex<entrada::FilasPorChat<InboundMessage>>>,
+    filas: Arc<std::sync::Mutex<entrada::FilasPorChat<(InboundMessage, std::time::Instant)>>>,
     /// #1822 (ultima fatia): a janela de juncao — o que chega do mesmo
     /// remetente enquanto o turno comeca (ou roda) vira um lote so.
     janela_juntacao: std::time::Duration,
@@ -1758,6 +1758,7 @@ impl GatewaySink {
         cadencia: Arc<std::sync::Mutex<cadencia::Cadencia>>,
         outbound: mpsc::Sender<BridgeCommand>,
         msg: InboundMessage,
+        recebida_em: std::time::Instant,
     ) {
         let remetente = identidade_do_remetente(&msg);
         let last4 = msg.sender_jid.last4();
@@ -2041,6 +2042,8 @@ impl GatewaySink {
         // mesmo que o default do canal seja `full`.
         exec.teto = teto_do_principal(&principal);
         exec.teto_da_superficie = teto_da_superficie_do_principal(&principal);
+        // #1912: o chat tem fila, e um "sim" que esperava nela nao viu o pedido.
+        exec.mensagem_recebida_em = Some(recebida_em);
         let exec = crate::approval_scope::com_escopo(
             exec,
             CONFIG_KEY,
@@ -2160,15 +2163,21 @@ impl InboundSink for GatewaySink {
         // mensagem nova funde ao ultimo lote da fila ([`junta_no_lote`] decide);
         // com o chat livre, quem chega primeiro vira trabalhador e junta o
         // resto na janela de juncao (ver o loop abaixo).
+        // #1912: a hora de chegada anda com a mensagem; o lote fica com a da
+        // primeira.
+        let recebida_em = std::time::Instant::now();
+        type NaFila = (InboundMessage, std::time::Instant);
+        let junta = |antes: &NaFila, nova: &NaFila| junta_no_lote(&antes.0, &nova.0);
+        let funde = |antes: &mut NaFila, nova: NaFila| fundir_no_lote(&mut antes.0, nova.0);
         let (primeira, na_fila) = match filas.lock() {
-            Ok(mut f) => match f.entrar_juntando(&chat, message, junta_no_lote, fundir_no_lote) {
+            Ok(mut f) => match f.entrar_juntando(&chat, (message, recebida_em), junta, funde) {
                 Some(m) => (m, true),
                 None => return,
             },
             Err(_) => {
                 warn!("whatsapp_linked: fila por chat envenenada; turno segue fora da fila");
                 // `entrar` nao rodou: a mensagem ainda e nossa.
-                (message, false)
+                ((message, recebida_em), false)
             }
         };
         tokio::spawn(async move {
@@ -2180,10 +2189,10 @@ impl InboundSink for GatewaySink {
                 // as seguintes existirem. So o backlog espera e junta (um lote
                 // concatenado, na ordem de chegada, 1 turno e 1 resposta);
                 // mensagem ao vivo comeca o turno na hora, como sempre.
-                if mensagem.backlog && !janela.is_zero() {
+                if mensagem.0.backlog && !janela.is_zero() {
                     tokio::time::sleep(janela).await;
                     if let Ok(mut f) = filas.lock() {
-                        f.juntar_prefixo_em(&chat, &mut mensagem, junta_no_lote, fundir_no_lote);
+                        f.juntar_prefixo_em(&chat, &mut mensagem, junta, funde);
                     }
                 }
                 // O semaforo nunca e fechado; `Err` so viria de um `close()`
@@ -2198,7 +2207,8 @@ impl InboundSink for GatewaySink {
                     Arc::clone(&portao),
                     Arc::clone(&cadencia),
                     outbound.clone(),
-                    mensagem,
+                    mensagem.0,
+                    mensagem.1,
                 ));
                 if turno.await.is_err() {
                     warn!(
