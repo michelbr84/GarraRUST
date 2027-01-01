@@ -54,6 +54,10 @@ class Fake:
         self.checks: list[dict] = []
         self.comments: dict[int, list] = {}
         self.open_prs: list[dict] = []
+        # head atual de um PR; sem entrada aqui, o PR segue no commit do run
+        self.pr_heads: dict[int, str] = {}
+        self.commit_prs: list[dict] = []
+        self.pr_status = 200
         self.branch_heads: dict[str, list[str]] = {"main": []}
         # historico linear por branch, do mais antigo ao topo (compare e branches/<b>)
         self.history: dict[str, list[str]] = {}
@@ -142,7 +146,11 @@ class Fake:
         if method == "POST" and re.fullmatch(pre + r"/actions/(runs/\d+/rerun-failed-jobs|jobs/\d+/rerun)", p):
             return self.rerun_status, None
         if method == "GET" and (m := re.fullmatch(pre + r"/commits/(\w+)/pulls", p)):
-            return 200, []
+            return 200, self.commit_prs
+        if method == "GET" and (m := re.fullmatch(pre + r"/pulls/(\d+)", p)):
+            if self.pr_status != 200:
+                return self.pr_status, {"message": "indisponivel"}
+            return 200, {"number": int(m[1]), "head": {"sha": self.pr_heads.get(int(m[1]), SHA)}}
         if method == "GET" and (m := re.fullmatch(pre + r"/issues/(\d+)/comments", p)):
             return 200, self.comments.get(int(m[1]), [])
         if method == "POST" and (m := re.fullmatch(pre + r"/issues/(\d+)/comments", p)):
@@ -313,6 +321,60 @@ def test_job_windows_sem_runner_respeita_o_limite_de_tentativas(fake, tmp_path):
     fake.run(10, jobs, attempt=3)
     run_gate(fake, tmp_path)
     assert fake.reruns() == []
+
+
+# Caso real (PR 2441, 2026-12-29): a varredura listou o head, o PR recebeu push e 9 s
+# depois o gate reexecutou o run do commit antigo. Os dois runs dividem o grupo CI-<PR>
+# com cancel-in-progress, entao a nova tentativa cancelou o CI do head atual.
+
+@pytest.mark.parametrize("infra, conclusao", [
+    ([infra_job(3, "Unit tests (macos-latest)")], "cancelled"),
+    ([infra_job(2, "Test (windows-latest)", macos=False), job(3, "Unit tests (macos-latest)")], "success"),
+    ([job(1, "Format Check", macos=False, conclusion="failure"), infra_job(3, "Unit tests (macos-latest)")],
+     "cancelled"),
+])
+def test_run_de_commit_que_saiu_do_head_do_pr_nao_e_reexecutado(fake, tmp_path, infra, conclusao):
+    fake.run(10, infra)
+    fake.pr_heads[7] = "b" * 40
+    r = run_gate(fake, tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert fake.reruns() == []
+    g = fake.gate()
+    # Nenhuma varredura futura volta a este commit: o check tem de terminar agora.
+    assert (g["status"], g["conclusion"]) == ("completed", conclusao)
+    assert "pedida" not in g["output"]["title"]
+    assert "nao e mais o head" in g["output"]["summary"]
+
+
+@pytest.mark.parametrize("head, reexecuta", [(SHA, True), ("b" * 40, False)])
+def test_pr_de_fork_tambem_confere_o_head(fake, tmp_path, head, reexecuta):
+    # O run de um PR de fork vem com pull_requests vazio.
+    fake.run(10, ci_jobs(infra_job(3, "Unit tests (macos-latest)")), pr=None)
+    fake.commit_prs = [{"number": 9, "state": "open"}]
+    fake.pr_heads[9] = head
+    run_gate(fake, tmp_path)
+    assert bool(fake.reruns()) is reexecuta
+
+
+@pytest.mark.parametrize("codigo", [403, 500])
+def test_pr_ilegivel_nao_conta_como_fora_do_head(fake, tmp_path, codigo):
+    # So com prova: API fora do ar nao pode tirar do PR a nova tentativa nem fechar o check.
+    fake.run(10, ci_jobs(infra_job(3, "Unit tests (macos-latest)")))
+    fake.pr_heads[7] = "b" * 40
+    fake.pr_status = codigo
+    r = run_gate(fake, tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert len(fake.reruns()) == 1
+    assert fake.gate()["status"] == "in_progress"
+
+
+def test_push_em_branch_protegida_nao_depende_de_pr(fake, tmp_path):
+    # O commit de main tambem aparece ligado a PRs abertos; o grupo dele e outro.
+    fake.push_run(10, SHA, jobs=ci_jobs(infra_job(3, "Unit tests (macos-latest)")))
+    fake.commit_prs = [{"number": 9, "state": "open"}]
+    fake.pr_heads[9] = "b" * 40
+    run_gate(fake, tmp_path)
+    assert len(fake.reruns()) == 1
 
 
 def test_job_esperado_ausente_e_configuration_failure(fake, tmp_path):

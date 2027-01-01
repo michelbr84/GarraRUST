@@ -23,7 +23,8 @@ name: CI infra gate
 #   - So reexecuta job cancelado com prova de falta de runner: nunca rodou
 #     (sem runner, sem steps) E tem a anotacao "not acquired by Runner".
 #     No maximo 2 novas tentativas por run (run_attempt <= 3) e 5 pedidos por
-#     execucao deste gate. Falha real nunca e reexecutada.
+#     execucao deste gate. Falha real nunca e reexecutada, nem o run de um commit
+#     que ja saiu do head do PR: ele cancelaria o CI do head atual.
 #   - Nunca apresenta teste nao executado como aprovado: sem validacao macOS o
 #     check do gate fica `neutral` (nao `success`), o job cancelado continua
 #     `cancelled` e o PR recebe uma observacao.
@@ -113,6 +114,8 @@ jobs:
           SUPERSEDED_WINDOW = 120
           CLOCK_SKEW = 2
           CONCURRENCY_CANCEL = "higher priority waiting request"
+
+          STALE_HEAD = "o commit nao e mais o head do PR; nada reexecutado"
 
           reruns = 0
           write_errors = []
@@ -310,14 +313,32 @@ jobs:
               return f"criado ({d['id']})" if s == 201 else f"erro HTTP {s}"
 
 
-          def note(sha, run, text):
-              marker = f"<!-- ci-infra-gate:macos:{sha} -->"
+          def pr_numbers(sha, run):
+              """PRs abertos do run; o run de um PR de fork vem com pull_requests vazio."""
               nums = [p["number"] for p in run.get("pull_requests") or [] if p.get("number")]
               if not nums:
                   s, d = api("GET", f"/repos/{REPO}/commits/{sha}/pulls?per_page=10")
                   nums = [p["number"] for p in (d or []) if s == 200 and p.get("state") == "open"]
+              return nums[:5]
+
+
+          def left_pr_head(run):
+              """O PR do run ja aponta para outro commit. So com prova: sem PR legivel, False."""
+              if run.get("event") != "pull_request":
+                  return False
+              heads = []
+              for n in pr_numbers(run["head_sha"], run):
+                  s, d = api("GET", f"/repos/{REPO}/pulls/{n}")
+                  if s != 200:
+                      return False
+                  heads.append(((d or {}).get("head") or {}).get("sha"))
+              return bool(heads) and run["head_sha"] not in heads
+
+
+          def note(sha, run, text):
+              marker = f"<!-- ci-infra-gate:macos:{sha} -->"
               done = []
-              for n in nums[:5]:
+              for n in pr_numbers(sha, run):
                   seen = False
                   for page in range(1, 6):
                       cs = get(f"/repos/{REPO}/issues/{n}/comments?per_page=100&page={page}")
@@ -345,6 +366,11 @@ jobs:
               fresh = get(f"/repos/{REPO}/actions/runs/{run['id']}")
               if fresh.get("status") != "completed" or fresh.get("run_attempt") != run.get("run_attempt"):
                   return "o run mudou durante a avaliacao; nada reexecutado"
+              # Conferido por ultimo, colado no pedido: os runs de um PR dividem o grupo
+              # CI-<PR> com cancel-in-progress, e a nova tentativa de um commit antigo
+              # cancelaria o CI do head atual.
+              if left_pr_head(run):
+                  return STALE_HEAD
               bad = [j for j in jobs if j.get("status") == "completed"
                      and j.get("conclusion") not in ("success", "skipped")]
               reruns += 1
@@ -428,6 +454,11 @@ jobs:
                       action = retry(run, jobs, infra)
                       status, concl = "in_progress", None
                       title = f"INFRASTRUCTURE_UNAVAILABLE: nova tentativa {attempt} de {MAX_ATTEMPTS - 1} pedida"
+                      if action == STALE_HEAD:
+                          # Nenhuma varredura futura volta a este commit. `cancelled` como no
+                          # SUPERSEDED: o macOS nao foi testado aqui, e isso nao e aprovacao.
+                          status, concl = "completed", "cancelled"
+                          title = f"macOS NAO validado: {STALE_HEAD}"
                   else:
                       status, concl = "completed", "neutral"
                       title = f"macOS NAO validado: INFRASTRUCTURE_UNAVAILABLE apos {attempt} tentativas"
