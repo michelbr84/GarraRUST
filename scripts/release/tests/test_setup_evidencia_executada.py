@@ -168,13 +168,15 @@ class ExecutadaTest(unittest.TestCase):
         # Os fragmentos sao longos e unicos de proposito: com valores curtos
         # ("ab cd") a busca no JSON inteiro casava o caminho do interpretador
         # (`.../aacd9a.../venv/bin/python3`) e o teste reprovava sem vazamento.
+        # Repetitivos tambem de proposito: valor com cara de chave (letras e
+        # digitos misturados) acende o `generic-api-key` do gitleaks.
         casos = (
-            ('{"api_key": "alfa-c9f1-segredo beta-7a2d-segredo"}',
-             ("alfa-c9f1-segredo", "beta-7a2d-segredo")),
-            ("password: 'gama-4b8e-segredo delta-1c7f-segredo'",
-             ("gama-4b8e-segredo", "delta-1c7f-segredo")),
-            ('client_secret = "eps-93ad-segredo zeta-52be-segredo"',
-             ("eps-93ad-segredo", "zeta-52be-segredo")),
+            ('{"api_key": "inicio-aaaa-aaaa cauda-aaaa-aaaa"}',
+             ("inicio-aaaa-aaaa", "cauda-aaaa-aaaa")),
+            ("password: 'inicio-bbbb-bbbb cauda-bbbb-bbbb'",
+             ("inicio-bbbb-bbbb", "cauda-bbbb-bbbb")),
+            ('client_secret = "inicio-cccc-cccc cauda-cccc-cccc"',
+             ("inicio-cccc-cccc", "cauda-cccc-cccc")),
         )
         for linha, fragmentos in casos:
             with self.subTest(linha=linha):
