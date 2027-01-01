@@ -458,13 +458,18 @@ candidato (`gh run download <id> -D <dir>`, 9 chaves) e `--manuais` recebe as
 evidências gerais regravadas no mesmo SHA (4 chaves). A lista exigida sai do
 contrato versionado — 4 gerais de `release-setup/matriz-v0.6.0.json` mais 9 do
 workflow, 13 no total — e o script recusa (nada escrito) relatório de outro
-commit, chave duplicada, chave ausente ou execução que não foi `success`. Um
+commit, chave duplicada, chave ausente ou execução que não foi `success`. As
+evidências com promessa também podem vir num arquivo por item, como o
+`setup_modalidades.py` grava (`modalidades-local.json` e
+`modalidades-online.json`): o script leva os dois para o ref e cobra a promessa
+sobre a soma. Item repetido, natureza de execução divergente ou duas execuções
+no mesmo arquivo são recusados, como no gerador. Um
 coletor de 11 chaves fixas, sem `modalidades` e `canais`, aceitava o conjunto
 incompleto e o corte só reprovava no job `release`.
 
 O `--destino` é recriado do zero a cada montagem. Por isso ele não pode ser, conter
 ou ficar dentro de `--artefatos` ou `--manuais`, nem ter arquivo que o script não
-grava: nesses casos sai com `2` sem apagar nada. Na prática, grave os quatro
+grava: nesses casos sai com `2` sem apagar nada. Na prática, grave os
 relatórios gerais num diretório próprio, e não no que vai para o ref.
 
 **O ref `evidencias/setup` é raiz de confiança e precisa de proteção antes do

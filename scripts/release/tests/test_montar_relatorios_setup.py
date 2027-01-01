@@ -373,6 +373,110 @@ class MontarTest(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertFalse(self.destino.exists())
 
+    def _separar(self, chave: str, partes: dict[str, dict]) -> None:
+        """Troca `<chave>.json` por um relatorio por item, como o emissor grava."""
+        (self.manuais / "p-1" / f"{chave}.json").unlink()
+        for item, extra in partes.items():
+            dados = relatorio(chave, SHA, **{"cobertura": [item], **extra})
+            escrever(self.manuais, f"{chave}-{item}", dados)
+
+    def _montar(self) -> tuple[int, str]:
+        return self._saida(
+            "--artefatos", str(self.artefatos),
+            "--manuais", str(self.manuais),
+            "--commit", SHA,
+            "--destino", str(self.destino),
+        )
+
+    def test_modalidades_em_um_relatorio_por_modo_monta_e_o_gerador_aceita(self):
+        # `setup_modalidades.py` roda um modo por invocacao e grava
+        # modalidades-local.json e modalidades-online.json; o gerador do corte
+        # soma os dois. O montador nao pode exigir um arquivo que ninguem emite.
+        self._encher()
+        self._separar("modalidades", {"local": {}, "online": {}})
+        rc, saida = self._montar()
+        self.assertEqual(rc, 0, saida)
+        nomes = {p.stem for p in self.destino.glob("modalidades*.json")}
+        self.assertEqual(nomes, {"modalidades-local", "modalidades-online"})
+
+        gerador = _carregar("setup_evidence")
+        gerais = self.raiz / "so-gerais"
+        gerais.mkdir()
+        proveniencia = {
+            "origem": "manual", "commit": SHA, "operador": "teste", "maquina": "teste",
+        }
+        for nome in nomes:
+            dados = json.loads((self.destino / f"{nome}.json").read_text(encoding="utf-8"))
+            dados["proveniencia_execucao"] = proveniencia
+            (gerais / f"{nome}.json").write_text(json.dumps(dados), encoding="utf-8")
+        with self.assertRaises(gerador.ErroEvidencia) as ctx:
+            gerador.coletar(
+                gerais, commit=SHA, artefatos=self.artefatos,
+                matriz=json.loads(MATRIZ.read_text(encoding="utf-8")),
+                promessas=PROMESSAS,
+            )
+        # As outras evidencias faltam de proposito; `modalidades` nao.
+        self.assertIn("evidencia ausente para", str(ctx.exception))
+        self.assertNotIn("modalidades", str(ctx.exception))
+
+    def test_relatorio_por_item_faltando_nomeia_o_item(self):
+        self._encher()
+        self._separar("modalidades", {"local": {}})
+        rc, saida = self._montar()
+        self.assertEqual(rc, 1, saida)
+        self.assertIn("PROMESSA_NAO_COBERTA modalidades: online", saida)
+        self.assertFalse(self.destino.exists())
+
+    def test_fontes_da_mesma_evidencia_que_o_gerador_recusa_reprovam_aqui(self):
+        casos = {
+            "COBERTURA_REPETIDA": {"local": {}, "online": {"cobertura": ["local", "online"]}},
+            "NATUREZA_DIVERGENTE": {"local": {}, "online": {"execucao": "simulado"}},
+        }
+        for codigo, partes in casos.items():
+            with self.subTest(codigo=codigo):
+                self._encher()
+                self._separar("modalidades", partes)
+                rc, saida = self._montar()
+                self.assertEqual(rc, 1, saida)
+                self.assertIn(f"{codigo} modalidades", saida)
+                self.assertFalse(self.destino.exists())
+
+    def test_duas_execucoes_no_mesmo_relatorio_reprovam(self):
+        # Juntar os dois modos a mao num arquivo so: o gerador recusa.
+        self._encher()
+        dados = relatorio("modalidades", SHA, cobertura=["local"])
+        dados["execucoes"] += relatorio("modalidades", SHA, cobertura=["online"])["execucoes"]
+        escrever(self.manuais, "modalidades", dados)
+        rc, saida = self._montar()
+        self.assertEqual(rc, 1, saida)
+        self.assertIn("EXECUCAO_REPETIDA modalidades", saida)
+
+    def test_parte_de_outro_commit_ou_repetida_recusa(self):
+        self._encher()
+        self._separar("modalidades", {"local": {}, "online": {}})
+        escrever(
+            self.manuais, "modalidades-online",
+            relatorio("modalidades", OUTRO, cobertura=["online"]),
+        )
+        rc, saida = self._montar()
+        self.assertEqual(rc, 1, saida)
+        self.assertIn("OUTRO_COMMIT modalidades", saida)
+        escrever(
+            self.manuais, "modalidades-online",
+            relatorio("modalidades", SHA, cobertura=["online"]), "p-2",
+        )
+        rc, saida = self._montar()
+        self.assertEqual(rc, 1, saida)
+        self.assertIn("DUPLICADO modalidades-online", saida)
+
+    def test_remontagem_troca_relatorio_unico_por_relatorios_por_item(self):
+        self._encher()
+        self.assertEqual(self._montar_em(self.destino), 0)
+        self._separar("modalidades", {"local": {}, "online": {}})
+        self.assertEqual(self._montar_em(self.destino), 0)
+        self.assertFalse((self.destino / "modalidades.json").exists())
+        self.assertEqual(self._montar_em(self.destino), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

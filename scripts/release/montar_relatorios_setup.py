@@ -28,14 +28,18 @@ Regras (fail-closed — nada e escrito quando algo reprova):
   `canais` exige `execucao: real`, e `modalidades`/`canais` sem o campo
   `execucao` reprovam (`EVIDENCIA_NATUREZA_AUSENTE`) — a mesma regra do
   portao, para o conjunto nao reprovar so no job `release` com a tag gasta;
-- duas copias da mesma chave reprovam: nao ha como saber qual o portao le';
+- duas copias do mesmo arquivo reprovam: nao ha como saber qual o portao le';
+- evidencia com promessa pode vir num arquivo por item (`modalidades-local.json`
+  e `modalidades-online.json`, como o `setup_modalidades.py` grava). A soma
+  segue o `setup_evidence.py`: item repetido, natureza de execucao divergente
+  ou duas execucoes no mesmo arquivo reprovam;
 - o destino e' recriado do zero, entao nao pode se sobrepor as entradas nem
   ter arquivo que este script nao grava.
 
 Uso:
-    python3 scripts/release/montar_relatorios_setup.py \
-        --artefatos <dir-do-run> --manuais <dir-dos-gerais> \
-        --commit <sha40> --destino <dir> [--matriz release-setup/matriz-v0.6.0.json] \
+    python3 scripts/release/montar_relatorios_setup.py \\
+        --artefatos <dir-do-run> --manuais <dir-dos-gerais> \\
+        --commit <sha40> --destino <dir> [--matriz release-setup/matriz-v0.6.0.json] \\
         [--promessas release-setup/promessas-v0.6.0.json]
 
 Saida 0 = diretorio montado com a lista inteira; 1 = recusou (nada escrito);
@@ -170,11 +174,25 @@ def _parece_relatorio(dados: object) -> bool:
     )
 
 
-def _candidatos(raiz: Path, exigidas: set[str]) -> dict[str, list[tuple[Path, dict]]]:
-    por_chave: dict[str, list[tuple[Path, dict]]] = {c: [] for c in exigidas}
+def nomes_de_relatorio(exigidas: list[str], promessas: dict) -> dict[str, str]:
+    """Nome de arquivo aceito (sem `.json`) -> chave da evidencia que ele prova.
+
+    Alem de `<chave>`, evidencia com promessa aceita `<chave>-<item>`: o
+    `setup_modalidades.py` roda um modo por invocacao e nenhum emissor grava os
+    dois juntos. So item prometido vira nome aceito.
+    """
+    nomes = {chave: chave for chave in exigidas}
+    for chave in EVIDENCIAS_COM_PROMESSA:
+        if chave in nomes:
+            nomes.update({f"{chave}-{item}": chave for item in promessas.get(chave) or []})
+    return nomes
+
+
+def _candidatos(raiz: Path, nomes: dict[str, str]) -> dict[str, list[tuple[Path, dict]]]:
+    por_chave: dict[str, list[tuple[Path, dict]]] = {c: [] for c in nomes.values()}
     for caminho in sorted(raiz.rglob("*.json")):
-        chave = caminho.stem
-        if chave not in por_chave:
+        chave = nomes.get(caminho.stem)
+        if chave is None:
             continue
         try:
             dados = json.loads(caminho.read_text(encoding="utf-8"))
@@ -246,6 +264,34 @@ def conferir_cobertura(chave: str, dados: dict, promessas: dict) -> list[str]:
     return problemas
 
 
+def conferir_soma(chave: str, fontes: list[tuple[Path, dict]]) -> list[str]:
+    """Recusa as somas de evidencia geral que o `setup_evidence.py` recusaria."""
+    if chave not in EVIDENCIAS_COM_PROMESSA:
+        return []
+    problemas: list[str] = []
+    coberto: set[str] = set()
+    naturezas: set[str] = set()
+    for origem, dados in fontes:
+        execucoes = dados["execucoes"]
+        if len(execucoes) > 1:
+            problemas.append(
+                f"EXECUCAO_REPETIDA {chave}: {len(execucoes)} execucoes num arquivo so "
+                f"({origem}); use um arquivo por item"
+            )
+            continue
+        itens = {str(item) for item in execucoes[0].get("cobertura") or []}
+        if coberto & itens:
+            problemas.append(
+                f"COBERTURA_REPETIDA {chave}: {', '.join(sorted(coberto & itens))} "
+                f"em mais de um relatorio ({origem})"
+            )
+        coberto |= itens
+        naturezas.add(str(execucoes[0].get("execucao")))
+    if len(naturezas) > 1:
+        problemas.append(f"NATUREZA_DIVERGENTE {chave}: {', '.join(sorted(naturezas))}")
+    return problemas
+
+
 def montar(
     artefatos: Path,
     manuais: Path,
@@ -253,54 +299,72 @@ def montar(
     destino: Path,
     matriz: object,
     promessas: dict | None = None,
-) -> tuple[dict[str, tuple[Path, str]], list[str]]:
-    """Copia um arquivo por chave exigida para `destino`.
+) -> tuple[dict[str, list[tuple[Path, str]]], list[str]]:
+    """Escolhe os arquivos que provam cada chave exigida.
 
-    Devolve `(aceitos, problemas)`: `aceitos` mapeia chave -> (origem, fonte)
+    Devolve `(aceitos, problemas)`: `aceitos` mapeia chave -> [(origem, fonte)]
     com fonte 'artefatos'|'manuais'. Com qualquer problema, `aceitos` volta
     vazio e nada e' escrito: diretorio parcial no ref e' pior que ausente,
     porque o corte o leria como conjunto completo.
     """
-    exigidas = set(chaves_exigidas(matriz))
+    promessas = promessas or {}
+    exigidas = chaves_exigidas(matriz)
+    nomes = nomes_de_relatorio(exigidas, promessas)
     problemas: list[str] = []
-    por_chave = _candidatos(artefatos, exigidas)
-    for chave, lista in _candidatos(manuais, exigidas).items():
+    por_chave = _candidatos(artefatos, nomes)
+    for chave, lista in _candidatos(manuais, nomes).items():
         por_chave[chave].extend(lista)
 
-    aceitos: dict[str, tuple[Path, str]] = {}
-    for chave in chaves_exigidas(matriz):
-        lista = por_chave.get(chave, [])
+    aceitos: dict[str, list[tuple[Path, str]]] = {}
+    for chave in exigidas:
+        lista = por_chave[chave]
         if not lista:
             problemas.append(f"AUSENTE {chave}")
             continue
-        if len(lista) > 1:
-            nomes = ", ".join(str(p) for p, _ in lista)
-            problemas.append(f"DUPLICADO {chave}: {nomes} — escolha um relatorio")
-            continue
-        origem, dados = lista[0]
-        if dados.get("_ilegivel"):
-            problemas.append(f"ILEGIVEL {chave}: {origem}")
-            continue
-        if str(dados.get("commit")) != commit:
-            problemas.append(
-                f"OUTRO_COMMIT {chave}: {str(dados.get('commit'))[:12]} != {commit[:12]}"
-                f" ({origem})"
+        por_nome: dict[str, list[Path]] = {}
+        for origem, _ in lista:
+            por_nome.setdefault(origem.stem, []).append(origem)
+        de_chave = [
+            f"DUPLICADO {nome}: {', '.join(map(str, copias))} — escolha um relatorio"
+            for nome, copias in por_nome.items()
+            if len(copias) > 1
+        ]
+        if not de_chave:
+            for origem, dados in lista:
+                motivo = _conferir_relatorio(chave, origem, dados, commit)
+                if motivo:
+                    de_chave.append(motivo)
+        if not de_chave:
+            juntos = {"execucoes": [ex for _, dados in lista for ex in dados["execucoes"]]}
+            de_chave = conferir_soma(chave, lista) + conferir_cobertura(
+                chave, juntos, promessas
             )
+        if de_chave:
+            problemas.extend(de_chave)
             continue
-        status = [str(ex.get("status")) for ex in dados.get("execucoes") or []]
-        if not status or any(v != "success" for v in status):
-            problemas.append(f"STATUS_NAO_SUCCESS {chave}: {status} ({origem})")
-            continue
-        de_cobertura = conferir_cobertura(chave, dados, promessas or {})
-        if de_cobertura:
-            problemas.extend(de_cobertura)
-            continue
-        fonte = "artefatos" if artefatos in origem.parents else "manuais"
-        aceitos[chave] = (origem, fonte)
+        aceitos[chave] = [
+            (origem, "artefatos" if artefatos in origem.parents else "manuais")
+            for origem, _ in lista
+        ]
 
     if problemas:
         return {}, problemas
     return aceitos, []
+
+
+def _conferir_relatorio(chave: str, origem: Path, dados: dict, commit: str) -> str | None:
+    """Motivo para recusar um arquivo isolado, ou `None`."""
+    if dados.get("_ilegivel"):
+        return f"ILEGIVEL {chave}: {origem}"
+    if str(dados.get("commit")) != commit:
+        return (
+            f"OUTRO_COMMIT {chave}: {str(dados.get('commit'))[:12]} != {commit[:12]}"
+            f" ({origem})"
+        )
+    status = [str(ex.get("status")) for ex in dados.get("execucoes") or []]
+    if not status or any(v != "success" for v in status):
+        return f"STATUS_NAO_SUCCESS {chave}: {status} ({origem})"
+    return None
 
 
 def conferir_destino(destino: Path, entradas: list[Path], exigidas: list[str]) -> str | None:
@@ -375,7 +439,7 @@ def main(argv: list[str] | None = None) -> int:
         motivo = conferir_destino(
             Path(args.destino),
             [Path(args.artefatos), Path(args.manuais)],
-            chaves_exigidas(matriz),
+            list(nomes_de_relatorio(chaves_exigidas(matriz), promessas)),
         )
         if motivo:
             print(f"{motivo}; nada foi escrito nem apagado", file=sys.stderr)
@@ -400,13 +464,13 @@ def main(argv: list[str] | None = None) -> int:
     if destino.exists():
         shutil.rmtree(destino)
     destino.mkdir(parents=True)
-    for chave in exigidas:
-        origem, fonte = aceitos[chave]
-        shutil.copyfile(origem, destino / f"{chave}.json")
-        print(f"  {chave} <- {fonte}: {origem}")
+    escolhidos = [par for chave in exigidas for par in aceitos[chave]]
+    for origem, fonte in escolhidos:
+        shutil.copyfile(origem, destino / origem.name)
+        print(f"  {origem.stem} <- {fonte}: {origem}")
     copiados = sorted(p.name for p in destino.glob("*.json"))
-    if len(copiados) != len(exigidas):
-        print(f"erro: destino tem {len(copiados)} arquivos, esperado {len(exigidas)}")
+    if len(copiados) != len(escolhidos):
+        print(f"erro: destino tem {len(copiados)} arquivos, esperado {len(escolhidos)}")
         return 1
     print(f"montados={len(copiados)} em {destino}")
     return 0
