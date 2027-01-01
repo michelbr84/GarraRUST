@@ -384,6 +384,21 @@ def test_falta_de_runner_com_run_em_andamento_espera_o_fim(fake, tmp_path):
     assert fake.reruns() == []
 
 
+def test_cancelado_sem_prova_com_run_em_andamento_espera_o_fim(fake, tmp_path):
+    # Caso medido na PR #2454 (run 52788663604, tentativa 2): três jobs macOS
+    # cancelados sem anotação de runner + o job obrigatório ainda na fila. O run
+    # não terminou, então o gate não pode publicar `failure` de NOT_TESTED antes
+    # do fim: cinco minutos depois o próprio obrigatório terminou sem runner e a
+    # classe correta era INFRASTRUCTURE_UNAVAILABLE (neutral após as tentativas).
+    jobs = ci_jobs(job(3, "Unit tests (macos-latest)", status="queued", conclusion=None),
+                   job(4, "Test (macos-latest)", conclusion="cancelled"))
+    fake.run(10, jobs, status="in_progress")
+    run_gate(fake, tmp_path)
+    g = fake.gate()
+    assert g["status"] == "in_progress", g
+    assert fake.reruns() == []
+
+
 def test_falha_no_pedido_de_rerun_aparece_e_nao_aprova(fake, tmp_path):
     fake.run(10, ci_jobs(infra_job(3, "Unit tests (macos-latest)")))
     fake.rerun_status = 403

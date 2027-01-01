@@ -580,6 +580,14 @@
     </div>
 
     <h2 data-i18n="nuvem_titulo">Garra Cloud</h2>
+    <!-- #2090: o serviço ainda não publica o login. Enquanto isso só este
+         aviso aparece; quem libera os controles é NUVEM_DISPONIVEL (setup.js). -->
+    <div class="card estado-ausente" id="nuvem-em-breve" data-testid="nuvem-em-breve">
+      <span class="valor" data-i18n="nuvem_em_breve">Em breve</span>
+      <span class="detalhe" data-i18n="nuvem_em_breve_texto">A conexão com o Garra Cloud ainda não está disponível. Use um provedor online ou um modelo local.</span>
+    </div>
+
+    <div class="hidden" id="nuvem-controles" data-testid="nuvem-controles">
     <p data-i18n="nuvem_intro">
       A conexão com o Garra Cloud só vale com a conta, a instância e o modelo
       autorizados. Esta tela mostra o estado que o aplicativo conhece.
@@ -626,6 +634,7 @@
     <button class="btn-secundario hidden" id="btn-nuvem-desconectar" data-testid="btn-nuvem-desconectar" data-i18n="btn_nuvem_desconectar">
       Desconectar e trocar de conta
     </button>
+    </div>
 
     <h2 data-i18n="credenciais_titulo">Credencial protegida</h2>
     <p data-i18n="credenciais_intro">

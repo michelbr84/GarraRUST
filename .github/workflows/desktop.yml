@@ -599,17 +599,35 @@ jobs:
 
           # Roda um processo com TETO de tempo: nada de hang de 1h. Em timeout,
           # mata e falha, despejando o log verboso para diagnostico.
+          # A espera observa HasExited em laco com prazo proprio: o overload
+          # WaitForExit(ms) do .NET pode NAO retornar enquanto netos do Windows
+          # Installer seguram os handles da console (job 148641976435 ficou ~38
+          # min pendurado em WaitForExit(600000) e morreu no teto do job sem log).
           # NOTA: o parametro NAO pode se chamar $args — e variavel automatica do
           # PowerShell; usa-la como parametro faz o -ArgumentList nao receber o
           # array (o /qn some e o msiexec abre em modo interativo, travando).
-          function Invoke-Bounded($file, $procArgs, $timeoutSec, $log) {
-            $p = Start-Process -FilePath $file -ArgumentList $procArgs -PassThru -NoNewWindow
-            if (-not $p.WaitForExit($timeoutSec * 1000)) {
-              try { $p.Kill($true) } catch {}
-              if ($log -and (Test-Path $log)) { Write-Host "---- log (tail) ----"; Get-Content $log -Tail 60 }
-              throw "TIMEOUT ($timeoutSec s) em: $file $($procArgs -join ' ')"
+          function Wait-Bounded($p, $timeoutSec, $what, $log) {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $nextBeat = 30
+            while (-not $p.HasExited) {
+              if ($sw.Elapsed.TotalSeconds -ge $timeoutSec) {
+                try { $p.Kill($true) } catch {}
+                if ($log -and (Test-Path $log)) { Write-Host "---- log (tail) ----"; Get-Content $log -Tail 60 }
+                throw "TIMEOUT ($timeoutSec s) em: $what"
+              }
+              if ($sw.Elapsed.TotalSeconds -ge $nextBeat) {
+                $stamp = (Get-Date).ToUniversalTime().ToString('HH:mm:ss')
+                Write-Host "[${stamp}Z] ainda rodando: $what ($([int]$sw.Elapsed.TotalSeconds)s)"
+                $nextBeat += 30
+              }
+              Start-Sleep -Milliseconds 500
             }
             return $p.ExitCode
+          }
+
+          function Invoke-Bounded($file, $procArgs, $timeoutSec, $log) {
+            $p = Start-Process -FilePath $file -ArgumentList $procArgs -PassThru -NoNewWindow
+            return (Wait-Bounded $p $timeoutSec "$file $($procArgs -join ' ')" $log)
           }
 
           # Marcador de dado do usuario: tem de sobreviver a desinstalacao.
@@ -662,7 +680,8 @@ jobs:
           Fase "whatsapp self-test (teto 180 s)"
           $outFile = "selftest.json"
           $p = Start-Process -FilePath $exe.FullName -ArgumentList @('whatsapp','self-test','--json') -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError "selftest.err"
-          if (-not $p.WaitForExit(180000)) { try { $p.Kill($true) } catch {}; throw "TIMEOUT no self-test" }
+          try { Wait-Bounded $p 180 "whatsapp self-test" "selftest.err" | Out-Null }
+          catch { if (Test-Path "selftest.err") { Get-Content "selftest.err" }; throw }
           if ($p.ExitCode -ne 0) { if (Test-Path "selftest.err") { Get-Content "selftest.err" }; throw "self-test saiu com codigo $($p.ExitCode)" }
           $json = (Get-Content $outFile -Raw)
           Write-Host "self-test: $json"
@@ -776,14 +795,31 @@ jobs:
           Set-Content -Path (Join-Path $userData "smoke-marker.txt") -Value "sobrevive ao uninstall NSIS"
 
           # Executa com TETO de tempo. O parametro NAO pode se chamar $args
-          # (variavel automatica do PowerShell).
-          function Invoke-Bounded($file, $procArgs, $timeoutSec) {
-            $p = Start-Process -FilePath $file -ArgumentList $procArgs -PassThru -NoNewWindow
-            if (-not $p.WaitForExit($timeoutSec * 1000)) {
-              try { $p.Kill($true) } catch {}
-              throw "TIMEOUT ($timeoutSec s) em: $file $($procArgs -join ' ')"
+          # (variavel automatica do PowerShell). A espera observa HasExited em
+          # laco: WaitForExit(ms) pode nao retornar com netos do instalador
+          # segurando a console (job 148641976435 pendurou ~38 min sem log).
+          function Wait-Bounded($p, $timeoutSec, $what, $log) {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $nextBeat = 30
+            while (-not $p.HasExited) {
+              if ($sw.Elapsed.TotalSeconds -ge $timeoutSec) {
+                try { $p.Kill($true) } catch {}
+                if ($log -and (Test-Path $log)) { Write-Host "---- log (tail) ----"; Get-Content $log -Tail 60 }
+                throw "TIMEOUT ($timeoutSec s) em: $what"
+              }
+              if ($sw.Elapsed.TotalSeconds -ge $nextBeat) {
+                $stamp = (Get-Date).ToUniversalTime().ToString('HH:mm:ss')
+                Write-Host "[${stamp}Z] ainda rodando: $what ($([int]$sw.Elapsed.TotalSeconds)s)"
+                $nextBeat += 30
+              }
+              Start-Sleep -Milliseconds 500
             }
             return $p.ExitCode
+          }
+
+          function Invoke-Bounded($file, $procArgs, $timeoutSec) {
+            $p = Start-Process -FilePath $file -ArgumentList $procArgs -PassThru -NoNewWindow
+            return (Wait-Bounded $p $timeoutSec "$file $($procArgs -join ' ')" $null)
           }
 
           Fase "instalar NSIS (/S, teto 480 s)"
@@ -857,7 +893,8 @@ jobs:
           Fase "whatsapp self-test (teto 180 s)"
           $outFile = "selftest-nsis.json"
           $sp = Start-Process -FilePath $exe.FullName -ArgumentList @('whatsapp', 'self-test', '--json') -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError "selftest-nsis.err"
-          if (-not $sp.WaitForExit(180000)) { try { $sp.Kill($true) } catch {}; throw "TIMEOUT no self-test do NSIS" }
+          try { Wait-Bounded $sp 180 "whatsapp self-test NSIS" "selftest-nsis.err" | Out-Null }
+          catch { if (Test-Path "selftest-nsis.err") { Get-Content "selftest-nsis.err" }; throw }
           if ($sp.ExitCode -ne 0) { if (Test-Path "selftest-nsis.err") { Get-Content "selftest-nsis.err" }; throw "self-test saiu com codigo $($sp.ExitCode)" }
           $json = Get-Content $outFile -Raw
           Write-Host "self-test: $json"
@@ -947,7 +984,8 @@ jobs:
           if (-not (Test-Path (Join-Path $exeApos.DirectoryName "bridge-whatsapp\node_modules"))) { throw "bridge-whatsapp ausente apos o upgrade NSIS" }
           $outApos = "selftest-nsis-upgrade.json"
           $spApos = Start-Process -FilePath $exeApos.FullName -ArgumentList @('whatsapp', 'self-test', '--json') -PassThru -NoNewWindow -RedirectStandardOutput $outApos -RedirectStandardError "selftest-nsis-upgrade.err"
-          if (-not $spApos.WaitForExit(180000)) { try { $spApos.Kill($true) } catch {}; throw "TIMEOUT no self-test pos-upgrade NSIS" }
+          try { Wait-Bounded $spApos 180 "whatsapp self-test pos-upgrade NSIS" "selftest-nsis-upgrade.err" | Out-Null }
+          catch { if (Test-Path "selftest-nsis-upgrade.err") { Get-Content "selftest-nsis-upgrade.err" }; throw }
           if ($spApos.ExitCode -ne 0) { if (Test-Path "selftest-nsis-upgrade.err") { Get-Content "selftest-nsis-upgrade.err" }; throw "self-test pos-upgrade saiu com codigo $($spApos.ExitCode)" }
           $oApos = ((Get-Content $outApos -Raw) -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1) | ConvertFrom-Json
           if ($oApos.self_test -ne "ok" -or $oApos.node_origin -ne "privado") { throw "self-test pos-upgrade falhou: $($oApos | ConvertTo-Json -Compress)" }
@@ -966,13 +1004,29 @@ jobs:
         timeout-minutes: 12
         run: |
           $ErrorActionPreference = "Stop"
-          function Invoke-Bounded($file, $procArgs, $timeoutSec) {
-            $p = Start-Process -FilePath $file -ArgumentList $procArgs -PassThru -NoNewWindow
-            if (-not $p.WaitForExit($timeoutSec * 1000)) {
-              try { $p.Kill($true) } catch {}
-              throw "TIMEOUT ($timeoutSec s) em: $file $($procArgs -join ' ')"
+          # Espera com prazo proprio (HasExited + Stopwatch): WaitForExit(ms) do
+          # .NET pode nao retornar com netos do instalador segurando a console.
+          function Wait-Bounded($p, $timeoutSec, $what, $log) {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $nextBeat = 30
+            while (-not $p.HasExited) {
+              if ($sw.Elapsed.TotalSeconds -ge $timeoutSec) {
+                try { $p.Kill($true) } catch {}
+                if ($log -and (Test-Path $log)) { Write-Host "---- log (tail) ----"; Get-Content $log -Tail 60 }
+                throw "TIMEOUT ($timeoutSec s) em: $what"
+              }
+              if ($sw.Elapsed.TotalSeconds -ge $nextBeat) {
+                $stamp = (Get-Date).ToUniversalTime().ToString('HH:mm:ss')
+                Write-Host "[${stamp}Z] ainda rodando: $what ($([int]$sw.Elapsed.TotalSeconds)s)"
+                $nextBeat += 30
+              }
+              Start-Sleep -Milliseconds 500
             }
             return $p.ExitCode
+          }
+          function Invoke-Bounded($file, $procArgs, $timeoutSec) {
+            $p = Start-Process -FilePath $file -ArgumentList $procArgs -PassThru -NoNewWindow
+            return (Wait-Bounded $p $timeoutSec "$file $($procArgs -join ' ')" $null)
           }
           # Tres campos: o NSIS pode registrar 0.6.0.0 para o pacote 0.6.0.
           function Tres([string]$v) { $p = $v.Trim() -split '\.'; return ($p[0..([Math]::Min(2, $p.Length - 1))] -join '.') }
@@ -1858,7 +1912,18 @@ jobs:
           $ErrorActionPreference = "Stop"
           $msi = (Resolve-Path "bundles/garraia-desktop-windows-x86_64.msi").Path
           $p = Start-Process msiexec.exe -ArgumentList @('/i',$msi,'/qn','/norestart','/l*v','install.log') -PassThru -NoNewWindow
-          if (-not $p.WaitForExit(600000)) { try { $p.Kill($true) } catch {}; if (Test-Path install.log) { Get-Content install.log -Tail 60 }; throw "TIMEOUT instalando" }
+          # Espera com prazo proprio (HasExited + Stopwatch): WaitForExit(ms) do
+          # .NET pode nao retornar com netos do Windows Installer segurando a
+          # console — o job 148641976435 pendurou ~38 min e morreu sem log.
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          while (-not $p.HasExited) {
+            if ($sw.Elapsed.TotalSeconds -ge 600) {
+              try { $p.Kill($true) } catch {}
+              if (Test-Path install.log) { Get-Content install.log -Tail 60 }
+              throw "TIMEOUT instalando"
+            }
+            Start-Sleep -Milliseconds 500
+          }
           if ($p.ExitCode -ne 0) { if (Test-Path install.log) { Get-Content install.log -Tail 60 }; throw "msiexec /i falhou ($($p.ExitCode))" }
 
           $appExe = Get-ChildItem "C:\Program Files\garraia-desktop" -Recurse -Filter garraia-desktop.exe -ErrorAction SilentlyContinue | Select-Object -First 1

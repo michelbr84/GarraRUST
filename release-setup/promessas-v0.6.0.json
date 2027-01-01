@@ -1,8 +1,8 @@
 {
   "contrato": "garra-setup/v0.6.0",
-  "descricao": "Promessas do Garra Setup completo (epico #2083). O manifesto de release repete estas listas e o portao setup_gate.py exige evidencia com cobertura de cada item: encurtar uma lista aqui reduz a promessa e precisa de decisao registrada do dono.",
+  "descricao": "Promessas do Garra Setup completo (epico #2083). O manifesto de release repete estas listas e o portao setup_gate.py exige evidencia com cobertura de cada item: encurtar uma lista aqui reduz a promessa e precisa de decisao registrada do dono. Decisao do dono em 2026-12-29: `cloud` (depende do servico Garra Cloud, #2090) e `reboot` (reinicio real do SO, #2087) saem da promessa da v0.6.0; as duas issues seguem abertas.",
   "idiomas": ["pt", "en", "es", "fr"],
-  "modalidades": ["local", "online", "cloud"],
+  "modalidades": ["local", "online"],
   "canais": ["telegram", "whatsapp", "app"],
-  "retomada": ["reinicio", "reboot", "cancelamento", "recuperacao"]
+  "retomada": ["reinicio", "cancelamento", "recuperacao"]
 }
