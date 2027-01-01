@@ -2039,7 +2039,11 @@ jobs:
     # defeito: o job 155771788413 (run 50483936743) foi cancelado em 1h5m1s com
     # "The job has exceeded the maximum execution time of 1h0m0s" e o build ja
     # verde. Mesmo padrao do `Build macOS Intel .dmg` (#2239, 90 -> 120).
-    timeout-minutes: 90
+    # 120 = build (pior caso ~51 min) + teto do passo de instalacao (60 min):
+    # o teto do passo precisa caber no job para que quem estoure primeiro seja
+    # o nosso teto interno, que despeja i1.log/i2.log (o job 162832130682,
+    # run 52620092554, morreu no teto de 45 min do passo sem log nenhum).
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
@@ -2073,27 +2077,57 @@ jobs:
 
       - name: Instala v0.4.9, marca sessao, atualiza para 0.4.10, self-test, desinstala
         shell: pwsh
-        # Orcamento do passo: tetos internos (2x msiexec 900 s + self-test 180 s
-        # = 33 min) + download da v0.4.9. O teto PROPRIO e o que garante despejo
-        # de log quando algo pendura: com o passo sem teto, quem cancela e o job,
-        # e o log do msiexec (i1.log/i2.log) nunca aparece — foi o que aconteceu
-        # no job 155771788413.
-        timeout-minutes: 45
+        # Orcamento do passo: tetos internos (download 300 s + 3 msiexec de
+        # 900 s i1/i2/uninstall + self-test 180 s = 53 min). O teto do passo
+        # (60 min) tem de ser MAIOR que a soma dos tetos internos, porque o
+        # teto do GitHub mata o passo sem rodar o nosso despejo de log; quem
+        # tem de estourar primeiro e o teto interno, que imprime i1.log/i2.log.
+        # O job 162832130682 (run 52620092554) ficou 45 min no passo e morreu
+        # no teto de 45 sem log nenhum.
+        timeout-minutes: 60
         run: |
           $ErrorActionPreference = "Stop"
+          $TetoDownload = 300
+          $TetoMsi = 900
+          $TetoSelfTest = 180
           $new = "$env:RUNNER_TEMP\bundles\garraia-desktop-windows-x86_64.msi"
           if (-not (Test-Path $new)) { throw "MSI novo (0.4.10) nao foi gerado" }
           Write-Host "TAMANHO MSI 0.4.10: $((Get-Item $new).Length) bytes"
           $old = "$env:RUNNER_TEMP\old-v049.msi"
-          Invoke-WebRequest -UseBasicParsing "https://github.com/michelbr84/GarraRUST/releases/download/v0.4.9/garraia-desktop-windows-x86_64.msi" -OutFile $old
+          Invoke-WebRequest -UseBasicParsing -TimeoutSec $TetoDownload "https://github.com/michelbr84/GarraRUST/releases/download/v0.4.9/garraia-desktop-windows-x86_64.msi" -OutFile $old
+
+          # Observa o processo por polling em vez de WaitForExit(ms): o overload
+          # com teto do .NET ja travou 30+ min sem log no smoke-windows (job
+          # 148641976435) e no passo deste job — msiexec sobe o servico do
+          # Windows Installer e os netos herdam os handles da console, entao
+          # WaitForExit(timeout) pode nao retornar nunca. HasExited + Stopwatch
+          # e um prazo nosso de verdade: quem estoura primeiro e este teto, com
+          # heartbeat e despejo do log.
+          function Wait-Bounded($p, $timeoutSec, $what, $log) {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $nextBeat = 30
+            while (-not $p.HasExited) {
+              if ($sw.Elapsed.TotalSeconds -ge $timeoutSec) {
+                try { $p.Kill($true) } catch {}
+                if ($log -and (Test-Path $log)) { Write-Host "---- log (tail) ----"; Get-Content $log -Tail 60 }
+                throw "TIMEOUT ($timeoutSec s) em: $what"
+              }
+              if ($sw.Elapsed.TotalSeconds -ge $nextBeat) {
+                $stamp = (Get-Date).ToUniversalTime().ToString('HH:mm:ss')
+                Write-Host "[${stamp}Z] ainda rodando: $what ($([int]$sw.Elapsed.TotalSeconds)s)"
+                $nextBeat += 30
+              }
+              Start-Sleep -Milliseconds 500
+            }
+            return $p.ExitCode
+          }
 
           # $args e variavel automatica do PowerShell: usar como parametro faz o
           # -ArgumentList nao receber o array (o /qn some e o msiexec trava). Por
           # isso o parametro se chama $msiArgs.
           function Inst($msiArgs,$log) {
             $p = Start-Process msiexec.exe -ArgumentList $msiArgs -PassThru -NoNewWindow
-            if (-not $p.WaitForExit(900000)) { try { $p.Kill($true) } catch {}; if (Test-Path $log) { Get-Content $log -Tail 60 }; throw "TIMEOUT: msiexec $($msiArgs -join ' ')" }
-            return $p.ExitCode
+            return (Wait-Bounded $p $TetoMsi "msiexec $($msiArgs -join ' ')" $log)
           }
 
           if ((Inst @('/i',$old,'/qn','/norestart','/l*v','i1.log') 'i1.log') -ne 0) { if (Test-Path i1.log) { Get-Content i1.log -Tail 40 }; throw "instalar v0.4.9 falhou" }
@@ -2112,7 +2146,8 @@ jobs:
           $env:PATH = $clean; $env:GARRAIA_NODE_BIN = ""
           $outFile = "selftest.json"
           $sp = Start-Process -FilePath $exe.FullName -ArgumentList @('whatsapp','self-test','--json') -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError "selftest.err"
-          if (-not $sp.WaitForExit(180000)) { try { $sp.Kill($true) } catch {}; throw "TIMEOUT no self-test" }
+          try { Wait-Bounded $sp $TetoSelfTest "whatsapp self-test" "selftest.err" | Out-Null }
+          catch { if (Test-Path "selftest.err") { Get-Content "selftest.err" }; throw }
           if ($sp.ExitCode -ne 0) { if (Test-Path "selftest.err") { Get-Content "selftest.err" }; throw "self-test saiu com codigo $($sp.ExitCode)" }
           $o = ((Get-Content $outFile -Raw) -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1) | ConvertFrom-Json
           if ($o.self_test -ne "ok" -or $o.node_origin -ne "privado") { throw "self-test pos-upgrade falhou: $($o | ConvertTo-Json -Compress)" }
