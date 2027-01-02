@@ -82,6 +82,8 @@ mod ok_vazio;
 mod orcamento_em_lote;
 mod portao_e_fixtures;
 mod repo_search_git_e_recall;
+/// #1915 criterio 6: o turno de revisao do dogfood, de ponta a ponta.
+mod revisao_remota;
 mod roteamento_e_fatos;
 mod streaming_quebra_no_meio;
 mod streaming_redo;
