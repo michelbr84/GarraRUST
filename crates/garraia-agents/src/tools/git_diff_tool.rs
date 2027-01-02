@@ -12,8 +12,11 @@ use async_trait::async_trait;
 use garraia_common::{Error, Result};
 use std::time::Duration;
 
+use self::estado::{anexar_revisao, format_status, sem_manual_do_git};
 use super::repo_dir::RepoDir;
 use super::{Tool, ToolContext, ToolOutput};
+
+mod estado;
 
 /// Timeout padrão para comandos git (em segundos)
 const DEFAULT_TIMEOUT_SECS: u64 = 15;
@@ -112,6 +115,19 @@ fn git_diff_args(
     Ok(args)
 }
 
+/// O que um comando git devolveu, com o desfecho dele.
+///
+/// O desfecho anda junto do texto porque descarta-lo fazia uma recusa do git
+/// sair como sucesso: `git status` fora de um repositorio virava "Working
+/// tree limpo" (#1909).
+struct SaidaDoGit {
+    /// Stdout e, quando ha, o bloco `STDERR:`.
+    texto: String,
+    /// `None` quando o processo morreu por sinal.
+    codigo: Option<i32>,
+    sucesso: bool,
+}
+
 /// Ferramenta para executar comandos git de forma segura.
 /// Apenas permite operações de leitura (diff, status, log, branch).
 pub struct GitDiffTool {
@@ -144,6 +160,22 @@ impl GitDiffTool {
         self
     }
 
+    /// A tool com o teto de linhas desta chamada. O `max_lines` do modelo so
+    /// reduz o teto do operador; ausente, zero ou de outro tipo, vale o teto.
+    fn com_teto_do_pedido(&self, input: &serde_json::Value) -> Self {
+        let pedido = input
+            .get("max_lines")
+            .and_then(|v| v.as_u64())
+            .filter(|n| *n > 0)
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(self.max_lines);
+        Self {
+            timeout: self.timeout,
+            max_lines: pedido.min(self.max_lines),
+            sandbox: self.sandbox.clone(),
+        }
+    }
+
     /// Verifica se o output contém possíveis segredos
     #[allow(dead_code)]
     fn contains_secrets(&self, output: &str) -> bool {
@@ -153,18 +185,40 @@ impl GitDiffTool {
             .any(|pattern| output_lower.contains(pattern))
     }
 
-    /// Remove linhas que contêm segredos do output
-    fn filter_secrets(&self, output: &str) -> String {
-        let lines: Vec<&str> = output.lines().collect();
-        let filtered: Vec<&str> = lines
-            .iter()
-            .filter(|line| {
-                let line_lower = line.to_lowercase();
-                !SECRET_PATTERNS.iter().any(|p| line_lower.contains(p))
-            })
-            .copied()
-            .collect();
-        filtered.join("\n")
+    /// Remove linhas que contêm segredos do output e diz quantas removeu.
+    fn filter_secrets(&self, output: &str) -> (String, usize) {
+        let (omitidas, visiveis): (Vec<&str>, Vec<&str>) = output.lines().partition(|line| {
+            let line_lower = line.to_lowercase();
+            SECRET_PATTERNS.iter().any(|p| line_lower.contains(p))
+        });
+        (visiveis.join("\n"), omitidas.len())
+    }
+
+    /// O texto do git pronto para a resposta: sem linha com cara de segredo,
+    /// dentro do teto de linhas e, no topo, quantas linhas o filtro tirou.
+    ///
+    /// Sem a contagem, um arquivo `api_keys.rs` modificado sumia do `status`
+    /// e a mudanca sumia do `diff` sem que ninguem soubesse (#1909). O aviso
+    /// entra depois do corte, para nunca ser a linha que o limite esconde.
+    fn texto_para_a_resposta(&self, output: &str) -> String {
+        let (visivel, omitidas) = self.filter_secrets(output);
+        let limitado = self.limit_lines(&visivel);
+        if omitidas == 0 {
+            return limitado;
+        }
+        format!("Aviso: {omitidas} linha(s) omitida(s) por parecerem conter segredo.\n{limitado}")
+    }
+
+    /// A recusa de um comando git que falhou, com a causa que ele deu.
+    fn falha_do_git(&self, subcomando: &str, saida: &SaidaDoGit) -> String {
+        let codigo = saida
+            .codigo
+            .map_or_else(|| "nenhum, morto por sinal".to_string(), |c| c.to_string());
+        format!(
+            "O git {subcomando} falhou (código de saída: {codigo}); a saída abaixo não \
+             descreve o checkout.\n\n{}",
+            self.texto_para_a_resposta(sem_manual_do_git(&saida.texto))
+        )
     }
 
     /// Limita o número de linhas do output
@@ -184,7 +238,7 @@ impl GitDiffTool {
     }
 
     /// Executa um comando git com timeout, **no repositório de `repo`**.
-    async fn run_git_command(&self, args: &[String], repo: &RepoDir) -> Result<String> {
+    async fn run_git_command(&self, args: &[String], repo: &RepoDir) -> Result<SaidaDoGit> {
         // #1272 S3: `-c core.fsmonitor=false`, bare implicito recusado, sem
         // hooks e todo `filter.<drv>` da config anulado — antes do subcomando.
         let prefixo = crate::git_endurecido::prefixo(repo.cwd_do_git(), self.timeout)
@@ -249,14 +303,18 @@ impl GitDiffTool {
                 }
 
                 if !output.status.success() {
-                    // Se o comando falhou, ainda retorna o output (pode ser "no changes")
+                    // Quem chama decide pelo `sucesso`; o texto traz a causa.
                     tracing::warn!(
                         "git command failed with status: {}",
                         output.status.code().unwrap_or(-1)
                     );
                 }
 
-                Ok(combined)
+                Ok(SaidaDoGit {
+                    texto: combined,
+                    codigo: output.status.code(),
+                    sucesso: output.status.success(),
+                })
             }
             crate::sandbox_spawn::Desfecho::NaoExecutou(e) => {
                 Err(Error::Agent(format!("falha ao executar git: {e}")))
@@ -325,17 +383,20 @@ impl GitDiffTool {
         // Executa git diff
         let output = self.run_git_command(&args, repo).await?;
 
-        // Aplica filtros de segurança
-        let filtered = self.filter_secrets(&output);
-        let limited = self.limit_lines(&filtered);
+        if !output.sucesso {
+            let falha = self.falha_do_git("diff", &output);
+            return Ok(Err(format!("{intervalo}\n\n{falha}")));
+        }
 
         // A linha do intervalo entra DEPOIS do filtro e do corte de linhas,
         // para nunca ser a linha que o limite esconde.
-        Ok(Ok(format!("{intervalo}\n\n{limited}")))
+        let texto = self.texto_para_a_resposta(&output.texto);
+        Ok(Ok(format!("{intervalo}\n\n{texto}")))
     }
 
-    /// Obtém o status do repositório de `repo`
-    async fn get_status(&self, repo: &RepoDir) -> Result<String> {
+    /// Obtém o status do repositório de `repo`. O `Err` de dentro é a recusa
+    /// de um git que falhou, como em [`Self::get_diff`].
+    async fn get_status(&self, repo: &RepoDir) -> Result<std::result::Result<String, String>> {
         let mut args: Vec<String> = vec![
             "status".to_string(),
             "--porcelain".to_string(),
@@ -350,6 +411,12 @@ impl GitDiffTool {
 
         let output = self.run_git_command(&args, repo).await?;
 
+        // Um git que falhou nao leu checkout nenhum: sem linha de arquivo, o
+        // formatador diria "Working tree limpo".
+        if !output.sucesso {
+            return Ok(Err(self.falha_do_git("status", &output)));
+        }
+
         // #1909: a revisao exata entra no status. Sem ela "Branch: main" nao
         // diz QUAL main o operador esta vendo, e o fluxo de revisao remota
         // ficava sem identidade de checkout (a issue pede "revisao exata,
@@ -357,14 +424,10 @@ impl GitDiffTool {
         let revisao = self.revisao_exata(repo).await;
 
         // Formata o status de forma mais legível
-        let formatted = format_status(&output);
+        let formatted = format_status(&output.texto);
         let com_revisao = anexar_revisao(&formatted, revisao.as_deref());
 
-        // Aplica filtros de segurança
-        let filtered = self.filter_secrets(&com_revisao);
-        let limited = self.limit_lines(&filtered);
-
-        Ok(limited)
+        Ok(Ok(self.texto_para_a_resposta(&com_revisao)))
     }
 
     /// O SHA completo do `HEAD` do mesmo repositório do `status` (#1909).
@@ -394,7 +457,10 @@ impl GitDiffTool {
             revisao.to_string(),
         ];
         let saida = self.run_git_command(&args, repo).await.ok()?;
-        revisao_unica_do_output(&saida).map(str::to_string)
+        if !saida.sucesso {
+            return None;
+        }
+        revisao_unica_do_output(&saida.texto).map(str::to_string)
     }
 }
 
@@ -409,10 +475,9 @@ fn separar_stderr(output: &str) -> (&str, Option<&str>) {
 
 /// O SHA de um `rev-parse --verify <revisao>` que DEU CERTO, e so dele.
 ///
-/// `run_git_command` devolve `Ok` com o codigo de saida descartado, entao o
-/// sucesso tem de ser lido da forma da saida. E a forma engana: para um
-/// intervalo (`a..b`), o git 2.43 imprime os dois SHAs no stdout e SO DEPOIS
-/// morre com `fatal: Needed a single revision` — a primeira linha tem cara de
+/// Quem chama ja conferiu o codigo de saida; aqui se confere a FORMA, que
+/// tambem engana: para um intervalo (`a..b`), o git 2.43 imprime os dois SHAs
+/// no stdout e SO DEPOIS morre com `fatal: Needed a single revision` — a primeira linha tem cara de
 /// SHA e e a revisao ERRADA (a ponta `b`, nao a pedida). Por isso: exatamente
 /// uma linha no stdout, com forma de SHA, e nenhum `fatal:` no stderr. Aviso
 /// que nao e `fatal:` (o pull do docker no sandbox) nao derruba a leitura.
@@ -495,9 +560,8 @@ pub(super) fn linha_do_intervalo_da_arvore(head: Option<&str>) -> String {
 
 /// O SHA que o `rev-parse --verify HEAD` devolveu, se a saída tiver um.
 ///
-/// `run_git_command` junta stdout e stderr e devolve `Ok` mesmo quando o git
-/// falha — num repositório sem commit o stdout é vazio e o combinado começa em
-/// `STDERR:` com `fatal: Needed a single revision` (verificado no git 2.43).
+/// `run_git_command` junta stdout e stderr num texto so: num repositório
+/// sem commit o stdout é vazio e o combinado começa em `STDERR:` com `fatal: Needed a single revision` (verificado no git 2.43).
 /// Por isso a validação é a FORMA (40 a 64 dígitos hexadecimais — SHA-1 e
 /// SHA-256), não o código de saída: texto qualquer do git nunca vira
 /// "revisão" na resposta.
@@ -506,82 +570,6 @@ pub(super) fn revisao_do_output(saida: &str) -> Option<&str> {
     let parece_sha =
         (40..=64).contains(&primeira.len()) && primeira.bytes().all(|b| b.is_ascii_hexdigit());
     parece_sha.then_some(primeira)
-}
-
-/// A linha da revisão exata, com o motivo explícito quando não há uma.
-fn linha_da_revisao(revisao: Option<&str>) -> String {
-    match revisao {
-        Some(sha) => format!("Revisão: {sha}"),
-        None => "Revisão: (indisponível — repositório sem commit legível)".to_string(),
-    }
-}
-
-/// Insere a linha da revisão logo depois de `Branch:`, que é onde o operador
-/// procura a identidade do checkout. Sem linha de branch (git recusado, dir
-/// que não é repositório) a revisão vai no topo, e o texto do git que já
-/// estava na resposta fica intacto embaixo.
-fn anexar_revisao(status: &str, revisao: Option<&str>) -> String {
-    let mut linhas: Vec<String> = status.lines().map(str::to_string).collect();
-    let posicao = linhas
-        .iter()
-        .position(|l| l.starts_with("Branch: "))
-        .map_or(0, |i| i + 1);
-    linhas.insert(posicao, linha_da_revisao(revisao));
-    let mut saida = linhas.join("\n");
-    saida.push('\n');
-    saida
-}
-
-/// Formata a saida de `git status --porcelain -b` (mais o bloco `STDERR:`
-/// que `run_git_command` anexa). Nunca entra em panico: linha curta, vazia
-/// ou com caractere multibyte no corte sai crua em vez de ser fatiada — o
-/// separador em branco antes do `STDERR:` e o aviso de pull do docker no
-/// sandbox tornavam o `&line[..2]` antigo um panic de rotina (review da
-/// #1225, SANDBOX-7). O que vem depois de `STDERR:` e anexado sem parse.
-fn format_status(output: &str) -> String {
-    let (stdout, stderr) = separar_stderr(output);
-    let mut result = String::new();
-
-    for line in stdout.lines() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        if let Some(stripped) = line.strip_prefix("## ") {
-            let ramo = crate::git_endurecido::sem_controle_nem_bidi(stripped); // #1909
-            result.push_str(&format!("Branch: {ramo}\n"));
-            continue;
-        }
-
-        let (Some(status), Some(file)) = (line.get(..2), line.get(3..)) else {
-            result.push_str(line);
-            result.push('\n');
-            continue;
-        };
-
-        let status_desc = match status {
-            " M" => "Modificado",
-            " A" => "Adicionado",
-            " D" => "Deletado",
-            " R" => "Renomeado",
-            " C" => "Copiado",
-            " U" => "Unmerged",
-            "??" => "Não rastreado",
-            "!!" => "Ignorado",
-            _ => "Desconhecido",
-        };
-
-        result.push_str(&format!("{}: {}\n", status_desc, file));
-    }
-
-    if result.is_empty() {
-        result.push_str("Working tree limpo (nenhuma modificação)");
-    }
-    if let Some(bloco) = stderr {
-        result.push('\n');
-        result.push_str(bloco);
-    }
-
-    result
 }
 
 #[async_trait]
@@ -620,7 +608,7 @@ impl Tool for GitDiffTool {
                 },
                 "max_lines": {
                     "type": "integer",
-                    "description": "Máximo de linhas no resultado (padrão: 2000)",
+                    "description": "Máximo de linhas no resultado (padrão e teto: 2000)",
                     "default": 2000
                 },
                 "from_commit": {
@@ -653,6 +641,7 @@ impl Tool for GitDiffTool {
         // #1258: de qual repositório esta chamada fala. Decidido uma vez, aqui,
         // e carregado até o `Command` — e até a resposta, que passa a nomeá-lo.
         let repo = RepoDir::decidir(context.working_dir.as_deref());
+        let tool = self.com_teto_do_pedido(&input);
 
         match operation {
             "diff" => {
@@ -675,7 +664,7 @@ impl Tool for GitDiffTool {
                     ));
                 }
 
-                match self
+                match tool
                     .get_diff(&repo, file_path, context_lines, from_commit, to_commit)
                     .await
                 {
@@ -684,8 +673,9 @@ impl Tool for GitDiffTool {
                     Err(e) => Ok(ToolOutput::error(repo.com_contexto(&e.to_string()))),
                 }
             }
-            "status" => match self.get_status(&repo).await {
-                Ok(output) => Ok(ToolOutput::success(repo.com_contexto(&output))),
+            "status" => match tool.get_status(&repo).await {
+                Ok(Ok(output)) => Ok(ToolOutput::success(repo.com_contexto(&output))),
+                Ok(Err(recusa)) => Ok(ToolOutput::error(repo.com_contexto(&recusa))),
                 Err(e) => Ok(ToolOutput::error(repo.com_contexto(&e.to_string()))),
             },
             _ => Ok(ToolOutput::error(format!(
@@ -698,3 +688,5 @@ impl Tool for GitDiffTool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_do_estado;
