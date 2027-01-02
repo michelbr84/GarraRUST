@@ -171,7 +171,6 @@ pub struct ChatCompletionResponse {
 }
 
 #[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct Choice {
     pub index: i32,
     pub message: ResponseMessage,
@@ -186,7 +185,6 @@ pub struct ResponseMessage {
 }
 
 #[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct Usage {
     pub prompt_tokens: i32,
     pub completion_tokens: i32,
@@ -214,11 +212,11 @@ pub struct ChatCompletionChunk {
 }
 
 #[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ChunkChoice {
     pub index: i32,
     pub delta: DeltaContent,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Sai `null` nos chunks anteriores ao final, como na OpenAI: o campo e
+    /// obrigatorio no formato dela.
     pub finish_reason: Option<String>,
 }
 
@@ -755,7 +753,7 @@ async fn handle_streaming(
     // GAR-205: Full OpenAI-compatible SSE stream.
     // Phase 0 → initial role chunk
     // Phase 1 → content delta chunks from the mpsc receiver
-    // Phase 2 → final finish_reason="stop" chunk
+    // Phase 2 → final chunk, com o `finish_reason` do turno
     // Phase 3 → data: [DONE] sentinel
     // Phase 4 → stream ends
     let stream = stream::unfold(
@@ -901,7 +899,12 @@ async fn handle_streaming(
                                                 role: None,
                                                 content: None,
                                             },
-                                            finish_reason: Some("stop".to_string()),
+                                            finish_reason: Some(
+                                                crate::resposta_turno::finish_reason(
+                                                    stats.as_ref(),
+                                                )
+                                                .to_string(),
+                                            ),
                                         }],
                                     };
                                     Event::default()
@@ -1037,7 +1040,7 @@ async fn handle_non_streaming(
                         role: "assistant".to_string(),
                         content: response.clone(),
                     },
-                    finish_reason: "stop".to_string(),
+                    finish_reason: crate::resposta_turno::finish_reason(stats.as_ref()).to_string(),
                 }],
                 usage,
             };

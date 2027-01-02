@@ -78,6 +78,20 @@ pub fn modelo_do_turno(stats: &TurnStats) -> Option<&str> {
     (!modelo.is_empty()).then_some(modelo)
 }
 
+/// O `finish_reason` da OpenAI para o turno: `length`, `content_filter` ou
+/// `stop` (#1915).
+///
+/// Nunca devolve `tool_calls`: neste endpoint quem roda as ferramentas e o
+/// gateway, e a resposta nao traz chamada nenhuma para o cliente executar.
+/// Motivo desconhecido ou ausente vira `stop`.
+pub fn finish_reason(stats: Option<&TurnStats>) -> &'static str {
+    match stats.and_then(|s| s.stop_reason.as_deref()) {
+        Some("length" | "max_tokens" | "model_context_window_exceeded") => "length",
+        Some("content_filter" | "refusal") => "content_filter",
+        _ => "stop",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
