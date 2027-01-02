@@ -153,9 +153,11 @@ fn motivos_do_sse(corpo: &str) -> Vec<String> {
 }
 
 /// Motivo do provider -> `finish_reason` que o cliente deve ler.
-const CASOS: [(Option<&str>, &str); 7] = [
+const CASOS: [(Option<&str>, &str); 8] = [
     (Some("length"), "length"),
     (Some("max_tokens"), "length"),
+    // A Anthropic usa este quando o contexto acaba; o provider o repassa cru.
+    (Some("model_context_window_exceeded"), "length"),
     (Some("content_filter"), "content_filter"),
     (Some("refusal"), "content_filter"),
     (Some("end_turn"), "stop"),
