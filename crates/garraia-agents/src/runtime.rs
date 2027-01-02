@@ -2526,6 +2526,7 @@ impl AgentRuntime {
                 {
                     warn!("failed to store turn in memory: {}", e);
                 }
+                turno.stop_reason = response.stop_reason.filter(|_| !has_tool_use);
                 turno.tool_calls = budget.chamadas_na_tarefa();
                 turno.latency_ms = inicio_do_turno.elapsed().as_millis() as u64;
                 self.record_turn_stats(session_id, turno);
@@ -3265,7 +3266,7 @@ impl AgentRuntime {
                     // Consume stream, collecting the full response and forwarding text deltas
                     let mut response_text = String::new();
                     let mut montador = MontadorDeTools::default();
-                    let mut _stop_reason: Option<String> = None;
+                    let mut stop_reason: Option<String> = None;
                     let mut debug_event_count = 0;
 
                     // #1176: `stream.next()` pode devolver `Err` no meio do
@@ -3296,7 +3297,9 @@ impl AgentRuntime {
                             Ok(StreamEvent::MessageDelta {
                                 stop_reason: sr, ..
                             }) => {
-                                _stop_reason = sr;
+                                // Um delta so com contagem de tokens nao
+                                // apaga o motivo que ja chegou.
+                                stop_reason = sr.or(stop_reason);
                             }
                             Ok(StreamEvent::MessageStop) => break,
                             Err(e) => {
@@ -3357,6 +3360,7 @@ impl AgentRuntime {
                             "volta final: o modelo pediu ferramentas com o orcamento esgotado; nenhuma roda"
                         );
                         tool_uses.clear();
+                        stop_reason = None;
                         if response_text.trim().is_empty() {
                             let aviso = mensagem_de_orcamento_esgotado(
                                 budget.teto_da_tarefa(),
@@ -3442,6 +3446,7 @@ impl AgentRuntime {
                         } else {
                             effective_model.clone()
                         };
+                        turno.stop_reason = stop_reason;
                         turno.tool_calls = budget.chamadas_na_tarefa();
                         turno.latency_ms = inicio_do_turno.elapsed().as_millis() as u64;
                         self.record_turn_stats(session_id, turno);
@@ -3639,6 +3644,7 @@ impl AgentRuntime {
                             warn!("failed to store turn in memory: {}", e);
                         }
 
+                        turno.stop_reason = response.stop_reason.filter(|_| !has_tool_use);
                         turno.tool_calls = budget.chamadas_na_tarefa();
                         turno.latency_ms = inicio_do_turno.elapsed().as_millis() as u64;
                         self.record_turn_stats(session_id, turno);

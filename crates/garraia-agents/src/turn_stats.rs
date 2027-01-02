@@ -54,6 +54,14 @@ pub struct TurnStats {
     pub output_tokens: u32,
     /// Quanto o turno levou, ponta a ponta.
     pub latency_ms: u64,
+    /// Por que o modelo parou na resposta que **fechou** o turno, no
+    /// vocabulario do provider (`end_turn`, `length`, `max_tokens`, …).
+    ///
+    /// `None` quando o provider nao disse, e quando quem fechou o turno nao
+    /// foi o texto do modelo: pausa de confirmacao ou orcamento de ferramentas
+    /// esgotado. Nesses casos o motivo fala de um pedido de ferramenta, e nao
+    /// da resposta que o usuario leu (#1915).
+    pub stop_reason: Option<String>,
 }
 
 /// Guarda o ultimo turno de cada sessao, com teto.

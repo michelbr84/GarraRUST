@@ -127,6 +127,17 @@ impl Lote {
         }
     }
 
+    /// Parada do modelo em cada volta. Nas que pedem o lote e `length`: o
+    /// corte foi no pedido de ferramenta, que nao e a resposta do turno.
+    fn motivo(&self, volta: usize) -> Option<String> {
+        let motivo = if self.pede_o_lote(volta) {
+            "length"
+        } else {
+            "end_turn"
+        };
+        Some(motivo.to_string())
+    }
+
     fn chamadas(&self, volta: usize) -> Vec<(String, serde_json::Value)> {
         (0..self.tamanho)
             .map(|i| (format!("v{volta}-t{i}"), serde_json::json!({ "n": i })))
@@ -165,7 +176,7 @@ impl LlmProvider for Lote {
         Ok(LlmResponse {
             content,
             model: "m".to_string(),
-            stop_reason: None,
+            stop_reason: self.motivo(volta),
             usage: None,
         })
     }
@@ -195,6 +206,10 @@ impl LlmProvider for Lote {
                 eventos.push(Ok(StreamEvent::ContentBlockStop { index }));
             }
         }
+        eventos.push(Ok(StreamEvent::MessageDelta {
+            stop_reason: self.motivo(volta),
+            usage: None,
+        }));
         eventos.push(Ok(StreamEvent::MessageStop));
         Ok(Box::pin(futures::stream::iter(eventos)))
     }
@@ -241,6 +256,13 @@ async fn turno(rt: &AgentRuntime, exec: &ExecContext) -> Result<String> {
     .await
 }
 
+/// O motivo de parada que o turno registrou (#1915).
+fn motivo_do_turno(rt: &AgentRuntime, sessao: &str) -> Option<String> {
+    rt.last_turn_stats(sessao)
+        .expect("o turno grava as stats")
+        .stop_reason
+}
+
 fn recusadas(resultados: &[String]) -> Vec<&String> {
     resultados
         .iter()
@@ -264,6 +286,10 @@ pub(super) async fn lote_acima_do_teto_roda_so_o_teto_e_o_modelo_responde_na_vol
     assert_eq!(resposta, RESPOSTA);
     assert_eq!(vezes.load(Ordering::SeqCst), 10, "nunca mais que o teto");
     assert_eq!(provider.voltas(), 2, "o lote e a volta final, nada mais");
+    assert_eq!(
+        motivo_do_turno(&rt, "sessao-lote"),
+        Some("end_turn".to_string())
+    );
     let resultados = provider.resultados(1);
     assert_eq!(resultados.len(), 15, "todo tool_use tem o seu resultado");
     let recusas = recusadas(&resultados);
@@ -324,6 +350,7 @@ pub(super) async fn na_volta_final_nada_roda_mesmo_se_o_modelo_insistir() {
     );
     assert_eq!(vezes.load(Ordering::SeqCst), 10);
     assert_eq!(provider.voltas(), 2, "nao existe terceira volta");
+    assert_eq!(motivo_do_turno(&rt, "sessao-lote"), None);
 }
 
 /// Se o modelo escreve algo junto do lote insistente, o turno fecha com o
@@ -338,6 +365,7 @@ pub(super) async fn na_volta_final_o_texto_do_modelo_fecha_o_turno() {
         .expect("orcamento esgotado nao derruba o turno");
 
     assert_eq!(resposta, TEXTO_JUNTO_DO_LOTE);
+    assert_eq!(motivo_do_turno(&rt, "sessao-lote"), None);
     assert_eq!(vezes.load(Ordering::SeqCst), 10);
     assert_eq!(provider.voltas(), 2);
 }
@@ -403,6 +431,7 @@ pub(super) async fn no_stream_a_volta_final_insistente_fecha_com_a_mensagem_fixa
     assert!(resposta.contains(MENSAGEM_FIXA), "{resposta}");
     assert_eq!(vezes.load(Ordering::SeqCst), 10);
     assert_eq!(provider.voltas(), 2, "sem redo e sem terceira volta");
+    assert_eq!(motivo_do_turno(&rt, "sessao-lote-stream-insiste"), None);
     let texto: String = eventos
         .iter()
         .filter_map(|e| match e {
@@ -430,5 +459,6 @@ pub(super) async fn no_batch_do_streaming_a_volta_final_insistente_fecha_com_a_m
 
     assert!(resposta.contains(MENSAGEM_FIXA), "{resposta}");
     assert_eq!(vezes.load(Ordering::SeqCst), 10);
+    assert_eq!(motivo_do_turno(&rt, "sessao-lote-batch-insiste"), None);
     assert_eq!(provider.voltas(), 2);
 }

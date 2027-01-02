@@ -146,7 +146,7 @@ async fn nao_streaming_ecoa_quem_respondeu() {
 }
 
 /// Streaming: os chunks ja emitidos nao mudam (o provider so se sabe no fim),
-/// mas o chunk final — o do `finishReason: "stop"` — carrega `model`/`provider`
+/// mas o chunk final — o do `finish_reason: "stop"` — carrega `model`/`provider`
 /// de quem respondeu. O primeiro chunk mantem o rotulo pedido, de proposito.
 #[tokio::test]
 async fn streaming_chunk_final_nomeia_quem_respondeu() {
@@ -194,7 +194,7 @@ async fn streaming_chunk_final_nomeia_quem_respondeu() {
 
     // Ultimo chunk antes do [DONE]: desfecho + quem respondeu de fato.
     let ultimo = chunks.last().expect("chunk final");
-    assert_eq!(ultimo["choices"][0]["finishReason"], "stop", "{texto}");
+    assert_eq!(ultimo["choices"][0]["finish_reason"], "stop", "{texto}");
     assert_eq!(ultimo["model"], "anota-1", "{texto}");
     assert_eq!(ultimo["provider"], "anota", "{texto}");
 }
