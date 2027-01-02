@@ -45,8 +45,8 @@ impl DiffParaRevisao {
 }
 
 /// O aviso de uma revisao que o LLM nao terminou de escrever: `max_tokens` e o
-/// motivo da Anthropic, `length` e `content_filter` os da OpenAI. O provider do
-/// Ollama nao repassa o motivo, entao ali o corte continua sem aviso.
+/// motivo da Anthropic, `length` o da OpenAI e do Ollama, e `content_filter` o
+/// da OpenAI.
 pub(super) fn aviso_de_resposta_cortada(stop_reason: Option<&str>) -> Option<&'static str> {
     match stop_reason {
         Some("max_tokens" | "length") => Some(
