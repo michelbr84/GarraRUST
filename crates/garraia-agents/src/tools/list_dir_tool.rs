@@ -125,14 +125,14 @@ impl ListDirTool {
                 format!("{}|   ", prefix)
             };
 
-            let file_type = entry.file_type().unwrap_or_else(|_| {
-                // Fallback: treat as file
-                std::fs::symlink_metadata(entry.path())
-                    .map(|m| m.file_type())
-                    .unwrap_or_else(|_| entry.file_type().unwrap())
-            });
+            // Entrada que sumiu durante a varredura pode nao ter tipo: sai como
+            // arquivo de tamanho "?", nunca como panic.
+            let e_diretorio = entry
+                .file_type()
+                .or_else(|_| std::fs::symlink_metadata(entry.path()).map(|m| m.file_type()))
+                .is_ok_and(|tipo| tipo.is_dir());
 
-            if file_type.is_dir() {
+            if e_diretorio {
                 if Self::should_skip(&name) {
                     varredura
                         .entries
