@@ -363,16 +363,11 @@ impl OllamaProvider {
                     } else {
                         None
                     },
-                    stop_reason: if ollama_res.done {
-                        // Check if the response ended because tools were called
-                        if has_tool_use {
-                            Some("tool_use".to_string())
-                        } else {
-                            Some("stop".to_string())
-                        }
-                    } else {
-                        None
-                    },
+                    stop_reason: motivo_da_parada(
+                        ollama_res.done,
+                        ollama_res.done_reason,
+                        has_tool_use,
+                    ),
                 }))
             })
             .try_filter_map(|x| async move { Ok(x) });
@@ -597,16 +592,7 @@ impl LlmProvider for OllamaProvider {
                 input_tokens: ollama_res.prompt_eval_count,
                 output_tokens: ollama_res.eval_count,
             }),
-            stop_reason: if ollama_res.done {
-                // Check if the response ended because tools were called
-                if has_tool_use {
-                    Some("tool_use".to_string())
-                } else {
-                    Some("stop".to_string())
-                }
-            } else {
-                None
-            },
+            stop_reason: motivo_da_parada(ollama_res.done, ollama_res.done_reason, has_tool_use),
         })
     }
 
@@ -618,11 +604,35 @@ impl LlmProvider for OllamaProvider {
     }
 }
 
+/// O motivo da parada, ou `None` enquanto a resposta nao terminou.
+///
+/// `done_reason` e `length` quando a resposta bateu no `num_predict` ou no
+/// contexto; quem le precisa saber que o texto saiu cortado. Servidor antigo
+/// nao manda o campo, e ali vale `stop`, como antes.
+///
+/// Com chamada de ferramenta vale `tool_use` mesmo se houve corte: e o que o
+/// `map_stop_reason` do gateway ja impoe, para o cliente executar a chamada.
+fn motivo_da_parada(done: bool, done_reason: Option<String>, has_tool_use: bool) -> Option<String> {
+    if !done {
+        return None;
+    }
+    if has_tool_use {
+        return Some("tool_use".to_string());
+    }
+    Some(
+        done_reason
+            .filter(|motivo| !motivo.is_empty())
+            .unwrap_or_else(|| "stop".to_string()),
+    )
+}
+
 #[derive(Deserialize)]
 struct OllamaResponse {
     model: String,
     message: Option<OllamaMessage>,
     done: bool,
+    #[serde(default)]
+    done_reason: Option<String>,
     #[serde(default)]
     eval_count: u32,
     #[serde(default)]
@@ -1030,6 +1040,79 @@ mod tests {
 
         assert_eq!(full_text, "Hello World");
         let _ = stop.send(());
+    }
+
+    /// Servidor que devolve `corpo` em `/api/chat`, seja qual for o pedido.
+    async fn provider_que_responde(corpo: &'static str) -> OllamaProvider {
+        let app = Router::new().route("/api/chat", post(move || async move { corpo_json(corpo) }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        OllamaProvider::new(None, Some(url))
+    }
+
+    fn corpo_json(corpo: &'static str) -> ([(&'static str, &'static str); 1], &'static str) {
+        ([("content-type", "application/json")], corpo)
+    }
+
+    fn pedido_simples() -> LlmRequest {
+        LlmRequest {
+            model: "llama3".to_string(),
+            messages: vec![],
+            system: None,
+            max_tokens: Some(1),
+            temperature: None,
+            tools: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn complete_repassa_o_motivo_da_parada() {
+        for (corpo, esperado) in [
+            (
+                r#"{"model":"m","message":{"content":"oi"},"done":true,"done_reason":"length"}"#,
+                "length",
+            ),
+            (
+                r#"{"model":"m","message":{"content":"oi"},"done":true,"done_reason":"stop"}"#,
+                "stop",
+            ),
+            // Servidor antigo, sem o campo; e campo vazio (motivo desconhecido).
+            (
+                r#"{"model":"m","message":{"content":"oi"},"done":true}"#,
+                "stop",
+            ),
+            (
+                r#"{"model":"m","message":{"content":"oi"},"done":true,"done_reason":""}"#,
+                "stop",
+            ),
+            // Com chamada de ferramenta, o bloco manda.
+            (
+                r#"{"model":"m","message":{"tool_calls":[{"function":{"name":"f","arguments":{}}}]},"done":true,"done_reason":"stop"}"#,
+                "tool_use",
+            ),
+        ] {
+            let provider = provider_que_responde(corpo).await;
+            let res = provider.complete(&pedido_simples()).await.unwrap();
+            assert_eq!(res.stop_reason.as_deref(), Some(esperado), "{corpo}");
+        }
+    }
+
+    #[tokio::test]
+    async fn stream_repassa_o_motivo_so_no_ultimo_pedaco() {
+        let provider = provider_que_responde(
+            "{\"model\":\"m\",\"message\":{\"content\":\"a\"},\"done\":false}\n\
+             {\"model\":\"m\",\"message\":{\"content\":\"\"},\"done\":true,\"done_reason\":\"length\"}\n",
+        )
+        .await;
+        let motivos: Vec<Option<String>> = provider
+            .stream_complete(&pedido_simples())
+            .await
+            .unwrap()
+            .map(|pedaco| pedaco.unwrap().stop_reason)
+            .collect()
+            .await;
+        assert_eq!(motivos, [None, Some("length".to_string())]);
     }
 
     #[test]
