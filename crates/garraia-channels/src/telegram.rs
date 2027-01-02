@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use teloxide::dispatching::UpdateFilterExt;
@@ -10,13 +10,16 @@ use teloxide::types::{BotCommand, ChatAction, ParseMode};
 use tokio::sync::{mpsc, watch};
 use tracing::{error, info, warn};
 
+use crate::telegram_chegada;
 use crate::telegram_fmt::to_telegram_markdown;
 use crate::traits::{Channel, ChannelStatus};
 use garraia_common::{Message, MessageContent, Result};
 
 /// Callback invoked when the bot receives a text message.
 ///
-/// Arguments: `(chat_id, user_id_string, user_display_name, text, delta_sender)`.
+/// Arguments: `(chat_id, user_id_string, user_display_name, text, received_at, delta_sender)`.
+/// `received_at` is when the update arrived, which can be long before the
+/// callback runs: messages of one chat are handled one at a time.
 /// When `delta_sender` is `Some`, the callback should send text deltas through it
 /// for streaming display. The callback still returns the final complete text.
 /// Return `Err("__blocked__")` to silently drop the message (unauthorized user).
@@ -26,6 +29,7 @@ pub type OnMessageFn = Arc<
             String,
             String,
             String,
+            Instant,
             Option<mpsc::Sender<String>>,
         ) -> Pin<Box<dyn Future<Output = std::result::Result<String, String>> + Send>>
         + Send
@@ -34,7 +38,7 @@ pub type OnMessageFn = Arc<
 
 /// Callback invoked when the bot receives a voice message.
 ///
-/// Arguments: `(bot, message)`.
+/// Arguments: `(bot, message, received_at)`.
 /// The callback is responsible for downloading the voice file, processing it
 /// through the voice pipeline (STT → LLM → TTS), and sending the response
 /// back to the chat. This keeps the heavy voice logic out of the channel crate.
@@ -42,6 +46,7 @@ pub type OnVoiceFn = Arc<
     dyn Fn(
             Bot,
             teloxide::types::Message,
+            Instant,
         ) -> Pin<Box<dyn Future<Output = std::result::Result<(), String>> + Send>>
         + Send
         + Sync,
@@ -294,9 +299,10 @@ impl Channel for TelegramChannel {
         tokio::spawn(async move {
             let handler = Update::filter_message()
                 .endpoint(
-                    move |bot: Bot, msg: teloxide::types::Message| {
+                    move |bot: Bot, upd: Update, msg: teloxide::types::Message| {
                         let on_message = Arc::clone(&on_message);
                         let on_voice = on_voice.clone();
+                        let recebida_em = telegram_chegada::retirar(&upd);
                         async move {
                             let (chat_id_raw, user_id, user_name) = match extract_message_info(&msg) {
                                 Some(info) => info,
@@ -310,7 +316,7 @@ impl Channel for TelegramChannel {
                                         "telegram voice message from {} [uid={}] (chat {})",
                                         user_name, user_id, chat_id_raw
                                     );
-                                    if let Err(e) = voice_handler(bot.clone(), msg).await
+                                    if let Err(e) = voice_handler(bot.clone(), msg, recebida_em).await
                                         && e != "__blocked__" {
                                             warn!("voice handler error for chat {}: {e}", chat_id_raw);
                                             let _ = bot
@@ -377,6 +383,7 @@ impl Channel for TelegramChannel {
                                         user_id,
                                         user_name,
                                         text,
+                                        recebida_em,
                                         Some(delta_tx),
                                     )
                                     .await
@@ -502,6 +509,7 @@ impl Channel for TelegramChannel {
                 );
 
             let mut dispatcher = Dispatcher::builder(bot, handler)
+                .distribution_function(telegram_chegada::anotar)
                 .default_handler(|upd| async move {
                     tracing::trace!("unhandled update: {:?}", upd.kind);
                 })
@@ -618,7 +626,7 @@ mod tests {
 
     #[test]
     fn channel_type_is_telegram() {
-        let on_msg: OnMessageFn = Arc::new(|_chat_id, _uid, _user, _text, _delta_tx| {
+        let on_msg: OnMessageFn = Arc::new(|_chat_id, _uid, _user, _text, _em, _delta_tx| {
             Box::pin(async { Ok("test".to_string()) })
         });
         let channel = TelegramChannel::new("fake-token".to_string(), on_msg);

@@ -1,10 +1,11 @@
 use std::collections::HashMap;
+use std::time::Instant;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use futures::{SinkExt, StreamExt};
+use futures::{FutureExt, SinkExt, StreamExt};
 /// WebSocket handler for the Garra Desktop overlay — GET /ws/parrot
 ///
 /// Protocol (all messages are JSON):
@@ -131,7 +132,24 @@ async fn handle_parrot_socket(socket: WebSocket, state: SharedState) {
         ))
         .await;
 
-    while let Some(Ok(msg)) = receiver.next().await {
+    // #1912: este socket nao e lido durante o turno, entao o que chega nele
+    // espera no buffer. `na_espera` e o quadro que ja estava la quando o turno
+    // acabou; ele herda a hora da mensagem que abriu a sequencia, anterior a
+    // qualquer pedido de confirmacao que os turnos dela tenham feito.
+    let mut na_espera: Option<Message> = None;
+    let mut recebida_em = Instant::now();
+
+    loop {
+        let msg = match na_espera.take() {
+            Some(msg) => msg,
+            None => match receiver.next().await {
+                Some(Ok(msg)) => {
+                    recebida_em = Instant::now();
+                    msg
+                }
+                _ => break,
+            },
+        };
         let text = match msg {
             Message::Text(t) => t,
             Message::Close(_) => break,
@@ -140,7 +158,10 @@ async fn handle_parrot_socket(socket: WebSocket, state: SharedState) {
 
         let user_text = match parse_message(&text) {
             Some(t) => t,
-            None => continue,
+            None => {
+                na_espera = quadro_na_espera(&mut receiver);
+                continue;
+            }
         };
 
         // Security: sanitize and check prompt injection
@@ -157,6 +178,7 @@ async fn handle_parrot_socket(socket: WebSocket, state: SharedState) {
                     .into(),
                 ))
                 .await;
+            na_espera = quadro_na_espera(&mut receiver);
             continue;
         }
 
@@ -182,7 +204,10 @@ async fn handle_parrot_socket(socket: WebSocket, state: SharedState) {
         // Lido **antes** do `spawn`: dentro da task seguraria o lock do store
         // pelo tempo do turno inteiro.
         let exec = crate::approval_scope::com_escopo(
-            state.exec_context_for(SESSION_ID, None).await,
+            state
+                .exec_context_for(SESSION_ID, None)
+                .await
+                .com_mensagem_recebida_em(recebida_em),
             crate::approval_scope::CANAL_PARROT,
             crate::approval_scope::INSTANCIA_UNICA,
             SESSION_ID,
@@ -228,6 +253,9 @@ async fn handle_parrot_socket(socket: WebSocket, state: SharedState) {
             }
         };
 
+        // Antes de o cliente receber a resposta: o que ja chegou, chegou sem ve-la.
+        na_espera = quadro_na_espera(&mut receiver);
+
         if sender
             .send(Message::Text(reply_payload.into()))
             .await
@@ -239,6 +267,19 @@ async fn handle_parrot_socket(socket: WebSocket, state: SharedState) {
 
     state.disconnect_session(SESSION_ID);
     info!("Garra Desktop disconnected: session={SESSION_ID}");
+}
+
+/// O proximo quadro de texto (ou de fechamento) que ja chegou, sem esperar.
+fn quadro_na_espera<R>(receiver: &mut R) -> Option<Message>
+where
+    R: futures::Stream<Item = Result<Message, axum::Error>> + Unpin,
+{
+    while let Some(Some(Ok(msg))) = receiver.next().now_or_never() {
+        if matches!(msg, Message::Text(_) | Message::Close(_)) {
+            return Some(msg);
+        }
+    }
+    None
 }
 
 /// Encaminha cada delta do agente como um frame `chunk` até o canal fechar

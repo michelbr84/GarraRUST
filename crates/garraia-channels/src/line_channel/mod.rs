@@ -27,7 +27,9 @@ const LINE_API_BASE: &str = "https://api.line.me/v2/bot";
 
 /// Callback invoked when a LINE webhook event is received.
 ///
-/// Arguments: `(reply_token, user_id, user_name, text, delta_tx)`.
+/// Arguments: `(reply_token, user_id, user_name, text, received_at, delta_tx)`.
+/// The events of one webhook run one after another, so `received_at` can be long
+/// before the callback runs.
 /// Return `Err("__blocked__")` to silently drop unauthorized messages.
 pub type LineOnMessageFn = Arc<
     dyn Fn(
@@ -35,6 +37,7 @@ pub type LineOnMessageFn = Arc<
             String,
             String,
             String,
+            std::time::Instant,
             Option<mpsc::Sender<String>>,
         ) -> Pin<Box<dyn Future<Output = std::result::Result<String, String>> + Send>>
         + Send
@@ -98,12 +101,14 @@ impl LineChannel {
         reply_token: &str,
         user_id: &str,
         text: &str,
+        recebida_em: std::time::Instant,
     ) -> std::result::Result<String, String> {
         (self.on_message)(
             reply_token.to_string(),
             user_id.to_string(),
             user_id.to_string(), // LINE doesn't always provide display name in webhook
             text.to_string(),
+            recebida_em,
             None,
         )
         .await
@@ -268,7 +273,7 @@ mod tests {
 
     #[test]
     fn channel_type_is_line() {
-        let on_msg: LineOnMessageFn = Arc::new(|_reply, _uid, _user, _text, _delta_tx| {
+        let on_msg: LineOnMessageFn = Arc::new(|_reply, _uid, _user, _text, _em, _delta_tx| {
             Box::pin(async { Ok("test".to_string()) })
         });
         let config = LineConfig {
@@ -284,7 +289,7 @@ mod tests {
 
     #[tokio::test]
     async fn send_message_missing_reply_token() {
-        let on_msg: LineOnMessageFn = Arc::new(|_reply, _uid, _user, _text, _delta_tx| {
+        let on_msg: LineOnMessageFn = Arc::new(|_reply, _uid, _user, _text, _em, _delta_tx| {
             Box::pin(async { Ok("test".to_string()) })
         });
         let config = LineConfig {
@@ -306,7 +311,7 @@ mod tests {
 
     #[test]
     fn initial_status_is_disconnected() {
-        let on_msg: LineOnMessageFn = Arc::new(|_reply, _uid, _user, _text, _delta_tx| {
+        let on_msg: LineOnMessageFn = Arc::new(|_reply, _uid, _user, _text, _em, _delta_tx| {
             Box::pin(async { Ok("test".to_string()) })
         });
         let config = LineConfig {
@@ -322,7 +327,7 @@ mod tests {
     /// construido assim aceitaria qualquer POST forjado.
     #[test]
     fn sem_channel_secret_o_canal_nao_e_construido() {
-        let on_msg: LineOnMessageFn = Arc::new(|_reply, _uid, _user, _text, _delta_tx| {
+        let on_msg: LineOnMessageFn = Arc::new(|_reply, _uid, _user, _text, _em, _delta_tx| {
             Box::pin(async { Ok("test".to_string()) })
         });
         for vazio in ["", "   "] {
@@ -340,7 +345,7 @@ mod tests {
 
     #[test]
     fn display_name_is_line() {
-        let on_msg: LineOnMessageFn = Arc::new(|_reply, _uid, _user, _text, _delta_tx| {
+        let on_msg: LineOnMessageFn = Arc::new(|_reply, _uid, _user, _text, _em, _delta_tx| {
             Box::pin(async { Ok("test".to_string()) })
         });
         let config = LineConfig {

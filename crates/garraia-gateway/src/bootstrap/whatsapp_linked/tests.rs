@@ -2332,6 +2332,8 @@ mod ponta_a_ponta {
     struct ProviderDeStub {
         turnos: Mutex<Vec<TurnoObservado>>,
         pedido: Mutex<Option<(String, serde_json::Value)>>,
+        /// O pedido vale para todo turno, em vez de so para o proximo.
+        insiste: bool,
     }
 
     impl ProviderDeStub {
@@ -2382,7 +2384,11 @@ mod ponta_a_ponta {
             let pedido = if e_retorno_de_ferramenta {
                 None
             } else {
-                self.pedido.lock().ok().and_then(|mut p| p.take())
+                self.pedido.lock().ok().and_then(
+                    |mut p| {
+                        if self.insiste { p.clone() } else { p.take() }
+                    },
+                )
             };
             let content = match pedido {
                 Some((name, input)) => vec![ContentBlock::ToolUse {
@@ -4206,6 +4212,40 @@ mod ponta_a_ponta {
         turno_pela_ponte(&c, msg(Some("sim"))).await;
         assert_eq!(rodou(&vezes), 1, "replay nao roda de novo");
         assert_eq!(pedidos_que_sairam(&c), 2, "o replay pausa de novo");
+
+        encerra(c).await;
+    }
+
+    /// #1912: o "sim" que entrou na fila do chat antes de o pedido existir nao
+    /// o aprova; o que chega depois de o pedido sair pela ponte, sim.
+    #[tokio::test]
+    async fn sim_na_fila_do_chat_antes_do_pedido_nao_aprova() {
+        let vezes = contador();
+        let c = Montagem {
+            roteiro: Roteiro::eco().da_propria_conta(),
+            dono: true,
+            perfil: ExecutionProfile::IsolatedPod,
+            provider: ProviderDeStub {
+                insiste: true,
+                ..pedido_perigoso()
+            },
+            ..Montagem::default()
+        }
+        .sobe(registra_perigosa(&vezes))
+        .await;
+        assert!(
+            ate(|| c.state.whatsapp_linked.bridge() == BridgeView::Connected).await,
+            "a ponte precisa estar de pe"
+        );
+
+        InboundSink::deliver(&*c.espiao, msg(Some("apaga o arquivo")));
+        InboundSink::deliver(&*c.espiao, msg(Some("sim")));
+        assert!(ate(|| respostas(&c) == 2).await, "{:?}", recebidas(&c));
+        assert_eq!(rodou(&vezes), 0, "ninguem tinha lido o pedido");
+        assert_eq!(pedidos_que_sairam(&c), 2, "pergunta de novo");
+
+        turno_pela_ponte(&c, msg(Some("sim"))).await;
+        assert_eq!(rodou(&vezes), 1, "o sim de quem leu o pedido roda");
 
         encerra(c).await;
     }
