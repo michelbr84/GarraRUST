@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [0.6.0] - 2026-12-26
+## [0.6.0] - 2027-01-02
 
 A v0.6.0 entrega o **Garra Setup** (épico #2083): instalação, upgrade e retomada guiados pela casca do desktop, escolhas persistidas que governam a config efetiva, canais e credenciais, pacotes por plataforma e o portão de evidência do Setup antes do corte. Nenhum app das versões anteriores sai da matriz; macOS segue sem teste de execução em máquina física, como decidido em 22/12.
 
@@ -1061,6 +1061,43 @@ escolha/credencial ficam para as próximas fatias; a issue #2089 segue aberta.
   tag ja empurrada. Agora relatorio de outro commit, chave duplicada, chave ausente ou execucao que
   nao foi `success` recusam a montagem inteira, sem escrever diretorio parcial no ref
   `evidencias/setup`.
+- **Setup mede a jornada de canal no registro duravel do gateway (#2083).** O portao S13
+  cobra evidencia de `canais` com `execucao: real` e cobertura de `telegram`, `whatsapp` e
+  `app`, mas nao havia produtor: o relatorio saia de JSON escrito a mao, que nao prova que
+  a mensagem entrou pelo canal e a resposta voltou. `scripts/release/setup_canais.py` mede
+  o `sessions.db` gravado por `persist_turn` (`metadata.channel_id`) e so grava o relatorio
+  quando existe troca `user` -> `assistant` com conteudo, na mesma sessao, atribuida ao
+  canal (`whatsapp_linked` cobre `whatsapp`; `desktop`/`web` cobrem `app`).
+  Guardas contra evidencia inflada: `--execucao real` exige `--desde` e e recusado antes de
+  ler o banco; metadado ilegivel nao atribui canal; o `sessions.channel_id` da sessao nao
+  serve de fallback (guarda so o ultimo turno); o detalhe nao vaza id de sessao (o jid do
+  WhatsApp tem telefone) nem o conteudo das mensagens. Sem troca valida nada e gravado. Resposta de voz
+  interrompida, que o gateway grava como aviso, nao conta como resposta.
+- **Setup mede a jornada Local/Online com o proprio binario (#2083).** O portao S13 cobra
+  evidencia de `modalidades` com `execucao real|simulado`, mas nao havia produtor: o
+  relatorio saia de JSON digitado, que nao prova que um modelo respondeu.
+  `scripts/release/setup_modalidades.py` roda `garra ask --json` com o binario do candidato
+  e grava o relatorio pelo mesmo emissor do S13. Sucesso exige rc 0, `ok: true` e `answer`
+  nao vazio; o resto e gravado como `failure`, nunca como sucesso.
+  Guardas contra evidencia inflada: `online` com execucao real exige endpoint remoto e
+  `https`; `local` real exige runtime na propria maquina; execucao real sem a credencial do
+  provedor e recusada em vez de usar chave inventada.
+  Medido no binario 0.5.5: `garra ask --url` e ignorado nos provedores `ollama` e `openai`
+  (porta morta respondia pelo 11434 padrao; `openai` ia para api.openai.com). Por isso o
+  endpoint vai numa entrada `llm:` de um HOME isolado, e nao na flag — o relatorio passa a
+  citar o endpoint que a jornada realmente usou.
+  A jornada tambem fixa `GARRAIA_CONFIG_DIR`, porque a CLI le essa variavel e o diretorio
+  XDG antes do HOME, e `--provider` troca o tipo da entrada em vez de pular a entrada.
+  O coletor de evidencias (`setup_evidence.py`) passa a somar fontes gerais de
+  cobertura DISJUNTA com a mesma natureza de execucao: `modalidades` roda uma
+  modalidade por invocacao (local e online em relatorios separados) e antes a
+  segunda fonte era recusada como duplicada, deixando a promessa incoletavel.
+  Fonte repetida ou cobertura sobreposta continua reprovando.
+- **`scripts/changelog/assemble.py --release X.Y.Z` junta os fragmentos na seção daquela versão.**
+  Até aqui o script só sabia escrever em `## [Unreleased]`, e no corte os fragmentos iam para a seção da
+  versão por edição manual. `--release` reaproveita o mesmo caminho (seção existente recebe append; seção
+  ausente é criada no fim do bloco), falha com exit 1 **antes** de tocar no `CHANGELOG.md` e nos fragmentos
+  quando a versão pedida não tem seção, e sem a flag o comportamento continua sendo o de `[Unreleased]`.
 
 ### Changed
 - **Mudar uma escolha do Garra Setup derruba a evidencia que ela invalidava (#2084).** `setup_escolhas_gravar` gravava o documento novo sem tocar no checkpoint: trocar modelo, provedor, destino, canal ou identidade depois de validar uma etapa (ou de concluir o Setup) deixava o checkpoint afirmando `validado` e `concluido` para uma configuracao que nao era mais a escolhida. O core ganhou `gravar_escolhas_invalidando`, que reabre a etapa afetada e seus dependentes (`Escolhas::aplicar`) antes de gravar as escolhas — o checkpoint e gravado primeiro, de forma atomica, para que uma falha nunca preserve evidencia de uma configuracao que mudou. Trocar so o idioma nao mexe no checkpoint; escolhas anteriores ilegiveis reabrem todas as etapas que dependem de escolha em vez de assumir que nada mudou.
@@ -1292,6 +1329,11 @@ escolha/credencial ficam para as próximas fatias; a issue #2089 segue aberta.
   caminho de publicação, então um staging entrega os artifacts dos builds do run, sem tag,
   Release, `latest.json` ou mudança do canal. Teste de ponta a ponta executa o portão com
   `--event workflow_dispatch` (issue #2413).
+- **MSRV sobe para 1.98 com o wasmtime 52 (#2435).** `wasmtime` e
+  `wasmtime-wasi` vao de 51.0.2 para 52.0.1, que declara rustc 1.98.0. Quem
+  compila do codigo-fonte precisa de Rust 1.98+; quem usa os binarios nao muda
+  nada. As falhas corrigidas na 52.0.1 ja estavam corrigidas na 51.0.2
+  (RUSTSEC-2026-0691/0692/0693).
 
 ### Removed
 - **`setup_checkpoint_gravar` sai do `invoke_handler` do Setup (#2084).** O comando
@@ -1840,6 +1882,75 @@ escolha/credencial ficam para as próximas fatias; a issue #2089 segue aberta.
   mesmo quando o limite estourado era o da hora: o cliente voltava em menos de
   um minuto e levava outro 429, por ate uma hora. O valor agora sai da janela
   estourada, e o `X-RateLimit-Remaining` conta tambem o limite da hora.
+- **`code_review` diz o que ficou de fora da revisao (#1909, #1915).** Um diff acima de 1000
+  linhas era cortado antes de ir ao modelo, e a resposta saia com cara de revisao completa;
+  agora o cabecalho diz quantas linhas foram revisadas. Uma resposta que o modelo parou no
+  limite de tamanho tambem sai marcada. E um `file_path` que nao existe ou nao e rastreado
+  pelo git deixa de responder "no changes found".
+- **`git_diff` nao diz mais que o checkout esta limpo quando o git falhou (#1909).**
+  O codigo de saida do git era descartado: `status` fora de um repositorio respondia
+  "Working tree limpo" como sucesso. Agora `status` e `diff` que falham saem como erro,
+  com o codigo e a causa. No `status`, mudanca ja no indice e conflito de merge ganham
+  nome em vez de "Desconhecido". E quando o filtro de segredos tira linhas, a resposta
+  diz quantas: antes um arquivo `api_keys.rs` modificado sumia da lista sem aviso.
+  O parametro `max_lines`, que o schema ja anunciava, passa a valer: reduz o teto de
+  linhas da resposta e nunca o aumenta.
+- **`list_dir` nao mostra mais como vazio o que so nao foi listado (#1909).**
+  `pattern` como `**/*.rs`, `test_*.rs` ou `a?.rs` escondia arquivos que existem;
+  agora `*` e `?` valem em qualquer posicao, e um `pattern` com caminho
+  (`src/*.rs`) e recusado com erro. A resposta avisa quando nenhum arquivo casou,
+  quando um subdiretorio nao pode ser lido e quando o limite de profundidade
+  deixou diretorios fechados.
+- **`repo_search` respeita o `file_pattern` quando o `rg` nao esta instalado
+  (#1909).** O fallback (`grep`, ou `findstr` no Windows) ignorava o filtro em
+  silencio e devolvia arquivos que o pedido excluia. Agora aplica filtro por nome
+  (`*.rs`, `**/*.rs`) e recusa com erro o que so o `rg` entende, como
+  `src/*.rs`. Busca vazia com filtro avisa que houve filtro, e
+  `max_results: 0` nao vira mais "No matches found".
+- **Resposta cortada do Ollama deixa de sair como completa (#1915).** O provider
+  ignorava o `done_reason` e dizia sempre `stop`. Com isso, `POST /v1/messages`
+  respondia `end_turn` a uma resposta que tinha parado em `max_tokens`. O motivo
+  `length` agora chega a quem chamou. Servidor antigo, sem o campo, continua
+  como `stop`.
+- **Smoke e launch do desktop Windows deixam de esperar com `WaitForExit(ms)` (#2093).** Os
+  jobs `smoke-windows`, `smoke-windows-nsis` (instalação limpa, upgrade NSIS e upgrade a partir
+  do v0.5.6) e `desktop-launch-windows` observavam `msiexec`/instalador com o overload com prazo
+  do .NET, que não retorna enquanto netos do Windows Installer seguram os handles da console: o
+  job 148641976435 ficou ~38 min pendurado em `WaitForExit(600000)` e morreu no teto do job sem
+  despejar log. Agora a espera é um laço de `HasExited` com `Stopwatch`, heartbeat de 30 s,
+  `Kill($true)` no estouro e despejo do log — o mesmo padrão que a #2450 aplicou ao passo de
+  upgrade do MSI.
+- **Passo de upgrade do MSI no CI deixa de pendurar sem log (#2093).** A espera por
+  `msiexec` no job `Update/Uninstall Windows` do `desktop.yml` usava `WaitForExit(ms)` do
+  .NET, que nao retorna enquanto netos do Windows Installer seguram os handles da console:
+  o job 162832130682 (run 52620092554) morreu no teto de 45 min do passo sem despejar
+  `i1.log`/`i2.log`. Agora o passo observa `HasExited` com `Stopwatch` (heartbeat de 30 s e
+  teto proprio de 900 s por msiexec), limita o download da v0.4.9 a 300 s e tem teto de
+  60 min (job 120), acima da soma dos tetos internos, para que quem estoure primeiro seja
+  o teto que imprime o log.
+- **Montador dos relatórios do Setup cobra a cobertura da promessa (#2096).** O
+  `scripts/release/montar_relatorios_setup.py` montava o diretório completo com
+  `modalidades` cobrindo só `local` ou `canais` cobertos só por execução
+  simulada; o portão `setup_gate.py` reprovaria depois com
+  `PROMESSA_NAO_COBERTA`/`PROMESSA_SO_SIMULADA` no job `release`, com a tag já
+  empurrada. O montador agora lê `release-setup/promessas-v0.6.0.json` (mesma
+  regra do portão) e recusa o conjunto antes de escrever, sem gravar diretório
+  parcial. Evidência em um
+  arquivo por item (`modalidades-local.json` e `modalidades-online.json`, como o
+  `setup_modalidades.py` grava) é somada com a regra do `setup_evidence.py`.
+- **Teste da redacao entre aspas deixa de reprovar sem vazamento (#2096).** O
+  `test_valor_entre_aspas_com_espaco_e_redigido_inteiro` procurava a cauda do
+  segredo (`cd`, `y z`, `dois`) no JSON inteiro do relatorio de execucao; como
+  o relatorio carrega o caminho do interpretador que rodou o comando, um
+  `venv` cujo caminho contenha `cd` (ex.: `.../aacd9a.../venv/bin/python3`)
+  reprovava o teste sem que nada tivesse vazado. Os valores passam a ser
+  longos e unicos e cada fragmento (inicio e cauda) e procurado em separado: o
+  teste continua reprovando quando a redacao deixa a cauda do valor no
+  relatorio — reprovado pelo mutante que quebra a aspa no primeiro espaco.
+- **O gate de macOS nao cancela mais o CI de um commit novo.** Quando um PR recebia push durante a
+  varredura do `CI infra gate`, a nova tentativa pedida para o commit antigo entrava no mesmo grupo de
+  concorrencia e cancelava o CI do head atual (visto na #2441). O gate agora confere o head do PR
+  imediatamente antes de pedir a nova tentativa.
 
 ### Security
 - **A excecao do `proc-macro-error2` (RUSTSEC-2026-0173, so `unmaintained`)
@@ -2128,6 +2239,21 @@ escolha/credencial ficam para as próximas fatias; a issue #2089 segue aberta.
   e o comeco da chave ia para o log no 429. Agora vale o IP da conexao. Chaves
   paradas ha mais de 2 horas saem da memoria, como ja acontecia nas rotas de
   login; antes esse mapa crescia sem fim.
+- **Um "sim" enviado antes de o pedido aparecer nao o aprova mais (#1912).** No chat web,
+  no desktop, no Telegram e no WhatsApp vinculado, a mensagem que chega durante um turno
+  espera na fila. Se o turno terminava pedindo confirmacao, um "ok" que ja estava na fila
+  aprovava um comando que a pessoa ainda nao tinha lido. Agora ele encerra o pedido, e a
+  ferramenta pergunta de novo. Vale tambem para mensagens entregues no mesmo webhook do
+  LINE.
+- **`zbus` 6.9.0 -> 6.11.0 (RUSTSEC-2026-0740).** Uma mensagem de outro programa no mesmo
+  barramento D-Bus podia derrubar a conexao ou consumir ate 3 GiB de memoria. O Garra usa
+  o `zbus` no Linux para o cofre de credenciais e as notificacoes do desktop. Muda so o
+  `Cargo.lock`.
+- **`zbus` 6.11.0 -> 6.12.0 (RUSTSEC-2026-0752).** Um servico D-Bus podia travar sem
+  responder a chamadas quando um metodo de interface registrava ou removia um objeto
+  durante o atendimento, e so voltava reiniciando o processo. O Garra usa o `zbus` no
+  Linux para o cofre de credenciais e as notificacoes do desktop. Muda so o `Cargo.lock`
+  (`zbus`, `zbus_macros` 6.12.0 e `zbus_utils` 6.3.0).
 
 ## [0.5.6] - 2026-12-22
 
