@@ -11,6 +11,10 @@ use super::file_jail::FileJail;
 use super::tool_context::{caminho_para_exibir_no_turno, process_home_dir, resolve_tool_path};
 use super::{Tool, ToolContext, ToolOutput};
 
+mod filtro;
+mod varredura;
+use varredura::Varredura;
+
 /// Maximum depth for directory traversal
 const MAX_DEPTH: usize = 10;
 
@@ -83,9 +87,9 @@ impl ListDirTool {
         depth: usize,
         max_depth: usize,
         pattern: Option<&str>,
-        entries: &mut Vec<String>,
+        varredura: &mut Varredura,
     ) -> std::io::Result<()> {
-        if depth > max_depth || entries.len() >= self.max_entries {
+        if depth > max_depth || varredura.entries.len() >= self.max_entries {
             return Ok(());
         }
 
@@ -105,8 +109,10 @@ impl ListDirTool {
         let total = items.len();
 
         for (idx, entry) in items.iter().enumerate() {
-            if entries.len() >= self.max_entries {
-                entries.push(format!("{}... ({} more entries)", prefix, total - idx));
+            if varredura.entries.len() >= self.max_entries {
+                varredura
+                    .entries
+                    .push(format!("{}... ({} more entries)", prefix, total - idx));
                 break;
             }
 
@@ -119,71 +125,63 @@ impl ListDirTool {
                 format!("{}|   ", prefix)
             };
 
-            let file_type = entry.file_type().unwrap_or_else(|_| {
-                // Fallback: treat as file
-                std::fs::symlink_metadata(entry.path())
-                    .map(|m| m.file_type())
-                    .unwrap_or_else(|_| entry.file_type().unwrap())
-            });
+            // Entrada que sumiu durante a varredura pode nao ter tipo: sai como
+            // arquivo de tamanho "?", nunca como panic.
+            let e_diretorio = entry
+                .file_type()
+                .or_else(|_| std::fs::symlink_metadata(entry.path()).map(|m| m.file_type()))
+                .is_ok_and(|tipo| tipo.is_dir());
 
-            if file_type.is_dir() {
+            if e_diretorio {
                 if Self::should_skip(&name) {
-                    entries.push(format!("{}{}{}/  (skipped)", prefix, connector, name));
+                    varredura
+                        .entries
+                        .push(format!("{}{}{}/  (skipped)", prefix, connector, name));
                     continue;
                 }
 
-                entries.push(format!("{}{}{}/", prefix, connector, name));
+                varredura
+                    .entries
+                    .push(format!("{}{}{}/", prefix, connector, name));
 
-                if depth < max_depth {
-                    let _ = self.list_recursive(
+                if depth >= max_depth {
+                    varredura.nao_abertos += 1;
+                } else if self
+                    .list_recursive(
                         &entry.path(),
                         &child_prefix,
                         depth + 1,
                         max_depth,
                         pattern,
-                        entries,
-                    );
+                        varredura,
+                    )
+                    .is_err()
+                    && let Some(linha) = varredura.entries.last_mut()
+                {
+                    // So o `read_dir` do filho falha, antes de listar algo: a
+                    // ultima linha ainda e a dele (#1909).
+                    linha.push_str("  (could not be read)");
                 }
             } else {
                 // Apply pattern filter if specified
-                if let Some(pat) = pattern {
-                    let pat_lower = pat.to_lowercase();
-                    let name_lower = name.to_lowercase();
-                    if !name_lower.contains(&pat_lower) && !glob_match(&pat_lower, &name_lower) {
-                        continue;
-                    }
+                if pattern.is_some_and(|p| !filtro::casa(p, &name)) {
+                    continue;
                 }
+                varredura.arquivos += 1;
 
                 let size = entry
                     .metadata()
                     .map(|m| Self::format_size(m.len()))
                     .unwrap_or_else(|_| "?".to_string());
 
-                entries.push(format!("{}{}{}  ({})", prefix, connector, name, size));
+                varredura
+                    .entries
+                    .push(format!("{}{}{}  ({})", prefix, connector, name, size));
             }
         }
 
         Ok(())
     }
-}
-
-/// Simple glob matching (supports * and ?)
-fn glob_match(pattern: &str, text: &str) -> bool {
-    if pattern == "*" {
-        return true;
-    }
-
-    // Handle *.ext pattern
-    if let Some(ext) = pattern.strip_prefix("*.") {
-        return text.ends_with(&format!(".{}", ext));
-    }
-
-    // Handle prefix* pattern
-    if let Some(prefix) = pattern.strip_suffix('*') {
-        return text.starts_with(prefix);
-    }
-
-    pattern == text
 }
 
 #[async_trait]
@@ -212,7 +210,7 @@ impl Tool for ListDirTool {
                 },
                 "pattern": {
                     "type": "string",
-                    "description": "File pattern filter (e.g., '*.rs', '*.py')"
+                    "description": "File name filter: * and ? are wildcards ('*.rs', 'test_*.py'), plain text matches any part of the name. Not a path"
                 }
             }
         })
@@ -229,8 +227,6 @@ impl Tool for ListDirTool {
             .unwrap_or(DEFAULT_DEPTH as u64) as usize;
 
         let depth = depth.min(MAX_DEPTH);
-
-        let pattern = input.get("pattern").and_then(|v| v.as_str());
 
         // O mesmo resolvedor do `file_read` (#923): `~` expandido, relativo
         // juntado ao `working_dir` da sessao, `..` recusado. Auditoria do
@@ -293,6 +289,15 @@ impl Tool for ListDirTool {
             }
         };
 
+        // Depois do jail, para um caminho recusado continuar indo para o log.
+        let pattern = match input.get("pattern").and_then(|v| v.as_str()) {
+            Some(p) => match filtro::padrao_de_nome(p) {
+                Ok(nome) => Some(nome),
+                Err(recusa) => return Ok(ToolOutput::error(recusa)),
+            },
+            None => None,
+        };
+
         // Validate path exists
         if !path.exists() {
             return Ok(ToolOutput::error(format!(
@@ -308,30 +313,29 @@ impl Tool for ListDirTool {
             )));
         }
 
-        let mut entries = Vec::new();
+        let mut varredura = Varredura::default();
         // #1626: a raiz da listagem sai relativa ao working_dir da sessao (ou
         // um prefixo neutro), nunca o caminho absoluto do host — os filhos ja
         // sao nomes relativos na arvore de `list_recursive`. #1909: fora do
         // working_dir o absoluto so sai no turno que pode ve-lo.
-        entries.push(format!(
+        varredura.entries.push(format!(
             "{}/",
             caminho_para_exibir_no_turno(&path, context.working_dir.as_deref().map(Path::new))
         ));
 
-        match self.list_recursive(&path, "", 0, depth, pattern, &mut entries) {
-            Ok(()) => {
-                if entries.len() >= self.max_entries {
-                    entries.push(format!(
-                        "\n(listing truncated at {} entries)",
-                        self.max_entries
-                    ));
-                }
-                Ok(ToolOutput::success(entries.join("\n")))
-            }
+        match self.list_recursive(&path, "", 0, depth, pattern.as_deref(), &mut varredura) {
+            Ok(()) => Ok(ToolOutput::success(varredura.concluir(
+                self.max_entries,
+                depth,
+                pattern.is_some(),
+            ))),
             Err(e) => Ok(ToolOutput::error(format!("Error listing directory: {}", e))),
         }
     }
 }
+
+#[cfg(test)]
+mod tests_do_vazio;
 
 #[cfg(test)]
 mod tests {
@@ -352,14 +356,6 @@ mod tests {
         assert!(ListDirTool::should_skip("target"));
         assert!(!ListDirTool::should_skip("src"));
         assert!(!ListDirTool::should_skip("crates"));
-    }
-
-    #[test]
-    fn test_glob_match() {
-        assert!(glob_match("*.rs", "main.rs"));
-        assert!(!glob_match("*.rs", "main.py"));
-        assert!(glob_match("*", "anything"));
-        assert!(glob_match("test*", "test_file"));
     }
 
     fn ctx(working_dir: Option<&str>) -> ToolContext {
