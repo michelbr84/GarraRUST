@@ -2,6 +2,7 @@
 //! Quality Ratchet (`.quality/`, plan 0064): o modulo cresceu com a #1329 e
 //! levou `repo_search_tool.rs` a 840 linhas.
 
+use super::argumentos::{findstr_args, grep_args};
 use super::*;
 
 #[test]
@@ -356,7 +357,7 @@ fn rg_args_colam_o_glob_no_nome_da_opcao() {
 /// Mesma regra no fallback Unix.
 #[test]
 fn grep_args_poem_a_query_depois_do_terminador() {
-    let args = grep_args("-f/etc/passwd", 2);
+    let args = grep_args("-f/etc/passwd", None, 2, 50);
     let term = args.iter().position(|a| a == "--").expect("terminador");
     let query = args
         .iter()
@@ -370,7 +371,7 @@ fn grep_args_poem_a_query_depois_do_terminador() {
 #[test]
 fn findstr_args_embrulham_a_query_em_barra_c() {
     for adversarial in ["/OFF", "-f/etc/passwd", "--pre=/bin/sh"] {
-        let args = findstr_args(adversarial);
+        let args = findstr_args(adversarial, None);
         assert!(args.contains(&format!("/C:{adversarial}")), "{args:?}");
         assert!(
             !args.iter().any(|a| a == adversarial),
@@ -399,7 +400,7 @@ fn grep_trata_query_com_traco_como_texto_literal() {
     std::fs::write(dir.join("notas.txt"), "antes -f/etc/passwd depois\n").expect("write");
 
     let saida = std::process::Command::new("grep")
-        .args(grep_args("-f/etc/passwd", 0))
+        .args(grep_args("-f/etc/passwd", None, 0, 50))
         .current_dir(&dir)
         .output();
     let _ = std::fs::remove_dir_all(&dir);
@@ -425,16 +426,16 @@ fn escopo_da_busca_so_revela_o_cwd_do_processo_com_permissao() {
     let dir = std::path::PathBuf::from("/caminho/secreto/do-host");
 
     for revelar in [true, false] {
-        let sessao = sem_correspondencias(&RepoDir::Sessao(dir.clone()), revelar);
+        let sessao = sem_correspondencias(&RepoDir::Sessao(dir.clone()), revelar, false);
         assert!(sessao.starts_with("No matches found in the session's working directory."));
         assert!(!sessao.contains("do-host"), "{sessao}");
     }
 
     let processo = RepoDir::ProcessoCwd(Some(dir));
-    let aberto = sem_correspondencias(&processo, true);
+    let aberto = sem_correspondencias(&processo, true, false);
     assert!(aberto.contains("/caminho/secreto/do-host"), "{aberto}");
     assert!(aberto.contains("no working directory"), "{aberto}");
-    let restrito = sem_correspondencias(&processo, false);
+    let restrito = sem_correspondencias(&processo, false, false);
     assert!(!restrito.contains("do-host"), "{restrito}");
     assert!(restrito.contains("no working directory"), "{restrito}");
     assert!(restrito.contains("Only that directory was searched"));
@@ -476,7 +477,7 @@ async fn busca_vazia_diz_onde_olhou_sem_entregar_o_caminho() {
 /// neste diretorio". A frase do escopo continua na frente, intacta.
 #[test]
 fn vazio_do_rg_ressalva_ignorados_e_ocultos() {
-    let escopo = sem_correspondencias(&RepoDir::Sessao("/x".into()), false);
+    let escopo = sem_correspondencias(&RepoDir::Sessao("/x".into()), false, false);
     let texto = vazio_do_rg(&escopo);
     assert!(texto.starts_with(&escopo), "{texto}");
     assert!(texto.ends_with(RESSALVA_DO_RG), "{texto}");

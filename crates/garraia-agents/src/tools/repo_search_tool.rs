@@ -13,6 +13,9 @@ use garraia_common::{Error, Result};
 use std::path::Path;
 use std::time::Duration;
 
+mod argumentos;
+use argumentos::{comando_do_fallback, rg_args};
+
 /// Maximum output size in bytes
 const MAX_OUTPUT_BYTES: usize = 32 * 1024;
 
@@ -24,81 +27,6 @@ const DEFAULT_MAX_RESULTS: usize = 50;
 
 /// Default context lines around matches
 const DEFAULT_CONTEXT_LINES: u32 = 2;
-
-/// Argumentos do `rg`, com a `query` **sempre** depois do terminador `--`.
-///
-/// #1266 (P0): a `query` vem crua da tool call do modelo, e sem terminador ela
-/// cai em posicao de flag — `rg --pre=/bin/sh` faz o proprio ripgrep executar
-/// cada arquivo varrido como script, o que atravessa o jail de diretorio e o
-/// allowlist do `bash_tool` sem passar por nenhum dos dois. O `--` fecha a
-/// classe inteira: tudo depois dele e padrao de busca, nunca opcao.
-///
-/// O `file_pattern` vai na forma `--glob=<valor>` em vez de dois argumentos
-/// separados: assim o valor fica preso ao nome da opcao pelo `=` e nao depende
-/// de como esta ou aquela versao do ripgrep resolve um valor que comeca com
-/// `-`. Isto e funcao pura de proposito — o teste consegue afirmar a ordem dos
-/// argumentos sem subir processo nenhum.
-fn rg_args(
-    query: &str,
-    file_pattern: Option<&str>,
-    context_lines: u32,
-    max_results: usize,
-) -> Vec<String> {
-    let mut args = vec![
-        "--line-number".to_string(),
-        "--no-heading".to_string(),
-        "--color".to_string(),
-        "never".to_string(),
-        "-C".to_string(),
-        context_lines.to_string(),
-        "--max-count".to_string(),
-        max_results.to_string(),
-    ];
-    if let Some(pattern) = file_pattern {
-        args.push(format!("--glob={pattern}"));
-    }
-    args.push("--".to_string());
-    args.push(query.to_string());
-    args.push(".".to_string());
-    args
-}
-
-/// Argumentos do `grep` (fallback Unix), mesma regra do `--` (#1266).
-///
-/// Sem ele, uma `query` como `-f/etc/passwd` faz o grep ler os padroes de um
-/// arquivo escolhido pelo modelo em vez de procurar o texto pedido.
-fn grep_args(query: &str, context_lines: u32) -> Vec<String> {
-    vec![
-        "-rn".to_string(),
-        "--color=never".to_string(),
-        "-C".to_string(),
-        context_lines.to_string(),
-        "--".to_string(),
-        query.to_string(),
-        ".".to_string(),
-    ]
-}
-
-/// Argumentos do `findstr` (fallback Windows) — #1266.
-///
-/// O `findstr` **nao tem** terminador `--`: as opcoes dele sao `/s`, `/n`, etc.,
-/// e qualquer argumento que comece com `/` e lido como opcao mesmo entre aspas.
-/// O equivalente documentado pela Microsoft e `/C:<string>`, que declara o texto
-/// como string de busca literal. Como o texto viaja grudado no proprio nome da
-/// opcao, nao sobra posicao em que ele possa virar flag — nem comecando com `/`
-/// nem com `-` (que o findstr, alias, nunca trata como opcao).
-///
-/// Efeito colateral aceito: `/C:` torna a busca **literal** nesse fallback, em
-/// vez da lista de termos separados por espaco que o findstr usa por padrao.
-/// Perder regex num caminho de fallback vale menos que a classe de injecao.
-fn findstr_args(query: &str) -> Vec<String> {
-    vec![
-        "/s".to_string(),
-        "/n".to_string(),
-        format!("/C:{query}"),
-        "*.*".to_string(),
-    ]
-}
 
 /// As marcas que provam um repositorio no disco, para a recusa rapida da
 /// #1380. Nenhuma delas e lida: so a existencia do caminho importa.
@@ -264,10 +192,20 @@ fn escopo_da_busca(repo: &RepoDir, revelar_caminho: bool) -> String {
 /// nomeia o escopo e diz que so ele foi olhado. Comeca com a mesma frase de
 /// antes, de proposito: quem ja reconhece "No matches found" segue
 /// reconhecendo.
-fn sem_correspondencias(repo: &RepoDir, revelar_caminho: bool) -> String {
+///
+/// Com `filtrada`, diz tambem que so os arquivos do `file_pattern` contam: um
+/// padrao que nao casa com arquivo nenhum sai igual a texto que nao existe. O
+/// padrao em si nao e ecoado, porque e texto do modelo.
+fn sem_correspondencias(repo: &RepoDir, revelar_caminho: bool, filtrada: bool) -> String {
+    let filtro = if filtrada {
+        " A file_pattern filter was applied: files it leaves out were not searched, and it may \
+         leave out all of them."
+    } else {
+        ""
+    };
     format!(
         "No matches found in {}. Only that directory was searched: a path outside it (another \
-         project or worktree) is not covered by this result.",
+         project or worktree) is not covered by this result.{filtro}",
         escopo_da_busca(repo, revelar_caminho)
     )
 }
@@ -282,8 +220,8 @@ fn sem_correspondencias(repo: &RepoDir, revelar_caminho: bool) -> String {
 /// olhei ali" que a frase do escopo ja desfaz para fora do diretorio.
 /// Constante, para o teste afirmar a frase e os fallbacks provarem que NAO a
 /// carregam (ali ela seria falsa).
-const RESSALVA_DO_RG: &str = "Files ignored by .gitignore/.ignore and hidden files were skipped, \
-                              so a match inside one of them would not appear here.";
+const RESSALVA_DO_RG: &str = "Files ignored by .gitignore/.ignore and hidden files may have been \
+                              skipped, so a match inside one of them might not appear here.";
 
 /// O resultado vazio do ramo do `rg`: o escopo ([`sem_correspondencias`])
 /// mais a [`RESSALVA_DO_RG`]. Continua comecando por "No matches found".
@@ -471,7 +409,7 @@ impl Tool for RepoSearchTool {
                 },
                 "max_results": {
                     "type": "integer",
-                    "description": "Maximum number of matches to return (default: 50)"
+                    "description": "Maximum number of matching lines per file (default: 50)"
                 },
                 "context_lines": {
                     "type": "integer",
@@ -493,10 +431,12 @@ impl Tool for RepoSearchTool {
         }
 
         let file_pattern = input.get("file_pattern").and_then(|v| v.as_str());
+        // Com zero, `rg` e `grep` saem com 1 sem procurar: "nao achou" falso.
         let max_results = input
             .get("max_results")
             .and_then(|v| v.as_u64())
-            .unwrap_or(self.max_results as u64) as usize;
+            .unwrap_or(self.max_results as u64)
+            .max(1) as usize;
         let context_lines = input
             .get("context_lines")
             .and_then(|v| v.as_u64())
@@ -527,7 +467,11 @@ impl Tool for RepoSearchTool {
         if let Some(motivo) = recusa_working_dir_inacessivel(&repo) {
             return Ok(ToolOutput::error(motivo));
         }
-        let vazio = sem_correspondencias(&repo, revelar_caminho);
+        let vazio = sem_correspondencias(
+            &repo,
+            revelar_caminho,
+            file_pattern.is_some_and(|p| !p.is_empty()),
+        );
         let cwd = repo.cwd_do_git();
         let args_rg = rg_args(query, file_pattern, context_lines, max_results);
         let rg = crate::sandbox_spawn::executar(
@@ -558,10 +502,15 @@ impl Tool for RepoSearchTool {
             Desfecho::NaoExecutou(e) => {
                 // rg nao existe (no host, ou na imagem do sandbox): grep no
                 // MESMO lugar — o fallback nunca troca container por host.
-                let (programa, args) = if cfg!(target_os = "windows") {
-                    ("findstr", findstr_args(query))
-                } else {
-                    ("grep", grep_args(query, context_lines))
+                let (programa, args) = match comando_do_fallback(
+                    cfg!(target_os = "windows"),
+                    query,
+                    file_pattern,
+                    context_lines,
+                    max_results,
+                ) {
+                    Ok(comando) => comando,
+                    Err(recusa) => return Ok(ToolOutput::error(recusa)),
                 };
                 let fallback = crate::sandbox_spawn::executar(
                     &self.sandbox,
@@ -609,5 +558,7 @@ impl Tool for RepoSearchTool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_do_filtro;
 #[cfg(test)]
 mod tests_do_stderr;
